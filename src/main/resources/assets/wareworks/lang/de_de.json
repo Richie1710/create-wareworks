@@ -83,6 +83,8 @@
   "block.wareworks.warehouse_rail.tooltip.summary": "Legt die _Gänge_ fest, auf denen der Kran fährt.",
   "block.wareworks.warehouse_rail.tooltip.condition1": "Mit dem Schraubenschlüssel",
   "block.wareworks.warehouse_rail.tooltip.behaviour1": "_Schließt_ die Schiene, so bleiben zwei Lager getrennt, die sich berühren.",
+  "block.wareworks.crane_door_sill": "Kranschwelle",
+  "block.wareworks.crane_door": "Krantor",
   "block.wareworks.warehouse_stock_keeper": "Bestandsregler",
   "block.wareworks.warehouse_stock_keeper.tooltip.behaviour1": "Das Regalbediengerät _lagert nichts mehr ein_ und schickt nichts fort: der Überschuss _wartet im Eingang_. Ein aufnehmender _Lagerausgang_ mit negativem Rang nimmt ihn auf.",
   "block.wareworks.warehouse_stock_keeper.tooltip.condition1": "Am Höchstbestand",

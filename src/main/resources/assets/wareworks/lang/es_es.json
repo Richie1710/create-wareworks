@@ -83,6 +83,8 @@
   "block.wareworks.warehouse_rail.tooltip.behaviour1": "_Cierra_ el raíl, manteniendo separados dos almacenes que se tocan.",
   "block.wareworks.warehouse_rail.tooltip.condition1": "Al usar una Llave Inglesa",
   "block.wareworks.warehouse_rail.tooltip.summary": "Traza los _pasillos_ por los que circula la grúa.",
+  "block.wareworks.crane_door_sill": "Umbral de puerta de grúa",
+  "block.wareworks.crane_door": "Puerta de grúa",
   "block.wareworks.warehouse_stock_keeper": "Gestor de stock de almacén",
   "block.wareworks.warehouse_stock_keeper.tooltip.behaviour1": "La grúa _no almacena más_ y no envía nada fuera: el excedente _espera en la entrada_. Una _Salida de Almacén_ aceptante con rango negativo lo recoge.",
   "block.wareworks.warehouse_stock_keeper.tooltip.condition1": "Al máximo",

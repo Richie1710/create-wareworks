@@ -198,6 +198,9 @@ class CraneModelLayoutTest {
      * are the crane's mast: the rack's teeth and the pulley belt's gaps are what those textures are for.
      */
     private static final Map<String, String> CUTOUT_BLOCK_MODELS = Map.of(
+            // The crane door's probe model (issue #64): framed glass, so the crane stays visible inside the door
+            // cell during the climate probe. Replaced by the real door model later.
+            "crane_door/block", "minecraft:cutout",
             "stacker_crane/hoist_belt", "minecraft:cutout",
             "stacker_crane/mast_segment", "minecraft:cutout",
             "stacker_crane/mast_top", "minecraft:cutout");

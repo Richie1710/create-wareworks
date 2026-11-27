@@ -211,6 +211,21 @@ var cmpRuntimeProperty = providers.gradleProperty('wareworks.cmp').orNull
 var cmpRuntimeVersion = cmpRuntimeProperty == null || cmpRuntimeProperty == 'false' ? null
         : (cmpRuntimeProperty.isEmpty() || cmpRuntimeProperty == 'true' ? project.cmp_version : cmpRuntimeProperty)
 
+// Cold Sweat and Tough As Nails need no code here either (issue #64): only the dev-only cranedoor-climate visual scenario
+// uses them, by registry id and reflection, to measure that the crane door seals for their heat spreading. They enter the
+// dev runs on request, never compiled against and never bundled (the mod depends on no temperature mod):
+//   -Pwareworks.coldsweat            the Cold Sweat of cold_sweat_version (gradle.properties, a Modrinth version id)
+//   -Pwareworks.coldsweat=<id>       any other Cold Sweat version by its Modrinth version id
+//   -Pwareworks.tan                  the Tough As Nails of tough_as_nails_version, with its library GlitchCore
+//   -Pwareworks.tan=<id>             any other Tough As Nails version by its Modrinth version id (GlitchCore stays)
+var coldSweatRuntimeProperty = providers.gradleProperty('wareworks.coldsweat').orNull
+var coldSweatRuntimeVersion = coldSweatRuntimeProperty == null || coldSweatRuntimeProperty == 'false' ? null
+        : (coldSweatRuntimeProperty.isEmpty() || coldSweatRuntimeProperty == 'true' ? project.cold_sweat_version
+            : coldSweatRuntimeProperty)
+var tanRuntimeProperty = providers.gradleProperty('wareworks.tan').orNull
+var tanRuntimeVersion = tanRuntimeProperty == null || tanRuntimeProperty == 'false' ? null
+        : (tanRuntimeProperty.isEmpty() || tanRuntimeProperty == 'true' ? project.tough_as_nails_version : tanRuntimeProperty)
+
 dependencies {
     // Create's published POM declares many optional integrations (Architectury, FTB, JourneyMap, JEI, ...)
     // as runtime dependencies. We never want those, so every Create-related artifact is non-transitive
@@ -239,6 +254,14 @@ dependencies {
 
     if (cmpRuntimeVersion != null)
         localRuntime("maven.modrinth:create-mobile-packages:${cmpRuntimeVersion}") { transitive = false }
+
+    if (coldSweatRuntimeVersion != null)
+        localRuntime("maven.modrinth:cold-sweat:${coldSweatRuntimeVersion}") { transitive = false }
+
+    if (tanRuntimeVersion != null) {
+        localRuntime("maven.modrinth:tough-as-nails:${tanRuntimeVersion}") { transitive = false }
+        localRuntime("maven.modrinth:glitchcore:${project.glitchcore_version}") { transitive = false }
+    }
 
     testImplementation(platform('org.junit:junit-bom:5.11.4'))
     testImplementation('org.junit.jupiter:junit-jupiter')

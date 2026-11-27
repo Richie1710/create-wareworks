@@ -1287,6 +1287,8 @@ public final class BlocksVisualScenario implements VisualScenario {
         LOGGER.info(PREFIX + "blocks: creative tab icon {}, items {}", BuiltInRegistries.ITEM.getKey(icon),
                 shown.stream().map(BuiltInRegistries.ITEM::getKey).toList());
         List<Item> expected = List.of(WareworksBlocks.STACKER_CRANE.asItem(), WareworksBlocks.WAREHOUSE_RAIL.asItem(),
+                // The crane door's sill and part directly after the rail (issue #64).
+                WareworksBlocks.CRANE_DOOR_SILL.asItem(), WareworksBlocks.CRANE_DOOR.asItem(),
                 WareworksBlocks.WAREHOUSE_CONTROLLER.asItem(), WareworksBlocks.WAREHOUSE_INTERFACE.asItem(),
                 WareworksBlocks.RACK_BAY_WOOD.asItem(), WareworksBlocks.RACK_BAY_ANDESITE.asItem(),
                 WareworksBlocks.RACK_BAY_BRASS.asItem(),

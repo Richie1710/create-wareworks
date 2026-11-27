@@ -26,6 +26,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.neoforged.neoforge.client.model.generators.ConfiguredModel;
 import net.neoforged.neoforge.client.model.generators.ModelFile;
@@ -442,6 +443,25 @@ public final class WareworksBlockStateGen {
             provider.getVariantBuilder(context.getEntry())
                     .forAllStatesExcept(state -> railModel(state, straight, end, corner, tee, cross, closed),
                             ProperWaterloggedBlock.WATERLOGGED);
+        };
+    }
+
+    /**
+     * The crane door sill's and crane door part's blockstate (issue #64): the hand-made {@code block} model, authored
+     * along the Z axis, turned by the door's axis only. The sill's inherited rail flags, {@code CLOSED} and
+     * {@code WATERLOGGED} do not change the look (the sill is always open and dry; its connection flags are only kept
+     * for the rail network).
+     */
+    public static <T extends Block> NonNullBiConsumer<DataGenContext<Block, T>, RegistrateBlockstateProvider>
+            craneDoorBlockProvider() {
+        return (context, provider) -> {
+            ModelFile model = provider.models().getExistingFile(provider.modLoc("block/" + context.getName() + "/block"));
+            provider.getVariantBuilder(context.getEntry())
+                    .forAllStatesExcept(state -> turned(model,
+                                    state.getValue(BlockStateProperties.HORIZONTAL_AXIS) == Direction.Axis.Z ? 0
+                                            : FULL_TURN / 4),
+                            WarehouseRailBlock.NORTH, WarehouseRailBlock.EAST, WarehouseRailBlock.SOUTH,
+                            WarehouseRailBlock.WEST, WarehouseRailBlock.CLOSED, ProperWaterloggedBlock.WATERLOGGED);
         };
     }
 

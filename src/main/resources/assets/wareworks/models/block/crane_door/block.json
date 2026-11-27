@@ -1,0 +1,24 @@
+{
+	"credit": "Probe model (issue #64): a framed glass cube, replaced by the real crane door model",
+	"parent": "block/block",
+	"render_type": "minecraft:cutout",
+	"textures": {
+		"glass": "create:block/palettes/framed_glass",
+		"particle": "create:block/palettes/framed_glass"
+	},
+	"elements": [
+		{
+			"name": "probe_cube",
+			"from": [0, 0, 0],
+			"to": [16, 16, 16],
+			"faces": {
+				"north": {"uv": [0, 0, 16, 16], "texture": "#glass", "cullface": "north"},
+				"east": {"uv": [0, 0, 16, 16], "texture": "#glass", "cullface": "east"},
+				"south": {"uv": [0, 0, 16, 16], "texture": "#glass", "cullface": "south"},
+				"west": {"uv": [0, 0, 16, 16], "texture": "#glass", "cullface": "west"},
+				"up": {"uv": [0, 0, 16, 16], "texture": "#glass", "cullface": "up"},
+				"down": {"uv": [0, 0, 16, 16], "texture": "#glass", "cullface": "down"}
+			}
+		}
+	]
+}

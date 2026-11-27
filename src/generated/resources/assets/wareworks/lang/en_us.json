@@ -1,4 +1,6 @@
 {
+  "block.wareworks.crane_door": "Crane Door",
+  "block.wareworks.crane_door_sill": "Crane Door Sill",
   "block.wareworks.ender_recipe_selector": "Ender Recipe Selector",
   "block.wareworks.ender_recipe_selector.tooltip.behaviour1": "It _waits_ in its port until the machine has run empty.",
   "block.wareworks.ender_recipe_selector.tooltip.condition1": "When a package is for another product",

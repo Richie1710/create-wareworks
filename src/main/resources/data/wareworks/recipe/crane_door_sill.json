@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "wareworks:warehouse_rail" },
+    { "item": "create:andesite_casing" },
+    { "tag": "c:plates/iron" }
+  ],
+  "result": { "count": 1, "id": "wareworks:crane_door_sill" }
+}

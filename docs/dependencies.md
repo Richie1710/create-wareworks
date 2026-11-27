@@ -6,7 +6,9 @@ Create package rows on 2026-10-03 against the same Create build, and the JEI row
 19.21.0.247, the JEI 19.57.0.451 binaries and runs on JEI 19.8.4.110 to 19.64.0.454, and the component meanings row
 on 2026-10-17 against Create 6.0.10-280, and the CC: Tweaked rows on 2026-10-27 against the CC: Tweaked 1.116.1 API
 jars and sources and the 1.120.2 jars, and the Create: Electro Energetics rows on 2026-10-27 against the CEE
-1.21.1-1.1.4 jar, and the Create Mobile Packages rows on 2026-11-11 against the CMP 1.21.1-0.7.8 jar.
+1.21.1-1.1.4 jar, and the Create Mobile Packages rows on 2026-11-11 against the CMP 1.21.1-0.7.8 jar, and the Cold
+Sweat, Tough As Nails and GlitchCore rows on 2026-11-27 against the Cold Sweat 2.4.5, Tough As Nails 10.1.0.13 and
+GlitchCore 2.1.0.2 jars.
 
 Update this file whenever a dependency version changes.
 
@@ -248,6 +250,41 @@ factories over bees works end to end:
   the dependency changed: still `localRuntime` only with the property, never compiled against, nothing in
   `neoforge.mods.toml`.
 
+## Dev runtime only: Cold Sweat, Tough As Nails and GlitchCore
+
+| Artifact | Version | Scope | Repository |
+|---|---|---|---|
+| `maven.modrinth:cold-sweat` | **2.4.5**, Modrinth version id `LTu4f6QB` (`cold_sweat_version`), or any other id with `-Pwareworks.coldsweat=<id>` | localRuntime, **only** with `-Pwareworks.coldsweat` | `https://api.modrinth.com/maven` (`includeGroup 'maven.modrinth'`) |
+| `maven.modrinth:tough-as-nails` | **10.1.0.13** (beta), Modrinth version id `mboAbksk` (`tough_as_nails_version`), or any other id with `-Pwareworks.tan=<id>` | localRuntime, **only** with `-Pwareworks.tan` | `https://api.modrinth.com/maven` |
+| `maven.modrinth:glitchcore` | **2.1.0.2** (beta), Modrinth version id `S2TfWrZR` (`glitchcore_version`) | localRuntime, **only** with `-Pwareworks.tan` | `https://api.modrinth.com/maven` |
+
+Cold Sweat (mod id `cold_sweat`) and Tough As Nails (mod id `toughasnails`) are temperature mods. The crane door
+(issue #64) promises to seal for them, and Wareworks must **depend on neither**: the door seals only through its block
+shape. The mods are put into the dev runtime for one purpose, the `cranedoor-climate` visual scenario, which measures
+that promise:
+
+* **Why Modrinth Maven.** None of the three publishes a Maven artifact we could use. Modrinth's Maven serves every
+  upload under `maven.modrinth:<slug>:<version id or number>`; the repository is limited to that group.
+  `transitive = false` like every other mod artifact here.
+* **Why version ids instead of numbers.** Cold Sweat's number `2.4.5` also exists for Forge 1.16.5, 1.18.2, 1.19.2 and
+  1.20.1 (ids `qIZjh7Dv`, `U8LgNilg`, `5easv7vz`, `z3qJDJxm`), so a coordinate by number could resolve to the wrong
+  jar. The ids are the newest NeoForge 1.21.1 versions on 2026-11-27 (Cold Sweat 2.4.5 published 2026-11-01, Tough As
+  Nails 10.1.0.13 published 2024-10-22, GlitchCore 2.1.0.2 published 2026-05-18).
+* **Tough As Nails is a beta and needs GlitchCore** (its Modrinth dependency `s3dmwKy5`, required); `-Pwareworks.tan`
+  therefore adds both. `-Pwareworks.tan=<id>` replaces only Tough As Nails, GlitchCore stays `glitchcore_version`.
+* **Never compiled against, never bundled, no `neoforge.mods.toml` entry and no CurseForge/Modrinth relation.** The
+  scenario reaches the mods through registry ids (`cold_sweat:hearth_bottom`, `cold_sweat:hearth_top`,
+  `toughasnails:thermoregulator`, the item tag `toughasnails:thermoregulator_heating_fuel`) and public methods called
+  by name through reflection (`HearthBlockEntity#addHotFuel`, `checkForSmokestack`, `checkInputSignal`,
+  `isHeatingOn`, `isUsingHotFuel`, `getHotFuel`, `getPathLookup`, `areaContainsEntity`;
+  `ThermoregulatorBlockEntity#getFilledBlocks`, `getEffectAtPos` and the constant `SLOT_HEATING`).
+* **Dev runs have none of them by default.** `-Pwareworks.coldsweat` / `-Pwareworks.tan` (empty or `true`) add the
+  versions above; `=false` or no property none. They combine with the other dev-runtime properties.
+* **The sealing promise holds only for the versions the run checked**, and only in the sense the run measures (see the
+  scenario's Javadoc and the probe report). Checked at runtime by
+  `./gradlew runVisualTest -Pwareworks.visualTest=cranedoor-climate -Pwareworks.coldsweat -Pwareworks.tan`; without
+  both mods the scenario fails at once with a line naming the properties.
+
 ## Create / NeoForge APIs in use or planned
 
 Class locations below were verified in the 6.0.10-280 jar and the NeoForge 21.1.250 jar. This matters because many tutorials show pre-6.0 package names.
@@ -345,6 +382,14 @@ Classes in this table are verified only to exist. Method signatures must be chec
   dev/ryanhcode/sable/api/SubLevelAssemblyHelper` / `@Mixin target dev.ryanhcode.sable.api.SubLevelAssemblyHelper was not
   found electroenergetics.mixins.json:SubLevelAssemblyHelperMixin` (an optional mixin into the Sable mod, which is not
   installed).
+* Harmless with Cold Sweat 2.4.5, Tough As Nails 10.1.0.13 and GlitchCore 2.1.0.2 in a dev run (`-Pwareworks.coldsweat
+  -Pwareworks.tan`): the `Reference map ... could not be read` warnings of `cold_sweat.mixin.json`,
+  `toughasnails(.neoforge).mixins.json` and `glitchcore(.neoforge).mixins.json` (dev environment); `Error loading class:
+  com/mrbysco/spoiled/config/SpoiledConfigCache` / `@Mixin target ... was not found cold_sweat.mixin.json:compat.
+  MixinSpoiledIcebox$ContainerModifier` (an optional mixin into the Spoiled mod, not installed); one
+  `@Inject(@At("INVOKE")) Shift.BY=2 on cold_sweat.mixin.json:MixinRegistration ... exceeds the maximum allowed value`;
+  and 16 `Exception loading blockstate definition: 'cold_sweat:blockstates/slush.json' missing model for variant:
+  'cold_sweat:slush#level=N'` (Cold Sweat's own assets).
 * Create's version checker reports `OUTDATED Current: 6.0.10 Target: 6.0.10+mc1.21.1`. This is a version-string format mismatch, not an actual update.
 * A dev run whose world was last saved with a different `mod_version` logs once `CommonHooks/WP: The following mods have version differences that were not resolved: wareworks (version X -> Y)`. Seen in a `runServer` run, because `run/server/world` was created while `mod_version` was briefly `0.1.0` before it was reverted to `0.1.0-alpha`. It is a property of the saved dev world (`run/` is gitignored), not of the mod or the release jar; deleting the dev world removes it.
 * `runVisualTest` (dev tooling, ADR-014): the last pass leaves Flywheel's client config in `run/visual/config/flywheel-client.toml` at backend `off`; the next run selects `DEFAULT` again before its first pass, and other run directories are not affected. A failed run stops the game on purpose through a crash report (`run/visual/crash-reports/crash-*-client.txt`, description "Wareworks visual smoke test failed: ..."), so the Gradle task exits non-zero.

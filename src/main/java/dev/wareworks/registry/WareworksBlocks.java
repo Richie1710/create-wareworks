@@ -11,6 +11,8 @@ import com.tterrag.registrate.util.entry.BlockEntry;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.content.controller.WarehouseControllerBlock;
+import dev.wareworks.content.crane.CraneDoorBlock;
+import dev.wareworks.content.crane.CraneDoorSillBlock;
 import dev.wareworks.content.crane.StackerCraneBlock;
 import dev.wareworks.content.crane.WarehouseRailBlock;
 import dev.wareworks.content.requester.SchematicannonRequesterBlock;
@@ -30,14 +32,16 @@ import dev.wareworks.content.storage.WarehouseInterfaceBlock;
 import dev.wareworks.core.storage.BayTier;
 import dev.wareworks.core.storage.FluidBayTier;
 import dev.wareworks.data.WareworksBlockStateGen;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.material.PushReaction;
 
 /**
  * Block (and block item) registrations.
  * <p>
  * Entries are built with {@link #REGISTRATE} in static fields. <b>Declaration order is the creative tab order</b>,
- * which follows how an aisle is built: stacker crane (dock), rail,
+ * which follows how an aisle is built: stacker crane (dock), rail, crane door sill, crane door,
  * controller, interface, the three rack bays (wood, andesite, brass), the two fluid bays (copper, brass), input,
  * output, terminal, production station, crafter feeder, recipe selector, ender recipe selector, stock keeper, optimizer, home point, schematicannon
  * requester (GameTest {@code creativetaborderandicon}). The bays
@@ -90,6 +94,43 @@ public final class WareworksBlocks {
                     .properties(p -> p.mapColor(MapColor.METAL).sound(SoundType.METAL).noOcclusion())
                     .transform(TagGen.pickaxeOnly())
                     .blockstate(WareworksBlockStateGen.railBlockProvider())
+                    .item()
+                    .transform(ModelGen.customItemModel("_", "block"))
+                    .register();
+
+    /**
+     * Crane door sill (issue #64): a warehouse rail that is a closed full block for the game, carrying the lowest layer
+     * of a crane door. Variant blockstate over the hand-made {@code models/block/crane_door_sill/block.json}, turned by
+     * its axis only ({@code WareworksBlockStateGen#craneDoorBlockProvider}). Not movable, no spawns, drops itself.
+     */
+    public static final BlockEntry<CraneDoorSillBlock> CRANE_DOOR_SILL =
+            REGISTRATE.block("crane_door_sill", CraneDoorSillBlock::new)
+                    .initialProperties(SharedProperties::softMetal)
+                    .properties(p -> p.mapColor(MapColor.METAL).sound(SoundType.METAL).noOcclusion()
+                            .pushReaction(PushReaction.BLOCK).isValidSpawn((state, level, pos, type) -> false))
+                    .transform(TagGen.pickaxeOnly())
+                    .transform(WareworksTags.relocationProtected())
+                    .tag(BlockTags.PREVENT_MOB_SPAWNING_INSIDE)
+                    .lang("Crane Door Sill")
+                    .blockstate(WareworksBlockStateGen.craneDoorBlockProvider())
+                    .item()
+                    .transform(ModelGen.customItemModel("_", "block"))
+                    .register();
+
+    /**
+     * Crane door part (issue #64): one layer of a crane door, stacked on the sill or on another part; a closed full
+     * block for the game. Variant blockstate over {@code models/block/crane_door/block.json}, turned by its axis.
+     */
+    public static final BlockEntry<CraneDoorBlock> CRANE_DOOR =
+            REGISTRATE.block("crane_door", CraneDoorBlock::new)
+                    .initialProperties(SharedProperties::softMetal)
+                    .properties(p -> p.mapColor(MapColor.STONE).sound(SoundType.METAL).noOcclusion()
+                            .pushReaction(PushReaction.BLOCK).isValidSpawn((state, level, pos, type) -> false))
+                    .transform(TagGen.pickaxeOnly())
+                    .transform(WareworksTags.relocationProtected())
+                    .tag(BlockTags.PREVENT_MOB_SPAWNING_INSIDE)
+                    .lang("Crane Door")
+                    .blockstate(WareworksBlockStateGen.craneDoorBlockProvider())
                     .item()
                     .transform(ModelGen.customItemModel("_", "block"))
                     .register();
