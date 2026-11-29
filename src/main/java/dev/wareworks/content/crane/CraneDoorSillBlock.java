@@ -4,6 +4,9 @@ import java.util.Optional;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.simibubi.create.foundation.block.IBE;
+
+import dev.wareworks.registry.WareworksBlockEntityTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionResult;
@@ -14,6 +17,7 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -42,7 +46,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * {@link #CLOSED} and {@code WATERLOGGED} are inherited and always {@code false}: a state that arrives with either (a
  * schematic, {@code /setblock}) is cleaned on placement.
  */
-public class CraneDoorSillBlock extends WarehouseRailBlock {
+public class CraneDoorSillBlock extends WarehouseRailBlock implements IBE<CraneDoorBlockEntity> {
     public CraneDoorSillBlock(Properties properties) {
         super(properties);
     }
@@ -145,5 +149,16 @@ public class CraneDoorSillBlock extends WarehouseRailBlock {
     @Override
     public InteractionResult onWrenched(BlockState state, UseOnContext context) {
         return InteractionResult.PASS;
+    }
+
+    /** The lowest block of a door stack: its {@link CraneDoorBlockEntity} draws the stack's curtains. */
+    @Override
+    public Class<CraneDoorBlockEntity> getBlockEntityClass() {
+        return CraneDoorBlockEntity.class;
+    }
+
+    @Override
+    public BlockEntityType<? extends CraneDoorBlockEntity> getBlockEntityType() {
+        return WareworksBlockEntityTypes.CRANE_DOOR.get();
     }
 }

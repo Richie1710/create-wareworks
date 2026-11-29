@@ -116,12 +116,14 @@ public final class WareworksBlocks {
                     .lang("Crane Door Sill")
                     .blockstate(WareworksBlockStateGen.craneDoorBlockProvider())
                     .item(CraneDoorSillItem::new)
-                    .transform(ModelGen.customItemModel("_", "block"))
+                    .transform(ModelGen.customItemModel("_", "item"))
                     .register();
 
     /**
      * Crane door part (issue #64): one layer of a crane door, stacked on the sill or on another part; a closed full
-     * block for the game. Variant blockstate over {@code models/block/crane_door/block.json}, turned by its axis.
+     * block for the game. Variant blockstate over {@code models/block/crane_door/block.json} (no elements: the block
+     * entity of the stack's lowest block draws the curtains), turned by its axis; the item model is the hand-made
+     * {@code item.json}, a closed shutter piece.
      */
     public static final BlockEntry<CraneDoorBlock> CRANE_DOOR =
             REGISTRATE.block("crane_door", CraneDoorBlock::new)
@@ -134,7 +136,7 @@ public final class WareworksBlocks {
                     .lang("Crane Door")
                     .blockstate(WareworksBlockStateGen.craneDoorBlockProvider())
                     .item(CraneDoorItem::new)
-                    .transform(ModelGen.customItemModel("_", "block"))
+                    .transform(ModelGen.customItemModel("_", "item"))
                     .register();
 
     /**

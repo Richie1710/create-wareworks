@@ -1,0 +1,243 @@
+{
+	"credit": "Crane door sill item (issue #64): the rail bed with a closed curtain on both faces",
+	"parent": "block/block",
+	"textures": {
+		"casing": "create:block/andesite_casing",
+		"rail": "create:block/industrial_iron_block",
+		"particle": "create:block/industrial_iron_block",
+		"slats": "create:block/andesite_door_side"
+	},
+	"elements": [
+		{
+			"name": "sleeper_north",
+			"from": [1, 0, 2],
+			"to": [15, 1, 6],
+			"faces": {
+				"north": {"uv": [1, 15, 15, 16], "texture": "#casing"},
+				"east": {"uv": [10, 15, 14, 16], "texture": "#casing"},
+				"south": {"uv": [1, 15, 15, 16], "texture": "#casing"},
+				"west": {"uv": [2, 15, 6, 16], "texture": "#casing"},
+				"up": {"uv": [1, 2, 15, 6], "texture": "#casing"},
+				"down": {"uv": [1, 10, 15, 14], "texture": "#casing", "cullface": "down"}
+			}
+		},
+		{
+			"name": "sleeper_south",
+			"from": [1, 0, 10],
+			"to": [15, 1, 14],
+			"faces": {
+				"north": {"uv": [1, 15, 15, 16], "texture": "#casing"},
+				"east": {"uv": [2, 15, 6, 16], "texture": "#casing"},
+				"south": {"uv": [1, 15, 15, 16], "texture": "#casing"},
+				"west": {"uv": [10, 15, 14, 16], "texture": "#casing"},
+				"up": {"uv": [1, 10, 15, 14], "texture": "#casing"},
+				"down": {"uv": [1, 2, 15, 6], "texture": "#casing", "cullface": "down"}
+			}
+		},
+		{
+			"name": "rail_base",
+			"from": [5, 1, 0],
+			"to": [11, 2, 16],
+			"faces": {
+				"north": {"uv": [5, 14, 11, 15], "texture": "#rail"},
+				"east": {"uv": [0, 14, 16, 15], "texture": "#rail"},
+				"south": {"uv": [5, 14, 11, 15], "texture": "#rail"},
+				"west": {"uv": [0, 14, 16, 15], "texture": "#rail"},
+				"up": {"uv": [5, 0, 11, 16], "texture": "#rail"},
+				"down": {"uv": [5, 0, 11, 16], "texture": "#rail"}
+			}
+		},
+		{
+			"name": "rail_head",
+			"from": [6, 2, 0],
+			"to": [10, 3, 16],
+			"faces": {
+				"north": {"uv": [6, 13, 10, 14], "texture": "#rail"},
+				"east": {"uv": [0, 13, 16, 14], "texture": "#rail"},
+				"south": {"uv": [6, 13, 10, 14], "texture": "#rail"},
+				"west": {"uv": [0, 13, 16, 14], "texture": "#rail"},
+				"up": {"uv": [6, 0, 10, 16], "texture": "#rail"}
+			}
+		},
+		{
+			"name": "front_slat_0",
+			"from": [0, 0, 0.1],
+			"to": [16, 2, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"down": {"uv": [0, 0, 16, 1], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_1",
+			"from": [0, 2, 0.1],
+			"to": [16, 4, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_2",
+			"from": [0, 4, 0.1],
+			"to": [16, 6, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_3",
+			"from": [0, 6, 0.1],
+			"to": [16, 8, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_4",
+			"from": [0, 8, 0.1],
+			"to": [16, 10, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_5",
+			"from": [0, 10, 0.1],
+			"to": [16, 12, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_6",
+			"from": [0, 12, 0.1],
+			"to": [16, 14, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_7",
+			"from": [0, 14, 0.1],
+			"to": [16, 16, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"up": {"uv": [0, 0, 16, 1], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_0_back",
+			"from": [0, 0, 15],
+			"to": [16, 2, 15.9],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"down": {"uv": [0, 0, 16, 1], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_1_back",
+			"from": [0, 2, 15],
+			"to": [16, 4, 15.9],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_2_back",
+			"from": [0, 4, 15],
+			"to": [16, 6, 15.9],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_3_back",
+			"from": [0, 6, 15],
+			"to": [16, 8, 15.9],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_4_back",
+			"from": [0, 8, 15],
+			"to": [16, 10, 15.9],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_5_back",
+			"from": [0, 10, 15],
+			"to": [16, 12, 15.9],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_6_back",
+			"from": [0, 12, 15],
+			"to": [16, 14, 15.9],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "front_slat_7_back",
+			"from": [0, 14, 15],
+			"to": [16, 16, 15.9],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"up": {"uv": [0, 0, 16, 1], "texture": "#casing"}
+			}
+		}
+	]
+}

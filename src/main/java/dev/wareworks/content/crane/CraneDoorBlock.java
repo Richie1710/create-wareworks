@@ -3,7 +3,9 @@ package dev.wareworks.content.crane;
 import org.jetbrains.annotations.Nullable;
 
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
+import com.simibubi.create.foundation.block.IBE;
 
+import dev.wareworks.registry.WareworksBlockEntityTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionResult;
@@ -13,6 +15,7 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -30,8 +33,10 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * It is not waterloggable at all. {@link #AXIS} is the door's travel axis, carried by every part so a stack works
  * without a sill too; a quarter turn swaps it, a mirror keeps it. The wrench does not turn it; sneak-wrench removal
  * stays as for every Create block. Parts never fall: there is no {@code canSurvive} rule.
+ * <p>
+ * Its block model draws nothing: the {@link CraneDoorBlockEntity} of the stack's lowest block draws the curtains.
  */
-public class CraneDoorBlock extends Block implements IWrenchable {
+public class CraneDoorBlock extends Block implements IWrenchable, IBE<CraneDoorBlockEntity> {
     public static final EnumProperty<Direction.Axis> AXIS = BlockStateProperties.HORIZONTAL_AXIS;
 
     public CraneDoorBlock(Properties properties) {
@@ -100,5 +105,15 @@ public class CraneDoorBlock extends Block implements IWrenchable {
     @Override
     public InteractionResult onWrenched(BlockState state, UseOnContext context) {
         return InteractionResult.PASS;
+    }
+
+    @Override
+    public Class<CraneDoorBlockEntity> getBlockEntityClass() {
+        return CraneDoorBlockEntity.class;
+    }
+
+    @Override
+    public BlockEntityType<? extends CraneDoorBlockEntity> getBlockEntityType() {
+        return WareworksBlockEntityTypes.CRANE_DOOR.get();
     }
 }

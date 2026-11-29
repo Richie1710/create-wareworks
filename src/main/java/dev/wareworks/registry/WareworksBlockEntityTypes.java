@@ -6,6 +6,7 @@ import com.simibubi.create.foundation.data.CreateRegistrate;
 import com.tterrag.registrate.util.entry.BlockEntityEntry;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.client.render.CraneDoorRenderer;
 import dev.wareworks.client.render.FluidBayRenderer;
 import dev.wareworks.client.render.RackBayRenderer;
 import dev.wareworks.client.render.SchematicannonRequesterRenderer;
@@ -13,6 +14,7 @@ import dev.wareworks.client.render.StackerCraneRenderer;
 import dev.wareworks.client.render.WarehouseInterfaceRenderer;
 import dev.wareworks.client.render.WarehouseOutputRenderer;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.crane.CraneDoorBlockEntity;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.selector.RecipeSelectorBlockEntity;
 import dev.wareworks.content.requester.SchematicannonRequesterBlockEntity;
@@ -102,6 +104,18 @@ public final class WareworksBlockEntityTypes {
             .blockEntity("stacker_crane", StackerCraneBlockEntity::new)
             .validBlocks(WareworksBlocks.STACKER_CRANE)
             .renderer(() -> StackerCraneRenderer::new)
+            .register();
+
+    /**
+     * Crane door (issue #64): <b>one</b> type for the sill and the door part. Client state only, nothing saved or
+     * synced; {@code client.render.CraneDoorRenderer} draws the curtains of each stack from its lowest block (the only
+     * renderer registration for this type, and the lambda is only evaluated on the client), with the crane's view
+     * distance, because the door's block model draws nothing.
+     */
+    public static final BlockEntityEntry<CraneDoorBlockEntity> CRANE_DOOR = REGISTRATE
+            .blockEntity("crane_door", CraneDoorBlockEntity::new)
+            .validBlocks(WareworksBlocks.CRANE_DOOR_SILL, WareworksBlocks.CRANE_DOOR)
+            .renderer(() -> CraneDoorRenderer::new)
             .register();
 
     /**

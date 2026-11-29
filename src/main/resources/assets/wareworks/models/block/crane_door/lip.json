@@ -1,0 +1,23 @@
+{
+	"credit": "The 1 px bottom bar an open crane door leaves at the stack top (issue #64)",
+	"textures": {
+		"slats": "create:block/andesite_door_side",
+		"casing": "create:block/andesite_casing",
+		"particle": "create:block/andesite_casing"
+	},
+	"elements": [
+		{
+			"name": "lip",
+			"from": [0, 0, 0.1],
+			"to": [16, 1, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 2], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 2], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 1], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 1], "texture": "#casing"},
+				"up": {"uv": [0, 0, 16, 1], "texture": "#casing"},
+				"down": {"uv": [0, 0, 16, 1], "texture": "#casing"}
+			}
+		}
+	]
+}

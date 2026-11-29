@@ -1563,6 +1563,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             notifyControllerBehind(facing());
             notifyFrameController();
         }
+        // Client only (a no-op on a server level): crane doors find this dock without searching the world (issue #64).
+        ClientDockIndex.add(level, this);
+    }
+
+    /** Block removed or chunk unloaded: crane doors on the client stop seeing this dock (issue #64). */
+    @Override
+    public void invalidate() {
+        super.invalidate();
+        ClientDockIndex.remove(level, this);
     }
 
     @SuppressWarnings("deprecation")

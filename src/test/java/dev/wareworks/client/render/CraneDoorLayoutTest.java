@@ -1,0 +1,171 @@
+package dev.wareworks.client.render;
+
+import static dev.wareworks.client.render.ModelJson.array;
+import static dev.wareworks.client.render.ModelJson.number;
+import static dev.wareworks.client.render.ModelJson.object;
+import static dev.wareworks.client.render.ModelJson.read;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import dev.wareworks.core.cranedoor.CraneDoorOpening;
+import dev.wareworks.core.cranedoor.DoorCrane;
+
+/**
+ * The crane door's curtain models and the numbers the renderer draws them with (issue #64, design §5.2, §5.3): at most
+ * one pixel deep, an open top lip of at most one pixel that clears the mast cap, a crane that cannot reach a closed
+ * curtain outside the fixed rule's distance, a door block model that draws nothing, and Create textures only.
+ */
+class CraneDoorLayoutTest {
+    private static final Path BLOCK_MODELS = Path.of("src/main/resources/assets/wareworks/models/block");
+    private static final Path DOOR = BLOCK_MODELS.resolve("crane_door");
+    private static final Path SILL = BLOCK_MODELS.resolve("crane_door_sill");
+    private static final Path CRANE = BLOCK_MODELS.resolve("stacker_crane");
+    private static final List<String> CURTAIN_MODELS = List.of("curtain", "slat", "lip");
+    /** The crane's moving parts (the dock's own block and item models stand still and are not the machine). */
+    private static final List<String> CRANE_PARTS = List.of("base", "wheel", "mast_segment", "mast_top", "hoist_belt",
+            "carriage", "arm_outer", "arm_inner", "grabber");
+    private static final double PX = 16.0;
+    private static final double EPSILON = 1.0E-6;
+    private static final int X = 0;
+    private static final int Y = 1;
+    private static final int Z = 2;
+    private static final int MAX_MAST = 64;
+
+    @Test
+    void curtainsAreAtMostOnePixelDeep() throws IOException {
+        assertTrue(CraneDoorLayout.CURTAIN_INSET_PX + CraneDoorLayout.CURTAIN_DEPTH_PX <= 1.0F + EPSILON,
+                "inset and depth together stay inside one pixel from the face");
+        assertTrue(CraneDoorLayout.CURTAIN_INSET_PX > 0.0F, "the outer face is set back from the cell face");
+        for (String name : CURTAIN_MODELS) {
+            for (Object element : elements(DOOR.resolve(name + ".json"))) {
+                double[] from = corner(element, "from");
+                double[] to = corner(element, "to");
+                String where = name + "/" + object(element).get("name");
+                double near = Math.min(from[Z], to[Z]);
+                double far = Math.max(from[Z], to[Z]);
+                assertTrue(far - near <= 1.0 + EPSILON, where + " is deeper than one pixel");
+                assertTrue(near >= CraneDoorLayout.CURTAIN_INSET_PX - EPSILON, where + " reaches the cell face");
+                assertTrue(far <= 1.0 + EPSILON, where + " lies further than one pixel from the face");
+                assertEquals(0.0, Math.min(from[X], to[X]), EPSILON, where + " spans the whole cell width");
+                assertEquals(PX, Math.max(from[X], to[X]), EPSILON, where + " spans the whole cell width");
+            }
+        }
+        assertEquals(PX, extent(DOOR.resolve("curtain.json"), Y), EPSILON, "a curtain is one block tall");
+        assertEquals(CraneDoorLayout.SLAT_HEIGHT_PX, extent(DOOR.resolve("slat.json"), Y), EPSILON,
+                "one slat is SLAT_HEIGHT_PX tall");
+        assertEquals(0.0, PX % CraneDoorLayout.SLAT_HEIGHT_PX, EPSILON, "a block holds whole slats");
+    }
+
+    @Test
+    void theOpenLipIsAtMostOnePixel() throws IOException {
+        assertTrue(CraneDoorLayout.OPEN_LIP_PX <= 1.0F, "the visible top edge of an open door is at most 1 px");
+        assertEquals(CraneDoorLayout.OPEN_LIP_PX, extent(DOOR.resolve("lip.json"), Y), EPSILON,
+                "the lip model is the open lip");
+        for (Object element : elements(DOOR.resolve("lip.json")))
+            assertEquals(0.0, Math.min(corner(element, "from")[Y], corner(element, "to")[Y]), EPSILON,
+                    "the lip stands on its own bottom");
+    }
+
+    @Test
+    void theLipClearsTheMastTop() throws IOException {
+        double capHeight = extent(CRANE.resolve("mast_top.json"), Y) / PX;
+        assertEquals(7.0 / PX, capHeight, EPSILON, "the mast cap is 7 px tall");
+        for (int mast = 1; mast <= MAX_MAST; mast++) {
+            double openBottom = mast + 1 - CraneDoorLayout.OPEN_LIP_PX / PX;
+            assertTrue(openBottom >= CraneModelLayout.mastTopY(mast) + capHeight - EPSILON,
+                    "a door of H+1 = " + (mast + 1) + " cells, open, clears the mast cap of H = " + mast);
+        }
+    }
+
+    @Test
+    void aCraneReachesTheCurtainOnlyInsideTheFullOpenDistance() throws IOException {
+        double halfLength = CraneDoorLayout.craneHalfLengthPx();
+        assertTrue(0.5 + halfLength / PX <= CraneDoorOpening.FULL_OPEN_DISTANCE,
+                "a crane further than the full-open distance cannot reach the door cell's faces: " + halfLength);
+        // The half length really is the machine's: every moving part lies within it along the travel axis ...
+        for (String part : CRANE_PARTS) {
+            for (Object element : elements(CRANE.resolve(part + ".json"))) {
+                double[] from = corner(element, "from");
+                double[] to = corner(element, "to");
+                assertTrue(Math.abs(from[Z] - CraneModelLayout.BLOCK_CENTER_PX) <= halfLength + EPSILON
+                        && Math.abs(to[Z] - CraneModelLayout.BLOCK_CENTER_PX) <= halfLength + EPSILON,
+                        part + "/" + object(element).get("name") + " reaches past the crane's half length");
+            }
+        }
+        // ... the wheels at every angle (the 45° copy reaches sqrt 2 times the radius) ...
+        double wheelReach = CraneModelLayout.WHEEL_RADIUS_PX * Math.sqrt(2.0);
+        assertTrue(CraneModelLayout.BLOCK_CENTER_PX - (CraneModelLayout.FRONT_WHEEL_Z_PX - wheelReach)
+                <= halfLength + EPSILON, "the front wheel");
+        assertTrue(CraneModelLayout.REAR_WHEEL_Z_PX + wheelReach - CraneModelLayout.BLOCK_CENTER_PX
+                <= halfLength + EPSILON, "the rear wheel");
+        // ... and the drive cog in front of the chassis.
+        double cogFront = CraneModelLayout.DRIVE_COG_Z_PX
+                - CraneModelLayout.DRIVE_COG_MODEL_HALF_DEPTH_PX * CraneModelLayout.DRIVE_COG_SCALE;
+        assertTrue(CraneModelLayout.BLOCK_CENTER_PX - cogFront <= halfLength + EPSILON, "the drive cog");
+        // Turns happen only on cell centres: the nearest centre outside the rule is two cells away, and the swing
+        // stays out of the door cell from there; on the neighbour's centre the rule already holds the door open.
+        assertTrue(2.0 - CraneModelLayout.TURN_SWEEP_RADIUS_PX / PX >= 0.5,
+                "a crane turning two cells away does not sweep into the door cell");
+        assertEquals(1.0, CraneDoorOpening.required(List.of(new DoorCrane(1.0, 0.0, 0, 4, 0.0)), 5),
+                "a crane turning on the neighbour cell's centre holds the door open");
+    }
+
+    @Test
+    void theDoorBlockModelDrawsNothing() throws IOException {
+        Map<String, Object> model = read(DOOR.resolve("block.json"));
+        assertTrue(array(model.get("elements")).isEmpty(), "the door block model draws nothing: the renderer does");
+        assertTrue(object(model.get("textures")).containsKey("particle"), "it still names a particle texture");
+    }
+
+    @Test
+    void onlyCreateTextures() throws IOException {
+        for (Path model : List.of(DOOR.resolve("block.json"), DOOR.resolve("item.json"), DOOR.resolve("curtain.json"),
+                DOOR.resolve("slat.json"), DOOR.resolve("lip.json"), SILL.resolve("block.json"),
+                SILL.resolve("item.json"))) {
+            Map<String, Object> fields = read(model);
+            for (Map.Entry<String, Object> texture : object(fields.getOrDefault("textures", Map.of())).entrySet()) {
+                String reference = String.valueOf(texture.getValue());
+                assertTrue(reference.startsWith("create:") || reference.startsWith("#"),
+                        model + " uses the texture " + reference + ", which is not Create's");
+            }
+            for (Object element : array(fields.getOrDefault("elements", List.of()))) {
+                for (Object face : object(object(element).get("faces")).values()) {
+                    String reference = String.valueOf(object(face).get("texture"));
+                    assertTrue(reference.startsWith("create:") || reference.startsWith("#"),
+                            model + " uses the texture " + reference + ", which is not Create's");
+                }
+            }
+        }
+    }
+
+    private static List<Object> elements(Path path) throws IOException {
+        List<Object> elements = array(read(path).get("elements"));
+        assertTrue(!elements.isEmpty(), path + " has no elements");
+        return elements;
+    }
+
+    private static double[] corner(Object element, String key) {
+        List<Object> values = array(object(element).get(key));
+        return new double[] {number(values.get(X)), number(values.get(Y)), number(values.get(Z))};
+    }
+
+    /** Size of all elements of {@code path} together along {@code axis}, in pixels. */
+    private static double extent(Path path, int axis) throws IOException {
+        double low = Double.MAX_VALUE;
+        double high = -Double.MAX_VALUE;
+        for (Object element : elements(path)) {
+            double[] from = corner(element, "from");
+            double[] to = corner(element, "to");
+            low = Math.min(low, Math.min(from[axis], to[axis]));
+            high = Math.max(high, Math.max(from[axis], to[axis]));
+        }
+        return high - low;
+    }
+}
