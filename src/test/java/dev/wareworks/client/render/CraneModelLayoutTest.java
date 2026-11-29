@@ -194,8 +194,9 @@ class CraneModelLayoutTest {
     private static final String JSON_SUFFIX = ".json";
     /**
      * The block models that are drawn <b>outside</b> the solid layer, where an empty texel is a hole rather than
-     * black, and which {@link #everyBlockModelIsCutFromTexelsThatAreReallyThere} therefore does not sweep. All three
-     * are the crane's mast: the rack's teeth and the pulley belt's gaps are what those textures are for.
+     * black, and which {@link #everyBlockModelIsCutFromTexelsThatAreReallyThere} therefore does not sweep. Three
+     * are the crane's mast (the rack's teeth and the pulley belt's gaps are what those textures are for); the fourth is
+     * the crane door's framed-glass probe model.
      */
     private static final Map<String, String> CUTOUT_BLOCK_MODELS = Map.of(
             // The crane door's probe model (issue #64): framed glass, so the crane stays visible inside the door
