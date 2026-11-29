@@ -2,6 +2,7 @@ package dev.wareworks.core.cranedoor;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
 
 import dev.wareworks.core.address.Heading;
@@ -62,6 +63,34 @@ public final class CraneDoorStack {
     }
 
     /**
+     * The lead rule for columns of any height: {@link #isLead(Cell, Cell, Heading.Axis, Heading.Axis)}, and in
+     * addition a part leads again when the run of door blocks with its axis directly below it has reached the cap, so
+     * a column taller than {@code max} is drawn as consecutive stacks of at most {@code max} cells and no part is left
+     * as an undrawn full block (fix round 1, ruling (a)).
+     *
+     * @param runBelow       {@link #runBelow}: door blocks with {@code ownAxis} directly below, counted up to {@code max}
+     * @param leadAtCapBelow whether the cell {@code max} below is a lead; asked only when {@code runBelow == max}
+     */
+    public static boolean isLead(Cell own, Cell below, Heading.Axis belowAxis, Heading.Axis ownAxis, int runBelow,
+                                 BooleanSupplier leadAtCapBelow, int max) {
+        if (!isLead(own, below, belowAxis, ownAxis))
+            return own == Cell.PART && runBelow >= max && leadAtCapBelow.getAsBoolean();
+        return true;
+    }
+
+    /**
+     * How many door blocks (sill or part) with {@code axis} lie directly below a cell, walking down from
+     * {@code cellBelow(1)}, at most {@code max} reads.
+     */
+    public static int runBelow(IntFunction<Cell> cellBelow, IntFunction<Heading.Axis> axisBelow, Heading.Axis axis,
+                               int max) {
+        int run = 0;
+        while (run < max && isDoor(cellBelow.apply(run + 1)) && axisBelow.apply(run + 1) == axis)
+            run++;
+        return run;
+    }
+
+    /**
      * The height of the stack led by {@code cellAt(0)}: the lead counts, then every part above it with {@code axis},
      * capped at {@code max} ({@code maxMastHeight + 1}), so at most {@code max - 1} cells above the lead are read.
      */
@@ -90,14 +119,21 @@ public final class CraneDoorStack {
 
     /**
      * Every stack in the cells {@code 0 .. size - 1} of a column, bottom up ({@code cellAt(-1)} is the cell below the
-     * column). Each lead's height is {@link #height} capped at {@code max}.
+     * column), by the lead rule for columns of any height. Each lead's height is {@link #height} capped at
+     * {@code max}.
      */
     public static List<Column> columns(IntFunction<Cell> cellAt, IntFunction<Heading.Axis> axisAt, int size, int max) {
         List<Column> columns = new ArrayList<>();
+        boolean[] leads = new boolean[size];
         for (int index = 0; index < size; index++) {
             Cell own = cellAt.apply(index);
             Cell below = cellAt.apply(index - 1);
-            if (!isLead(own, below, isDoor(below) ? axisAt.apply(index - 1) : null, axisAt.apply(index)))
+            int at = index;
+            int run = runBelow(distance -> cellAt.apply(at - distance), distance -> axisAt.apply(at - distance),
+                    axisAt.apply(index), max);
+            leads[index] = isLead(own, below, isDoor(below) ? axisAt.apply(index - 1) : null, axisAt.apply(index), run,
+                    () -> at - max >= 0 && leads[at - max], max);
+            if (!leads[index])
                 continue;
             int lead = index;
             columns.add(new Column(lead, height(offset -> cellAt.apply(lead + offset),

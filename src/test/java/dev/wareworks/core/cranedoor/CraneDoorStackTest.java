@@ -37,7 +37,11 @@ class CraneDoorStackTest {
         }
 
         List<Column> columns() {
-            return CraneDoorStack.columns(this::cell, this::axis, cells.size(), CAP);
+            return columns(CAP);
+        }
+
+        List<Column> columns(int cap) {
+            return CraneDoorStack.columns(this::cell, this::axis, cells.size(), cap);
         }
     }
 
@@ -109,6 +113,32 @@ class CraneDoorStackTest {
         Stack column = new Stack(cells, axes);
         assertEquals(CAP, CraneDoorStack.height(column::cell, column::axis, Z, CAP));
         assertEquals(1, CraneDoorStack.height(column::cell, column::axis, Z, 1), "the lead itself always counts");
+    }
+
+    /**
+     * Fix round 1 (controller ruling (a)): a column taller than the cap is drawn as consecutive stacks of at most
+     * {@code max} cells, so no part above the cap is an invisible full block; a lowered cap gives the same result.
+     */
+    @Test
+    void aTallColumnIsDrawnAsConsecutiveStacks() {
+        Stack column = new Stack(Collections.nCopies(70, PART), Collections.nCopies(70, Z));
+        assertEquals(List.of(new Column(0, 65, OTHER), new Column(65, 5, PART)), column.columns(CAP));
+        assertEquals(List.of(new Column(0, 17, OTHER), new Column(17, 17, PART), new Column(34, 17, PART),
+                new Column(51, 17, PART), new Column(68, 2, PART)), column.columns(17));
+        // A sill at the bottom counts as the first cell of the first stack.
+        List<Cell> withSill = new ArrayList<>(Collections.nCopies(70, PART));
+        withSill.set(0, SILL);
+        Stack sill = new Stack(withSill, Collections.nCopies(70, Z));
+        assertEquals(List.of(new Column(0, 65, OTHER), new Column(65, 5, PART)), sill.columns(CAP));
+        // The pure lead rule the block entity uses: a full run of max cells below makes a lead only if the cell max
+        // below is itself a lead.
+        assertTrue(CraneDoorStack.isLead(PART, PART, Z, Z, 17, () -> true, 17));
+        assertFalse(CraneDoorStack.isLead(PART, PART, Z, Z, 17, () -> false, 17));
+        assertFalse(CraneDoorStack.isLead(PART, PART, Z, Z, 16, () -> true, 17));
+        assertTrue(CraneDoorStack.isLead(PART, PART, X, Z, 0, () -> false, 17));
+        assertEquals(17, CraneDoorStack.runBelow(distance -> PART, distance -> Z, Z, 17));
+        assertEquals(2, CraneDoorStack.runBelow(distance -> distance <= 2 ? PART : SILL,
+                distance -> distance <= 2 ? Z : X, Z, 17));
     }
 
     @Test

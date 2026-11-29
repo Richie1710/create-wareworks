@@ -54,7 +54,7 @@ public class CraneDoorRenderer extends SafeBlockEntityRenderer<CraneDoorBlockEnt
         if (height < 1)
             return;
         CraneDoorBlockEntity.Frame frame = door.frame(partialTicks);
-        door.recordDrawn(frame.displayed(), frame.required());
+        door.recordDrawn(frame.displayed(), frame.required(), partialTicks);
         double openness = Math.max(0.0, Math.min(1.0, frame.displayed()));
         Sheet sheet = new Sheet(level, door.getBlockPos(), door.getBlockState(), height,
                 buffer.getBuffer(RenderType.cutoutMipped()), ms);

@@ -53,6 +53,11 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
     }
 
     private boolean scanned;
+    /** Game time of the last {@link #scan()}. */
+    private long scannedAt = Long.MIN_VALUE;
+    /** A lead's reusable column reader (no array per tick); {@code null} until this block first leads. */
+    @Nullable
+    private ColumnReader columnReader;
     private boolean isLead;
     private int stackHeight;
     private double prevAnimated;
@@ -61,8 +66,6 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
     private Cell belowCell = Cell.OTHER;
     private boolean railBelow;
 
-    /** Partial tick of the last {@link #frame(float)}, recorded with the next {@link #recordDrawn}. */
-    private float lastFramePartialTicks;
     /** Whether a dev watcher asked for draw records ({@link #resetDrawn()}); nothing is kept before that. */
     private boolean recordingDrawn;
     private final List<DrawnFrame> drawn = new ArrayList<>();
@@ -101,26 +104,53 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
     }
 
     /**
-     * Re-reads the column: whether this block leads a stack, the stack's height (at most {@code maxMastHeight + 1}
-     * block reads up) and, for a lead part, whether a rail lies below (at most as many reads down).
+     * Re-reads the column: whether this block leads a stack and, for a lead, the stack's height (at most
+     * {@code maxMastHeight + 1} block reads up) and whether a rail lies below (at most as many reads down). A non-lead
+     * reads its own block and the run below it directly, at most {@code maxMastHeight + 1} reads; a part on top of a
+     * full run of {@code max} same-axis cells asks the block {@code max} below whether it leads
+     * ({@link CraneDoorStack#isLead(Cell, Cell, Heading.Axis, Heading.Axis, int, java.util.function.BooleanSupplier,
+     * int)}), so a column taller than the cap is drawn as consecutive stacks.
      */
     private void scan() {
         if (level == null)
             return;
         int max = WareworksConfig.maxMastHeight() + 1;
-        ColumnReader column = new ColumnReader(level, worldPosition, max);
-        BlockState own = column.at(0);
-        BlockState below = column.at(-1);
+        scannedAt = level.getGameTime();
+        BlockPos.MutableBlockPos cursor = worldPosition.mutable();
+        BlockState own = level.getBlockState(cursor);
+        BlockState below = level.getBlockState(cursor.move(Direction.DOWN));
         Cell ownCell = cellOf(own);
         Cell newBelow = cellOf(below);
-        boolean lead = CraneDoorStack.isLead(ownCell, newBelow, axisOrNull(below), axisOrNull(own));
+        Heading.Axis axis = axisOrNull(own);
+        Heading.Axis belowAxis = axisOrNull(below);
+        int run = 0;
+        if (CraneDoorStack.isDoor(newBelow) && belowAxis == axis) {
+            run = 1;
+            while (run < max) {
+                BlockState next = level.getBlockState(cursor.move(Direction.DOWN));
+                if (!CraneDoorStack.isDoor(cellOf(next)) || axisOrNull(next) != axis)
+                    break;
+                run++;
+            }
+        }
+        CraneDoorBlockEntity capLead = null;
+        if (run >= max && level.getBlockEntity(worldPosition.below(max)) instanceof CraneDoorBlockEntity lower)
+            capLead = lower;
+        CraneDoorBlockEntity stackBelow = capLead;
+        boolean lead = CraneDoorStack.isLead(ownCell, newBelow, belowAxis, axis, run,
+                () -> stackBelow != null && stackBelow.leadThisTick(), max);
         int height = 0;
         boolean rail = false;
         if (lead) {
-            Heading.Axis axis = axisOrNull(own);
+            ColumnReader column = columnReader(max);
             height = CraneDoorStack.height(offset -> cellOf(column.at(offset)), offset -> axisOrNull(column.at(offset)),
                     axis, max);
-            rail = ownCell == Cell.SILL || CraneDoorStack.railBelow(distance -> cellOf(column.at(-distance)), max);
+            if (ownCell == Cell.SILL)
+                rail = true;
+            else if (run >= max)
+                rail = stackBelow != null && stackBelow.railBelow; // the same column: the stack below knows
+            else
+                rail = CraneDoorStack.railBelow(distance -> cellOf(column.at(-distance)), max);
         }
         boolean heightChanged = height != stackHeight;
         isLead = lead;
@@ -130,6 +160,22 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
         scanned = true;
         if (heightChanged)
             invalidateRenderBoundingBox();
+    }
+
+    /** Whether this block leads, scanned again first unless it already was in this game tick. */
+    private boolean leadThisTick() {
+        if (!scanned || level == null || scannedAt != level.getGameTime())
+            scan();
+        return isLead;
+    }
+
+    /** This lead's column reader, cleared; its array is kept between scans and only grows with the cap. */
+    private ColumnReader columnReader(int max) {
+        if (columnReader == null || columnReader.max != max)
+            columnReader = new ColumnReader(level, worldPosition, max);
+        else
+            columnReader.clear();
+        return columnReader;
     }
 
     /** Reads each block of this column ({@code -max .. max} from the origin) at most once per scan. */
@@ -145,6 +191,10 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
             this.origin = origin;
             this.max = max;
             this.read = new BlockState[2 * max + 1];
+        }
+
+        void clear() {
+            java.util.Arrays.fill(read, null);
         }
 
         BlockState at(int offset) {
@@ -268,7 +318,6 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
 
     /** Client: what the renderer draws this frame, and what the fixed rule requires of it. */
     public Frame frame(float partialTicks) {
-        lastFramePartialTicks = partialTicks;
         if (!isLead())
             return new Frame(0.0, 0.0);
         double required = CraneDoorOpening.required(cranesNow(partialTicks), stackHeight);
@@ -296,13 +345,12 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
             return null;
         int max = WareworksConfig.maxMastHeight() + 1;
         BlockPos.MutableBlockPos cursor = worldPosition.mutable();
-        BlockState own = level.getBlockState(cursor);
         for (int step = 0; step < max; step++) {
-            BlockState below = level.getBlockState(cursor.move(Direction.DOWN));
-            if (CraneDoorStack.isLead(cellOf(own), cellOf(below), axisOrNull(below), axisOrNull(own)))
-                return level.getBlockEntity(cursor.move(Direction.UP)) instanceof CraneDoorBlockEntity lead ? lead
-                        : null;
-            own = below;
+            if (!(level.getBlockEntity(cursor) instanceof CraneDoorBlockEntity door))
+                return null;
+            if (door.isLead())
+                return door;
+            cursor.move(Direction.DOWN);
         }
         return null;
     }
@@ -316,16 +364,16 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
     // --- dev hooks (the cranedoor screenshot scenario) ----------------------------------------------------------
 
     /**
-     * Render thread only: the renderer drew {@code displayed} while the fixed rule required {@code required}; kept with
-     * the partial tick of the frame ({@link #frame(float)}) once a watcher has called {@link #resetDrawn()}, never
-     * before, so a normal client keeps nothing.
+     * Render thread only: the renderer drew {@code displayed} at {@code partialTicks} while the fixed rule required
+     * {@code required}; kept once a watcher has called {@link #resetDrawn()}, never before, so a normal client keeps
+     * nothing.
      */
-    public void recordDrawn(double displayed, double required) {
+    public void recordDrawn(double displayed, double required, float partialTicks) {
         if (!recordingDrawn)
             return;
         drawnCount++;
         if (drawn.size() < MAX_RECORDED_FRAMES)
-            drawn.add(new DrawnFrame(displayed, required, lastFramePartialTicks));
+            drawn.add(new DrawnFrame(displayed, required, partialTicks));
     }
 
     /** The frames recorded since the last {@link #resetDrawn()} (at most {@value #MAX_RECORDED_FRAMES}). */
