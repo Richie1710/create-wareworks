@@ -61,6 +61,7 @@ final class VisualScenarios {
             Map.entry(SelectorRemoteVisualScenario.NAME, SelectorRemoteVisualScenario::new),
             Map.entry(PackageModeVisualScenario.NAME, PackageModeVisualScenario::new),
             Map.entry(CraneDoorClimateVisualScenario.NAME, CraneDoorClimateVisualScenario::new),
+            Map.entry(CraneDoorVisualScenario.NAME, CraneDoorVisualScenario::new),
             Map.entry(ArmDedicatedServerScenario.NAME, ArmDedicatedServerScenario::new));
 
     private VisualScenarios() {
