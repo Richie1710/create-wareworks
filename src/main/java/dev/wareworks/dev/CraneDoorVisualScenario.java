@@ -73,7 +73,7 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
 /**
  * Scenario "cranedoor" (issue #64, design §5.3, §6.3): the crane door as it is drawn, closed, opening, open with a
  * crane, beside a resting crane, from both directions, for two cranes, tall, beside a parallel aisle and on a dock, with
- * and without Flywheel; a real trip through the door; a sill swap under a running crane; a save, quit and rejoin with
+ * and without Flywheel; a real trip through the door; a sill swap ahead of a running crane; a save, quit and rejoin with
  * the crane standing in the door; and a stack split by breaking its blocks.
  * <p>
  * <b>Build</b> (origin = crane 1's dock, every position relative to it). Aisle A runs east along {@code z = 0}: the
@@ -102,7 +102,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     public static final String NAME = "cranedoor";
     private static final String TAG = "cranedoor: ";
     private static final String WORLD_FOLDER = "wareworks_visual_cranedoor";
-    private static final long RUN_TIMEOUT_MILLIS = 25L * 60L * 1000L;
+    private static final long RUN_TIMEOUT_MILLIS = 8L * 60L * 1000L;
 
     // --- geometry, relative to dock 1 ----------------------------------------------------------------------------
     private static final BlockPos DOCK_1 = BlockPos.ZERO;
@@ -114,8 +114,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     private static final BlockPos INPUT = new BlockPos(2, 0, -1);
     private static final BlockPos RACK = new BlockPos(9, 0, -1);
     private static final BlockPos RACK_CHEST = new BlockPos(9, 0, -2);
-    /** The plain rail of aisle A the player swaps for a sill under the running crane. */
-    private static final BlockPos SWAP = new BlockPos(3, 0, 0);
+    /** The plain rail of aisle A the player swaps for a sill ahead of the running crane, in its path to the rack. */
+    private static final BlockPos SWAP = new BlockPos(4, 0, 0);
     private static final int AISLE_B_Z = 2;
     private static final BlockPos DOCK_B = new BlockPos(0, 0, AISLE_B_Z);
     private static final BlockPos CONTROLLER_B = new BlockPos(-1, 0, AISLE_B_Z);
@@ -149,6 +149,10 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     private record ExpectedStack(String label, BlockPos lead, int height, boolean railBelow) {
     }
 
+    /** What the fixed rule requires of a stack in one frame, and whether a crane stands in its cell. */
+    private record Rule(double required, boolean craneInCell) {
+    }
+
     private static final ExpectedStack STACK_A = new ExpectedStack("A6", new BlockPos(DOOR_A_X, 0, 0),
             DOOR_A_PARTS + 1, true);
     private static final ExpectedStack STACK_B_TALL = new ExpectedStack("B4", new BlockPos(DOOR_B_TALL_X, 0, AISLE_B_Z),
@@ -156,7 +160,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     private static final ExpectedStack STACK_B_PARALLEL = new ExpectedStack("B8",
             new BlockPos(DOOR_B_PARALLEL_X, 0, AISLE_B_Z), DOOR_B_PARTS + 1, true);
     private static final ExpectedStack STACK_ON_DOCK = new ExpectedStack("dock-B", DOCK_B.above(), DOCK_STACK_PARTS, true);
-    private static final ExpectedStack STACK_SWAPPED = new ExpectedStack("A3", SWAP, 1, true);
+    private static final ExpectedStack STACK_SWAPPED = new ExpectedStack("A4", SWAP, 1, true);
     private static final ExpectedStack SPLIT_NO_SILL = new ExpectedStack("A6-no-sill", new BlockPos(DOOR_A_X, 1, 0),
             DOOR_A_PARTS, false);
     private static final ExpectedStack SPLIT_OVER_RAIL = new ExpectedStack("A6-over-rail", new BlockPos(DOOR_A_X, 1, 0),
@@ -178,8 +182,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     private static final int PARKED_TIMEOUT_TICKS = 2400;
     private static final int REJOIN_TIMEOUT_TICKS = 600;
     private static final int SWAP_TIMEOUT_TICKS = 80;
-    /** Where the swap click is made: once crane 1 has left the input and carries towards the rail being swapped. */
-    private static final double SWAP_TRIGGER_X = 2.3;
+    /** Where the swap click is made: as soon as crane 1 carries away from the input, so the sill lands ahead of it. */
+    private static final double SWAP_TRIGGER_X = 2.0;
     /** The stop window of the rejoin trip: the crane stops at most two ticks (1/3 block) after it. */
     private static final double STOP_FROM_X = DOOR_A_X - 0.55;
     private static final double STOP_TO_X = DOOR_A_X + 0.1;
@@ -571,8 +575,11 @@ public final class CraneDoorVisualScenario implements VisualScenario {
 
     private void checkWindow(VisualContext context) {
         watch.check();
-        check(watch.windowFrames() > 0, "every stack in view drawn by exactly one lead in each frame of the window",
-                watch.windowFrames() + " frames, draws " + watch.windowDraws());
+        Map<String, Integer> draws = watch.windowDraws();
+        Map<String, Integer> inView = watch.windowInView();
+        check(watch.windowFrames() > 0 && !inView.isEmpty() && draws.equals(inView),
+                "every stack in view drawn by its lead in every frame of the window",
+                watch.windowFrames() + " frames; frames in view " + inView + "; draws " + draws);
     }
 
     private void checkShown(VisualContext context, ExpectedStack stack, double min, double max, String what) {
@@ -634,7 +641,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
             throw new VisualTestException("cannot show " + dockPos + " at " + x + "/" + level);
     }
 
-    // --- the swap under a running crane ---------------------------------------------------------------------------
+    // --- the swap ahead of a running crane ---------------------------------------------------------------------------
 
     private void swapTrip(VisualScript script) {
         script.server(TAG + "the player holds a crane door sill", (server, context) -> {
@@ -646,11 +653,11 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 && context.minecraft().player.getMainHandItem().is(WareworksBlocks.CRANE_DOOR_SILL.asItem()),
                 SYNC_TIMEOUT_TICKS);
         GoggleShots.reach(script, NAME, GoggleShots.vanillaReach());
-        ArmVisualScenario.Click click = RealClicks.click("the rail at position 3", SWAP, Direction.UP,
+        ArmVisualScenario.Click click = RealClicks.click("the rail at position 4", SWAP, Direction.UP,
                 new Vec3(0.0, 2.2, -1.6));
         RealClicks.fly(script, "cranedoor");
         script.camera(click.label(), context -> ArmVisualScenario.clickView(context, click));
-        ArmVisualScenario.untilOrFail(script, TAG + "the crosshair is on the rail at position 3",
+        ArmVisualScenario.untilOrFail(script, TAG + "the crosshair is on the rail at position 4",
                 context -> ArmVisualScenario.aimedAt(context, click), RealClicks.AIM_TIMEOUT_TICKS,
                 context -> "the crosshair hits " + ArmVisualScenario.describeHit(context));
         script.serverUntil(TAG + "the server has the player's answer to every teleport",
@@ -672,20 +679,17 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                             return one.craneState().phase() == CranePhase.TRAVEL_TO_TARGET
                                     && !one.heldItems().isEmpty() && one.craneState().pose().x() >= SWAP_TRIGGER_X;
                         }, TRIP_TIMEOUT_TICKS)
-                .client(TAG + "pause the frame check while the swap lands", context -> watch.pause(true))
                 .until(TAG + "the crosshair is still on the rail", context -> ArmVisualScenario.aimedAt(context, click),
                         RealClicks.AIM_TIMEOUT_TICKS);
-        RequesterVisualScenario.useKey(script, "the rail at position 3 with the sill");
+        RequesterVisualScenario.useKey(script, "the rail at position 4 with the sill");
         script.serverUntil(TAG + "wait until the sill is on the server", (server, context) -> {
             Objects.requireNonNull(swapWatch).check();
             return !swapLanded.isEmpty();
         }, SWAP_TIMEOUT_TICKS).until(TAG + "the client has the sill", context -> level(context)
                 .getBlockState(context.origin().offset(SWAP)).getBlock() instanceof CraneDoorSillBlock,
                 SYNC_TIMEOUT_TICKS).waitTicks(RESCAN_TICKS)
-                .client(TAG + "the swapped sill is a stack of its own; resume the frame check", context -> {
-                    watch.addExpected(context, STACK_SWAPPED);
-                    watch.pause(false);
-                });
+                .client(TAG + "the swapped sill is a stack of its own: check it from now on",
+                        context -> watch.addExpected(context, STACK_SWAPPED));
         GoggleShots.reach(script, NAME, 0.0);
         script.server(TAG + "empty the player's hand", (server, context) -> {
             context.serverPlayer(server).setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
@@ -695,7 +699,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         script.serverUntil(TAG + "wait until the iron is in the rack and crane 1 is idle", (server, context) -> {
             Objects.requireNonNull(swapWatch).check();
             return delivered(server, context, STACK);
-        }, TRIP_TIMEOUT_TICKS).server(TAG + "CHECK the swap under the running crane", (server, context) -> {
+        }, TRIP_TIMEOUT_TICKS).server(TAG + "CHECK the swap ahead of the running crane", (server, context) -> {
             ServerTickWatch watching = Objects.requireNonNull(swapWatch);
             watching.check();
             watching.stop();
@@ -704,7 +708,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
             boolean isSill = sill.getBlock() instanceof CraneDoorSillBlock
                     && sill.getValue(WarehouseRailBlock.AXIS) == Direction.Axis.X;
             check(isSill && !swapLanded.isEmpty() && swapJob != null,
-                    "a sill swapped in under the running crane: no reroute, no pause, no safety stop, one job to its end",
+                    "a sill swapped in ahead of the running crane, in its path: no reroute, no pause, no safety stop, one job to "
+                            + "its end",
                     "swap landed: " + swapLanded + "; job " + swapJob + " to " + swapTarget + "; " + watching.ticks()
                             + " ticks watched; rail now " + sill);
             census(server, "after the swap trip");
@@ -746,8 +751,11 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 instanceof CraneDoorSillBlock) {
             if (job == null)
                 throw new VisualTestException("the sill landed while crane 1 had no job: " + describe(one));
+            if (one.craneState().pose().x() > SWAP.getX() - 0.5)
+                throw new VisualTestException("the sill landed after crane 1 had reached its cell, not ahead of it: "
+                        + describe(one));
             swapLanded = describe(one) + " job " + job.id();
-            LOGGER.info(PREFIX + TAG + "the sill landed at position 3 while {}", swapLanded);
+            LOGGER.info(PREFIX + TAG + "the sill landed at position 4 while {}", swapLanded);
         }
     }
 
@@ -1058,11 +1066,12 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         private static final int MAX_LOGGED = 20;
         private final Consumer<RenderLevelStageEvent> listener = this::onStage;
         private final Map<String, ExpectedStack> expected = new LinkedHashMap<>();
-        private final Set<String> everExpected = new LinkedHashSet<>();
+        private final Map<String, ExpectedStack> everExpected = new LinkedHashMap<>();
         private final Set<String> openedWithCrane = new LinkedHashSet<>();
         private final Map<String, Double> lastDisplayed = new HashMap<>();
         private final Map<String, Double> lastRequired = new HashMap<>();
         private final Map<String, Integer> windowDraws = new HashMap<>();
+        private final Map<String, Integer> windowInView = new HashMap<>();
         private final List<BlockPos> cells = new ArrayList<>(doorCells());
         @Nullable
         private BlockPos origin;
@@ -1101,7 +1110,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
 
         private void put(ExpectedStack stack) {
             expected.put(stack.label(), stack);
-            everExpected.add(stack.label());
+            everExpected.put(stack.label(), stack);
         }
 
         List<ExpectedStack> expected() {
@@ -1128,6 +1137,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         /** Starts a window: the draws and the last drawn values are counted afresh, so a check reads this window only. */
         void beginWindow() {
             windowDraws.clear();
+            windowInView.clear();
             windowFrames = 0;
             lastDisplayed.clear();
             lastRequired.clear();
@@ -1135,6 +1145,10 @@ public final class CraneDoorVisualScenario implements VisualScenario {
 
         Map<String, Integer> windowDraws() {
             return Map.copyOf(windowDraws);
+        }
+
+        Map<String, Integer> windowInView() {
+            return Map.copyOf(windowInView);
         }
 
         int windowFrames() {
@@ -1175,26 +1189,15 @@ public final class CraneDoorVisualScenario implements VisualScenario {
 
         List<String> neverOpenedWithACrane() {
             List<String> missing = new ArrayList<>();
-            for (String label : everExpected) {
-                ExpectedStack stack = stackByLabel(label);
-                if (stack != null && stack.railBelow() && !openedWithCrane.contains(label))
-                    missing.add(label);
-            }
+            for (ExpectedStack stack : everExpected.values())
+                if (stack.railBelow() && !openedWithCrane.contains(stack.label()))
+                    missing.add(stack.label());
             return missing;
         }
 
         String summary() {
             return frames + " frames, " + checkedDraws + " lead draws checked, " + openRequired
                     + " of them required open, opened with a crane in the cell: " + openedWithCrane;
-        }
-
-        @Nullable
-        private ExpectedStack stackByLabel(String label) {
-            for (ExpectedStack stack : List.of(STACK_A, STACK_B_TALL, STACK_B_PARALLEL, STACK_ON_DOCK, STACK_SWAPPED,
-                    SPLIT_NO_SILL, SPLIT_OVER_RAIL, SPLIT_LOW, SPLIT_UPPER))
-                if (stack.label().equals(label))
-                    return stack;
-            return null;
         }
 
         private void onStage(RenderLevelStageEvent event) {
@@ -1224,6 +1227,9 @@ public final class CraneDoorVisualScenario implements VisualScenario {
             ClientLevel level = net.minecraft.client.Minecraft.getInstance().level;
             if (level == null || origin == null)
                 return;
+            noOverlap(level);
+            if (paused)
+                return;
             frames++;
             windowFrames++;
             Map<BlockPos, ExpectedStack> byLead = new HashMap<>();
@@ -1234,49 +1240,44 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                     continue;
                 int count = door.drawnCountSinceReset();
                 ExpectedStack stack = byLead.get(cell);
-                if (paused)
-                    continue;
                 if (stack == null) {
                     if (count > 0)
                         fail("the door block at " + cell + " drew curtains but leads no stack the scenario built");
                     continue;
                 }
-                if (count > 1)
-                    fail(stack.label() + " was drawn " + count + " times in one frame");
-                if (count == 0) {
-                    // A stack in view whose section is built must be drawn by its lead: never none over an open rail.
-                    BlockPos lead = origin.offset(stack.lead());
-                    AABB box = new AABB(lead).expandTowards(0.0, stack.height() - 1, 0.0);
-                    if (event.getFrustum().isVisible(box) && event.getLevelRenderer().isSectionCompiled(lead))
+                // A stack in view whose section is built must be drawn by its lead: never none over an open rail.
+                BlockPos lead = origin.offset(stack.lead());
+                AABB box = new AABB(lead).expandTowards(0.0, stack.height() - 1, 0.0);
+                if (event.getFrustum().isVisible(box) && event.getLevelRenderer().isSectionCompiled(lead)) {
+                    windowInView.merge(stack.label(), 1, Integer::sum);
+                    if (count == 0)
                         fail(stack.label() + " is in view but its lead drew nothing (frame " + frames + ")");
-                    continue;
                 }
+                if (count == 0)
+                    continue;
                 CraneDoorBlockEntity.DrawnFrame frame = door.drawnSinceReset().getFirst();
-                double[] rule = independentRule(level, stack, frame.partialTicks());
-                double required = rule[0];
-                boolean craneInCell = rule[1] > 0.0;
+                Rule rule = independentRule(level, stack, frame.partialTicks());
                 checkedDraws++;
-                if (required >= 1.0)
+                if (rule.required() >= 1.0)
                     openRequired++;
                 windowDraws.merge(stack.label(), 1, Integer::sum);
                 lastDisplayed.put(stack.label(), frame.displayed());
-                lastRequired.put(stack.label(), required);
-                if (frame.displayed() + TOLERANCE < required)
-                    fail(String.format(Locale.ROOT, "%s drawn at %.4f with a crane %s (frame %d, partial tick %.3f)",
-                            stack.label(), frame.displayed(), rule[2] > 0 ? "within one block" : "near", frames,
-                            frame.partialTicks()));
-                if (Math.abs(frame.required() - required) > TOLERANCE)
+                lastRequired.put(stack.label(), rule.required());
+                if (frame.displayed() + TOLERANCE < rule.required())
+                    fail(String.format(Locale.ROOT, "%s drawn at %.4f with a crane within one block (frame %d, partial "
+                            + "tick %.3f)", stack.label(), frame.displayed(), frames, frame.partialTicks()));
+                if (Math.abs(frame.required() - rule.required()) > TOLERANCE)
                     fail(String.format(Locale.ROOT, "%s: the door computed required %.1f, the scenario %.1f (frame %d, "
-                            + "partial tick %.3f)", stack.label(), frame.required(), required, frames,
+                            + "partial tick %.3f)", stack.label(), frame.required(), rule.required(), frames,
                             frame.partialTicks()));
-                if (craneInCell && frame.displayed() >= 1.0 - TOLERANCE)
+                if (rule.craneInCell() && frame.displayed() >= 1.0 - TOLERANCE)
                     openedWithCrane.add(stack.label());
                 if (rejoinArmed && stack == STACK_A && door != beforeRejoin) {
-                    if (craneInCell) {
+                    if (rule.craneInCell()) {
                         rejoinOk = frame.displayed() >= 1.0 - TOLERANCE;
                         rejoinResult = String.format(Locale.ROOT, "first frame with crane 1 drawn in the door cell: "
                                         + "displayed %.4f, required %.1f (frame %d; the new lead drew %d frame(s) before "
-                                        + "without the crane in its cell)", frame.displayed(), required, frames,
+                                        + "without the crane in its cell)", frame.displayed(), rule.required(), frames,
                                 leadFramesBeforeCrane);
                         rejoinArmed = false;
                         LOGGER.info(PREFIX + TAG + "rejoin: {}", rejoinResult);
@@ -1288,12 +1289,34 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         }
 
         /**
-         * {required, crane in the cell, crane within one block}: the fixed rule computed from the scenario's docks, their
-         * drawn positions at {@code partialTicks} and the stack as placed; never from the door code.
+         * Needs no expected stack, so it also runs while the check is paused around a block change: every door block
+         * that drew this frame drew at most once, and no cell of a door column is covered by the curtains of two leads.
          */
-        private double[] independentRule(ClientLevel level, ExpectedStack stack, float partialTicks) {
-            double required = 0.0;
-            double inCell = 0.0;
+        private void noOverlap(ClientLevel level) {
+            Map<BlockPos, BlockPos> coveredBy = new HashMap<>();
+            for (BlockPos cell : cells) {
+                if (!(level.getBlockEntity(Objects.requireNonNull(origin).offset(cell))
+                        instanceof CraneDoorBlockEntity door))
+                    continue;
+                int count = door.drawnCountSinceReset();
+                if (count == 0)
+                    continue;
+                if (count > 1)
+                    fail("the door block at " + cell + " drew " + count + " times in one frame");
+                for (int y = 0; y < Math.max(1, door.stackHeight()); y++) {
+                    BlockPos covered = cell.above(y);
+                    BlockPos other = coveredBy.put(covered, cell);
+                    if (other != null)
+                        fail("the curtains of the leads at " + other + " and " + cell + " both cover " + covered
+                                + (paused ? " (during a block change)" : ""));
+                }
+            }
+        }
+
+        /** The fixed rule computed from the scenario's docks, their drawn positions and the stack as placed. */
+        private Rule independentRule(ClientLevel level, ExpectedStack stack, float partialTicks) {
+            boolean near = false;
+            boolean inCell = false;
             BlockPos lead = Objects.requireNonNull(origin).offset(stack.lead());
             for (KnownDock known : DOCKS) {
                 BlockPos dockPos = origin.offset(known.pos());
@@ -1305,18 +1328,12 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 if (!Double.isFinite(along) || !Double.isFinite(across) || Math.abs(across) >= LINE_HALF_WIDTH)
                     continue;
                 int base = (int) Math.round(dockPos.getY() + offset.y) - lead.getY();
-                boolean reaches = base <= stack.height() - 1 && base + known.mast() >= 0;
-                if (!reaches)
+                if (base > stack.height() - 1 || base + known.mast() < 0)
                     continue;
-                if (Math.abs(along) <= RULE_DISTANCE + RULE_EPSILON)
-                    required = 1.0;
-                if (Math.abs(along) <= 0.5)
-                    inCell = 1.0;
+                near |= Math.abs(along) <= RULE_DISTANCE + RULE_EPSILON;
+                inCell |= Math.abs(along) <= 0.5;
             }
-            double near = required;
-            if (!stack.railBelow())
-                required = 0.0;
-            return new double[] {required, inCell, near};
+            return new Rule(near && stack.railBelow() ? 1.0 : 0.0, inCell);
         }
 
         private void fail(String what) {
