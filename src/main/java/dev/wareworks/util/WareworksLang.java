@@ -249,6 +249,12 @@ public final class WareworksLang {
     public static final String RAIL_CLOSED = "rail.closed";
     /** Action bar text after a wrench opened a warehouse rail again. */
     public static final String RAIL_OPENED = "rail.opened";
+    /** Action bar text when a Crane Door Sill would land on a corner, a junction or a cross of rails (issue #64). */
+    public static final String CRANE_DOOR_SILL_NOT_STRAIGHT = "crane_door.sill_not_straight";
+    /** Action bar text when a Crane Door Sill is used on a rail a wrench has closed (issue #64). */
+    public static final String CRANE_DOOR_SILL_CLOSED_RAIL = "crane_door.sill_closed_rail";
+    /** Action bar text when a Crane Door part has neither a sill nor another part below it (issue #64). */
+    public static final String CRANE_DOOR_NEEDS_SUPPORT = "crane_door.needs_support";
     /**
      * {@code "Aisle %1$s is now \"%2$s\""}: action bar text after a naming click gave an aisle a name (M25, issue #15).
      * <p>

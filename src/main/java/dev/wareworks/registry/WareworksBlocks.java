@@ -12,7 +12,9 @@ import com.tterrag.registrate.util.entry.BlockEntry;
 import dev.wareworks.Wareworks;
 import dev.wareworks.content.controller.WarehouseControllerBlock;
 import dev.wareworks.content.crane.CraneDoorBlock;
+import dev.wareworks.content.crane.CraneDoorItem;
 import dev.wareworks.content.crane.CraneDoorSillBlock;
+import dev.wareworks.content.crane.CraneDoorSillItem;
 import dev.wareworks.content.crane.StackerCraneBlock;
 import dev.wareworks.content.crane.WarehouseRailBlock;
 import dev.wareworks.content.requester.SchematicannonRequesterBlock;
@@ -113,7 +115,7 @@ public final class WareworksBlocks {
                     .tag(BlockTags.PREVENT_MOB_SPAWNING_INSIDE)
                     .lang("Crane Door Sill")
                     .blockstate(WareworksBlockStateGen.craneDoorBlockProvider())
-                    .item()
+                    .item(CraneDoorSillItem::new)
                     .transform(ModelGen.customItemModel("_", "block"))
                     .register();
 
@@ -131,7 +133,7 @@ public final class WareworksBlocks {
                     .tag(BlockTags.PREVENT_MOB_SPAWNING_INSIDE)
                     .lang("Crane Door")
                     .blockstate(WareworksBlockStateGen.craneDoorBlockProvider())
-                    .item()
+                    .item(CraneDoorItem::new)
                     .transform(ModelGen.customItemModel("_", "block"))
                     .register();
 

@@ -1,5 +1,7 @@
 package dev.wareworks.content.crane;
 
+import java.util.Optional;
+
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.core.BlockPos;
@@ -45,11 +47,20 @@ public class CraneDoorSillBlock extends WarehouseRailBlock {
         super(properties);
     }
 
-    /** Open and dry; the axis follows the look direction (the straight-line rule comes with the door's placement). */
+    /**
+     * Open and dry, along the straight run it lands in ({@link CraneDoorPlacement#straightRunAxis}; the look direction
+     * only without connected neighbours); {@code null} (not placed) at a corner, a junction or a cross.
+     * {@link CraneDoorSillItem} tells the player why before it gets here.
+     */
     @Override
+    @Nullable
     public BlockState getStateForPlacement(BlockPlaceContext context) {
-        BlockState state = defaultBlockState().setValue(AXIS, context.getHorizontalDirection().getAxis())
-                .setValue(CLOSED, false).setValue(WATERLOGGED, false);
+        Optional<Direction.Axis> axis = CraneDoorPlacement.straightRunAxis(context.getLevel(), context.getClickedPos(),
+                context.getHorizontalDirection().getAxis());
+        if (axis.isEmpty())
+            return null;
+        BlockState state = defaultBlockState().setValue(AXIS, axis.get()).setValue(CLOSED, false)
+                .setValue(WATERLOGGED, false);
         return withConnections(context.getLevel(), context.getClickedPos(), state);
     }
 

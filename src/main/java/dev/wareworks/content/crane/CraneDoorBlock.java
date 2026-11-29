@@ -1,5 +1,7 @@
 package dev.wareworks.content.crane;
 
+import org.jetbrains.annotations.Nullable;
+
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
 
 import net.minecraft.core.BlockPos;
@@ -42,18 +44,18 @@ public class CraneDoorBlock extends Block implements IWrenchable {
         super.createBlockStateDefinition(builder.add(AXIS));
     }
 
-    /** The axis of the sill or part below, so a stack keeps one axis; otherwise the player's look direction. */
+    /**
+     * The axis of the sill or part below, so a stack keeps one axis; {@code null} (not placed) without either below.
+     * {@link CraneDoorItem} tells the player why before it gets here. A Schematicannon or {@code /setblock} writes
+     * states directly and is never refused.
+     */
     @Override
+    @Nullable
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         BlockState below = context.getLevel().getBlockState(context.getClickedPos().below());
-        Direction.Axis axis;
-        if (below.getBlock() instanceof CraneDoorSillBlock)
-            axis = below.getValue(WarehouseRailBlock.AXIS);
-        else if (below.getBlock() instanceof CraneDoorBlock)
-            axis = below.getValue(AXIS);
-        else
-            axis = context.getHorizontalDirection().getAxis();
-        return defaultBlockState().setValue(AXIS, axis);
+        if (!CraneDoorPlacement.supportsDoorPart(below))
+            return null;
+        return defaultBlockState().setValue(AXIS, CraneDoorPlacement.axisOf(below));
     }
 
     @Override

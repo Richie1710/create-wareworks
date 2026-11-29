@@ -94,6 +94,13 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.RAIL_CLOSED),
                 "Rail closed: no warehouse runs through it any more");
         lang.accept(WareworksLang.key(WareworksLang.RAIL_OPENED), "Rail opened: it joins the rails it touches again");
+        // Issue #64: the crane door's placement refusals.
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_DOOR_SILL_NOT_STRAIGHT),
+                "A Crane Door Sill only fits a straight run of rails");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_DOOR_SILL_CLOSED_RAIL),
+                "This rail is closed: open it with a Wrench first");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_DOOR_NEEDS_SUPPORT),
+                "Place it on a Crane Door Sill or another Crane Door");
         // M25 (issue #15, ADR-038): the four sentences a naming click answers with. The quotes are part of the
         // sentence, so a name that is a single word still reads as a name and a name with a space still reads as one.
         //
