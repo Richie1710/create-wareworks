@@ -23,6 +23,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gameevent.GameEvent;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
  * The placement rules of the crane door (issue #64, design §5.1), shared by the blocks and their items.
@@ -48,14 +51,15 @@ public final class CraneDoorPlacement {
     private record SwapCell(Level level, BlockPos pos) {
     }
 
-    /**
-     * A swap's payout: who swapped, whether a rail goes back to them (not in creative), and the game time of the click,
-     * so an entry never outlives its click.
-     */
-    private record Payout(@Nullable Player player, boolean giveBack, long gameTime) {
+    /** A swap's payout: who swapped, and whether a rail goes back to them (not in creative). */
+    private record Payout(@Nullable Player player, boolean giveBack) {
     }
 
-    /** Server thread only: swaps whose placement has not stood or fallen yet. */
+    /**
+     * Server thread only: swaps whose placement has not stood or fallen yet. A click settles its entry inside its own
+     * call; whatever is left is cleared at the end of every server tick and when the server stops, so no level or player
+     * is ever held past its tick ({@link #register}).
+     */
     private static final Map<SwapCell, Payout> PENDING_PAYOUTS = new HashMap<>();
 
     /**
@@ -122,12 +126,10 @@ public final class CraneDoorPlacement {
      * replaced, which is the exact sign that the placement stood: without NeoForge's block-snapshot capture
      * {@code setBlock} runs {@code onPlace} at once; inside it (a player's click) {@code onPlaceItemIntoWorld} calls it
      * only after the {@code EntityPlaceEvent} passed, and a cancel restores the rail, which runs the sill's
-     * {@code onRemove} ({@link #forgetSwap}) instead. Entries of an earlier game time are dropped here.
+     * {@code onRemove} ({@link #forgetSwap}) instead.
      */
     public static void expectSwap(Level level, BlockPos pos, @Nullable Player player, boolean giveBack) {
-        long now = level.getGameTime();
-        PENDING_PAYOUTS.values().removeIf(payout -> payout.gameTime() != now);
-        PENDING_PAYOUTS.put(new SwapCell(level, pos.immutable()), new Payout(player, giveBack, now));
+        PENDING_PAYOUTS.put(new SwapCell(level, pos.immutable()), new Payout(player, giveBack));
     }
 
     /** Server: drops the payout recorded at {@code pos}, paid or not. */
@@ -136,14 +138,13 @@ public final class CraneDoorPlacement {
     }
 
     /**
-     * Server, from the sill's {@code onPlace} over a rail: pays the payout recorded at {@code pos} in this game time,
-     * exactly once (the rail back into the player's inventory, popped into the world for a dead or removed player or
+     * Server, from the sill's {@code onPlace} over a rail: pays the payout recorded at {@code pos}, exactly once (the rail back into the player's inventory, popped into the world for a dead or removed player or
      * without one; nothing in creative), with the place sound and game event. A sill set over a rail without a recorded
      * swap (a command, a schematic) pays nothing.
      */
     public static void payOutSwap(Level level, BlockPos pos, BlockState sill) {
         Payout payout = PENDING_PAYOUTS.remove(new SwapCell(level, pos));
-        if (payout == null || payout.gameTime() != level.getGameTime())
+        if (payout == null)
             return;
         Player player = payout.player();
         if (payout.giveBack()) {
@@ -157,6 +158,12 @@ public final class CraneDoorPlacement {
         level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS, (sound.getVolume() + 1.0F) / 2.0F,
                 sound.getPitch() * 0.8F);
         level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(player, sill));
+    }
+
+    /** Game bus: clears the pending payouts at the end of every server tick and when the server stops. */
+    public static void register(IEventBus gameBus) {
+        gameBus.addListener(ServerTickEvent.Post.class, event -> PENDING_PAYOUTS.clear());
+        gameBus.addListener(ServerStoppedEvent.class, event -> PENDING_PAYOUTS.clear());
     }
 
     /** Server: a refused placement or swap tells the player why (action bar) and plays Create's deny sound. */

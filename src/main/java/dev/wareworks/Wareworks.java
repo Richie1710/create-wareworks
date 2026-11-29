@@ -11,6 +11,7 @@ import com.simibubi.create.foundation.item.TooltipModifier;
 import dev.wareworks.command.WareworksCommands;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.AisleChunkTickets;
+import dev.wareworks.content.crane.CraneDoorPlacement;
 import dev.wareworks.content.crane.CraneServerHooks;
 import dev.wareworks.content.handtruck.HandTruckHooks;
 import dev.wareworks.content.requester.SchematicannonRequesterHooks;
@@ -117,6 +118,8 @@ public final class Wareworks {
         // M28: the rack bay's Shift gesture, which vanilla would otherwise never hand to the block at all — a
         // sneaking interaction is dropped before the block whenever a hand holds something (RackBayGestures).
         RackBayGestures.register(NeoForge.EVENT_BUS);
+        // Issue #64: the crane door sill's pending rail payouts never outlive their server tick (CraneDoorPlacement).
+        CraneDoorPlacement.register(NeoForge.EVENT_BUS);
         // Issue #30: a click with an item on a storage location's filter slot sets the filter on the press: marked
         // here, applied by Create's own handler instead of its hold-to-edit warmup, which only applied it on the
         // release (StorageFilterClicks).

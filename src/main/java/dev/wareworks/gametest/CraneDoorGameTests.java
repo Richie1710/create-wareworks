@@ -418,7 +418,8 @@ public final class CraneDoorGameTests {
 
     /**
      * A sill set over a rail by other means ({@code setBlock}, a schematic) pays no rail, also at a cell where a swap was
-     * cancelled two ticks before: nothing turns up in the player's inventory or in the world.
+     * cancelled in the same tick (the restore's {@code onRemove} forgot that swap's payout): nothing turns up in the
+     * player's inventory or in the world.
      */
     @GameTest(template = EMPTY_7X5X7)
     public static void asillsetoverarailgivesnothing(GameTestHelper helper) {
@@ -438,15 +439,19 @@ public final class CraneDoorGameTests {
             NeoForge.EVENT_BUS.unregister(claim);
         }
         helper.assertBlockPresent(WareworksBlocks.WAREHOUSE_RAIL.get(), rail);
+        // Same tick, same cell: a sill set over the restored rail must not collect the cancelled swap's rail.
+        helper.setBlock(rail, sill(Direction.Axis.X));
+        assertSill(helper, rail, Direction.Axis.X);
+        helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 0,
+                "a rail given in the tick of the cancelled swap");
+        helper.assertTrue(helper.getEntities(EntityType.ITEM).isEmpty(), "items dropped in the tick of the cancel");
         BlockPos plain = new BlockPos(3, BASE_Y, 5);
         helper.setBlock(plain, WarehouseRailBlock.along(Direction.Axis.X));
 
         helper.startSequence()
                 .thenIdle(2)
                 .thenExecute(() -> {
-                    helper.setBlock(rail, sill(Direction.Axis.X));
                     helper.setBlock(plain, sill(Direction.Axis.X));
-                    assertSill(helper, rail, Direction.Axis.X);
                     assertSill(helper, plain, Direction.Axis.X);
                 })
                 .thenIdle(SETTLE_TICKS)

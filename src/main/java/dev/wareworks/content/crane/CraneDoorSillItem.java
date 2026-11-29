@@ -49,8 +49,9 @@ public class CraneDoorSillItem extends BlockItem {
         CraneDoorPlacement.expectSwap(level, pos, player, player == null || !player.hasInfiniteMaterials());
         CraneDoorPlacement.SwapResult result = CraneDoorPlacement.swapRail(level, pos,
                 context.getHorizontalDirection().getAxis());
-        // Without a capturing hook the payout was paid inside setBlock already; with one it waits for the event's
-        // verdict (onPlace pays, a restore forgets). A refused swap pays nothing.
+        // A refused swap pays nothing: its entry goes. A swap that stood without a capturing hook was paid inside
+        // setBlock already (the entry is gone, the forget is a no-op); with one it waits for the event's verdict
+        // (onPlace pays, a restore forgets).
         if (result != CraneDoorPlacement.SwapResult.SWAPPED || !level.captureBlockSnapshots)
             CraneDoorPlacement.forgetSwap(level, pos);
         if (result != CraneDoorPlacement.SwapResult.SWAPPED) {
