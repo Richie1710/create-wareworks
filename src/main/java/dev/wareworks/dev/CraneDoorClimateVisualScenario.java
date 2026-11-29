@@ -162,6 +162,11 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
     /** Tough As Nails refills every 20 ticks; three fills. */
     private static final int TAN_FILL_TICKS = 60;
     private static final int CHANGE_TIMEOUT_TICKS = 1200;
+    /**
+     * How long B must stay clear with A heated after the door closed on a heated passage: Cold Sweat wipes its blocked
+     * marks on a 200-tick cycle, so a relapse would show within this time.
+     */
+    private static final int CLOSED_HOLD_TICKS = 200;
     /** Upper bound of one settle wait in client ticks (a change, then 200 stable ticks). */
     private static final int SETTLE_TIMEOUT_TICKS = CHANGE_TIMEOUT_TICKS + COLD_SWEAT_STABLE_TICKS + 400;
     private static final int MOB_EACH_TICKS = 100;
@@ -224,6 +229,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
     private long closeTick;
     private long coldClearTick;
     private long tanClearTick;
+    private long holdStartTick;
+    private int holdBreaks;
 
     @Override
     public String name() {
@@ -838,7 +845,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
     /**
      * Check 3 (owner, 2026-11-29): the door closed on a passage that is already heated, the realistic retrofit. Both mods
      * must reach B through the open column first; then sill and parts go back by {@code setBlock} with nothing that
-     * rebuilds Cold Sweat, and within {@value #CHANGE_TIMEOUT_TICKS} ticks both mods must have left B on their own. A
+     * rebuilds Cold Sweat, and within {@value #CHANGE_TIMEOUT_TICKS} ticks both mods must have left B on their own while
+     * still heating A (an area that vanished would read B 0 too), and stay so for {@value #CLOSED_HOLD_TICKS} ticks. A
      * Cold Sweat that keeps heat in B is a failed check with its cell map, not something to work around.
      */
     private void closeOnHeatedPassage(VisualScript script) {
@@ -855,34 +863,58 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
                     closeTick = level.getGameTime();
                     coldClearTick = -1;
                     tanClearTick = -1;
+                    holdStartTick = -1;
+                    holdBreaks = 0;
                 });
-        script.serverUntil(TAG + "closing check: wait until B is clear for both mods, at most " + CHANGE_TIMEOUT_TICKS
-                + " ticks", (server, context) -> {
+        script.serverUntil(TAG + "closing check: wait until B is clear for both mods (A still heated), at most "
+                + CHANGE_TIMEOUT_TICKS + " ticks, then held for " + CLOSED_HOLD_TICKS + " ticks", (server, context) -> {
             ServerLevel level = server.overworld();
             long now = level.getGameTime();
             topUpHearth(level);
             Climate climate = readClimate(level);
+            int coldA = inA(climate.coldSweat()).size();
+            int tanA = inA(climate.tan()).size();
             int coldB = inB(climate.coldSweat()).size();
             int tanB = inB(climate.tan()).size();
-            if (coldB == 0 && coldClearTick < 0)
+            // A mod whose whole area vanished would also read B 0: a clear B only counts while that mod still heats A.
+            boolean coldSealed = coldB == 0 && coldA > 0;
+            boolean tanSealed = tanB == 0 && tanA > 0;
+            if (coldSealed && coldClearTick < 0)
                 coldClearTick = now;
-            if (tanB == 0 && tanClearTick < 0)
+            if (tanSealed && tanClearTick < 0)
                 tanClearTick = now;
-            serverStatus = String.format(Locale.ROOT, "closing t=%d csB=%d tanB=%d", now - closeTick, coldB, tanB);
-            boolean clear = coldB == 0 && tanB == 0;
-            if (!clear && now - closeTick < CHANGE_TIMEOUT_TICKS)
+            boolean sealed = coldSealed && tanSealed;
+            if (sealed && holdStartTick < 0) {
+                holdStartTick = now;
+            } else if (!sealed && holdStartTick >= 0) {
+                holdBreaks++;
+                LOGGER.info(PREFIX + TAG + "INFO [closing] B heated again {} ticks after closing ({})", now - closeTick,
+                        describe(climate));
+                holdStartTick = -1;
+            }
+            serverStatus = String.format(Locale.ROOT, "closing t=%d csA=%d csB=%d tanA=%d tanB=%d", now - closeTick,
+                    coldA, coldB, tanA, tanB);
+            boolean held = sealed && now - holdStartTick >= CLOSED_HOLD_TICKS;
+            boolean outOfTime = holdStartTick < 0 && now - closeTick >= CHANGE_TIMEOUT_TICKS + CLOSED_HOLD_TICKS;
+            if (!held && !outOfTime)
                 return false;
             logColumn(level, "closing, " + (now - closeTick) + " ticks after the door went back");
-            String numbers = String.format(Locale.ROOT, "Cold Sweat B clear after %s, Tough As Nails B clear after %s "
-                            + "(ticks after closing); %s; Cold Sweat door-column cells %s",
+            if (held)
+                LOGGER.info(PREFIX + TAG + "INFO [closing] B stayed clear with A heated for {} ticks (from tick {} to {} "
+                        + "after closing, {} relapse(s) before)", now - holdStartTick, holdStartTick - closeTick,
+                        now - closeTick, holdBreaks);
+            String numbers = String.format(Locale.ROOT, "Cold Sweat B clear (A heated) after %s, Tough As Nails after %s "
+                            + "(ticks after closing); held %s ticks; relapses %d; %s; Cold Sweat door-column cells %s",
                     coldClearTick < 0 ? "never" : String.valueOf(coldClearTick - closeTick),
-                    tanClearTick < 0 ? "never" : String.valueOf(tanClearTick - closeTick), describe(climate),
+                    tanClearTick < 0 ? "never" : String.valueOf(tanClearTick - closeTick),
+                    holdStartTick < 0 ? "0" : String.valueOf(now - holdStartTick), holdBreaks, describe(climate),
                     positionsOf(inColumn(climate.coldSweat())));
-            check(coldB == 0, "[closing] Cold Sweat leaves B when the door is closed on a heated passage, without a "
-                    + "rebuild", numbers);
-            check(tanB == 0, "[closing] Tough As Nails leaves B when the door is closed on a heated passage", numbers);
+            check(held && coldSealed, "[closing] Cold Sweat leaves B and keeps heating A when the door is closed on a "
+                    + "heated passage, without a rebuild, for " + CLOSED_HOLD_TICKS + " ticks", numbers);
+            check(held && tanSealed, "[closing] Tough As Nails leaves B and keeps filling A when the door is closed on a "
+                    + "heated passage, for " + CLOSED_HOLD_TICKS + " ticks", numbers);
             return true;
-        }, CHANGE_TIMEOUT_TICKS + 200);
+        }, CHANGE_TIMEOUT_TICKS + CLOSED_HOLD_TICKS + 400);
     }
 
     private void outdoorSkyLight(MinecraftServer server, VisualContext context) {
