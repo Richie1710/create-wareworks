@@ -128,6 +128,17 @@ public class CraneDoorSillBlock extends WarehouseRailBlock {
             return;
         }
         super.onPlace(state, level, pos, oldState, movedByPiston);
+        // A sill over a rail: if a player's swap is waiting for exactly this, its placement stood (CraneDoorSillItem).
+        if (!level.isClientSide && CraneDoorPlacement.isSwappableRail(oldState))
+            CraneDoorPlacement.payOutSwap(level, pos, state);
+    }
+
+    /** A swap cancelled after the fact (the rail restored over the sill) pays nothing (CraneDoorSillItem). */
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        if (!level.isClientSide && !newState.is(this))
+            CraneDoorPlacement.forgetSwap(level, pos);
+        super.onRemove(state, level, pos, newState, movedByPiston);
     }
 
     /** The wrench never closes a sill: a closed sill would cut the warehouse in two. */

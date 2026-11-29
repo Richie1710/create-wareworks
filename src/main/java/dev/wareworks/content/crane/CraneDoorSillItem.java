@@ -1,13 +1,7 @@
 package dev.wareworks.content.crane;
 
-import org.jetbrains.annotations.Nullable;
-
-import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.util.WareworksLang;
 import net.minecraft.core.BlockPos;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.TickTask;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
@@ -16,9 +10,6 @@ import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.SoundType;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.gameevent.GameEvent;
 
 /**
  * The Crane Door Sill's item (issue #64, design §5.1).
@@ -33,8 +24,9 @@ import net.minecraft.world.level.gameevent.GameEvent;
  * </ul>
  * On the server {@code ItemStack#useOn} runs inside NeoForge's placement capture, which posts the
  * {@code EntityPlaceEvent} only <b>after</b> this method returned and, if a protection mod cancels it, puts the rail and
- * the sill stack back. So the rail is given back (with the place sound) only in a task after that, once the sill still
- * stands: a cancelled swap gives nothing ({@link #settleSwap}).
+ * the sill stack back. So the rail is not given here: the swap records its payout
+ * ({@link CraneDoorPlacement#expectSwap}) and the sill's {@code onPlace} over the rail pays it, which runs only once the
+ * placement stood; a cancelled swap gives nothing.
  */
 public class CraneDoorSillItem extends BlockItem {
     public CraneDoorSillItem(Block block, Properties properties) {
@@ -54,43 +46,21 @@ public class CraneDoorSillItem extends BlockItem {
         ItemStack stack = context.getItemInHand();
         if (player != null && !player.mayUseItemAt(pos, context.getClickedFace(), stack))
             return InteractionResult.FAIL;
+        CraneDoorPlacement.expectSwap(level, pos, player, player == null || !player.hasInfiniteMaterials());
         CraneDoorPlacement.SwapResult result = CraneDoorPlacement.swapRail(level, pos,
                 context.getHorizontalDirection().getAxis());
+        // Without a capturing hook the payout was paid inside setBlock already; with one it waits for the event's
+        // verdict (onPlace pays, a restore forgets). A refused swap pays nothing.
+        if (result != CraneDoorPlacement.SwapResult.SWAPPED || !level.captureBlockSnapshots)
+            CraneDoorPlacement.forgetSwap(level, pos);
         if (result != CraneDoorPlacement.SwapResult.SWAPPED) {
             // NOT_A_RAIL cannot happen here: isSwappableRail was checked above on the same state.
             CraneDoorPlacement.refuse(level, pos, player, result == CraneDoorPlacement.SwapResult.CLOSED_RAIL
                     ? WareworksLang.CRANE_DOOR_SILL_CLOSED_RAIL : WareworksLang.CRANE_DOOR_SILL_NOT_STRAIGHT);
             return InteractionResult.FAIL;
         }
-        boolean giveBack = player == null || !player.hasInfiniteMaterials();
-        stack.consume(1, player);
-        MinecraftServer server = level.getServer();
-        if (server == null)
-            settleSwap(level, pos, player, giveBack);
-        else
-            server.tell(new TickTask(server.getTickCount(), () -> settleSwap(level, pos, player, giveBack)));
+        stack.consume(1, player); // NeoForge puts it back if the placement event is cancelled
         return InteractionResult.SUCCESS;
-    }
-
-    /**
-     * After the placement event: if the sill still stands, the swap was not cancelled, so the rail goes back (dropped
-     * without a player, or if the player has left) and the place sound and game event follow.
-     */
-    private void settleSwap(Level level, BlockPos pos, @Nullable Player player, boolean giveBack) {
-        BlockState sill = level.getBlockState(pos);
-        if (!(sill.getBlock() instanceof CraneDoorSillBlock))
-            return;
-        if (giveBack) {
-            ItemStack rail = new ItemStack(WareworksBlocks.WAREHOUSE_RAIL.get());
-            if (player == null || player.isRemoved())
-                Block.popResource(level, pos, rail);
-            else
-                player.getInventory().placeItemBackInInventory(rail);
-        }
-        SoundType sound = sill.getSoundType(level, pos, player);
-        level.playSound(null, pos, getPlaceSound(sill, level, pos, player), SoundSource.BLOCKS,
-                (sound.getVolume() + 1.0F) / 2.0F, sound.getPitch() * 0.8F);
-        level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(player, sill));
     }
 
     /**

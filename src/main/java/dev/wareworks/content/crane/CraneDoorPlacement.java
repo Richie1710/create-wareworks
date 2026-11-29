@@ -1,6 +1,8 @@
 package dev.wareworks.content.crane;
 
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -13,10 +15,14 @@ import dev.wareworks.util.WareworksLang;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.gameevent.GameEvent;
 
 /**
  * The placement rules of the crane door (issue #64, design §5.1), shared by the blocks and their items.
@@ -37,6 +43,20 @@ public final class CraneDoorPlacement {
 
     private CraneDoorPlacement() {
     }
+
+    /** Where a swap's payout waits for its placement to stand: one level and cell. */
+    private record SwapCell(Level level, BlockPos pos) {
+    }
+
+    /**
+     * A swap's payout: who swapped, whether a rail goes back to them (not in creative), and the game time of the click,
+     * so an entry never outlives its click.
+     */
+    private record Payout(@Nullable Player player, boolean giveBack, long gameTime) {
+    }
+
+    /** Server thread only: swaps whose placement has not stood or fallen yet. */
+    private static final Map<SwapCell, Payout> PENDING_PAYOUTS = new HashMap<>();
 
     /**
      * The axis of the straight run through {@code pos}: {@code lookAxis} without any connected (loaded) neighbour, the
@@ -94,6 +114,49 @@ public final class CraneDoorPlacement {
                 .setValue(WarehouseRailBlock.CLOSED, false).setValue(WarehouseRailBlock.WATERLOGGED, false);
         level.setBlock(pos, WarehouseRailBlock.withConnections(level, pos, sill), Block.UPDATE_ALL);
         return SwapResult.SWAPPED;
+    }
+
+    /**
+     * Server: records the payout of the swap {@code player} is about to make at {@code pos} (a rail back unless
+     * {@code giveBack} is false). It is paid by {@link #payOutSwap} when the sill's {@code onPlace} sees the rail it
+     * replaced, which is the exact sign that the placement stood: without NeoForge's block-snapshot capture
+     * {@code setBlock} runs {@code onPlace} at once; inside it (a player's click) {@code onPlaceItemIntoWorld} calls it
+     * only after the {@code EntityPlaceEvent} passed, and a cancel restores the rail, which runs the sill's
+     * {@code onRemove} ({@link #forgetSwap}) instead. Entries of an earlier game time are dropped here.
+     */
+    public static void expectSwap(Level level, BlockPos pos, @Nullable Player player, boolean giveBack) {
+        long now = level.getGameTime();
+        PENDING_PAYOUTS.values().removeIf(payout -> payout.gameTime() != now);
+        PENDING_PAYOUTS.put(new SwapCell(level, pos.immutable()), new Payout(player, giveBack, now));
+    }
+
+    /** Server: drops the payout recorded at {@code pos}, paid or not. */
+    public static void forgetSwap(Level level, BlockPos pos) {
+        PENDING_PAYOUTS.remove(new SwapCell(level, pos));
+    }
+
+    /**
+     * Server, from the sill's {@code onPlace} over a rail: pays the payout recorded at {@code pos} in this game time,
+     * exactly once (the rail back into the player's inventory, popped into the world for a dead or removed player or
+     * without one; nothing in creative), with the place sound and game event. A sill set over a rail without a recorded
+     * swap (a command, a schematic) pays nothing.
+     */
+    public static void payOutSwap(Level level, BlockPos pos, BlockState sill) {
+        Payout payout = PENDING_PAYOUTS.remove(new SwapCell(level, pos));
+        if (payout == null || payout.gameTime() != level.getGameTime())
+            return;
+        Player player = payout.player();
+        if (payout.giveBack()) {
+            ItemStack rail = new ItemStack(WareworksBlocks.WAREHOUSE_RAIL.get());
+            if (player == null || player.isRemoved() || !player.isAlive())
+                Block.popResource(level, pos, rail);
+            else
+                player.getInventory().placeItemBackInInventory(rail);
+        }
+        SoundType sound = sill.getSoundType(level, pos, player);
+        level.playSound(null, pos, sound.getPlaceSound(), SoundSource.BLOCKS, (sound.getVolume() + 1.0F) / 2.0F,
+                sound.getPitch() * 0.8F);
+        level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(player, sill));
     }
 
     /** Server: a refused placement or swap tells the player why (action bar) and plays Create's deny sound. */

@@ -416,6 +416,94 @@ public final class CraneDoorGameTests {
         });
     }
 
+    /**
+     * A sill set over a rail by other means ({@code setBlock}, a schematic) pays no rail, also at a cell where a swap was
+     * cancelled two ticks before: nothing turns up in the player's inventory or in the world.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void asillsetoverarailgivesnothing(GameTestHelper helper) {
+        BlockPos rail = new BlockPos(3, BASE_Y, 3);
+        for (int dx = -1; dx <= 1; dx++)
+            helper.setBlock(rail.east(dx), WarehouseRailBlock.along(Direction.Axis.X));
+        BlockPos refused = helper.absolutePos(rail);
+        Consumer<BlockEvent.EntityPlaceEvent> claim = event -> {
+            if (event.getPos().equals(refused))
+                event.setCanceled(true);
+        };
+        ClickingPlayer player = holding(helper, WareworksBlocks.CRANE_DOOR_SILL.asItem(), 1);
+        NeoForge.EVENT_BUS.addListener(BlockEvent.EntityPlaceEvent.class, claim);
+        try {
+            click(helper, player, rail, Direction.UP);
+        } finally {
+            NeoForge.EVENT_BUS.unregister(claim);
+        }
+        helper.assertBlockPresent(WareworksBlocks.WAREHOUSE_RAIL.get(), rail);
+        BlockPos plain = new BlockPos(3, BASE_Y, 5);
+        helper.setBlock(plain, WarehouseRailBlock.along(Direction.Axis.X));
+
+        helper.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    helper.setBlock(rail, sill(Direction.Axis.X));
+                    helper.setBlock(plain, sill(Direction.Axis.X));
+                    assertSill(helper, rail, Direction.Axis.X);
+                    assertSill(helper, plain, Direction.Axis.X);
+                })
+                .thenIdle(SETTLE_TICKS)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 0,
+                            "rails given for sills set by command");
+                    helper.assertTrue(helper.getEntities(EntityType.ITEM).isEmpty(),
+                            "items dropped for sills set by command");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * A swap outside NeoForge's capturing hook (the item's own {@code useOn}, as a mod or a Deployer path may call it)
+     * pays the rail exactly once, at once.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void aswapoutsidethehookpaysonce(GameTestHelper helper) {
+        BlockPos rail = new BlockPos(3, BASE_Y, 3);
+        for (int dx = -1; dx <= 1; dx++)
+            helper.setBlock(rail.east(dx), WarehouseRailBlock.along(Direction.Axis.X));
+        ClickingPlayer player = holding(helper, WareworksBlocks.CRANE_DOOR_SILL.asItem(), 2);
+        InteractionResult result = WareworksBlocks.CRANE_DOOR_SILL.asItem()
+                .useOn(context(helper, player, rail, Direction.UP));
+        helper.assertTrue(result.consumesAction(), "the swap was taken: " + result);
+        assertSill(helper, rail, Direction.Axis.X);
+        helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 1,
+                "the rail came back at once");
+        helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "one sill was used");
+        helper.runAfterDelay(SETTLE_TICKS, () -> {
+            helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 1,
+                    "the rail came back once");
+            helper.assertTrue(helper.getEntities(EntityType.ITEM).isEmpty(), "nothing was dropped");
+            helper.succeed();
+        });
+    }
+
+    /** A dead player's swap pops the rail into the world instead of an inventory that is already gone. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void adeadplayersrailispopped(GameTestHelper helper) {
+        BlockPos rail = new BlockPos(3, BASE_Y, 3);
+        for (int dx = -1; dx <= 1; dx++)
+            helper.setBlock(rail.east(dx), WarehouseRailBlock.along(Direction.Axis.X));
+        ClickingPlayer player = holding(helper, WareworksBlocks.CRANE_DOOR_SILL.asItem(), 1);
+        player.setHealth(0.0F);
+        helper.assertFalse(player.isAlive(), "the player is dead");
+        InteractionResult result = click(helper, player, rail, Direction.UP);
+        helper.assertTrue(result.consumesAction(), "the swap was taken: " + result);
+        assertSill(helper, rail, Direction.Axis.X);
+        helper.runAfterDelay(SETTLE_TICKS, () -> {
+            helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 0,
+                    "a rail went into a dead player's inventory");
+            helper.assertValueEqual(dropped(helper, WareworksBlocks.WAREHOUSE_RAIL.asItem()), 1, "rails popped");
+            helper.succeed();
+        });
+    }
+
     /** A creative player's swap costs no sill and gives no rail. */
     @GameTest(template = EMPTY_7X5X7)
     public static void acreativeswapcostsnothing(GameTestHelper helper) {
