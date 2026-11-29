@@ -45,7 +45,11 @@ public final class CraneDoorOpening {
         return 0.0;
     }
 
-    /** {@link #required}, or {@code 1.0} for a crane on the line approaching the door within its look-ahead. */
+    /**
+     * {@link #required}, or {@code 1.0} for a crane on the line approaching the door within its look-ahead. A crane
+     * crossing the door cell sideways (a side branch, which the goggles warn about) gets no lead and the door jumps
+     * open; the design accepts that.
+     */
     public static double desired(List<DoorCrane> cranes, int stackHeight) {
         if (stackHeight < 1)
             return 0.0;
@@ -85,6 +89,8 @@ public final class CraneDoorOpening {
 
     /** The client's memo for the height warning: the highest need of any crane on the line near the door. */
     public static int highestNeed(List<DoorCrane> cranes, int stackHeight, int remembered) {
+        if (stackHeight < 1)
+            return remembered;
         int highest = remembered;
         for (DoorCrane crane : cranes)
             if (onLine(crane, stackHeight) && Math.abs(crane.along()) <= MAST_MEMO_DISTANCE)

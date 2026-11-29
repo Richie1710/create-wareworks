@@ -140,13 +140,28 @@ class CraneDoorOpeningTest {
 
     @Test
     void theHeightMemoKeepsTheHighestNeed() {
-        List<DoorCrane> tall = List.of(new DoorCrane(1.5, 0, 0, 6, 0));
-        assertEquals(7, CraneDoorOpening.highestNeed(tall, 10, 5));
-        List<DoorCrane> low = List.of(new DoorCrane(1.5, 0, 0, 2, 0));
-        assertEquals(7, CraneDoorOpening.highestNeed(low, 10, 7));
-        List<DoorCrane> far = List.of(new DoorCrane(3.0, 0, 0, 20, 0));
-        assertEquals(7, CraneDoorOpening.highestNeed(far, 10, 7));
+        int memo = CraneDoorOpening.highestNeed(List.of(new DoorCrane(1.5, 0, 0, 6, 0)), 10, 5);
+        assertEquals(7, memo);
+        memo = CraneDoorOpening.highestNeed(List.of(new DoorCrane(1.5, 0, 0, 2, 0)), 10, memo);
+        assertEquals(7, memo);
+        memo = CraneDoorOpening.highestNeed(List.of(new DoorCrane(3.0, 0, 0, 20, 0)), 10, memo);
+        assertEquals(7, memo);
         assertEquals(4, CraneDoorOpening.neededHeight(new DoorCrane(0, 0, -1, 4, 0)));
+    }
+
+    @Test
+    void theHeightMemoIgnoresAnEmptyStack() {
+        assertEquals(3, CraneDoorOpening.highestNeed(List.of(new DoorCrane(0, 0, 0, 6, 0)), 0, 3));
+    }
+
+    @Test
+    void theLineHasItsEdges() {
+        assertEquals(1.0, CraneDoorOpening.required(List.of(new DoorCrane(0, 0.49, 0, 4, 0)), 5));
+        assertEquals(0.0, CraneDoorOpening.required(List.of(new DoorCrane(0, 0.5, 0, 4, 0)), 5));
+        assertEquals(1.0, CraneDoorOpening.required(List.of(new DoorCrane(0, 0, -4, 4, 0)), 5));
+        assertEquals(0.0, CraneDoorOpening.required(List.of(new DoorCrane(0, 0, -5, 4, 0)), 5));
+        assertEquals(1.0, CraneDoorOpening.required(List.of(new DoorCrane(0, 0, 4, 1, 0)), 5));
+        assertEquals(0.0, CraneDoorOpening.required(List.of(new DoorCrane(0, 0, 5, 1, 0)), 5));
     }
 
     @Test
