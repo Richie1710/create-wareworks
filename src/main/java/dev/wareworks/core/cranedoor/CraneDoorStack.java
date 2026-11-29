@@ -69,7 +69,9 @@ public final class CraneDoorStack {
      * as an undrawn full block (fix round 1, ruling (a)).
      *
      * @param runBelow       {@link #runBelow}: door blocks with {@code ownAxis} directly below, counted up to {@code max}
-     * @param leadAtCapBelow whether the cell {@code max} below is a lead; asked only when {@code runBelow == max}
+     * @param leadAtCapBelow whether the cell {@code max} below leads a FULL stack (height {@code max}), so this cell
+     *                       is the first above it; asked only when {@code runBelow == max}. A lead {@code max} below
+     *                       whose stack ends early (at a sill in the run) does not count, or cells would be drawn twice
      */
     public static boolean isLead(Cell own, Cell below, Heading.Axis belowAxis, Heading.Axis ownAxis, int runBelow,
                                  BooleanSupplier leadAtCapBelow, int max) {
@@ -124,20 +126,19 @@ public final class CraneDoorStack {
      */
     public static List<Column> columns(IntFunction<Cell> cellAt, IntFunction<Heading.Axis> axisAt, int size, int max) {
         List<Column> columns = new ArrayList<>();
-        boolean[] leads = new boolean[size];
+        int[] heights = new int[size]; // 0 for a cell that does not lead
         for (int index = 0; index < size; index++) {
             Cell own = cellAt.apply(index);
             Cell below = cellAt.apply(index - 1);
             int at = index;
             int run = runBelow(distance -> cellAt.apply(at - distance), distance -> axisAt.apply(at - distance),
                     axisAt.apply(index), max);
-            leads[index] = isLead(own, below, isDoor(below) ? axisAt.apply(index - 1) : null, axisAt.apply(index), run,
-                    () -> at - max >= 0 && leads[at - max], max);
-            if (!leads[index])
+            if (!isLead(own, below, isDoor(below) ? axisAt.apply(index - 1) : null, axisAt.apply(index), run,
+                    () -> at - max >= 0 && heights[at - max] == max, max))
                 continue;
-            int lead = index;
-            columns.add(new Column(lead, height(offset -> cellAt.apply(lead + offset),
-                    offset -> axisAt.apply(lead + offset), axisAt.apply(lead), max), below));
+            heights[index] = height(offset -> cellAt.apply(at + offset), offset -> axisAt.apply(at + offset),
+                    axisAt.apply(at), max);
+            columns.add(new Column(at, heights[index], below));
         }
         return columns;
     }

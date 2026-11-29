@@ -125,11 +125,14 @@ class CraneDoorStackTest {
         assertEquals(List.of(new Column(0, 65, OTHER), new Column(65, 5, PART)), column.columns(CAP));
         assertEquals(List.of(new Column(0, 17, OTHER), new Column(17, 17, PART), new Column(34, 17, PART),
                 new Column(51, 17, PART), new Column(68, 2, PART)), column.columns(17));
+        assertEachDoorCellDrawnOnce(column, CAP);
+        assertEachDoorCellDrawnOnce(column, 17);
         // A sill at the bottom counts as the first cell of the first stack.
         List<Cell> withSill = new ArrayList<>(Collections.nCopies(70, PART));
         withSill.set(0, SILL);
         Stack sill = new Stack(withSill, Collections.nCopies(70, Z));
         assertEquals(List.of(new Column(0, 65, OTHER), new Column(65, 5, PART)), sill.columns(CAP));
+        assertEachDoorCellDrawnOnce(sill, CAP);
         // The pure lead rule the block entity uses: a full run of max cells below makes a lead only if the cell max
         // below is itself a lead.
         assertTrue(CraneDoorStack.isLead(PART, PART, Z, Z, 17, () -> true, 17));
@@ -139,6 +142,63 @@ class CraneDoorStackTest {
         assertEquals(17, CraneDoorStack.runBelow(distance -> PART, distance -> Z, Z, 17));
         assertEquals(2, CraneDoorStack.runBelow(distance -> distance <= 2 ? PART : SILL,
                 distance -> distance <= 2 ? Z : X, Z, 17));
+    }
+
+    /**
+     * Fix round 2: a sill in the middle of a tall column starts a stack of its own, and a cap lead counts only above a
+     * FULL stack, so no cell is drawn twice (cap 3: P0 P1 P2 P3 S4 P5 P6 P7).
+     */
+    @Test
+    void aSillInTheMiddleOfATallColumnDrawsEveryCellOnce() {
+        Stack small = stack(new Cell[] {PART, PART, PART, PART, SILL, PART, PART, PART},
+                new Heading.Axis[] {Z, Z, Z, Z, Z, Z, Z, Z});
+        assertEquals(List.of(new Column(0, 3, OTHER), new Column(3, 1, PART), new Column(4, 3, PART),
+                new Column(7, 1, PART)), small.columns(3));
+        assertEachDoorCellDrawnOnce(small, 3);
+
+        List<Cell> tall = new ArrayList<>(Collections.nCopies(140, PART));
+        tall.set(40, SILL);
+        Stack big = new Stack(tall, Collections.nCopies(140, Z));
+        assertEquals(List.of(new Column(0, 40, OTHER), new Column(40, 65, PART), new Column(105, 35, PART)),
+                big.columns(CAP));
+        assertEachDoorCellDrawnOnce(big, CAP);
+        assertEachDoorCellDrawnOnce(big, 3);
+        assertEachDoorCellDrawnOnce(big, 17);
+    }
+
+    @Test
+    void anAxisChangeOrAnAirGapInsideATallColumnDrawsEveryCellOnce() {
+        List<Cell> cells = new ArrayList<>(Collections.nCopies(100, PART));
+        List<Heading.Axis> axes = new ArrayList<>(Collections.nCopies(100, Z));
+        for (int index = 30; index < 70; index++)
+            axes.set(index, X);
+        cells.set(85, AIR);
+        axes.set(85, null);
+        cells.set(0, SILL);
+        Stack column = new Stack(cells, axes);
+        for (int cap : new int[] {2, 3, 17, 25, CAP})
+            assertEachDoorCellDrawnOnce(column, cap);
+        assertEquals(List.of(new Column(0, 17, OTHER), new Column(17, 13, PART), new Column(30, 17, PART),
+                new Column(47, 17, PART), new Column(64, 6, PART), new Column(70, 15, PART), new Column(86, 14, AIR)),
+                column.columns(17));
+    }
+
+    /** Every door cell lies in exactly one lead's stack, nothing else does, and no lead lies inside another stack. */
+    private static void assertEachDoorCellDrawnOnce(Stack column, int cap) {
+        int size = column.cells().size();
+        int[] drawn = new int[size];
+        for (Column stack : column.columns(cap)) {
+            assertTrue(stack.height() >= 1 && stack.height() <= cap, "cap " + cap + ": height of " + stack);
+            for (int cell = stack.leadOffset(); cell < stack.leadOffset() + stack.height(); cell++) {
+                assertTrue(cell < size, "cap " + cap + ": " + stack + " reaches past the column");
+                assertTrue(cell == stack.leadOffset() || drawn[cell] == 0, "cap " + cap + ": cell " + cell
+                        + " of " + stack + " is already drawn");
+                drawn[cell]++;
+            }
+        }
+        for (int cell = 0; cell < size; cell++)
+            assertEquals(CraneDoorStack.isDoor(column.cell(cell)) ? 1 : 0, drawn[cell],
+                    "cap " + cap + ": cell " + cell + " (" + column.cell(cell) + ") is drawn " + drawn[cell] + " times");
     }
 
     @Test

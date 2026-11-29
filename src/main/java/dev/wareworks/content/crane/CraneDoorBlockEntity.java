@@ -55,6 +55,8 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
     private boolean scanned;
     /** Game time of the last {@link #scan()}. */
     private long scannedAt = Long.MIN_VALUE;
+    /** A block above scanned this one in this tick before its own tick did; its own tick then skips the scan. */
+    private boolean scannedEarly;
     /** A lead's reusable column reader (no array per tick); {@code null} until this block first leads. */
     @Nullable
     private ColumnReader columnReader;
@@ -86,7 +88,11 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
         super.tick();
         if (level == null || !level.isClientSide)
             return;
-        scan();
+        // A block above already scanned this one in this tick (leadThisTick): do not read the column twice.
+        if (scannedEarly)
+            scannedEarly = false;
+        else
+            scan();
         if (!isLead) {
             prevAnimated = 0.0;
             animated = 0.0;
@@ -138,7 +144,7 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
             capLead = lower;
         CraneDoorBlockEntity stackBelow = capLead;
         boolean lead = CraneDoorStack.isLead(ownCell, newBelow, belowAxis, axis, run,
-                () -> stackBelow != null && stackBelow.leadThisTick(), max);
+                () -> stackBelow != null && stackBelow.leadThisTick() && stackBelow.stackHeight == max, max);
         int height = 0;
         boolean rail = false;
         if (lead) {
@@ -162,10 +168,15 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
             invalidateRenderBoundingBox();
     }
 
-    /** Whether this block leads, scanned again first unless it already was in this game tick. */
+    /**
+     * Whether this block leads, scanned again first unless it already was in this game tick; such an early scan
+     * replaces the one of this block's own next tick ({@link #scannedEarly}).
+     */
     private boolean leadThisTick() {
-        if (!scanned || level == null || scannedAt != level.getGameTime())
+        if (!scanned || level == null || scannedAt != level.getGameTime()) {
             scan();
+            scannedEarly = true;
+        }
         return isLead;
     }
 
