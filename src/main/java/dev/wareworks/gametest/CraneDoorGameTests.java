@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import com.simibubi.create.AllItems;
 import com.simibubi.create.api.contraption.BlockMovementChecks;
@@ -41,6 +42,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlockContainer;
 import net.minecraft.world.level.block.Mirror;
@@ -54,6 +56,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -335,13 +339,14 @@ public final class CraneDoorGameTests {
         assertSill(helper, middle, Direction.Axis.X);
         helper.assertFalse(helper.getBlockState(middle).getValue(WarehouseRailBlock.WATERLOGGED), "the sill is dry");
         helper.assertValueEqual(scan(helper, aisle.dockPos()).rails(), railsBefore, "rails of the network");
-        helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 1,
-                "the rail came back");
         helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.CRANE_DOOR_SILL.asItem()), 1,
                 "one sill was used");
         helper.assertValueEqual(states(helper, parts), partsBefore, "the parts above");
 
+        // The rail comes back in a server task after the placement event (it must not if a mod cancels the swap).
         helper.runAfterDelay(SETTLE_TICKS, () -> {
+            helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 1,
+                    "the rail came back");
             assertSill(helper, middle, Direction.Axis.X);
             for (Direction side : Direction.values())
                 helper.assertTrue(helper.getBlockState(middle.relative(side)).getFluidState().isEmpty(),
@@ -369,6 +374,122 @@ public final class CraneDoorGameTests {
         helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "the sill stays in the hand");
         helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 0,
                 "no rail given");
+        helper.succeed();
+    }
+
+    /**
+     * A swap a protection mod cancels ({@code EntityPlaceEvent}, posted by NeoForge after the item's {@code useOn})
+     * gives nothing: the cell is the rail again, the sill stack is unchanged and no rail turns up, also not after the
+     * server's tasks ran.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void acancelledswapgivesnothing(GameTestHelper helper) {
+        BlockPos rail = new BlockPos(3, BASE_Y, 3);
+        for (int dx = -1; dx <= 1; dx++)
+            helper.setBlock(rail.east(dx), WarehouseRailBlock.along(Direction.Axis.X));
+        BlockState before = helper.getBlockState(rail);
+        BlockPos refused = helper.absolutePos(rail);
+        Consumer<BlockEvent.EntityPlaceEvent> claim = event -> {
+            if (event.getPos().equals(refused))
+                event.setCanceled(true);
+        };
+        ClickingPlayer player = holding(helper, WareworksBlocks.CRANE_DOOR_SILL.asItem(), 1);
+        NeoForge.EVENT_BUS.addListener(BlockEvent.EntityPlaceEvent.class, claim);
+        InteractionResult result;
+        try {
+            result = click(helper, player, rail, Direction.UP);
+        } finally {
+            NeoForge.EVENT_BUS.unregister(claim);
+        }
+        helper.assertFalse(result.consumesAction(), "a cancelled swap was taken: " + result);
+        helper.assertValueEqual(helper.getBlockState(rail), before, "the rail is back");
+        helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "the sill stays in the hand");
+        helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 0,
+                "a rail was given for a cancelled swap");
+        helper.runAfterDelay(SETTLE_TICKS, () -> {
+            helper.assertValueEqual(helper.getBlockState(rail), before, "the rail stays");
+            helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 0,
+                    "a rail was given later for a cancelled swap");
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "the sill stays in the hand");
+            helper.assertTrue(helper.getEntities(EntityType.ITEM).isEmpty(), "nothing was dropped");
+            helper.succeed();
+        });
+    }
+
+    /** A creative player's swap costs no sill and gives no rail. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void acreativeswapcostsnothing(GameTestHelper helper) {
+        BlockPos rail = new BlockPos(3, BASE_Y, 3);
+        for (int dx = -1; dx <= 1; dx++)
+            helper.setBlock(rail.east(dx), WarehouseRailBlock.along(Direction.Axis.X));
+        ClickingPlayer player = holding(helper, WareworksBlocks.CRANE_DOOR_SILL.asItem(), 1);
+        player.setGameMode(GameType.CREATIVE);
+        InteractionResult result = click(helper, player, rail, Direction.UP);
+        helper.assertTrue(result.consumesAction(), "the swap was taken: " + result);
+        assertSill(helper, rail, Direction.Axis.X);
+        helper.runAfterDelay(SETTLE_TICKS, () -> {
+            assertSill(helper, rail, Direction.Axis.X);
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "the creative sill stack");
+            helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 0,
+                    "a rail was given to a creative player");
+            helper.assertTrue(helper.getEntities(EntityType.ITEM).isEmpty(), "nothing was dropped");
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A sneak-click with the sill on a rail does not swap: it places beside the rail like any block, so a player can
+     * extend a run, and the sill takes the run's axis.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void sneakingextendsarun(GameTestHelper helper) {
+        BlockPos end = new BlockPos(3, BASE_Y, 3);
+        for (int dx = -2; dx <= 0; dx++)
+            helper.setBlock(end.east(dx), WarehouseRailBlock.along(Direction.Axis.X));
+        BlockState endBefore = helper.getBlockState(end);
+        ClickingPlayer player = holding(helper, WareworksBlocks.CRANE_DOOR_SILL.asItem(), 2);
+        player.setShiftKeyDown(true);
+        InteractionResult result = click(helper, player, end, Direction.EAST);
+        helper.assertTrue(result.consumesAction(), "the placement was taken: " + result);
+        assertSill(helper, end.east(), Direction.Axis.X);
+        helper.assertTrue(helper.getBlockState(end).getBlock() == WareworksBlocks.WAREHOUSE_RAIL.get(),
+                "the clicked rail is still a rail");
+        helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "one sill was used");
+        helper.runAfterDelay(SETTLE_TICKS, () -> {
+            helper.assertValueEqual(helper.getBlockState(end).getBlock(), WareworksBlocks.WAREHOUSE_RAIL.get(),
+                    "the clicked rail stays a rail");
+            helper.assertTrue(helper.getBlockState(end).getValue(WarehouseRailBlock.EAST), "and joins the sill");
+            helper.assertValueEqual(helper.getBlockState(end).getValue(WarehouseRailBlock.AXIS),
+                    endBefore.getValue(WarehouseRailBlock.AXIS), "axis of the clicked rail");
+            helper.assertValueEqual(player.getInventory().countItem(WareworksBlocks.WAREHOUSE_RAIL.asItem()), 0,
+                    "a rail was given for a placement");
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A click into a cell that cannot take a block says nothing: no straight-run refusal for the sill beside a corner,
+     * no support refusal for the part.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void aclickintoanoccupiedcellsaysnothing(GameTestHelper helper) {
+        BlockPos sillCell = new BlockPos(1, BASE_Y, 5);
+        helper.setBlock(sillCell, Blocks.STONE);
+        helper.setBlock(sillCell.east(), WarehouseRailBlock.along(Direction.Axis.X));
+        helper.setBlock(sillCell.north(), WarehouseRailBlock.along(Direction.Axis.Z));
+        BlockPos partCell = new BlockPos(5, BASE_Y, 1);
+        helper.setBlock(partCell, Blocks.STONE);
+
+        ClickingPlayer sill = holding(helper, WareworksBlocks.CRANE_DOOR_SILL.asItem(), 1);
+        helper.assertFalse(clickFloor(helper, sill, sillCell).consumesAction(), "a sill went into stone");
+        ClickingPlayer part = holding(helper, WareworksBlocks.CRANE_DOOR.asItem(), 1);
+        helper.assertFalse(clickFloor(helper, part, partCell).consumesAction(), "a part went into stone");
+        for (ClickingPlayer player : List.of(sill, part)) {
+            helper.assertTrue(player.toldKeys().isEmpty(), "told about an occupied cell: " + player.toldKeys());
+            helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "the item stays in the hand");
+        }
+        helper.assertBlockPresent(Blocks.STONE, sillCell);
+        helper.assertBlockPresent(Blocks.STONE, partCell);
         helper.succeed();
     }
 

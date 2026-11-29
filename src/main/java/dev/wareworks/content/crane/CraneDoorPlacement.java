@@ -4,9 +4,16 @@ import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
 
+import org.jetbrains.annotations.Nullable;
+
+import com.simibubi.create.AllSoundEvents;
+
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.util.WareworksLang;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -87,5 +94,12 @@ public final class CraneDoorPlacement {
                 .setValue(WarehouseRailBlock.CLOSED, false).setValue(WarehouseRailBlock.WATERLOGGED, false);
         level.setBlock(pos, WarehouseRailBlock.withConnections(level, pos, sill), Block.UPDATE_ALL);
         return SwapResult.SWAPPED;
+    }
+
+    /** Server: a refused placement or swap tells the player why (action bar) and plays Create's deny sound. */
+    public static void refuse(Level level, BlockPos pos, @Nullable Player player, String key) {
+        if (player instanceof ServerPlayer serverPlayer)
+            serverPlayer.displayClientMessage(WareworksLang.translateDirect(key), true);
+        AllSoundEvents.DENY.playOnServer(level, pos);
     }
 }
