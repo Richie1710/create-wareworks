@@ -768,11 +768,12 @@ public final class WareworksLang {
     /** {@code "Crane Door:"}: goggle header of every block of a crane door stack (issue #64, design §5.4). */
     public static final String GOGGLES_CRANE_DOOR = "gui.goggles.crane_door";
     /**
-     * {@code "Door %1$s high, crane needs %2$s"} (red): the stack is lower than the highest mast top the client has seen
-     * a crane bring near it since the door was loaded; {@code %1$s} the stack height, {@code %2$s} that need.
+     * {@code "Door height %1$s, crane needs %2$s"} (red): the stack is lower than the highest mast top the client has
+     * seen a crane bring near it since the door was loaded; {@code %1$s} the stack height in blocks, {@code %2$s} that
+     * need. The number stands alone, so a stack of one needs no singular form.
      */
     public static final String GOGGLES_CRANE_DOOR_TOO_LOW = "gui.goggles.crane_door_too_low";
-    /** {@code "%1$s high, enough for the cranes seen here"} (gray): every crane seen near it fits. */
+    /** {@code "Door height %1$s, enough for the cranes that came by"} (gray): every crane seen near it fits. */
     public static final String GOGGLES_CRANE_DOOR_HIGH_ENOUGH = "gui.goggles.crane_door_high_enough";
     /** {@code "No crane has come by since it was loaded"} (gray): the height warning has nothing to go on yet. */
     public static final String GOGGLES_CRANE_DOOR_NO_CRANE_SEEN = "gui.goggles.crane_door_no_crane_seen";

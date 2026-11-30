@@ -264,9 +264,9 @@ public final class PonderVisualScenario implements VisualScenario {
     }
 
     /**
-     * The lead of the scene's door stack must have drawn at least one frame fully open since the seek: the scene's crane
-     * stands in the door cell at this moment, and a Ponder level never calls {@code onLoad} on its block entities, so
-     * this is the check that the door finds a Ponder crane at all.
+     * The lead of the scene's door stack must have drawn at least one frame fully open since the seek: the scene's
+     * crane stands in the door cell at this moment, and a Ponder level never calls {@code onLoad} on its block
+     * entities, so this is the check that the door finds a Ponder crane at all.
      */
     private static void checkDoorOpen(VisualContext context) {
         StringBuilder seen = new StringBuilder();

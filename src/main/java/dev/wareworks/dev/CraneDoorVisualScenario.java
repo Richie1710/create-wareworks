@@ -75,28 +75,28 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
 
 /**
  * Scenario "cranedoor" (issue #64, design §5.3, §6.3): the crane door as it is drawn, closed, opening, open with a
- * crane, beside a resting crane, from both directions, for two cranes, tall, beside a parallel aisle and on a dock, with
- * and without Flywheel; a real trip through the door; a sill swap ahead of a running crane; a save, quit and rejoin with
- * the crane standing in the door; and a stack split by breaking its blocks.
+ * crane, beside a resting crane, from both directions, for two cranes, tall, beside a parallel aisle and on a dock,
+ * with and without Flywheel; a real trip through the door; a sill swap ahead of a running crane; a save, quit and
+ * rejoin with the crane standing in the door; and a stack split by breaking its blocks.
  * <p>
  * <b>Build</b> (origin = crane 1's dock, every position relative to it). Aisle A runs east along {@code z = 0}: the
- * controller at {@code x = -1}, dock 1 (mast 4), rails {@code x 1..12} with a sill at {@code x 6} and four door parts on
- * it (5 high), a stone wall across the aisle at {@code x 6} around the door, crane 2's member dock at {@code x 13} facing
- * back, an input at position 2 and a rack (interface and chest) at position 9 on the north side, so a stored stack
- * crosses the door. Aisle B runs parallel along {@code z = 2} with its own controller and dock (mast 6), rails
+ * controller at {@code x = -1}, dock 1 (mast 4), rails {@code x 1..12} with a sill at {@code x 6} and four door parts
+ * on it (5 high), a stone wall across the aisle at {@code x 6} around the door, crane 2's member dock at {@code x 13}
+ * facing back, an input at position 2 and a rack (interface and chest) at position 9 on the north side, so a stored
+ * stack crosses the door. Aisle B runs parallel along {@code z = 2} with its own controller and dock (mast 6), rails
  * {@code x 1..10}, a 7-high door at {@code x 4} between stone walls (the tall door) and another 7-high door at
- * {@code x 8}, which crane 1 passes in aisle A two blocks beside it ({@code parallel}). Three door parts stand directly on
- * dock B (the owner's ruling of 2026-11-27: a dock below counts like a rail), so they open for crane B at home. Creative
- * motors turn all three docks at {@value #MOTOR_RPM} RPM.
+ * {@code x 8}, which crane 1 passes in aisle A two blocks beside it ({@code parallel}). Three door parts stand directly
+ * on dock B (the owner's ruling of 2026-11-27: a dock below counts like a rail), so they open for crane B at home.
+ * Creative motors turn all three docks at {@value #MOTOR_RPM} RPM.
  * <p>
- * <b>The independent check</b> ({@link FrameWatch}): on <b>every rendered frame</b>, between the entity and block entity
- * stages of the level renderer, every door block's draw record is cleared, and after the block entities are drawn each
- * stack's lead must have drawn at most once and every other door block never. For each drawn frame the scenario computes
- * what the fixed rule requires on its own, from the docks it built ({@code level.getBlockEntity}, never the door code's
- * {@code ClientDockIndex}), each crane's drawn position ({@code renderOffset} at the partial tick the frame was drawn
- * at), the mast heights it set and the stacks it placed; a frame drawn less open than that, or with another
- * {@code required} than the door computed, fails the run. Every lead over a rail must also have been drawn fully open at
- * least once while a crane stood in its cell, or the check never ran for it.
+ * <b>The independent check</b> ({@link FrameWatch}): on <b>every rendered frame</b>, between the entity and block
+ * entity stages of the level renderer, every door block's draw record is cleared, and after the block entities are
+ * drawn each stack's lead must have drawn at most once and every other door block never. For each drawn frame the
+ * scenario computes what the fixed rule requires on its own, from the docks it built ({@code level.getBlockEntity},
+ * never the door code's {@code ClientDockIndex}), each crane's drawn position ({@code renderOffset} at the partial tick
+ * the frame was drawn at), the mast heights it set and the stacks it placed; a frame drawn less open than that, or with
+ * another {@code required} than the door computed, fails the run. Every lead over a rail must also have been drawn
+ * fully open at least once while a crane stood in its cell, or the check never ran for it.
  * <p>
  * Each check logs {@code cranedoor: CHECK PASS|FAIL <what> (<numbers>)}; the run fails at the end if any failed and
  * ends with {@code cranedoor: ALL CHECKS PASSED}.
@@ -162,7 +162,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
             DOOR_B_PARTS + 1, true);
     private static final ExpectedStack STACK_B_PARALLEL = new ExpectedStack("B8",
             new BlockPos(DOOR_B_PARALLEL_X, 0, AISLE_B_Z), DOOR_B_PARTS + 1, true);
-    private static final ExpectedStack STACK_ON_DOCK = new ExpectedStack("dock-B", DOCK_B.above(), DOCK_STACK_PARTS, true);
+    private static final ExpectedStack STACK_ON_DOCK = new ExpectedStack("dock-B", DOCK_B.above(), DOCK_STACK_PARTS,
+            true);
     private static final ExpectedStack STACK_SWAPPED = new ExpectedStack("A4", SWAP, 1, true);
     private static final ExpectedStack SPLIT_NO_SILL = new ExpectedStack("A6-no-sill", new BlockPos(DOOR_A_X, 1, 0),
             DOOR_A_PARTS, false);
@@ -191,7 +192,10 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     private static final double STOP_FROM_X = DOOR_A_X - 0.55;
     private static final double STOP_TO_X = DOOR_A_X + 0.1;
     private static final double TOLERANCE = 1e-9;
-    /** The fixed rule, written out here rather than read from the door code: within one block, with 1e-6 of rounding. */
+    /**
+     * The fixed rule, written out here rather than read from the door code: within one block, with 1e-6 of
+     * rounding.
+     */
     private static final double RULE_DISTANCE = 1.0;
     private static final double RULE_EPSILON = 1e-6;
     /** Half the width of a door's line across its travel axis. */
@@ -225,7 +229,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     private static final CameraView GOGGLE_B_TALL_VIEW = CameraView.of("goggles-b4", 1.8, 3.4, 2.5, 4.5, 3.4, 2.5);
     private static final CameraView GOGGLE_DOCK_VIEW = CameraView.of("goggles-dock", 2.8, 2.5, 2.5, 0.5, 2.5, 2.5);
 
-    // --- run state ----------------------------------------------------------------------------------------------------
+    // --- run state ---------------------------------------------------------------------------------------------------
     private final List<String> failures = new ArrayList<>();
     private int passedChecks;
     private final FrameWatch watch = new FrameWatch();
@@ -277,7 +281,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                     player.inventoryMenu.broadcastChanges();
                 });
         fly(script);
-        script.until(TAG + "wait until the client has every dock and door", this::clientReady, SCENE_READY_TIMEOUT_TICKS)
+        script.until(TAG + "wait until the client has every dock and door", this::clientReady,
+                SCENE_READY_TIMEOUT_TICKS)
                 .server(TAG + "run the three creative motors at " + MOTOR_RPM + " RPM",
                         (server, context) -> setMotors(server, context, MOTOR_RPM))
                 .client(TAG + "start the per-frame check of every door", context -> watch.start(context,
@@ -347,7 +352,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         // Door parts straight on dock B, as a schematic or /setblock can leave them (owner's ruling 2026-11-27).
         for (int y = 1; y <= DOCK_STACK_PARTS; y++)
             set(level, o.offset(DOCK_B).above(y), part());
-        LOGGER.info(PREFIX + TAG + "built at {}: aisle A x 1..{} (sill {}, {} parts), crane 2's dock {}, input {}, rack {};"
+        LOGGER.info(PREFIX + TAG
+                + "built at {}: aisle A x 1..{} (sill {}, {} parts), crane 2's dock {}, input {}, rack {};"
                         + " aisle B z {} x 1..{} (doors at {} and {}, {} parts each), {} parts on dock B", o, RAILS_A,
                 DOOR_A_X, DOOR_A_PARTS, DOCK_2, INPUT, RACK, AISLE_B_Z, RAILS_B, DOOR_B_TALL_X, DOOR_B_PARALLEL_X,
                 DOOR_B_PARTS, DOCK_STACK_PARTS);
@@ -393,7 +399,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 && one.mastHeight() == MAST_A && two.mastHeight() == MAST_A;
         if (ready) {
             aisleALength = one.aisleLength();
-            LOGGER.info(PREFIX + TAG + "warehouse A ready: {} cranes, crane 1's aisle {} long; crane B's aisle {} long, "
+            LOGGER.info(PREFIX + TAG
+                    + "warehouse A ready: {} cranes, crane 1's aisle {} long; crane B's aisle {} long, "
                     + "mast {}", controller.craneCount(), aisleALength, b.aisleLength(), b.mastHeight());
         }
         return ready;
@@ -438,7 +445,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         boolean ok = true;
         for (ExpectedStack stack : watch.expected()) {
             CraneDoorBlockEntity lead = door(context, stack.lead());
-            boolean match = lead.isLead() && lead.stackHeight() == stack.height() && lead.railBelow() == stack.railBelow();
+            boolean match = lead.isLead() && lead.stackHeight() == stack.height()
+                    && lead.railBelow() == stack.railBelow();
             ok &= match;
             numbers.append(String.format(Locale.ROOT, "%s lead=%s height=%d railBelow=%s; ", stack.label(),
                     lead.isLead(), lead.stackHeight(), lead.railBelow()));
@@ -450,7 +458,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 }
             }
         }
-        check(ok, "every stack is led by its lowest block with the height and rail the scenario built", numbers.toString());
+        check(ok, "every stack is led by its lowest block with the height and rail the scenario built",
+                numbers.toString());
     }
 
     // =================================================================================================================
@@ -495,7 +504,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         return status.toString().trim();
     }
 
-    // --- frozen client poses ------------------------------------------------------------------------------------------
+    // --- frozen client poses -----------------------------------------------------------------------------------------
 
     private void poses(VisualScript script) {
         script.client(TAG + "remember each client dock's network", context -> networks.clear());
@@ -527,11 +536,13 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         // open: crane 1 in the door cell, low and high
         script.client(TAG + "crane 1 in the door, level 0", context -> rest(context, DOCK_1, DOOR_A_X, 0.0));
         window(script);
-        script.client(TAG + "CHECK open low", context -> checkShown(context, STACK_A, 1.0, 1.0, "open: crane in the door, level 0"));
+        script.client(TAG + "CHECK open low", context -> checkShown(context, STACK_A, 1.0, 1.0,
+                "open: crane in the door, level 0"));
         script.shot("cranedoor-open-low");
         script.client(TAG + "crane 1 in the door, level 3", context -> rest(context, DOCK_1, DOOR_A_X, 3.0));
         window(script);
-        script.client(TAG + "CHECK open high", context -> checkShown(context, STACK_A, 1.0, 1.0, "open: crane in the door, level 3"));
+        script.client(TAG + "CHECK open high", context -> checkShown(context, STACK_A, 1.0, 1.0,
+                "open: crane in the door, level 3"));
         script.shot("cranedoor-open-high").camera(LIP).shot("cranedoor-open-lip");
 
         // other side: crane 2 comes from the east
@@ -552,7 +563,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
             rest(context, DOCK_2, DOOR_A_X + 1, 0.0);
         }).camera(WEST);
         window(script);
-        script.client(TAG + "CHECK two", context -> checkShown(context, STACK_A, 1.0, 1.0, "two cranes on both neighbour cells"));
+        script.client(TAG + "CHECK two", context -> checkShown(context, STACK_A, 1.0, 1.0,
+                "two cranes on both neighbour cells"));
         script.shot("cranedoor-two");
 
         // tall: crane B (mast 6) at the top of the 7-high door
@@ -733,8 +745,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
             boolean isSill = sill.getBlock() instanceof CraneDoorSillBlock
                     && sill.getValue(WarehouseRailBlock.AXIS) == Direction.Axis.X;
             check(isSill && !swapLanded.isEmpty() && swapJob != null,
-                    "a sill swapped in ahead of the running crane, in its path: no reroute, no pause, no safety stop, one job to "
-                            + "its end",
+                    "a sill swapped in ahead of the running crane, in its path: no reroute, no pause, no safety stop, "
+                            + "one job to its end",
                     "swap landed: " + swapLanded + "; job " + swapJob + " to " + swapTarget + "; " + watching.ticks()
                             + " ticks watched; rail now " + sill);
             census(server, "after the swap trip");
@@ -826,7 +838,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                                 .generatedSpeed.setValue(MOTOR_RPM))
                 .serverUntil(TAG + "wait until the second stack is in the rack and crane 1 is idle",
                         (server, context) -> delivered(server, context, 2 * STACK), TRIP_TIMEOUT_TICKS)
-                .server(TAG + "census after the second trip", (server, context) -> census(server, "after the second trip"))
+                .server(TAG + "census after the second trip", (server, context) -> census(server,
+                        "after the second trip"))
                 .serverUntil(TAG + "wait until crane 1 is home again", this::parked, PARKED_TIMEOUT_TICKS);
     }
 
@@ -1020,8 +1033,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
 
     /**
      * A block change with the ticks running: the frame check pauses, the server changes the block, waits for
-     * {@code settled}, the client's door blocks rescan, then the expectation becomes {@code after} (in place of door A's
-     * stacks) and the frame check resumes.
+     * {@code settled}, the client's door blocks rescan, then the expectation becomes {@code after} (in place of door
+     * A's stacks) and the frame check resumes.
      */
     private void change(VisualScript script, String what, VisualScript.ServerAction action,
             VisualScript.ServerCondition settled, List<ExpectedStack> after) {
@@ -1029,7 +1042,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 .server(TAG + what, action)
                 .serverUntil(TAG + "wait until the warehouse noticed: " + what, settled, SCENE_READY_TIMEOUT_TICKS)
                 .waitTicks(RESCAN_TICKS)
-                .client(TAG + "expect " + after.stream().map(ExpectedStack::label).toList() + " and resume", context -> {
+                .client(TAG + "expect " + after.stream().map(ExpectedStack::label).toList() + " and resume", context
+                        -> {
                     networks.clear();
                     watch.replaceDoorA(context, after);
                     watch.pause(false);
@@ -1193,7 +1207,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     private void verdict(VisualContext context) {
         watch.check();
         List<String> missing = watch.neverOpenedWithACrane();
-        check(missing.isEmpty(), "never closed over a crane: every frame drawn at least as open as the independent rule, "
+        check(missing.isEmpty(),
+                "never closed over a crane: every frame drawn at least as open as the independent rule, "
                         + "and every lead over a rail was drawn open with a crane in its cell",
                 watch.summary() + (missing.isEmpty() ? "" : "; never opened with a crane in its cell: " + missing));
         watch.stop();
@@ -1287,7 +1302,10 @@ public final class CraneDoorVisualScenario implements VisualScenario {
             this.paused = paused;
         }
 
-        /** Starts a window: the draws and the last drawn values are counted afresh, so a check reads this window only. */
+        /**
+         * Starts a window: the draws and the last drawn values are counted afresh, so a check reads this window
+         * only.
+         */
         void beginWindow() {
             windowDraws.clear();
             windowInView.clear();
@@ -1429,9 +1447,9 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                     if (rule.craneInCell()) {
                         rejoinOk = frame.displayed() >= 1.0 - TOLERANCE;
                         rejoinResult = String.format(Locale.ROOT, "first frame with crane 1 drawn in the door cell: "
-                                        + "displayed %.4f, required %.1f (frame %d; the new lead drew %d frame(s) before "
-                                        + "without the crane in its cell)", frame.displayed(), rule.required(), frames,
-                                leadFramesBeforeCrane);
+                                        + "displayed %.4f, required %.1f (frame %d; the new lead drew %d frame(s) "
+                                        + "before without the crane in its cell)", frame.displayed(), rule.required(),
+                                frames, leadFramesBeforeCrane);
                         rejoinArmed = false;
                         LOGGER.info(PREFIX + TAG + "rejoin: {}", rejoinResult);
                     } else {

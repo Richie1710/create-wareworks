@@ -198,7 +198,8 @@ class CraneDoorStackTest {
         }
         for (int cell = 0; cell < size; cell++)
             assertEquals(CraneDoorStack.isDoor(column.cell(cell)) ? 1 : 0, drawn[cell],
-                    "cap " + cap + ": cell " + cell + " (" + column.cell(cell) + ") is drawn " + drawn[cell] + " times");
+                    "cap " + cap + ": cell " + cell + " (" + column.cell(cell) + ") is drawn " + drawn[cell]
+                            + " times");
     }
 
     /** The run carried up cell by cell equals the run walked down from every cell, in every test column and cap. */

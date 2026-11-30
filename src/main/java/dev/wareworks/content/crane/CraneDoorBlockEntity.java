@@ -403,9 +403,9 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
      * Client: the goggles (design §5.4), the same on every block of a stack because they read its lead (none at all
      * when no lead is found). Without a rail below the stack only says that it stays closed. Otherwise the height line:
      * red when the stack is lower than the highest mast top a crane brought near it since it was loaded
-     * ({@link #highestNeed()}), gray when it is enough or no crane has come by yet. A stack on a plain rail or a dock adds that
-     * its rail level is not sealed; a sill adds when a rail across the travel axis connects to it (a branch the door
-     * does not close).
+     * ({@link #highestNeed()}), gray when it is enough or no crane has come by yet. A stack on a plain rail or a dock
+     * adds that its rail level is not sealed; a sill adds when a rail across the travel axis connects to it (a branch
+     * the door does not close).
      */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {

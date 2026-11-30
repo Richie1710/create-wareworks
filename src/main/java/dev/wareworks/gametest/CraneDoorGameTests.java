@@ -111,7 +111,8 @@ public final class CraneDoorGameTests {
         helper.assertValueEqual(network.rails(), 3, "rails of the network");
         helper.assertValueEqual(network.branchCount(), 1, "branches of the network");
         helper.assertValueEqual(network.firstBranchLength(), 3, "the sill is part of the aisle");
-        helper.assertTrue(WarehouseRailBlock.isOpenRail(helper.getBlockState(dock.east(2))), "the sill is an open rail");
+        helper.assertTrue(WarehouseRailBlock.isOpenRail(helper.getBlockState(dock.east(2))),
+                "the sill is an open rail");
         helper.succeed();
     }
 
@@ -169,7 +170,8 @@ public final class CraneDoorGameTests {
     /** Sill (both axes) and part: a full block in every respect the game asks, with light passing and no spawns. */
     @GameTest(template = EMPTY_7X5X7)
     public static void everylayerisafullblock(GameTestHelper helper) {
-        List<BlockPos> cells = List.of(new BlockPos(1, BASE_Y, 1), new BlockPos(3, BASE_Y, 1), new BlockPos(5, BASE_Y, 1));
+        List<BlockPos> cells = List.of(new BlockPos(1, BASE_Y, 1), new BlockPos(3, BASE_Y, 1), new BlockPos(5, BASE_Y,
+                1));
         helper.setBlock(cells.get(0), sill(Direction.Axis.X));
         helper.setBlock(cells.get(1), sill(Direction.Axis.Z));
         helper.setBlock(cells.get(2), part(Direction.Axis.X));
@@ -196,7 +198,8 @@ public final class CraneDoorGameTests {
         BlockPos anywhere = helper.absolutePos(cells.get(0));
         for (BlockState state : allStates()) {
             helper.assertTrue(sameShape(state.getShape(level, anywhere), Shapes.block()), state + ": outline");
-            helper.assertTrue(sameShape(state.getCollisionShape(level, anywhere), Shapes.block()), state + ": collision");
+            helper.assertTrue(sameShape(state.getCollisionShape(level, anywhere), Shapes.block()), state
+                    + ": collision");
         }
         helper.succeed();
     }
@@ -238,8 +241,10 @@ public final class CraneDoorGameTests {
                 "the bucket waterlogged the sill");
 
         helper.runAfterDelay(SETTLE_TICKS, () -> {
-            helper.assertTrue(helper.getBlockState(sillWater).getFluidState().is(Fluids.WATER), "the sill's water is there");
-            helper.assertTrue(helper.getBlockState(partWater).getFluidState().is(Fluids.WATER), "the part's water is there");
+            helper.assertTrue(helper.getBlockState(sillWater).getFluidState().is(Fluids.WATER),
+                    "the sill's water is there");
+            helper.assertTrue(helper.getBlockState(partWater).getFluidState().is(Fluids.WATER),
+                    "the part's water is there");
             BlockState sill = helper.getBlockState(sillPos);
             helper.assertTrue(sill.getBlock() instanceof CraneDoorSillBlock, "the sill stands");
             helper.assertFalse(sill.getValue(WarehouseRailBlock.WATERLOGGED), "the sill is waterlogged");
@@ -417,9 +422,9 @@ public final class CraneDoorGameTests {
     }
 
     /**
-     * A sill set over a rail by other means ({@code setBlock}, a schematic) pays no rail, also at a cell where a swap was
-     * cancelled in the same tick (the restore's {@code onRemove} forgot that swap's payout): nothing turns up in the
-     * player's inventory or in the world.
+     * A sill set over a rail by other means ({@code setBlock}, a schematic) pays no rail, also at a cell where a swap
+     * was cancelled in the same tick (the restore's {@code onRemove} forgot that swap's payout): nothing turns up in
+     * the player's inventory or in the world.
      */
     @GameTest(template = EMPTY_7X5X7)
     public static void asillsetoverarailgivesnothing(GameTestHelper helper) {
@@ -663,7 +668,8 @@ public final class CraneDoorGameTests {
         for (BlockPos cell : List.of(partPos, sillPos)) {
             BlockPos pos = helper.absolutePos(cell);
             BlockState state = level.getBlockState(pos);
-            helper.assertFalse(BlockMovementChecks.isMovementAllowed(state, level, pos), state + ": a contraption takes it");
+            helper.assertFalse(BlockMovementChecks.isMovementAllowed(state, level, pos), state
+                    + ": a contraption takes it");
             helper.assertFalse(PistonBaseBlock.isPushable(state, level, pos, Direction.EAST, false, Direction.EAST),
                     state + ": a piston pushes it");
         }

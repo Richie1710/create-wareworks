@@ -301,7 +301,7 @@ Side view along the aisle, crane coming from the west:
   still open for a crane, so no crane ever drives through a closed-drawn door, but the rail level is then not sealed and
   the goggles say so. Parts with **no rail anywhere below them** in their column (looking through air and parts) stay
   closed.
-* **Goggles** (every block of a stack says the same): the height line, red "Door 3 blocks high, crane needs 5" when the
+* **Goggles** (every block of a stack says the same): the height line, red "Door height 3, crane needs 5" when the
   stack is lower than the highest mast top a crane brought near it since the door was loaded (a client memo: it needs
   a crane to have come by, and it forgets a shortened mast only when the door is loaded again), gray otherwise or "No
   crane has come by since it was loaded"; gold "No sill: the rail level is not sealed"; gold "A rail joins the sill

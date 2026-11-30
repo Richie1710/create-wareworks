@@ -597,13 +597,16 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_WAREHOUSE_HOME_POINT), "Warehouse Home Point:");
         // Issue #64: what the goggles say about a crane door stack, the same on every block of it.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR), "Crane Door:");
-        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW), "Door %1$s blocks high, crane needs %2$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW),
+                "Door height %1$s, crane needs %2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_HIGH_ENOUGH),
-                "%1$s blocks high, enough for the cranes that came by");
+                "Door height %1$s, enough for the cranes that came by");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_CRANE_SEEN),
                 "No crane has come by since it was loaded");
-        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH), "A rail joins the sill from the side: the door does not close it");
-        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL), "No sill: the rail level is not sealed");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH),
+                "A rail joins the sill from the side: the door does not close it");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL),
+                "No sill: the rail level is not sealed");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_RAIL), "No rail below: it stays closed");
         for (HomePointStatus status : HomePointStatus.values()) {
             lang.accept(WareworksLang.key(status.langKey()), switch (status) {
@@ -1585,7 +1588,8 @@ public final class WareworksLangGen {
         tooltip(lang, "block.wareworks.crane_door_sill",
                 "A _rail_ that carries the bottom of a _Crane Door_ and closes the _rail level_.",
                 "When used on a rail",
-                "Replaces the rail in one step, in a _straight_ run only. _Sneak_ to place it beside the rail instead.");
+                "Replaces the rail in one step, in a _straight_ run only. _Sneak_ to place it beside the rail instead."
+                );
         tooltip(lang, "block.wareworks.crane_door",
                 "Stack it on a _sill_ up to the _mast top_: cranes pass, nothing else does.",
                 "When a crane comes",

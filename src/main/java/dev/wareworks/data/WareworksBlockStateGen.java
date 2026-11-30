@@ -455,7 +455,8 @@ public final class WareworksBlockStateGen {
     public static <T extends Block> NonNullBiConsumer<DataGenContext<Block, T>, RegistrateBlockstateProvider>
             craneDoorBlockProvider() {
         return (context, provider) -> {
-            ModelFile model = provider.models().getExistingFile(provider.modLoc("block/" + context.getName() + "/block"));
+            ModelFile model = provider.models().getExistingFile(provider.modLoc("block/" + context.getName()
+                    + "/block"));
             provider.getVariantBuilder(context.getEntry())
                     .forAllStatesExcept(state -> turned(model,
                                     state.getValue(BlockStateProperties.HORIZONTAL_AXIS) == Direction.Axis.Z ? 0

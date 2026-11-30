@@ -54,7 +54,8 @@ public final class WareworksPartialModels {
      * One block of a crane door curtain (issue #64, {@link CraneDoorRenderer}): slats on the north face of the cell, at
      * most 1 px deep ({@link CraneDoorLayout}); turned half around for the south face and a quarter for an X door.
      */
-    public static final PartialModel CRANE_DOOR_CURTAIN = PartialModel.of(Wareworks.asResource("block/crane_door/curtain"));
+    public static final PartialModel CRANE_DOOR_CURTAIN =
+            PartialModel.of(Wareworks.asResource("block/crane_door/curtain"));
     /** One slat of the curtain, drawn one by one where the rolled-up curtain crosses the top of its stack. */
     public static final PartialModel CRANE_DOOR_SLAT = PartialModel.of(Wareworks.asResource("block/crane_door/slat"));
     /** The 1 px bottom bar an open door leaves at the top of its stack. */

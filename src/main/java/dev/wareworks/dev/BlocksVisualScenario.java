@@ -351,7 +351,8 @@ public final class BlocksVisualScenario implements VisualScenario {
             // The crane door (issue #64), after the rails as in the creative tab: a sill on its own, then a sill with
             // three parts on it, both crossing the front camera's line so their closed curtains face it.
             new Exhibit("crane_door_sill", (level, pos) -> level.setBlockAndUpdate(pos,
-                    WareworksBlocks.CRANE_DOOR_SILL.getDefaultState().setValue(WarehouseRailBlock.AXIS, Direction.Axis.Z))),
+                    WareworksBlocks.CRANE_DOOR_SILL.getDefaultState().setValue(WarehouseRailBlock.AXIS,
+                            Direction.Axis.Z))),
             new Exhibit("crane_door", (level, pos) -> {
                 level.setBlockAndUpdate(pos, WareworksBlocks.CRANE_DOOR_SILL.getDefaultState()
                         .setValue(WarehouseRailBlock.AXIS, Direction.Axis.Z));

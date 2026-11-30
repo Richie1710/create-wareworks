@@ -18,9 +18,9 @@ import dev.wareworks.core.cranedoor.CraneDoorOpening;
 import dev.wareworks.core.cranedoor.DoorCrane;
 
 /**
- * The crane door's curtain models and the numbers the renderer draws them with (issue #64, design §5.2, §5.3): at most
- * one pixel deep, an open top lip of at most one pixel that clears the mast cap, a crane that cannot reach a closed
- * curtain outside the fixed rule's distance, a door block model that draws nothing, and Create textures only.
+ * The crane door's curtain models and the numbers the renderer draws them with (issue #64, design §5.2, §5.3): at
+ * most one pixel deep, an open top lip of at most one pixel that clears the mast cap, a crane that cannot reach a
+ * closed curtain outside the fixed rule's distance, a door block model that draws nothing, and Create textures only.
  */
 class CraneDoorLayoutTest {
     private static final Path BLOCK_MODELS = Path.of("src/main/resources/assets/wareworks/models/block");

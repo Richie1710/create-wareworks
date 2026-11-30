@@ -29,7 +29,7 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
    each bay, the terminal, the output, the crane and the crafter feeder (the tallest tooltip of all) in the **bottom row
    of your inventory**: the item name at the top of the Shift tooltip is on screen. **Does each one tell you what the
    block is for without reading like a telegram?**
-4. JEI/EMI shows **twenty** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
+4. JEI/EMI shows **twenty-seven** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
    shows a **brass hand** beside its precision mechanism, rails come out **4** at a time and include a **shaft**, the
    terminal takes a **precision mechanism** (not a funnel) like the controller, the output takes two **brass nuggets**
    the input does not, and the home point stays at the andesite tier (a rose quartz lamp over an andesite casing between
@@ -4266,7 +4266,7 @@ you get tired of waiting, and put it back before judging check 160.
     to close. Stand beside it while a busy crane passes many times. **Is it audible but not annoying, at the volume of
     the crane's own sounds?**
 535. **Do the goggles help?** With Engineer's Goggles look at a door that is lower than the mast after a crane came by
-    (red "Door 3 blocks high, crane needs 5"), at one that fits, at parts on a plain rail (gold "No sill"), at a sill with a
+    (red "Door height 3, crane needs 5"), at one that fits, at parts on a plain rail (gold "No sill"), at a sill with a
     rail joined from the side (gold) and at parts with no rail below. **Would you know what to fix?**
 536. **Play in the kept probe world.** The `cranedoor-climate` scenario leaves its world behind: copy
     `run/visual/saves/wareworks_visual_cranedoor_climate` into `run/saves`, then start

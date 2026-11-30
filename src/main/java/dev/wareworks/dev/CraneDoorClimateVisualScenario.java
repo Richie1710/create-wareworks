@@ -79,9 +79,9 @@ import net.neoforged.fml.ModList;
  * <b>Build</b> (origin = the sill, wall plane {@code x = 0}): two roofed rooms A (west, {@code x -7..-1}) and B (east,
  * {@code x 1..7}), interior 7 x 5 x 7, a stone wall at {@code x = 0}. The rail line runs west-east at origin height
  * through both rooms (controller and dock with a creative motor in A, the sill in the wall, four door parts above it,
- * rails on in B). A Cold Sweat hearth (with its own top, a smokestack block, and a redstone block on its heating sides) and a
- * Tough As Nails thermoregulator heat A; a lantern lights the door cell from A. A free-standing door outdoors measures
- * sky light.
+ * rails on in B). A Cold Sweat hearth (with its own top, a smokestack block, and a redstone block on its heating sides)
+ * and a Tough As Nails thermoregulator heat A; a lantern lights the door cell from A. A free-standing door outdoors
+ * measures sky light.
  * <p>
  * <b>Honesty rule:</b> a sealed read only counts next to a control in which the same read reports B (4a: the sill
  * swapped for a plain rail; 4b: the whole column open). Every read must also see room A. A closing check follows 4b:
@@ -99,8 +99,8 @@ import net.neoforged.fml.ModList;
  * <b>Logged only, by the owner's ruling of 2026-11-29</b> (Cold Sweat 2.4.5): the player pressed against the door from
  * B, because Cold Sweat counts a player as inside its area within about 0.7 blocks of any cell its paths entered, wall
  * cells included, and reads the same against the plain stone wall beside it (logged as a reference); and Cold Sweat in
- * control 4a, because it never spreads sideways through a lone 3 px rail even in a fresh rebuild. Every other read stays
- * a check. The slab above the door was dropped from the claim and from the build.
+ * control 4a, because it never spreads sideways through a lone 3 px rail even in a fresh rebuild. Every other read
+ * stays a check. The slab above the door was dropped from the claim and from the build.
  */
 public final class CraneDoorClimateVisualScenario implements VisualScenario {
     public static final String NAME = "cranedoor-climate";
@@ -119,9 +119,11 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
 
     private static final String COLD_SWEAT = "cold_sweat";
     private static final String TAN = "toughasnails";
-    private static final ResourceLocation HEARTH_BOTTOM = ResourceLocation.fromNamespaceAndPath(COLD_SWEAT, "hearth_bottom");
+    private static final ResourceLocation HEARTH_BOTTOM = ResourceLocation.fromNamespaceAndPath(COLD_SWEAT,
+            "hearth_bottom");
     private static final ResourceLocation HEARTH_TOP = ResourceLocation.fromNamespaceAndPath(COLD_SWEAT, "hearth_top");
-    private static final ResourceLocation THERMOREGULATOR = ResourceLocation.fromNamespaceAndPath(TAN, "thermoregulator");
+    private static final ResourceLocation THERMOREGULATOR = ResourceLocation.fromNamespaceAndPath(TAN,
+            "thermoregulator");
     private static final TagKey<Item> TAN_HEATING_FUEL = TagKey.create(Registries.ITEM,
             ResourceLocation.fromNamespaceAndPath(TAN, "thermoregulator_heating_fuel"));
 
@@ -293,7 +295,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
         script.freeze(true);
         for (boolean high : new boolean[] {false, true}) {
             String level = high ? "high" : "low";
-            script.client(TAG + "crane in the door, " + level, context -> showCrane(context, SILL_POSITION, high ? 3 : 0));
+            script.client(TAG + "crane in the door, " + level, context -> showCrane(context, SILL_POSITION,
+                    high ? 3 : 0));
             for (CameraView view : List.of(FROM_A, FROM_B, FROM_TOP))
                 script.camera(view).shot("probe-in-door-" + view.label() + "-" + level);
         }
@@ -315,7 +318,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
         ClientLevel level = context.minecraft().level;
         BlockPos base = origin;
         String crane = "crane=missing";
-        if (level != null && base != null && level.getBlockEntity(base.offset(DOCK)) instanceof StackerCraneBlockEntity dock) {
+        if (level != null && base != null
+                && level.getBlockEntity(base.offset(DOCK)) instanceof StackerCraneBlockEntity dock) {
             CranePose pose = dock.craneState().pose();
             crane = String.format(Locale.ROOT, "crane=%.1f/%.1f aisle=%d", pose.x(), pose.y(), dock.aisleLength());
         }
@@ -404,7 +408,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
         set(level, base.offset(HEARTH).above(), top.defaultBlockState());
         set(level, base.offset(HEARTH).east(), Blocks.REDSTONE_BLOCK.defaultBlockState());
         set(level, base.offset(HEARTH).south(), Blocks.REDSTONE_BLOCK.defaultBlockState());
-        BlockState thermo = withProperty(require(thermoregulator, "thermoregulator").defaultBlockState(), "facing", "east");
+        BlockState thermo = withProperty(require(thermoregulator, "thermoregulator").defaultBlockState(), "facing",
+                "east");
         thermo = withPropertyIfPresent(thermo, "enabled", "true");
         set(level, base.offset(THERMO), thermo);
         set(level, base.offset(LANTERN), Blocks.LANTERN.defaultBlockState());
@@ -417,7 +422,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
     }
 
     private static void placeDoor(ServerLevel level, BlockPos sill) {
-        set(level, sill, WareworksBlocks.CRANE_DOOR_SILL.getDefaultState().setValue(WarehouseRailBlock.AXIS, Direction.Axis.X));
+        set(level, sill, WareworksBlocks.CRANE_DOOR_SILL.getDefaultState().setValue(WarehouseRailBlock.AXIS,
+                Direction.Axis.X));
         for (int y = 1; y <= DOOR_PARTS; y++)
             set(level, sill.above(y), WareworksBlocks.CRANE_DOOR.getDefaultState().setValue(CraneDoorBlock.AXIS,
                     Direction.Axis.X));
@@ -446,7 +452,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
         return property == null ? state : withValue(state, property, value);
     }
 
-    private static <T extends Comparable<T>> BlockState withValue(BlockState state, Property<T> property, String value) {
+    private static <T extends Comparable<T>> BlockState withValue(BlockState state, Property<T> property,
+            String value) {
         T parsed = property.getValue(value).orElseThrow(() -> new VisualTestException(
                 "property " + property.getName() + " has no value " + value));
         return state.setValue(property, parsed);
@@ -507,8 +514,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
     /**
      * Waits until both mods have rebuilt after a change: the expected state reached (B clear or B reached, A seen),
      * Tough As Nails filled at least three times since the change, and Cold Sweat's path count unchanged for 200 ticks.
-     * A wait that does not reach the expected state within 1200 ticks is a failure (recorded, and the run goes on so the
-     * other numbers are still measured).
+     * A wait that does not reach the expected state within 1200 ticks is a failure (recorded, and the run goes on so
+     * the other numbers are still measured).
      */
     private void settle(VisualScript script, String what, Expect expect) {
         script.server(TAG + "start waiting: " + what, (server, context) -> {
@@ -535,7 +542,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
                 case LEAK -> bCold && bTan;
                 case LEAK_TAN_ONLY -> bTan;
             };
-            serverStatus = String.format(Locale.ROOT, "waiting=%s cs=%d(B%d) tan=%d(B%d)", what.replace(' ', '_'), count,
+            serverStatus = String.format(Locale.ROOT, "waiting=%s cs=%d(B%d) tan=%d(B%d)", what.replace(' ', '_'),
+                    count,
                     inB(climate.coldSweat()).size(), climate.tan().size(), inB(climate.tan()).size());
             if (reached && !changeSeen) {
                 changeSeen = true;
@@ -545,7 +553,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
             boolean settled = reached && now - changeTick >= TAN_FILL_TICKS
                     && now - lastCountChangeTick >= COLD_SWEAT_STABLE_TICKS;
             if (settled) {
-                LOGGER.info(PREFIX + TAG + "{}: settled after {} ticks ({})", what, now - changeTick, describe(climate));
+                LOGGER.info(PREFIX + TAG + "{}: settled after {} ticks ({})", what, now - changeTick,
+                        describe(climate));
                 return true;
             }
             if (!reached && now - changeTick >= CHANGE_TIMEOUT_TICKS) {
@@ -647,10 +656,12 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
                                 + "areaContainsEntity={} (A side: {}); " + CS_PLAYER_REASON, moment, where,
                         inB.coldSweatInside(), inA.coldSweatInside());
                 check(!inB.tanInside(), "[" + moment + "] Tough As Nails: player in B pressed against the door ("
-                        + where + ") has no effect", "feet=" + inB.tanFeet() + " head=" + inB.tanHead() + " (A side: feet="
+                        + where + ") has no effect", "feet=" + inB.tanFeet() + " head=" + inB.tanHead()
+                                + " (A side: feet="
                         + inA.tanFeet() + " head=" + inA.tanHead() + ")");
                 check(inA.coldSweatInside() && inA.tanInside(), "[" + moment + "] both reads see the player in A "
-                        + "pressed against the door (" + where + ")", "coldsweat=" + inA.coldSweatInside() + " tan feet="
+                        + "pressed against the door (" + where + ")", "coldsweat=" + inA.coldSweatInside()
+                                + " tan feet="
                         + inA.tanFeet() + " head=" + inA.tanHead());
                 // Reference, not a check: the same read against the plain stone wall two cells beside the door.
                 PlayerRead wall = playerRead(server, 1.30, feet, 2.5);
@@ -663,7 +674,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
             int door = level.getBrightness(LightLayer.BLOCK, base().offset(LIGHT_DOOR_CELL));
             int b = level.getBrightness(LightLayer.BLOCK, base().offset(LIGHT_B_CELL));
             int a = level.getBrightness(LightLayer.BLOCK, base().offset(LIGHT_DOOR_CELL).west());
-            LOGGER.info(PREFIX + TAG + "INFO [{}] block light with the door: A cell {} door cell {} B cell {}", moment, a,
+            LOGGER.info(PREFIX + TAG + "INFO [{}] block light with the door: A cell {} door cell {} B cell {}", moment,
+                    a,
                     door, b);
             if (lightDoorWithDoor < 0) {
                 lightDoorWithDoor = door;
@@ -789,7 +801,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
                     ? now.getValue(WarehouseRailBlock.AXIS) == expected.getValue(WarehouseRailBlock.AXIS)
                     : now.getValue(CraneDoorBlock.AXIS) == expected.getValue(CraneDoorBlock.AXIS));
             if (!same)
-                throw new VisualTestException("the door column was not restored at y0+" + y + ": " + now + " instead of "
+                throw new VisualTestException("the door column was not restored at y0+" + y + ": " + now
+                        + " instead of "
                         + expected);
         }
         LOGGER.info(PREFIX + TAG + "door column restored: {}", savedColumn);
@@ -799,20 +812,22 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
 
     /**
      * After every change of the column, Cold Sweat's heat area is rebuilt from scratch with the mod's own
-     * {@code HearthBlockEntity#resetPaths()}, as for a hearth placed in that build. The first run showed why: Cold Sweat
-     * only rebuilds around a changed block that its paths or blocked marks already touch, and its paths had never touched
-     * the sill, so swapping the sill for a rail (control 4a) changed nothing in 1200 ticks. A stale heat area would make
-     * every read after a change prove nothing, so the reads always see a fresh one. The dump before the reset is logged.
+     * {@code HearthBlockEntity#resetPaths()}, as for a hearth placed in that build. The first run showed why: Cold
+     * Sweat only rebuilds around a changed block that its paths or blocked marks already touch, and its paths had never
+     * touched the sill, so swapping the sill for a rail (control 4a) changed nothing in 1200 ticks. A stale heat area
+     * would make every read after a change prove nothing, so the reads always see a fresh one. The dump before the
+     * reset is logged.
      */
     private void rebuildColdSweat(ServerLevel level, String why) {
         logColumn(level, why + ", before Cold Sweat's rebuild");
         call(hearth(level), "resetPaths", new Class<?>[0]);
-        LOGGER.info(PREFIX + TAG + "{}: Cold Sweat's heat area reset (HearthBlockEntity#resetPaths), it rebuilds now", why);
+        LOGGER.info(PREFIX + TAG + "{}: Cold Sweat's heat area reset (HearthBlockEntity#resetPaths), it rebuilds now",
+                why);
     }
 
     /**
-     * Cold Sweat's view of the cells around the door column, in the line's plane ({@code z = 0}), one row per height from
-     * the floor below to the cell above the roof: {@code P} a path, {@code F} a frozen path (spread finished),
+     * Cold Sweat's view of the cells around the door column, in the line's plane ({@code z = 0}), one row per height
+     * from the floor below to the cell above the roof: {@code P} a path, {@code F} a frozen path (spread finished),
      * {@code x} a blocked mark (a path tried to enter and was refused), {@code .} nothing.
      */
     private void logColumn(ServerLevel level, String moment) {
@@ -843,11 +858,11 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
     }
 
     /**
-     * Check 3 (owner, 2026-11-29): the door closed on a passage that is already heated, the realistic retrofit. Both mods
-     * must reach B through the open column first; then sill and parts go back by {@code setBlock} with nothing that
-     * rebuilds Cold Sweat, and within {@value #CHANGE_TIMEOUT_TICKS} ticks both mods must have left B on their own while
-     * still heating A (an area that vanished would read B 0 too), and stay so for {@value #CLOSED_HOLD_TICKS} ticks. A
-     * Cold Sweat that keeps heat in B is a failed check with its cell map, not something to work around.
+     * Check 3 (owner, 2026-11-29): the door closed on a passage that is already heated, the realistic retrofit. Both
+     * mods must reach B through the open column first; then sill and parts go back by {@code setBlock} with nothing
+     * that rebuilds Cold Sweat, and within {@value #CHANGE_TIMEOUT_TICKS} ticks both mods must have left B on their own
+     * while still heating A (an area that vanished would read B 0 too), and stay so for {@value #CLOSED_HOLD_TICKS}
+     * ticks. A Cold Sweat that keeps heat in B is a failed check with its cell map, not something to work around.
      */
     private void closeOnHeatedPassage(VisualScript script) {
         script.server(TAG + "closing check: both mods heat B through the open column, then the door is closed",
@@ -900,10 +915,12 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
                 return false;
             logColumn(level, "closing, " + (now - closeTick) + " ticks after the door went back");
             if (held)
-                LOGGER.info(PREFIX + TAG + "INFO [closing] B stayed clear with A heated for {} ticks (from tick {} to {} "
+                LOGGER.info(PREFIX + TAG
+                        + "INFO [closing] B stayed clear with A heated for {} ticks (from tick {} to {} "
                         + "after closing, {} relapse(s) before)", now - holdStartTick, holdStartTick - closeTick,
                         now - closeTick, holdBreaks);
-            String numbers = String.format(Locale.ROOT, "Cold Sweat B clear (A heated) after %s, Tough As Nails after %s "
+            String numbers = String.format(Locale.ROOT,
+                    "Cold Sweat B clear (A heated) after %s, Tough As Nails after %s "
                             + "(ticks after closing); held %s ticks; relapses %d; %s; Cold Sweat door-column cells %s",
                     coldClearTick < 0 ? "never" : String.valueOf(coldClearTick - closeTick),
                     tanClearTick < 0 ? "never" : String.valueOf(tanClearTick - closeTick),
@@ -911,7 +928,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
                     positionsOf(inColumn(climate.coldSweat())));
             check(held && coldSealed, "[closing] Cold Sweat leaves B and keeps heating A when the door is closed on a "
                     + "heated passage, without a rebuild, for " + CLOSED_HOLD_TICKS + " ticks", numbers);
-            check(held && tanSealed, "[closing] Tough As Nails leaves B and keeps filling A when the door is closed on a "
+            check(held && tanSealed,
+                    "[closing] Tough As Nails leaves B and keeps filling A when the door is closed on a "
                     + "heated passage, for " + CLOSED_HOLD_TICKS + " ticks", numbers);
             return true;
         }, CHANGE_TIMEOUT_TICKS + CLOSED_HOLD_TICKS + 400);
@@ -944,8 +962,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
 
     /**
      * Six small mobs, one at a time (a mob alone at the door; six in a one-wide door jam each other, which in the first
-     * run let only the baby zombie through the open column), each for {@value #MOB_EACH_TICKS} ticks with a walk order to
-     * the centre of B every {@value #MOB_ORDER_INTERVAL} ticks: {@value #MOB_RUN_TICKS} ticks for the six.
+     * run let only the baby zombie through the open column), each for {@value #MOB_EACH_TICKS} ticks with a walk order
+     * to the centre of B every {@value #MOB_ORDER_INTERVAL} ticks: {@value #MOB_RUN_TICKS} ticks for the six.
      */
     private void mobRun(VisualScript script, String moment, MobExpect expect) {
         script.server(TAG + "mobs (" + moment + "): start", (server, context) -> {
@@ -1045,7 +1063,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
                     "[mobs " + moment + "] no small mob enters the door cell or finds a path to B", numbers);
             case SOME_CROSS -> check(inB > 0, "[mobs " + moment + "] control: at least one small mob reaches B through "
                     + "the open column", inB + " in B, " + reachingPaths + " with a path to B; " + numbers);
-            case INFORMATION -> LOGGER.info(PREFIX + TAG + "INFO [mobs {}] {} in B, {} with a path to B: {}", moment, inB,
+            case INFORMATION -> LOGGER.info(PREFIX + TAG + "INFO [mobs {}] {} in B, {} with a path to B: {}", moment,
+                    inB,
                     reachingPaths, numbers);
         }
     }
@@ -1072,7 +1091,8 @@ public final class CraneDoorClimateVisualScenario implements VisualScenario {
             throw new VisualTestException("no client level for the light colour");
         for (BlockPos offset : List.of(LIGHT_DOOR_CELL, LIGHT_DOOR_CELL.west(), LIGHT_B_CELL, SILL)) {
             int packed = LevelRenderer.getLightColor(level, base().offset(offset));
-            LOGGER.info(PREFIX + TAG + "INFO client LevelRenderer.getLightColor at {} (relative {}): packed {} block {} "
+            LOGGER.info(PREFIX + TAG
+                    + "INFO client LevelRenderer.getLightColor at {} (relative {}): packed {} block {} "
                             + "sky {}", base().offset(offset), offset, packed, LightTexture.block(packed),
                     LightTexture.sky(packed));
         }
