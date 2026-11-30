@@ -15,6 +15,7 @@ import dev.engine_room.flywheel.lib.model.baked.PartialModel;
 import dev.engine_room.flywheel.lib.transform.TransformStack;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseLayout;
+import dev.wareworks.content.crane.ClientDockIndex;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.crane.CranePose;
@@ -87,6 +88,8 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         Level level = crane.getLevel();
         if (level == null)
             return;
+        // Crane doors find the cranes through this index; a Ponder level may never call the dock's onLoad (issue #64).
+        ClientDockIndex.add(level, crane);
         BlockState state = crane.getBlockState();
         CranePose pose = crane.renderPose(partialTicks);
         WarehouseLayout warehouse = crane.warehouse();
@@ -256,6 +259,14 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
      */
     @Override
     public int getViewDistance() {
+        return craneViewDistance();
+    }
+
+    /**
+     * {@link #getViewDistance()} as a static value, for the renderers that must be visible at least as far as a crane
+     * (the crane door, issue #64).
+     */
+    public static int craneViewDistance() {
         int reach = Math.min(WareworksConfig.maxNetworkRails(),
                 WareworksConfig.maxBranches() * WareworksConfig.maxAisleLength());
         return BASE_VIEW_DISTANCE + reach + WareworksConfig.maxMastHeight();

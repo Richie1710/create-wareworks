@@ -51,6 +51,17 @@ teleported: every item you put in or take out is carried by the crane, where you
   block two runs share is a corner or a junction the crane turns at. Every straight run is **one** aisle with one
   letter, however many junctions it passes through, and a rack standing beside a corner or a junction belongs to the
   aisle its interface faces away from. A **wrench closes a rail**, which is how you keep one out of the warehouse.
+* **Crane Door** (sill and door parts, [issue #64](https://github.com/Richie1710/create-wareworks/issues/64)): a roller
+  door that lets cranes drive through a wall between two rooms. Use a **Crane Door Sill** on a rail in a straight run
+  and it takes the rail's place in one step (sneak to place one beside the rail instead), then stack **Crane Doors** on
+  it up to the top of the mast. The door belongs **in a wall of full blocks**: it rolls up for a crane on its line and
+  closes behind it, but for the game it is always a **closed full block**, at rail level too, so mobs, items and players
+  never pass (build a door of your own beside it) and it never stops a crane. Seen from the side, a door standing on its
+  own shows only its two thin curtains. Sealing is only its shape: tested airtight with **Tough As Nails 10.1.0.13**,
+  and with **Cold Sweat 2.4.5** it stops the hearth's heat like a solid wall (Cold Sweat still warms a player standing
+  right against any one-block wall). Nothing is promised for other mods. Its goggles warn when the door is lower than a
+  crane's mast top, when a stack stands on a plain rail or a dock instead of a sill (the rail level is then not sealed)
+  and when a rail joins the sill from the side.
 * **Warehouse Controller**: sits behind the dock, letters every aisle of its warehouse (the first from its own value box,
   each further one the next free letter), finds storage locations and stations, keeps a stock index and plans store and
   retrieve jobs. It never moves items itself. Its goggles say how big the warehouse is, which aisles it has and — if the

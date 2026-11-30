@@ -1,0 +1,7 @@
+{
+	"credit": "Crane door part (issue #64): the static model draws nothing; CraneDoorRenderer draws the curtains",
+	"textures": {
+		"particle": "create:block/andesite_casing"
+	},
+	"elements": []
+}

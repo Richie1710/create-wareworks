@@ -3,14 +3,17 @@ package dev.wareworks.dev;
 import static dev.wareworks.dev.VisualTestHarness.LOGGER;
 import static dev.wareworks.dev.VisualTestHarness.PREFIX;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
 import com.tterrag.registrate.util.entry.ItemProviderEntry;
 
+import dev.wareworks.content.crane.CraneDoorBlockEntity;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
+import net.createmod.ponder.api.level.PonderLevel;
 import net.createmod.ponder.api.registration.SceneRegistryAccess;
 import net.createmod.ponder.foundation.PonderIndex;
 import net.createmod.ponder.foundation.PonderScene;
@@ -20,6 +23,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
@@ -58,6 +62,10 @@ public final class PonderVisualScenario implements VisualScenario {
      */
     private static final int[] MOMENT_PERCENT = {20, 60, 90};
     private static final String[] MOMENT_LABEL = {"start", "middle", "end"};
+    private static final String DOOR_SILL_LABEL = "door-sill";
+    /** The subject after whose middle shot the door's drawn frames are checked (Review Focus 4 of the door plan). */
+    private static final String CRANE_DOOR_LABEL = "crane-door";
+    private static final double FULLY_OPEN = 1.0 - 1e-9;
 
     /**
      * One pondered item.
@@ -78,6 +86,9 @@ public final class PonderVisualScenario implements VisualScenario {
             // the two cranes that share one warehouse.
             new Subject("crane", WareworksBlocks.STACKER_CRANE, 4),
             new Subject("rail", WareworksBlocks.WAREHOUSE_RAIL, 4),
+            // Issue #64: the crane door's one scene, shown by both of its blocks.
+            new Subject(DOOR_SILL_LABEL, WareworksBlocks.CRANE_DOOR_SILL, 1),
+            new Subject(CRANE_DOOR_LABEL, WareworksBlocks.CRANE_DOOR, 1),
             new Subject("controller", WareworksBlocks.WAREHOUSE_CONTROLLER, 2),
             new Subject("interface", WareworksBlocks.WAREHOUSE_INTERFACE, 3),
             // M26 (issue #18) adds the package door, which both stations show: it is the same Packager on either side
@@ -177,9 +188,17 @@ public final class PonderVisualScenario implements VisualScenario {
             for (int moment = 0; moment < percents.length; moment++) {
                 int percent = percents[moment];
                 script.client("ponder: seek " + subject.label() + " scene " + sceneIndex + " to " + percent + "%",
-                                context -> seek(context, percent))
-                        .waitTicks(SEEK_SETTLE_TICKS)
+                                context -> seek(context, percent));
+                boolean doorCheck = subject.label().equals(CRANE_DOOR_LABEL) && sceneIndex == 0
+                        && labels[moment].equals(MOMENT_LABEL[1]);
+                if (doorCheck)
+                    script.client("ponder: record what the crane door draws from now on",
+                            PonderVisualScenario::recordDoorFrames);
+                script.waitTicks(SEEK_SETTLE_TICKS)
                         .shot(subject.label() + "-s" + sceneIndex + "-" + labels[moment]);
+                if (doorCheck)
+                    script.client("ponder: check the crane door drew open for the scene's crane",
+                            PonderVisualScenario::checkDoorOpen);
             }
         }
 
@@ -224,6 +243,47 @@ public final class PonderVisualScenario implements VisualScenario {
             throw new VisualTestException("Ponder scene " + scene.getId() + " has no length; it schedules no idle()");
         ui.seekToTime(Math.max(1, total * percent / 100));
         LOGGER.info(PREFIX + "ponder: {} at {}/{} ticks", scene.getId(), scene.getCurrentTime(), total);
+    }
+
+    /** The scene's crane door blocks; Ponder may replace them, so they are looked up again at every step. */
+    private static List<CraneDoorBlockEntity> doorBlocks(VisualContext context) {
+        PonderLevel world = requireUi(context).getActiveScene().getWorld();
+        List<CraneDoorBlockEntity> doors = new ArrayList<>();
+        for (BlockEntity blockEntity : world.getBlockEntities())
+            if (blockEntity instanceof CraneDoorBlockEntity door)
+                doors.add(door);
+        if (doors.isEmpty())
+            throw new VisualTestException("the crane door scene has no crane door block at "
+                    + requireUi(context).getActiveScene().getCurrentTime() + " ticks");
+        return doors;
+    }
+
+    /** Starts the draw records of every door block, so the frames after the seek are kept. */
+    private static void recordDoorFrames(VisualContext context) {
+        doorBlocks(context).forEach(CraneDoorBlockEntity::resetDrawn);
+    }
+
+    /**
+     * The lead of the scene's door stack must have drawn at least one frame fully open since the seek: the scene's
+     * crane stands in the door cell at this moment, and a Ponder level never calls {@code onLoad} on its block
+     * entities, so this is the check that the door finds a Ponder crane at all.
+     */
+    private static void checkDoorOpen(VisualContext context) {
+        StringBuilder seen = new StringBuilder();
+        boolean open = false;
+        for (CraneDoorBlockEntity door : doorBlocks(context)) {
+            if (!door.isLead())
+                continue;
+            List<CraneDoorBlockEntity.DrawnFrame> frames = door.drawnSinceReset();
+            double most = frames.stream().mapToDouble(CraneDoorBlockEntity.DrawnFrame::displayed).max().orElse(-1.0);
+            open |= most >= FULLY_OPEN;
+            seen.append(String.format(Locale.ROOT, "lead %s height %d: %d frame(s), most open %.3f; ",
+                    door.getBlockPos().toShortString(), door.stackHeight(), door.drawnCountSinceReset(), most));
+        }
+        if (!open)
+            throw new VisualTestException("ponder: the crane door drew no fully open frame for the scene's crane: "
+                    + seen);
+        LOGGER.info(PREFIX + "ponder: CHECK PASS crane door open for the scene's crane ({})", seen.toString().trim());
     }
 
     private static Optional<PonderUI> activeUi(VisualContext context) {

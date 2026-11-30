@@ -41,6 +41,9 @@ public final class WareworksPonderTags {
         entries.addToTag(WAREHOUSE)
                 .add(WareworksBlocks.STACKER_CRANE)
                 .add(WareworksBlocks.WAREHOUSE_RAIL)
+                // The crane door's sill and part go into the rail line (issue #64), so they stand beside the rail.
+                .add(WareworksBlocks.CRANE_DOOR_SILL)
+                .add(WareworksBlocks.CRANE_DOOR)
                 .add(WareworksBlocks.WAREHOUSE_CONTROLLER)
                 .add(WareworksBlocks.WAREHOUSE_INTERFACE)
                 .add(WareworksBlocks.WAREHOUSE_INPUT)

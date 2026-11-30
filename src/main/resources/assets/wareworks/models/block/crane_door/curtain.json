@@ -1,0 +1,100 @@
+{
+	"credit": "Crane door curtain (issue #64): one block of slats on the north face, at most 1 px deep; drawn only by CraneDoorRenderer",
+	"textures": {
+		"slats": "create:block/andesite_door_side",
+		"casing": "create:block/andesite_casing",
+		"particle": "create:block/andesite_casing"
+	},
+	"elements": [
+		{
+			"name": "slat_0",
+			"from": [0, 0, 0.1],
+			"to": [16, 2, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"down": {"uv": [0, 0, 16, 1], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "slat_1",
+			"from": [0, 2, 0.1],
+			"to": [16, 4, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "slat_2",
+			"from": [0, 4, 0.1],
+			"to": [16, 6, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "slat_3",
+			"from": [0, 6, 0.1],
+			"to": [16, 8, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "slat_4",
+			"from": [0, 8, 0.1],
+			"to": [16, 10, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "slat_5",
+			"from": [0, 10, 0.1],
+			"to": [16, 12, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "slat_6",
+			"from": [0, 12, 0.1],
+			"to": [16, 14, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"}
+			}
+		},
+		{
+			"name": "slat_7",
+			"from": [0, 14, 0.1],
+			"to": [16, 16, 1],
+			"faces": {
+				"north": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"south": {"uv": [0, 1, 16, 3], "texture": "#slats"},
+				"east": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"west": {"uv": [0, 0, 1, 2], "texture": "#casing"},
+				"up": {"uv": [0, 0, 16, 1], "texture": "#casing"}
+			}
+		}
+	]
+}

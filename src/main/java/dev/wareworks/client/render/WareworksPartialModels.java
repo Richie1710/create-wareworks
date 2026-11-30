@@ -4,8 +4,9 @@ import dev.engine_room.flywheel.lib.model.baked.PartialModel;
 import dev.wareworks.Wareworks;
 
 /**
- * Partial models drawn by this mod's renderers — the animated stacker crane ({@code docs/stacker-crane.md} §7) and the
- * pallet a broken rack bay leaves behind ({@code docs/warehouse-system.md} §3.8) — client only.
+ * Partial models drawn by this mod's renderers — the animated stacker crane ({@code docs/stacker-crane.md} §7), the
+ * pallet a broken rack bay leaves behind ({@code docs/warehouse-system.md} §3.8) and the crane door's curtains
+ * (issue #64) — client only.
  * <p>
  * Model files: {@code assets/wareworks/models/block/<folder>/<name>.json}, hand-made Blockbench JSON with Create
  * textures. The crane's are authored like the dock block model: the aisle direction points <b>north</b> (-Z), the crane's right
@@ -48,6 +49,17 @@ public final class WareworksPartialModels {
      * before, because a block state carries somebody else's textures with it.
      */
     public static final PartialModel PALLET_DECK = PartialModel.of(Wareworks.asResource("block/pallet/deck"));
+
+    /**
+     * One block of a crane door curtain (issue #64, {@link CraneDoorRenderer}): slats on the north face of the cell, at
+     * most 1 px deep ({@link CraneDoorLayout}); turned half around for the south face and a quarter for an X door.
+     */
+    public static final PartialModel CRANE_DOOR_CURTAIN =
+            PartialModel.of(Wareworks.asResource("block/crane_door/curtain"));
+    /** One slat of the curtain, drawn one by one where the rolled-up curtain crosses the top of its stack. */
+    public static final PartialModel CRANE_DOOR_SLAT = PartialModel.of(Wareworks.asResource("block/crane_door/slat"));
+    /** The 1 px bottom bar an open door leaves at the top of its stack. */
+    public static final PartialModel CRANE_DOOR_LIP = PartialModel.of(Wareworks.asResource("block/crane_door/lip"));
 
     private WareworksPartialModels() {
     }

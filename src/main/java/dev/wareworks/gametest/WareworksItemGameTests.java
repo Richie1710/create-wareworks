@@ -68,6 +68,8 @@ public final class WareworksItemGameTests {
     private static final int ONE = 1;
     /** Rails per craft since the M9 rebalance (was 8): aisle length is capacity, so it carries a real cost. */
     private static final int RAILS_PER_CRAFT = 4;
+    /** Crane door parts per craft (issue #64): a door is usually several parts high. */
+    private static final int CRANE_DOOR_PARTS_PER_CRAFT = 2;
     /** Width of the crane's mechanical crafting pattern (3 x 4, mirrored accepted). */
     private static final int CRANE_WIDTH = 3;
 
@@ -367,6 +369,8 @@ public final class WareworksItemGameTests {
         CreativeModeTab tab = WareworksCreativeTabs.BASE.get();
         List<Item> shown = tab.getDisplayItems().stream().map(ItemStack::getItem).toList();
         helper.assertValueEqual(shown, List.of(WareworksBlocks.STACKER_CRANE.asItem(), WareworksBlocks.WAREHOUSE_RAIL.asItem(),
+                // The crane door's sill and part directly after the rail (issue #64): the sill is a rail.
+                WareworksBlocks.CRANE_DOOR_SILL.asItem(), WareworksBlocks.CRANE_DOOR.asItem(),
                 WareworksBlocks.WAREHOUSE_CONTROLLER.asItem(), WareworksBlocks.WAREHOUSE_INTERFACE.asItem(),
                 // The three rack bays stand directly after the interface, weakest first (M28, issue #20): an
                 // interface turns somebody else's inventory into a storage location, a bay is one.
@@ -419,6 +423,14 @@ public final class WareworksItemGameTests {
                         List.of(IngredientSpec.of(INDUSTRIAL_IRON_BLOCK), IngredientSpec.of(ANDESITE_ALLOY),
                                 IngredientSpec.of(INDUSTRIAL_IRON_BLOCK), IngredientSpec.of(ANDESITE_ALLOY),
                                 IngredientSpec.of(SHAFT))),
+                // The crane door (issue #64), andesite tier: the sill is a rail in an andesite casing with an iron
+                // plate, a door part is andesite alloy between two iron plates (two parts per craft).
+                new ExpectedRecipe(WareworksBlocks.CRANE_DOOR_SILL, RecipeType.CRAFTING, ONE,
+                        List.of(new IngredientSpec(WareworksBlocks.WAREHOUSE_RAIL.getId(), null),
+                                IngredientSpec.of(ANDESITE_CASING), IngredientSpec.ofTag(IRON_PLATES))),
+                new ExpectedRecipe(WareworksBlocks.CRANE_DOOR, RecipeType.CRAFTING, CRANE_DOOR_PARTS_PER_CRAFT,
+                        List.of(IngredientSpec.ofTag(IRON_PLATES), IngredientSpec.of(ANDESITE_ALLOY),
+                                IngredientSpec.ofTag(IRON_PLATES))),
                 new ExpectedRecipe(WareworksBlocks.WAREHOUSE_CONTROLLER, RecipeType.CRAFTING, ONE,
                         List.of(IngredientSpec.of(NIXIE_TUBE), IngredientSpec.of(ELECTRON_TUBE),
                                 IngredientSpec.of(BRASS_CASING), IngredientSpec.of(ELECTRON_TUBE),

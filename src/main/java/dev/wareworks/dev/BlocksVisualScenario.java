@@ -18,6 +18,7 @@ import dev.wareworks.Wareworks;
 import dev.wareworks.client.render.FluidBayRenderer;
 import dev.wareworks.client.render.RackBayRenderer;
 import dev.wareworks.content.controller.WarehouseControllerBlock;
+import dev.wareworks.content.crane.CraneDoorBlock;
 import dev.wareworks.content.crane.WarehouseRailBlock;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.requester.SchematicannonRequesterBlock;
@@ -124,12 +125,14 @@ public final class BlocksVisualScenario implements VisualScenario {
     private static final int SCREEN_SETTLE_TICKS = 10;
     private static final int CHEST_SLOTS = 27;
     /**
-     * First slot the items start at, so the twenty-five of them end in the chest's last slot: the last seven slots of
-     * the top row, then the middle and bottom rows (ADR-085's two Recipe Selectors made them twenty-five, ADR-083's
-     * three upgrade kits twenty-three, issue #45 twenty, issue #46 nineteen; the middle row's first slot was first
-     * while eighteen fitted after it).
+     * First slot the items start at, so the twenty-seven of them end in the chest's last slot: since the crane door's
+     * sill and part (issue #64) they fill the chest exactly (ADR-085's two Recipe Selectors made them twenty-five,
+     * ADR-083's three upgrade kits twenty-three, issue #45 twenty, issue #46 nineteen; the middle row's first slot was
+     * first while eighteen fitted after it).
      */
-    private static final int FIRST_ITEM_SLOT = CHEST_SLOTS - 25;
+    private static final int FIRST_ITEM_SLOT = CHEST_SLOTS - 27;
+    /** Door parts on the crane door exhibit's sill, so its closed curtains show over four blocks (issue #64). */
+    private static final int DOOR_EXHIBIT_PARTS = 3;
 
     /** Close-up cameras relative to an exhibit's block centre: to the side, above and in front of or behind it. */
     private static final double CLOSE_SIDE = 1.4;
@@ -344,6 +347,18 @@ public final class BlocksVisualScenario implements VisualScenario {
             new Exhibit("rail_closed", (level, pos) -> {
                 rails(level, pos, Direction.NORTH, Direction.SOUTH);
                 level.setBlockAndUpdate(pos, rail().setValue(WarehouseRailBlock.CLOSED, true));
+            }),
+            // The crane door (issue #64), after the rails as in the creative tab: a sill on its own, then a sill with
+            // three parts on it, both crossing the front camera's line so their closed curtains face it.
+            new Exhibit("crane_door_sill", (level, pos) -> level.setBlockAndUpdate(pos,
+                    WareworksBlocks.CRANE_DOOR_SILL.getDefaultState().setValue(WarehouseRailBlock.AXIS,
+                            Direction.Axis.Z))),
+            new Exhibit("crane_door", (level, pos) -> {
+                level.setBlockAndUpdate(pos, WareworksBlocks.CRANE_DOOR_SILL.getDefaultState()
+                        .setValue(WarehouseRailBlock.AXIS, Direction.Axis.Z));
+                for (int y = 1; y <= DOOR_EXHIBIT_PARTS; y++)
+                    level.setBlockAndUpdate(pos.above(y), WareworksBlocks.CRANE_DOOR.getDefaultState()
+                            .setValue(CraneDoorBlock.AXIS, Direction.Axis.Z));
             }),
             new Exhibit("controller", (level, pos) -> level.setBlockAndUpdate(pos, WareworksBlocks.WAREHOUSE_CONTROLLER
                     .getDefaultState().setValue(WarehouseControllerBlock.FACING, Direction.NORTH))),
@@ -1287,6 +1302,8 @@ public final class BlocksVisualScenario implements VisualScenario {
         LOGGER.info(PREFIX + "blocks: creative tab icon {}, items {}", BuiltInRegistries.ITEM.getKey(icon),
                 shown.stream().map(BuiltInRegistries.ITEM::getKey).toList());
         List<Item> expected = List.of(WareworksBlocks.STACKER_CRANE.asItem(), WareworksBlocks.WAREHOUSE_RAIL.asItem(),
+                // The crane door's sill and part directly after the rail (issue #64).
+                WareworksBlocks.CRANE_DOOR_SILL.asItem(), WareworksBlocks.CRANE_DOOR.asItem(),
                 WareworksBlocks.WAREHOUSE_CONTROLLER.asItem(), WareworksBlocks.WAREHOUSE_INTERFACE.asItem(),
                 WareworksBlocks.RACK_BAY_WOOD.asItem(), WareworksBlocks.RACK_BAY_ANDESITE.asItem(),
                 WareworksBlocks.RACK_BAY_BRASS.asItem(),

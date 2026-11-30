@@ -94,6 +94,13 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.RAIL_CLOSED),
                 "Rail closed: no warehouse runs through it any more");
         lang.accept(WareworksLang.key(WareworksLang.RAIL_OPENED), "Rail opened: it joins the rails it touches again");
+        // Issue #64: the crane door's placement refusals.
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_DOOR_SILL_NOT_STRAIGHT),
+                "A Crane Door Sill only fits a straight run of rails");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_DOOR_SILL_CLOSED_RAIL),
+                "This rail is closed: open it with a Wrench first");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_DOOR_NEEDS_SUPPORT),
+                "Place it on a Crane Door Sill or another Crane Door");
         // M25 (issue #15, ADR-038): the four sentences a naming click answers with. The quotes are part of the
         // sentence, so a name that is a single word still reads as a name and a name with a space still reads as one.
         //
@@ -588,6 +595,19 @@ public final class WareworksLangGen {
         // M21 (issue #1, ADR-034): the home point says what it is doing in one sentence, and every way it can fail to
         // be used has its own — a player who placed a block and sees nothing happen must be able to read why.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_WAREHOUSE_HOME_POINT), "Warehouse Home Point:");
+        // Issue #64: what the goggles say about a crane door stack, the same on every block of it.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR), "Crane Door:");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW),
+                "Door height %1$s, crane needs %2$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_HIGH_ENOUGH),
+                "Door height %1$s, enough for the cranes that came by");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_CRANE_SEEN),
+                "No crane has come by since it was loaded");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH),
+                "A rail joins the sill from the side: the door does not close it");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL),
+                "No sill: the rail level is not sealed");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_RAIL), "No rail below: it stays closed");
         for (HomePointStatus status : HomePointStatus.values()) {
             lang.accept(WareworksLang.key(status.langKey()), switch (status) {
                 case NO_WAREHOUSE -> "Not part of a warehouse";
@@ -1561,6 +1581,20 @@ public final class WareworksLangGen {
                 "Lays out the _aisles_ the crane drives on.",
                 "When using a Wrench",
                 "_Closes_ the rail, keeping two warehouses that touch apart.");
+
+        // Issue #64: the crane door. The tooltips state only its shape (a closed full block) and that the wall around
+        // it must be full blocks; what that means for a temperature mod is promised in the docs alone, for the tested
+        // versions (ADR-090 D9), because every player reads these lines whatever mods they run.
+        tooltip(lang, "block.wareworks.crane_door_sill",
+                "A _rail_ that carries the bottom of a _Crane Door_ and closes the _rail level_.",
+                "When used on a rail",
+                "Replaces the rail in one step, in a _straight_ run only. _Sneak_ to place it beside the rail instead."
+                );
+        tooltip(lang, "block.wareworks.crane_door",
+                "Stack it on a _sill_ up to the _mast top_: cranes pass, nothing else does.",
+                "When a crane comes",
+                "It _rolls up_ for it, yet for the game it stays a _closed full block_: no mob gets through. Build the "
+                        + "wall around it of _full blocks_.");
 
         // Issue #37: the hand truck. Its name comes from the item builder; these are its description and messages.
         // ADR-084: it carries a pallet as well.

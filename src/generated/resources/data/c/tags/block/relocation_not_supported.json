@@ -1,6 +1,8 @@
 {
   "values": [
     "wareworks:stacker_crane",
+    "wareworks:crane_door_sill",
+    "wareworks:crane_door",
     "wareworks:warehouse_controller",
     "wareworks:warehouse_interface",
     "wareworks:rack_bay_wood",

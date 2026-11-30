@@ -10,24 +10,26 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
 ## A. First launch
 
 1. The creative tab **"Create: Wareworks"** appears after Create's palettes tab, its icon is the stacker crane, and it
-   lists exactly **twenty** items in building order: stacker crane, warehouse rail, warehouse controller, warehouse
-   interface, **wooden rack bay, andesite rack bay, brass rack bay**, **copper fluid bay, brass fluid bay**, warehouse
-   input, warehouse output, warehouse terminal, warehouse production station, **warehouse crafter feeder**, warehouse
-   stock keeper, **warehouse optimizer**, warehouse home point, **schematicannon requester**, and the **hand truck** and
-   the **warehouse remote**, the two items that are no blocks, last — the three rack bays stand directly after the
-   interface, weakest first, the two fluid bays directly after them, weakest first again, the crafter feeder directly
-   after the station it serves, the optimizer directly after the stock keeper and the requester, the one block that
-   serves a machine outside the warehouse, as the last block.
+   lists exactly **twenty-seven** items in building order: stacker crane, warehouse rail, **crane door sill, crane
+   door**, warehouse controller, warehouse interface, **wooden rack bay, andesite rack bay, brass rack bay**, **copper
+   fluid bay, brass fluid bay**, warehouse input, warehouse output, warehouse terminal, warehouse production station,
+   **warehouse crafter feeder**, **recipe selector, ender recipe selector**, warehouse stock keeper, **warehouse
+   optimizer**, warehouse home point, **schematicannon requester**, then the items that are no blocks: the **andesite
+   and brass rack upgrade kits**, the **brass fluid bay upgrade kit**, the **hand truck** and the **warehouse remote**.
+   The crane door's two blocks stand directly after the rail, the three rack bays directly after the interface, weakest
+   first, the two fluid bays directly after them, weakest first again, the crafter feeder and both recipe selectors
+   directly after the station they serve, the optimizer directly after the stock keeper and the requester, the one block
+   that serves a machine outside the warehouse, as the last block.
    (`WareworksItemGameTests#creativeTabOrderAndIcon` pins that list; read it from there if the two ever disagree.)
 2. Every item icon shows its own model, no missing-texture checkerboard: the crane icon shows the rail bed with a
    miniature crane, the controller icon its display, the rail icon is readable (not a thin line at the slot's bottom).
-3. Holding Shift on each of the **twenty** items shows a short Create-style description (issue #22): one sentence what
+3. Holding Shift on each of the **twenty-seven** items shows a short Create-style description (issue #22): one sentence what
    the block is, at most one note the Ponder scenes do not show; the stacker crane and the crafter feeder additionally
    show their stress impact. At **2560x1440 or 5120x1440 with the automatic GUI scale**, in English and in German, hover
    each bay, the terminal, the output, the crane and the crafter feeder (the tallest tooltip of all) in the **bottom row
    of your inventory**: the item name at the top of the Shift tooltip is on screen. **Does each one tell you what the
    block is for without reading like a telegram?**
-4. JEI/EMI shows **twenty** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
+4. JEI/EMI shows **twenty-seven** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
    shows a **brass hand** beside its precision mechanism, rails come out **4** at a time and include a **shaft**, the
    terminal takes a **precision mechanism** (not a funnel) like the controller, the output takes two **brass nuggets**
    the input does not, and the home point stays at the andesite tier (a rose quartz lamp over an andesite casing between
@@ -4244,3 +4246,35 @@ you get tired of waiting, and put it back before judging check 160.
     optimizer's list cell: "No items on that clipboard". Then do both with a Schematicannon's checklist: the terminal
     fetches it and the optimizer adds its unticked items. Tick one entry off by hand first: it is left out. **Does the
     README describe what you saw?**
+
+## CD. Crane door ([issue #64](https://github.com/Richie1710/create-wareworks/issues/64))
+
+531. **Does placing feel right?** Lay a straight run of rails with a stacker crane and use a Crane Door Sill on one of
+    them: the rail is replaced in one click and comes back into your inventory. Sneak-click the sill on a rail: it lands
+    beside the rail instead. Try a corner, a tee and a rail you closed with a wrench: each is refused with a message that
+    says why. Stack Crane Doors on the sill up to the top of the mast. A sill placed with no rail beside it takes its
+    axis from where you look; if rails are later laid across it, break it and place it again (the goggles say "A rail
+    joins the sill from the side"). **Is every message clear, in English and German?**
+532. **Does breaking a door part look acceptable?** Mine a Crane Door part and the sill in survival: the block model is
+    empty (the curtains are drawn by the renderer), so **no crack overlay** shows while you mine. **Is that acceptable,
+    or does it read as a bug?**
+533. **Does the roll-up look right from afar?** Build a door into a wall of full blocks and let a crane drive through it
+    while you watch from 5, 20 and about 60 blocks away, and from both rooms. The door rolls up before the crane comes,
+    the crane never shows through a closed curtain, and it closes softly behind it. Repeat with Flywheel off
+    (`/flywheel backend off`). **Does it ever look closed with a crane in it, or flicker at a distance?**
+534. **Is the sound right?** The door plays Create's quiet frogport sounds when it starts to roll up and when it starts
+    to close. Stand beside it while a busy crane passes many times. **Is it audible but not annoying, at the volume of
+    the crane's own sounds?**
+535. **Do the goggles help?** With Engineer's Goggles look at a door that is lower than the mast after a crane came by
+    (red "Door height 3, crane needs 5"), at one that fits, at parts on a plain rail (gold "No sill"), at a sill with a
+    rail joined from the side (gold) and at parts with no rail below. **Would you know what to fix?**
+536. **Play in the kept probe world.** The `cranedoor-climate` scenario leaves its world behind: copy
+    `run/visual/saves/wareworks_visual_cranedoor_climate` into `run/saves`, then start
+    `./gradlew runClient -Pwareworks.coldsweat -Pwareworks.tan` (both temperature mods are only in dev runs with these
+    properties) and open "Wareworks Crane Door Probe" (creative). Set `"Hearth Debug" = true` in
+    `run/config/coldsweat/client.toml` and press F3: Cold Sweat then draws the hearth's area. Stand in room A and in room
+    B, take the door out and put it back, and break the wall beside it. **Does the heat stop at the door like at the
+    stone wall, and does Tough As Nails' thermoregulator agree?** (Cold Sweat also warms a player standing right
+    against the door from B, exactly as against the stone wall: that is Cold Sweat, not a hole.)
+537. **Does the Ponder scene teach it?** Hold W on the sill and on the door. **Is it clear that the door belongs in a
+    wall of full blocks, that players need their own door beside it and that the pig stays out?**
