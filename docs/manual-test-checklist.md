@@ -4244,3 +4244,33 @@ you get tired of waiting, and put it back before judging check 160.
     optimizer's list cell: "No items on that clipboard". Then do both with a Schematicannon's checklist: the terminal
     fetches it and the optimizer adds its unticked items. Tick one entry off by hand first: it is left out. **Does the
     README describe what you saw?**
+
+## CD. Crane door ([issue #64](https://github.com/Richie1710/create-wareworks/issues/64))
+
+531. **Does placing feel right?** Lay a straight run of rails with a stacker crane and use a Crane Door Sill on one of
+    them: the rail is replaced in one click and comes back into your inventory. Sneak-click the sill on a rail: it lands
+    beside the rail instead. Try a corner, a tee and a rail you closed with a wrench: each is refused with a message that
+    says why. Stack Crane Doors on the sill up to the top of the mast. **Is every message clear, in English and German?**
+532. **Does breaking a door part look acceptable?** Mine a Crane Door part and the sill in survival: the block model is
+    empty (the curtains are drawn by the renderer), so **no crack overlay** shows while you mine. **Is that acceptable,
+    or does it read as a bug?**
+533. **Does the roll-up look right from afar?** Build a door into a wall of full blocks and let a crane drive through it
+    while you watch from 5, 20 and about 60 blocks away, and from both rooms. The door rolls up before the crane comes,
+    the crane never shows through a closed curtain, and it closes softly behind it. Repeat with Flywheel off
+    (`/flywheel backend off`). **Does it ever look closed with a crane in it, or flicker at a distance?**
+534. **Is the sound right?** The door plays Create's quiet frogport sounds when it starts to roll up and when it starts
+    to close. Stand beside it while a busy crane passes many times. **Is it audible but not annoying, at the volume of
+    the crane's own sounds?**
+535. **Do the goggles help?** With Engineer's Goggles look at a door that is lower than the mast after a crane came by
+    (red "Door 3 high, crane needs 5"), at one that fits, at parts on a plain rail (gold "No sill"), at a sill with a
+    rail joined from the side (gold) and at parts with no rail below. **Would you know what to fix?**
+536. **Play in the kept probe world.** The `cranedoor-climate` scenario leaves its world behind: copy
+    `run/visual/saves/wareworks_visual_cranedoor_climate` into `run/saves`, then start
+    `./gradlew runClient -Pwareworks.coldsweat -Pwareworks.tan` (both temperature mods are only in dev runs with these
+    properties) and open "Wareworks Crane Door Probe" (creative). Set `"Hearth Debug" = true` in
+    `run/config/coldsweat/client.toml` and press F3: Cold Sweat then draws the hearth's area. Stand in room A and in room
+    B, take the door out and put it back, and break the wall beside it. **Does the heat stop at the door like at the
+    stone wall, and does Tough As Nails' thermoregulator agree?** (Cold Sweat also warms a player standing right
+    against the door from B, exactly as against the stone wall: that is Cold Sweat, not a hole.)
+537. **Does the Ponder scene teach it?** Hold W on the sill and on the door. **Is it clear that the door belongs in a
+    wall of full blocks, that players need their own door beside it and that the pig stays out?**

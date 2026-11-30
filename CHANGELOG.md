@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Crane Door ([issue #64](https://github.com/Richie1710/create-wareworks/issues/64)): a roller door for the stacker
+  crane's rails.** Use a **Crane Door Sill** on a rail in a straight run and it takes the rail's place in one step (the
+  rail goes back into your inventory; sneak to place a sill beside the rail instead). Stack **Crane Doors** on the sill
+  up to the top of the crane's mast. When a crane comes along its line, the door rolls up for it and closes again
+  behind it; it never stops or slows a crane. For the game it is **always closed**, also while it looks open and also at rail level: mobs, items and
+  players do not pass, so **players need a door of their own beside it**. It seals only through its shape, as a closed
+  full block, so the wall around it must be full blocks too. Tested with **Tough As Nails 10.1.0.13** (airtight) and
+  **Cold Sweat 2.4.5** (stops the hearth's heat like a solid wall; Cold Sweat still warms a player standing right
+  against any wall one block thick, this door included). Wareworks depends on neither mod. Nothing is promised for
+  other mods such as Ad Astra or Northstar. Its goggles say whether the door is high enough for the cranes that have
+  come by, and warn about a stack without a sill (the rail level is then not sealed) and a rail joined to the sill from
+  the side. Recipes: rail, Andesite Casing and an iron plate for the sill; two iron plates around Andesite Alloy for
+  two doors. A Ponder scene shows how to build it.
+
 ## [0.28.1-beta] - 2026-11-26
 
 ### Fixed

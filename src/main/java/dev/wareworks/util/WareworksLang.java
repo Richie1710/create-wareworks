@@ -765,6 +765,24 @@ public final class WareworksLang {
      */
     public static final String GOGGLES_WAREHOUSE_HOME_POINT = "gui.goggles.warehouse_home_point";
 
+    /** {@code "Crane Door:"}: goggle header of every block of a crane door stack (issue #64, design §5.4). */
+    public static final String GOGGLES_CRANE_DOOR = "gui.goggles.crane_door";
+    /**
+     * {@code "Door %1$s high, crane needs %2$s"} (red): the stack is lower than the highest mast top the client has seen
+     * a crane bring near it since the door was loaded; {@code %1$s} the stack height, {@code %2$s} that need.
+     */
+    public static final String GOGGLES_CRANE_DOOR_TOO_LOW = "gui.goggles.crane_door_too_low";
+    /** {@code "%1$s high, enough for the cranes seen here"} (gray): every crane seen near it fits. */
+    public static final String GOGGLES_CRANE_DOOR_HIGH_ENOUGH = "gui.goggles.crane_door_high_enough";
+    /** {@code "No crane has come by since it was loaded"} (gray): the height warning has nothing to go on yet. */
+    public static final String GOGGLES_CRANE_DOOR_NO_CRANE_SEEN = "gui.goggles.crane_door_no_crane_seen";
+    /** {@code "A rail joins the sill from the side"} (gold): a rail across the travel axis connects to the sill. */
+    public static final String GOGGLES_CRANE_DOOR_BRANCH = "gui.goggles.crane_door_branch";
+    /** {@code "No sill: the rail level is not sealed"} (gold): the stack stands on a plain rail or a dock. */
+    public static final String GOGGLES_CRANE_DOOR_NO_SILL = "gui.goggles.crane_door_no_sill";
+    /** {@code "No rail below: it stays closed"} (gray): nothing below the stack a crane could drive on. */
+    public static final String GOGGLES_CRANE_DOOR_NO_RAIL = "gui.goggles.crane_door_no_rail";
+
     /** {@code "Warehouse Stock Keeper:"}: goggle header of a warehouse stock keeper (M15). */
     public static final String GOGGLES_WAREHOUSE_STOCK_KEEPER = "gui.goggles.warehouse_stock_keeper";
     /** {@code "Rules: %1$s"}: rows of a keeper that hold a rule. */

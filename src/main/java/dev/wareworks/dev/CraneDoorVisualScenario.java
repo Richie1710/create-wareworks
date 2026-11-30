@@ -20,6 +20,7 @@ import org.jetbrains.annotations.Nullable;
 
 import com.simibubi.create.AllBlockEntityTypes;
 import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllItems;
 import com.simibubi.create.content.kinetics.base.HorizontalKineticBlock;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
@@ -47,6 +48,7 @@ import dev.wareworks.core.cranedoor.CraneDoorStack;
 import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.util.WareworksLang;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -55,6 +57,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -207,6 +210,21 @@ public final class CraneDoorVisualScenario implements VisualScenario {
 
     private static final List<String> DOOR_SOUNDS = List.of("create:frogport_open", "create:frogport_close");
 
+    // --- goggles: what the door's goggles say, in English and German ------------------------------------------------
+    private static final String ENGLISH = "en_us";
+    private static final String GERMAN = "de_de";
+    private static final int LANGUAGE_TIMEOUT_TICKS = 600;
+    private static final int LANGUAGE_SETTLE_TICKS = 10;
+    /** A rail joined to the swapped sill A4 from the north for the branch hint, removed again afterwards. */
+    private static final BlockPos BRANCH = SWAP.north();
+    private static final BlockPos GOGGLE_DOOR_A = new BlockPos(DOOR_A_X, 2, 0);
+    private static final BlockPos GOGGLE_B_TALL = new BlockPos(DOOR_B_TALL_X, 3, AISLE_B_Z);
+    private static final BlockPos GOGGLE_ON_DOCK = DOCK_B.above(2);
+    private static final CameraView GOGGLE_A_VIEW = CameraView.of("goggles-door-a", 3.8, 3.0, 0.5, 6.5, 2.4, 0.5);
+    private static final CameraView GOGGLE_SWAP_VIEW = CameraView.of("goggles-a4", 4.5, 2.4, -2.6, 4.5, 0.5, 0.5);
+    private static final CameraView GOGGLE_B_TALL_VIEW = CameraView.of("goggles-b4", 1.8, 3.4, 2.5, 4.5, 3.4, 2.5);
+    private static final CameraView GOGGLE_DOCK_VIEW = CameraView.of("goggles-dock", 2.8, 2.5, 2.5, 0.5, 2.5, 2.5);
+
     // --- run state ----------------------------------------------------------------------------------------------------
     private final List<String> failures = new ArrayList<>();
     private int passedChecks;
@@ -227,6 +245,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
     private volatile String swapLanded = "";
     private ControllerStatus lastStatus = ControllerStatus.READY;
     private volatile String stopAt = "";
+    private final VisualLanguage language = new VisualLanguage(LANGUAGE_TIMEOUT_TICKS, LANGUAGE_SETTLE_TICKS);
 
     @Override
     public String name() {
@@ -251,7 +270,12 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 .server(TAG + "build aisles A and B, the doors, the walls, the input and the rack", this::build)
                 .server(TAG + "dock B's mast to " + MAST_B, this::setMastB)
                 .serverUntil(TAG + "wait until both warehouses are ready", this::sceneReady, SCENE_READY_TIMEOUT_TICKS)
-                .server(TAG + "lift the player into the air", this::liftPlayer);
+                .server(TAG + "lift the player into the air", this::liftPlayer)
+                .server(TAG + "the player wears Engineer's Goggles", (server, context) -> {
+                    ServerPlayer player = context.serverPlayer(server);
+                    player.setItemSlot(EquipmentSlot.HEAD, AllItems.GOGGLES.asStack());
+                    player.inventoryMenu.broadcastChanges();
+                });
         fly(script);
         script.until(TAG + "wait until the client has every dock and door", this::clientReady, SCENE_READY_TIMEOUT_TICKS)
                 .server(TAG + "run the three creative motors at " + MOTOR_RPM + " RPM",
@@ -442,6 +466,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         if (pass == VisualPass.FLYWHEEL) {
             swapTrip(script);
             rejoinTrip(script);
+            goggleShots(script);
             script.client(TAG + "CHECK the door was heard", this::checkSounds);
             return;
         }
@@ -819,6 +844,133 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         return true;
     }
 
+    // --- goggles ----------------------------------------------------------------------------------------------------
+
+    /**
+     * After the rejoin, with every crane parked again (pass 1): the goggles of four stacks in English, a rail joined to
+     * the swapped sill from the side for the branch hint in both languages, then the four stacks in German. What the
+     * client remembers since the rejoin decides the height lines: door A saw crane 1 standing in it (5 high, enough),
+     * the 1-high sill A4 saw crane 1 drive home through it (too low), door B4 saw no crane (crane B stayed home), and
+     * the parts on dock B stand over crane B (too low, and no sill: a dock counts like a rail).
+     */
+    private void goggleShots(VisualScript script) {
+        GoggleShots.reach(script, NAME, GoggleShots.vanillaReach());
+        fly(script);
+        String de = "-de";
+        stackGoggles(script, "");
+        script.server(TAG + "join a rail to the sill A4 from the north",
+                        (server, context) -> set(server.overworld(), context.origin().offset(BRANCH),
+                                WarehouseRailBlock.along(Direction.Axis.Z)))
+                .until(TAG + "the client has the rail beside A4", context -> WarehouseRailBlock.isOpenRail(
+                        level(context).getBlockState(context.origin().offset(BRANCH))), SYNC_TIMEOUT_TICKS);
+        branchGoggles(script, "");
+        language.switchTo(script, TAG, GERMAN);
+        fly(script);
+        branchGoggles(script, de);
+        script.server(TAG + "take the rail beside A4 away again", (server, context) -> server.overworld()
+                        .setBlockAndUpdate(context.origin().offset(BRANCH), Blocks.AIR.defaultBlockState()))
+                .serverUntil(TAG + "wait until warehouse A is whole again", this::aisleAWhole,
+                        SCENE_READY_TIMEOUT_TICKS)
+                .until(TAG + "the client lost the rail beside A4", context -> level(context)
+                        .getBlockState(context.origin().offset(BRANCH)).isAir(), SYNC_TIMEOUT_TICKS);
+        stackGoggles(script, de);
+        language.switchTo(script, TAG, ENGLISH);
+        fly(script);
+        GoggleShots.reach(script, NAME, 0.0);
+    }
+
+    private void stackGoggles(VisualScript script, String suffix) {
+        goggle(script, GOGGLE_A_VIEW, "cranedoor-goggles-enough" + suffix, GOGGLE_DOOR_A,
+                "door A after crane 1 stood in it: high enough",
+                List.of(lineOf(WareworksLang.GOGGLES_CRANE_DOOR_HIGH_ENOUGH, DOOR_A_PARTS + 1)),
+                List.of(WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL, WareworksLang.GOGGLES_CRANE_DOOR_BRANCH));
+        goggle(script, GOGGLE_SWAP_VIEW, "cranedoor-goggles-too-low" + suffix, SWAP,
+                "the 1-high sill A4 after crane 1 drove through it: too low",
+                List.of(lineOf(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW, STACK_SWAPPED.height(), MAST_A + 1)),
+                List.of(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH, WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL));
+        goggle(script, GOGGLE_B_TALL_VIEW, "cranedoor-goggles-no-crane" + suffix, GOGGLE_B_TALL,
+                "door B4, which no crane came near since the rejoin",
+                List.of(lineOf(WareworksLang.GOGGLES_CRANE_DOOR_NO_CRANE_SEEN)),
+                List.of(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW, WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL));
+        goggle(script, GOGGLE_DOCK_VIEW, "cranedoor-goggles-no-sill" + suffix, GOGGLE_ON_DOCK,
+                "the parts on dock B: no sill, and lower than crane B's mast",
+                List.of(lineOf(WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL),
+                        lineOf(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW, DOCK_STACK_PARTS, MAST_B)),
+                List.of(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH));
+    }
+
+    private void branchGoggles(VisualScript script, String suffix) {
+        goggle(script, GOGGLE_SWAP_VIEW, "cranedoor-goggles-branch" + suffix, SWAP,
+                "the sill A4 with a rail joined from the side",
+                List.of(lineOf(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH),
+                        lineOf(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW, STACK_SWAPPED.height(), MAST_A + 1)),
+                List.of(WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL));
+    }
+
+    /** Pass 2, the sill of door A broken: the parts over the open rail level say that they stay closed. */
+    private void noRailGoggleShots(VisualScript script) {
+        GoggleShots.reach(script, NAME, GoggleShots.vanillaReach());
+        fly(script);
+        List<String> absent = List.of(WareworksLang.GOGGLES_CRANE_DOOR_HIGH_ENOUGH,
+                WareworksLang.GOGGLES_CRANE_DOOR_NO_CRANE_SEEN, WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW,
+                WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL);
+        String what = "door A's parts with the sill broken: no rail below";
+        goggle(script, GOGGLE_A_VIEW, "cranedoor-goggles-no-rail", GOGGLE_DOOR_A, what,
+                List.of(lineOf(WareworksLang.GOGGLES_CRANE_DOOR_NO_RAIL)), absent);
+        language.switchTo(script, TAG, GERMAN);
+        fly(script);
+        goggle(script, GOGGLE_A_VIEW, "cranedoor-goggles-no-rail-de", GOGGLE_DOOR_A, what,
+                List.of(lineOf(WareworksLang.GOGGLES_CRANE_DOOR_NO_RAIL)), absent);
+        language.switchTo(script, TAG, ENGLISH);
+        fly(script);
+        GoggleShots.reach(script, NAME, 0.0);
+    }
+
+    /** A goggle line to expect: its key and its numbers, resolved in whatever language the client has when checked. */
+    private record GoggleLine(String key, int[] numbers) {
+        String text() {
+            Object[] args = new Object[numbers.length];
+            for (int i = 0; i < numbers.length; i++)
+                args[i] = WareworksLang.number(numbers[i]);
+            return WareworksLang.translate(key, args).component().getString();
+        }
+    }
+
+    private static GoggleLine lineOf(String key, int... numbers) {
+        return new GoggleLine(key, numbers);
+    }
+
+    /**
+     * One goggle shot of the stack whose block {@code block} the camera looks at: the header and {@code lines} must be
+     * there, exactly as the door builds them in the selected language, and no line of any key in {@code absent} (each
+     * found by its text up to its first placeholder).
+     */
+    private void goggle(VisualScript script, CameraView view, String label, BlockPos block, String what,
+            List<GoggleLine> lines, List<String> absent) {
+        GoggleShots.shot(script, NAME, view, label, origin -> origin.offset(block), context -> true, context -> {
+            List<String> shown = GoggleShots.lines(context, context.origin().offset(block));
+            GoggleShots.requireLine(shown, lineOf(WareworksLang.GOGGLES_CRANE_DOOR).text());
+            for (GoggleLine line : lines)
+                GoggleShots.requireLine(shown, line.text());
+            for (String key : absent)
+                GoggleShots.requireNoLine(shown, fixedPart(key));
+            check(true, "goggles of " + what + " [" + context.minecraft().getLanguageManager().getSelected() + "]",
+                    String.join(" / ", shown));
+        });
+    }
+
+    /** The longest piece of {@code key}'s raw text between its placeholders, in the selected language. */
+    private static String fixedPart(String key) {
+        String text = net.minecraft.locale.Language.getInstance().getOrDefault(WareworksLang.key(key));
+        String fixed = "";
+        for (String piece : text.split("%(\\d+\\$)?s"))
+            if (piece.trim().length() > fixed.length())
+                fixed = piece.trim();
+        if (fixed.isEmpty())
+            throw new VisualTestException("the goggle key " + key + " has no text besides its placeholders: " + text);
+        return fixed;
+    }
+
     // --- the stack split by breaking its blocks ---------------------------------------------------------------------
 
     private void stackSplit(VisualScript script) {
@@ -839,6 +991,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         script.client(TAG + "CHECK the stack without a rail stays closed", context -> checkShown(context,
                 SPLIT_NO_SILL, 0.0, 0.0, "sill broken: no rail below, the stack stays closed"));
         script.shot("cranedoor-split-no-rail").client(TAG + "crane 1 home", this::allHome).freeze(false);
+        noRailGoggleShots(script);
 
         // 2. a plain rail back under the parts: the stack opens again for the crane
         change(script, "put a plain rail under the parts", (server, context) -> server.overworld()

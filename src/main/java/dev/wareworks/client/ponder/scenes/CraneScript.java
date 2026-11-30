@@ -155,6 +155,14 @@ public final class CraneScript {
         return MAX_SIMULATED_TICKS;
     }
 
+    /**
+     * How long {@link #moveTo} from {@code from} to {@code to} will idle at {@code rpm} on one straight aisle, worked out
+     * before the move is scripted, for a scene that has to place a later moment exactly (the crane door's).
+     */
+    public static int moveTicks(CranePose from, CranePose to, int rpm) {
+        return Math.max(MIN_MOVE_TICKS, ticksBetween(from, to, speedsAt(rpm)));
+    }
+
     /** The pose the crane stands at after everything enqueued so far. */
     public CranePose pose() {
         return pose;

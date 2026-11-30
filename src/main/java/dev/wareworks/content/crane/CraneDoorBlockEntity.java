@@ -16,8 +16,11 @@ import dev.wareworks.core.cranedoor.CraneDoorOpening;
 import dev.wareworks.core.cranedoor.CraneDoorStack;
 import dev.wareworks.core.cranedoor.CraneDoorStack.Cell;
 import dev.wareworks.core.cranedoor.DoorCrane;
+import dev.wareworks.util.WareworksLang;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -364,6 +367,55 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
             cursor.move(Direction.DOWN);
         }
         return null;
+    }
+
+    /**
+     * Client: the goggles (design §5.4), the same on every block of a stack because they read its lead. Without a rail
+     * below the stack only says that it stays closed. Otherwise the height line: red when the stack is lower than the
+     * highest mast top a crane brought near it since it was loaded ({@link #highestNeed()}), gray when it is enough or
+     * no crane has come by yet. A stack on a plain rail or a dock adds that its rail level is not sealed; a sill adds
+     * when a rail across the travel axis connects to it (a branch the door does not close).
+     */
+    @Override
+    public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
+        WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR).forGoggles(tooltip);
+        CraneDoorBlockEntity lead = goggleLead();
+        if (lead == null || !lead.railBelow()) {
+            WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR_NO_RAIL).style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip, 1);
+            return true;
+        }
+        int height = lead.stackHeight();
+        int need = lead.highestNeed();
+        if (need > height)
+            WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW, WareworksLang.number(height),
+                    WareworksLang.number(need)).style(ChatFormatting.RED).forGoggles(tooltip, 1);
+        else if (need > 0)
+            WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR_HIGH_ENOUGH, WareworksLang.number(height))
+                    .style(ChatFormatting.GRAY).forGoggles(tooltip, 1);
+        else
+            WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR_NO_CRANE_SEEN).style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip, 1);
+        if (!(lead.getBlockState().getBlock() instanceof CraneDoorSillBlock))
+            WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL).style(ChatFormatting.GOLD)
+                    .forGoggles(tooltip, 1);
+        else if (lead.hasSideBranch())
+            WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH).style(ChatFormatting.GOLD)
+                    .forGoggles(tooltip, 1);
+        return true;
+    }
+
+    /** Client, for a sill: whether a rail (or dock) beside it across the travel axis connects towards it. */
+    public boolean hasSideBranch() {
+        if (level == null)
+            return false;
+        Direction.Axis across = doorAxis() == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        for (Direction side : new Direction[] {Direction.fromAxisAndDirection(across, Direction.AxisDirection.POSITIVE),
+                Direction.fromAxisAndDirection(across, Direction.AxisDirection.NEGATIVE)}) {
+            if (WarehouseRailBlock.connectsTowards(level.getBlockState(worldPosition.relative(side)), side.getOpposite()))
+                return true;
+        }
+        return false;
     }
 
     /** The lead's render bounds cover its whole stack. */

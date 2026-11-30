@@ -247,6 +247,67 @@ and writes no new tag, so every world up to 0.17.1 loads, plays and saves byte f
 **Not built:** passing on a straight run, explicit zones per crane, a screen that assigns cranes to areas, and merging
 the warehouses of two controllers.
 
+### 1.3 Crane doors ([issue #64](https://github.com/Richie1710/create-wareworks/issues/64))
+
+> Decision, the owner's rulings and the probe's numbers: **ADR-090**.
+
+**What a player builds.** A wall of **full blocks** across an aisle, with the rail running through it. In the wall's
+rail cell a **Crane Door Sill** replaces the rail, and **Crane Door** parts are stacked on the sill up to the top of
+the mast: a crane with mast height H needs a stack of **H + 1** blocks counting the sill (its mast reaches H + 0.94
+blocks above the rail cell). The door belongs in a wall; seen from the side, a door standing on its own shows only its
+two curtains, each one pixel thick.
+
+```text
+Side view along the aisle, crane coming from the west:
+
+   closed               crane comes          crane has passed
+ [wall][===][wall]   [wall][ - ][wall]    [wall][===][wall]
+ [wall][===][wall]   [wall][   ][wall]    [wall][===][wall]
+ [wall][SIL][wall]   [wall][SIL][wall]    [wall][SIL][wall]
+```
+
+* **The sill is a rail.** `CraneDoorSillBlock` extends `WarehouseRailBlock`, so discovery (§1.1, `RailNetworkScan`)
+  finds it unchanged and the crane drives over it like over any rail. A wrench does **not** close it (a closed sill
+  would cut the warehouse in two where a player meant a door), and no schematic can bring one in closed. Sneaking with
+  a wrench breaks it as usual.
+* **Placing.** Used on an open rail, the sill swaps it in one step and the rail goes into the player's inventory; the
+  warehouse never sees a gap. It fits a **straight** run only, by the rails really connected
+  (`WarehouseRailBlock#connectsTowards`), and its axis follows the run (the look direction counts only for a lone
+  rail). A corner, a tee or a cross is refused with a message, and so is a rail a wrench has closed ("This rail is
+  closed: open it with a Wrench first"). A **sneak-click** with the sill on a rail does not swap: it places a sill
+  beside the rail like any block, so a player can extend a run. A part needs a sill or another part below it and takes
+  its axis from there.
+* **Breaking.** Like any block: it drops itself and the cell is empty. A broken sill acts like a broken rail; the parts
+  above stay where they are (they never fall, which keeps schematics and the Schematicannon simple). Neither Create's
+  contraptions nor pistons move either block.
+* **For the game the door is always closed.** Every state of both blocks has a full collision and outline shape, at
+  rail level too; there is no open state on the server. Mobs do not pathfind through it and nothing spawns on or in it
+  (`isValidSpawn` false, `#minecraft:prevent_mob_spawning_inside`); it is no `DoorBlock` and carries no door tag. Light
+  passes (the crane in it is not drawn dark); water cannot be placed into it. **Players need a door of their own** beside
+  it, and items do not pass either. Nothing in crane control, traffic or persistence changed: a door never stops a
+  crane, and a sill swapped in under a running crane causes no reroute, no pause and no safety stop.
+* **Sealing** comes only from that shape: tested airtight with Tough As Nails 10.1.0.13; with Cold Sweat 2.4.5 it
+  stops the hearth's heat like a solid wall (Cold Sweat warms a player standing right against **any** one-block wall,
+  this door included), and a door closed on a passage that was already heated clears the room behind it. The wall
+  around the door has to seal too, so it must be full blocks. Nothing is promised for other mods.
+* **Opening is drawn only, on the client.** The stack's lowest block (its lead) draws both curtains of the whole stack
+  and rolls them up. A crane counts when its dock is loaded on the client and its drawn centre is on the door's line
+  (less than half a block across the travel axis) with its mast reaching the stack. A crane whose drawn centre is at
+  most one block along the axis from the door cell means **fully open**, computed every frame from the exact position
+  the crane is drawn at, so a crane never shows through a closed-drawn door (a crane parked or working right beside a
+  door keeps it drawn open). Before that the door starts to open earlier, the faster the crane, and it closes softly;
+  that smoothing may only show it more open. Above `maxMastHeight + 1` blocks a column is drawn as further stacks.
+* **A stack without a sill.** Parts standing on a plain rail or on a stacker crane dock (owner's ruling of 2026-11-27)
+  still open for a crane, so no crane ever drives through a closed-drawn door, but the rail level is then not sealed and
+  the goggles say so. Parts with **no rail anywhere below them** in their column (looking through air and parts) stay
+  closed.
+* **Goggles** (every block of a stack says the same): the height line, red "Door 3 high, crane needs 5" when the
+  stack is lower than the highest mast top a crane brought near it since the door was loaded (a client memo: it needs
+  a crane to have come by, and it forgets a shortened mast only when the door is loaded again), gray otherwise or "No
+  crane has come by since it was loaded"; gold "No sill: the rail level is not sealed"; gold "A rail joins the sill
+  from the side" when a rail across the travel axis connects to the sill; gray "No rail below: it stays closed".
+* **Sound:** Create's quiet frogport open and close sounds when the door starts to roll up and when it starts to close.
+
 ## 2. Addresses
 
 ```text

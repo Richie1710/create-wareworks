@@ -9480,6 +9480,97 @@ the reroute after a refused drop counts the key as awaited even if the other cra
 one container more than awaited may be shelved. Tests: GameTests `AwaitedContainerGameTests`, JUnit
 `AwaitedItemsTest`, `JobPlannerKeptAsItemTest`.
 
+### ADR-090 — A crane door that is always closed for the game and only drawn open ([issue #64](https://github.com/Richie1710/create-wareworks/issues/64))
+
+*Context:* a player asked for a door on the crane's rails: cranes drive between rooms, mobs do not get through, air and
+temperature (Cold Sweat, for example) do not even out, and the height fits the crane. The mod must depend on **no**
+temperature mod. Facts read in the code before the design: the crane is only drawn and checks no blocks or entities in
+its way; discovery reads only the block at station height, and everything that is a `WarehouseRailBlock` is a rail; the
+crane's level 0 is the rail's own cell (3 pixels high, which nothing could seal before); the mast reaches H + 0.94
+blocks; the client knows the drawn position and mast of every crane whose dock it has loaded, but had no list of them.
+
+*Options:* (A) a sealing sill only, any blocks above (no door; the crane vanishes into a wall); **(B) a door of sill
+and stackable parts, closed on the server for ever** (always sealed, crane control unchanged; players need a door of
+their own, more work on model and animation); (C) a door that really opens and a crane that waits (players pass too,
+but it leaks while open, touches crane control and carries the most risk). Looks: sliding leaves (two thin boards at
+height), **a roller door** (the same slats at any height), a strip curtain (strips would cut through the crane).
+
+*Decision:* **B with a roller door, for cranes only.**
+
+* **D1 Two blocks, both full cubes in every state.** `CraneDoorSillBlock` extends `WarehouseRailBlock` (discovery finds
+  it unchanged) and carries the lowest door layer in the rail cell; `CraneDoorBlock` is a plain block stacked on it.
+  Both keep the door axis in their state (a part takes it from below) and have one client-only block entity
+  (`CraneDoorBlockEntity`, nothing saved, nothing synced). Collision and outline are `Shapes.block()` always; no
+  `DoorBlock`, no door or trapdoor tag; `isValidSpawn` false and `#minecraft:prevent_mob_spawning_inside`; not
+  pathfindable; light and sky light pass; no water. The static model is empty: the curtains (one per face crossing the
+  travel axis, at most 1 pixel thick, a visible lip of at most 1 pixel when open) are drawn only by
+  `client.render.CraneDoorRenderer`, whose view distance is the crane renderer's.
+* **D2 Placement, decided by me (design §5.1):** the sill fits a **straight** run only, judged by real connections
+  (`connectsTowards`), with the axis from the run (the look direction only for a lone rail); a corner or junction is
+  refused with a message. Used on a rail, the sill **swaps it in one step** and pays the rail back once the sill stands
+  (from the sill's `onPlace`, so a cancelled place event cannot duplicate the rail); the warehouse never sees a gap. A
+  rail a wrench **closed** is refused (a swap could silently join two warehouses), with the existing "closed" term in
+  every language (ruling during the build). The sill is **never closed**, not by a wrench and not from a schematic (`onPlace`
+  cleans a closed or waterlogged state). Breaking acts like any block: a broken sill is a broken rail, the parts above
+  stay; **parts never fall** (schematics, Schematicannon); Create's machinery and pistons move neither block.
+* **D3 A sneak-click with the sill on a rail places it beside the rail instead of swapping** (ruling during the build), so a
+  player can extend a run of sills; reverting costs only the sneak-swap.
+* **D4 The fixed rule (drawn only, on the client).** A crane on the door's line (drawn centre less than half a block
+  across the axis, mast reaching the stack) whose drawn centre is at most **1 block + 1e-6** along the travel axis
+  from the door cell means fully open, computed every frame from the position the crane is drawn at in that frame
+  (`core.cranedoor.CraneDoorOpening#required`, the tolerance against `renderOffset` rounding). The smoothing (an earlier
+  start that grows with speed, 8 ticks to open, 12 to close) may only draw the door **more** open
+  (`displayed = max(animated, required)`). A crane parked beside a door keeps it drawn open; a crane whose dock the
+  client has not loaded opens nothing and is not drawn either. The opening is always the whole stack (H + 1 cells with
+  the rail cell), because the mast is always full height.
+* **D5 The client dock index.** `content.crane.ClientDockIndex`: a `WeakHashMap<Level, weak set>` of loaded docks per
+  client level; a dock adds itself on `onLoad` and on `clearRemoved`/`setLevel` (so the first frame after a load
+  counts), removes itself on `invalidate`, and `StackerCraneRenderer#renderSafe` adds its dock every frame, the fallback
+  for a Ponder level, which never calls `onLoad`. `docks(level)` prunes removed docks, docks of another level and docks
+  that are no longer the block entity at their position. A door reads only this index and its own column, never the
+  world: no per-tick search. The only changes to crane code are this registration and the crane renderer's view
+  distance extracted into a static method; crane control, traffic and saved state are untouched.
+* **D6 Stacks.** The lowest block of a run of same-axis door blocks leads it and draws it (`core.cranedoor.CraneDoorStack`,
+  with `core`'s own axis type so `core` stays free of Minecraft). A column taller than `maxMastHeight + 1` is drawn as
+  consecutive stacks of at most that height (ruling during the build: the door stacks to any height, and an upper stack opens
+  only for a crane that reaches it). Parts standing on a **plain rail** still open for a crane (decided by me) and so
+  do parts directly on a **stacker crane dock** (owner's ruling 2026-11-27); the rail level is then not sealed and the
+  goggles say so. "No rail below" means no rail anywhere below the stack in its column, looking through air and parts
+  (ruling 2026-11-27), so the upper piece of a stack whose middle part was broken still opens for a mast passing below.
+* **D7 Goggles, decided by me (design §5.4):** a client memo of the highest mast top a crane brought within two blocks
+  of the door since it was loaded gives the height warning without anything from the server or the crane. It appears
+  only after a crane came by and forgets a shortened mast only when the door is loaded again. Further lines: a rail
+  joined to the sill across the axis, a stack without a sill, and no rail below.
+* **D8 Decided by me:** Create's frogport open and close sounds at volume 0.35 when the door starts to roll up and when
+  it starts to close; recipes in Create's style with andesite material (sill: rail, Andesite Casing and an iron plate,
+  shapeless, one; door: iron plate, Andesite Alloy, iron plate in a column, two).
+* **D9 What is promised, after the probe (owner's ruling 2026-11-29).** Tough As Nails: airtight. Cold Sweat: stops the
+  hearth's heat like a solid wall, with the note that Cold Sweat warms a player standing right against **any**
+  one-block wall. The wall around the door must be full blocks. No statement about partial blocks above the door (not
+  meaningfully testable). Nothing for Ad Astra, Northstar or other mods. Cold Sweat, Tough As Nails and GlitchCore are
+  `localRuntime` only behind `-Pwareworks.coldsweat` and `-Pwareworks.tan`, never compiled against or bundled
+  (`docs/dependencies.md`).
+
+*The probe (`dev.CraneDoorClimateVisualScenario`, scenario `cranedoor-climate`, Cold Sweat 2.4.5, Tough As Nails
+10.1.0.13, GlitchCore 2.1.0.2; final run 30 checks passed):* a hearth and a thermoregulator heat room A, the door in a
+stone wall between A and B. Sealed, read at three moments: Cold Sweat 350 paths, A 241, **B 0**; Tough As Nails 241
+filled, A 240, **B 0**. A Tough As Nails player in B against the door, feet on the rail level and one higher: outside
+the area at all three moments. Controls: with the sill replaced by a plain rail and the parts left, Tough As Nails reaches B (82 cells; the rail
+level leaks without the sill); with the whole column open, Cold Sweat B 322 and Tough As Nails B 82, the player in B
+inside both. Door closed on the already heated passage: Cold Sweat B 0 after 2 ticks, Tough As Nails B 0 after 16 ticks, held
+200 ticks with A still heated. Light: door cell 13 against 12 in the open B cell; sky light 15 at the sill and every
+part outdoors. Mobs (silverfish, endermite, baby zombie, chicken, slime, cave spider): none entered the door cell or
+found a path to B (the cave spider climbed the door's face and stayed in A); with the column open 5 of 6 reached B. Logged only, with reasons: the Cold Sweat player read in B (Cold Sweat
+counts a player against the stone reference wall as inside too) and Cold Sweat's result in the rail-level control
+(Cold Sweat never passes a lone cell, so that control cannot leak for it).
+
+*Consequences:* a door never stops a crane or a warehouse (the `cranedoor` scenario swaps a sill in ahead of a running
+crane: no reroute, no pause, no safety stop); a server without temperature mods gets nothing new; players need their
+own door. *Tests:* JUnit `CraneDoorOpeningTest`, `CraneDoorStackTest`, `CraneDoorLayoutTest`; GameTests
+`CraneDoorGameTests`; visual scenarios `cranedoor` (every rendered frame checked against an independent copy of the
+rule, a rejoin with the crane in the door, goggles in English and German) and `cranedoor-climate`; the `ponder`
+scenario checks that the scene's door draws open for the scene's crane.
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).

@@ -91,6 +91,9 @@ OUT_DIR = REPO_ROOT / "src/main/resources/assets/wareworks/ponder"
 #   keeper, the terminal and the signed door (port, Packager behind it, sign beside it) on the rack plane LEFT at
 #   positions 1, 2, 3 and 5, and the rack the box goes into on the plane RIGHT at position 3
 #   (dev.wareworks.client.ponder.scenes.PackageScenes#packageMode).
+# The crane door scene (issue #64, ADR-090) is a 9 x 7 x 5 stage, nine long and five deep (configureBasePlate(0, -2, 9)
+#   centres it): the aisle along +X at z = 2 (controller x = 0, dock x = 1, rails x = 2..8) and the wall across it at
+#   x = 5 up to y = 4, with the sill and two door parts in it (dev.wareworks.client.ponder.scenes.CraneDoorScenes).
 TEMPLATES = {
     "stacker_crane/overview": (9, 7, 9),
     "warehouse/corner": (9, 7, 9),
@@ -123,6 +126,7 @@ TEMPLATES = {
     "warehouse/ender_recipe_selector": (9, 7, 9),
     "warehouse/package_mode": (9, 7, 9),
     "warehouse/fluid_pattern": (9, 7, 9),
+    "crane_door/overview": (9, 7, 5),
 }
 
 TAG_END, TAG_INT, TAG_STRING, TAG_LIST, TAG_COMPOUND = 0, 3, 8, 9, 10

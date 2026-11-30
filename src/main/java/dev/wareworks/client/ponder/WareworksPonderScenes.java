@@ -4,6 +4,7 @@ import com.simibubi.create.infrastructure.ponder.AllCreatePonderTags;
 import com.tterrag.registrate.util.entry.ItemProviderEntry;
 import com.tterrag.registrate.util.entry.RegistryEntry;
 
+import dev.wareworks.client.ponder.scenes.CraneDoorScenes;
 import dev.wareworks.client.ponder.scenes.CraneScenes;
 import dev.wareworks.client.ponder.scenes.CrafterFeederScenes;
 import dev.wareworks.client.ponder.scenes.FluidBayScenes;
@@ -69,6 +70,7 @@ import net.minecraft.resources.ResourceLocation;
  *   <tr><td>rack_upgrade_kit_andesite, rack_upgrade_kit_brass</td><td>warehouse/rack_wall</td></tr>
  *   <tr><td>hand_truck</td><td>hand_truck/carrying</td></tr>
  *   <tr><td>schematicannon_requester</td><td>requester/ordering</td></tr>
+ *   <tr><td>crane_door_sill, crane_door</td><td>crane_door/overview</td></tr>
  * </table>
  */
 public final class WareworksPonderScenes {
@@ -271,5 +273,11 @@ public final class WareworksPonderScenes {
         scenes.forComponents(WareworksBlocks.WAREHOUSE_PRODUCTION)
                 .addStoryBoard("warehouse/fluid_pattern", FluidPatternScenes::fluidPattern,
                         WareworksPonderTags.WAREHOUSE, AllCreatePonderTags.FLUIDS);
+
+        // The crane door (issue #64, ADR-090), registered last so no scene of any other block moves (ADR-016). It
+        // belongs to both of its blocks, the sill and the part, and to neither rail nor crane: they have their own
+        // stories, and the door is a thing a player builds into a wall once those work.
+        scenes.forComponents(WareworksBlocks.CRANE_DOOR_SILL, WareworksBlocks.CRANE_DOOR)
+                .addStoryBoard("crane_door/overview", CraneDoorScenes::overview, WareworksPonderTags.WAREHOUSE);
     }
 }
