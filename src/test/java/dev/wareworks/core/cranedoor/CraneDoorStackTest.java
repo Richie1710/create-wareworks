@@ -201,6 +201,39 @@ class CraneDoorStackTest {
                     "cap " + cap + ": cell " + cell + " (" + column.cell(cell) + ") is drawn " + drawn[cell] + " times");
     }
 
+    /** The run carried up cell by cell equals the run walked down from every cell, in every test column and cap. */
+    @Test
+    void theCarriedRunEqualsTheWalkedRun() {
+        List<Cell> cells = new ArrayList<>(Collections.nCopies(140, PART));
+        List<Heading.Axis> axes = new ArrayList<>(Collections.nCopies(140, Z));
+        cells.set(0, SILL);
+        cells.set(40, SILL);
+        for (int index = 60; index < 75; index++)
+            axes.set(index, X);
+        cells.set(90, AIR);
+        axes.set(90, null);
+        cells.set(100, RAIL);
+        axes.set(100, null);
+        Stack column = new Stack(cells, axes);
+        for (int cap : new int[] {2, 3, 17, CAP}) {
+            int carried = 0;
+            for (int index = 0; index < cells.size(); index++) {
+                int at = index;
+                int walked = CraneDoorStack.runBelow(distance -> column.cell(at - distance),
+                        distance -> column.axis(at - distance), column.axis(at), cap);
+                if (index > 0) {
+                    Cell below = column.cell(index - 1);
+                    carried = CraneDoorStack.carriedRun(below, CraneDoorStack.isDoor(below) ? column.axis(index - 1)
+                            : null, column.axis(index), carried, cap);
+                } else {
+                    carried = walked;
+                }
+                assertEquals(walked, carried, "cap " + cap + ", cell " + index);
+            }
+            assertEachDoorCellDrawnOnce(column, cap);
+        }
+    }
+
     @Test
     void aBrokenMiddlePartSplitsTheStack() {
         Stack column = stack(new Cell[] {SILL, PART, AIR, PART}, new Heading.Axis[] {Z, Z, null, Z});

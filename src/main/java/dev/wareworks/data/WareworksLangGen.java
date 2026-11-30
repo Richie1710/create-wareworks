@@ -597,12 +597,12 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_WAREHOUSE_HOME_POINT), "Warehouse Home Point:");
         // Issue #64: what the goggles say about a crane door stack, the same on every block of it.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR), "Crane Door:");
-        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW), "Door %1$s high, crane needs %2$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_TOO_LOW), "Door %1$s blocks high, crane needs %2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_HIGH_ENOUGH),
-                "%1$s high, enough for the cranes seen here");
+                "%1$s blocks high, enough for the cranes that came by");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_CRANE_SEEN),
                 "No crane has come by since it was loaded");
-        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH), "A rail joins the sill from the side");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_BRANCH), "A rail joins the sill from the side: the door does not close it");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_SILL), "No sill: the rail level is not sealed");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_DOOR_NO_RAIL), "No rail below: it stays closed");
         for (HomePointStatus status : HomePointStatus.values()) {
@@ -1579,17 +1579,18 @@ public final class WareworksLangGen {
                 "When using a Wrench",
                 "_Closes_ the rail, keeping two warehouses that touch apart.");
 
-        // Issue #64: the crane door. Its sealing promise is only what the probe measured (ADR-090): a closed full
-        // block, so it seals like a solid wall; nothing about the wall around it or a temperature mod by name.
+        // Issue #64: the crane door. The tooltips state only its shape (a closed full block) and that the wall around
+        // it must be full blocks; what that means for a temperature mod is promised in the docs alone, for the tested
+        // versions (ADR-090 D9), because every player reads these lines whatever mods they run.
         tooltip(lang, "block.wareworks.crane_door_sill",
-                "A _rail_ that carries the bottom of a _Crane Door_ and seals the _rail level_.",
+                "A _rail_ that carries the bottom of a _Crane Door_ and closes the _rail level_.",
                 "When used on a rail",
-                "Takes its place in one step, in a _straight_ run only. _Sneak_ to place it beside the rail instead.");
+                "Replaces the rail in one step, in a _straight_ run only. _Sneak_ to place it beside the rail instead.");
         tooltip(lang, "block.wareworks.crane_door",
                 "Stack it on a _sill_ up to the _mast top_: cranes pass, nothing else does.",
                 "When a crane comes",
-                "It _rolls up_ for it, yet for the game it stays a _closed block_: no mob gets through, and it seals "
-                        + "like a _solid wall_. Build the wall around it of _full blocks_.");
+                "It _rolls up_ for it, yet for the game it stays a _closed full block_: no mob gets through. Build the "
+                        + "wall around it of _full blocks_.");
 
         // Issue #37: the hand truck. Its name comes from the item builder; these are its description and messages.
         // ADR-084: it carries a pallet as well.

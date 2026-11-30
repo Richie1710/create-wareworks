@@ -23,7 +23,7 @@ public final class CraneDoorStack {
         SILL,
         /** A crane door part. */
         PART,
-        /** An open plain warehouse rail, or a stacker crane dock (owner's ruling 2026-11-27); a closed rail is OTHER. */
+        /** An open plain warehouse rail, or a stacker crane dock (owner's ruling 2026-11-27); a closed rail: OTHER. */
         RAIL,
         /** Air (looked through by the walk down). */
         AIR,
@@ -68,7 +68,8 @@ public final class CraneDoorStack {
      * a column taller than {@code max} is drawn as consecutive stacks of at most {@code max} cells and no part is left
      * as an undrawn full block (fix round 1, ruling (a)).
      *
-     * @param runBelow       {@link #runBelow}: door blocks with {@code ownAxis} directly below, counted up to {@code max}
+     * @param runBelow       {@link #runBelow}: door blocks with {@code ownAxis} directly below, counted up to
+     *                       {@code max}
      * @param leadAtCapBelow whether the cell {@code max} below leads a FULL stack (height {@code max}), so this cell
      *                       is the first above it; asked only when {@code runBelow == max}. A lead {@code max} below
      *                       whose stack ends early (at a sill in the run) does not count, or cells would be drawn twice
@@ -90,6 +91,17 @@ public final class CraneDoorStack {
         while (run < max && isDoor(cellBelow.apply(run + 1)) && axisBelow.apply(run + 1) == axis)
             run++;
         return run;
+    }
+
+    /**
+     * {@link #runBelow} of a cell, carried up from the cell directly below it: {@code runOfBelow} (that cell's own run)
+     * plus one when the cell below is a door block with {@code ownAxis}, capped at {@code max}; 0 otherwise. A block
+     * reads two cells per tick this way instead of the whole run below it.
+     */
+    public static int carriedRun(Cell below, Heading.Axis belowAxis, Heading.Axis ownAxis, int runOfBelow, int max) {
+        if (!isDoor(below) || belowAxis != ownAxis)
+            return 0;
+        return Math.min(max, 1 + runOfBelow);
     }
 
     /**
@@ -127,12 +139,17 @@ public final class CraneDoorStack {
     public static List<Column> columns(IntFunction<Cell> cellAt, IntFunction<Heading.Axis> axisAt, int size, int max) {
         List<Column> columns = new ArrayList<>();
         int[] heights = new int[size]; // 0 for a cell that does not lead
+        int[] runs = new int[size]; // carried up from the cell below, as the block entity does
         for (int index = 0; index < size; index++) {
             Cell own = cellAt.apply(index);
             Cell below = cellAt.apply(index - 1);
             int at = index;
-            int run = runBelow(distance -> cellAt.apply(at - distance), distance -> axisAt.apply(at - distance),
-                    axisAt.apply(index), max);
+            int run = index == 0
+                    ? runBelow(distance -> cellAt.apply(at - distance), distance -> axisAt.apply(at - distance),
+                            axisAt.apply(index), max)
+                    : carriedRun(below, isDoor(below) ? axisAt.apply(index - 1) : null, axisAt.apply(index),
+                            runs[index - 1], max);
+            runs[index] = run;
             if (!isLead(own, below, isDoor(below) ? axisAt.apply(index - 1) : null, axisAt.apply(index), run,
                     () -> at - max >= 0 && heights[at - max] == max, max))
                 continue;

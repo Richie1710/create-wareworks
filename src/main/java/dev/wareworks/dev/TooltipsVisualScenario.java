@@ -72,7 +72,8 @@ public final class TooltipsVisualScenario implements VisualScenario {
      * bound, so the list is spelled out; {@link #checkAll} fails when an item with a description is missing from it.
      */
     private static final List<String> ITEM_IDS = List.of("stacker_crane", "warehouse_rail", "crane_door_sill",
-            "crane_door", "warehouse_controller", "warehouse_interface", "rack_bay_wood", "rack_bay_andesite", "rack_bay_brass", "fluid_bay_copper",
+            "crane_door", "warehouse_controller", "warehouse_interface", "rack_bay_wood", "rack_bay_andesite",
+            "rack_bay_brass", "fluid_bay_copper",
             "fluid_bay_brass", "warehouse_input", "warehouse_output", "warehouse_terminal", "warehouse_production",
             "warehouse_crafter_feeder", "recipe_selector", "ender_recipe_selector", "warehouse_stock_keeper",
             "warehouse_optimizer", "warehouse_home_point",

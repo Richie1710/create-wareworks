@@ -50,6 +50,8 @@ public final class CraneDoorScenes {
     private static final int MIDDLE_PERCENT = 60;
     private static final int MIDDLE_MARGIN = 30;
     private static final int MAX_DWELL = 2000;
+    /** Degrees the view turns for the dwell in the door cell, so the crane shows in the open door. */
+    private static final float DWELL_CAMERA_TURN = -45.0F;
     /** Ticks the pig takes to walk up to the door. */
     private static final int PIG_WALK_TICKS = 40;
     private static final int AISLE_Z = 2;
@@ -144,7 +146,7 @@ public final class CraneDoorScenes {
         scene.world().setBlock(sill, WareworksBlocks.CRANE_DOOR_SILL.getDefaultState()
                 .setValue(WarehouseRailBlock.AXIS, Direction.Axis.X), true);
         scene.overlay().showText(TEXT_TICKS)
-                .text("Use a Crane Door Sill on the rail: it takes the rail's place in one step, in a straight run only")
+                .text("Use a Crane Door Sill on the rail: it replaces the rail in one step, in a straight run only")
                 .attachKeyFrame()
                 .placeNearTarget()
                 .pointAt(util.vector().topOf(sill));
@@ -183,12 +185,15 @@ public final class CraneDoorScenes {
         int after = CraneScript.moveTicks(inTheDoor, atTheEnd, CraneScript.PONDER_RPM)
                 + FADE_IDLE + PIG_WALK_TICKS + TEXT_IDLE + CONTROL_LEAD + TEXT_IDLE + 10;
         int dwell = dwellTicks(clock.ticks, after);
+        // Turned to look along the aisle while the crane stands in the door: from the default angle the wall hides it.
+        scene.rotateCameraY(DWELL_CAMERA_TURN);
         scene.overlay().showText(Math.min(dwell, TEXT_TICKS + 30))
                 .text("When a crane comes, the door rolls up for it and closes again behind it")
                 .attachKeyFrame()
                 .placeNearTarget()
                 .pointAt(util.vector().blockSurface(upperPart, Direction.WEST));
         clock.idle(dwell);
+        scene.rotateCameraY(-DWELL_CAMERA_TURN);
         clock.moved(crane.moveTo(atTheEnd, CranePhase.IDLE));
 
         // --- nothing else passes: a pig on the near side walks up to the closed door and stops ----------------------
@@ -215,8 +220,7 @@ public final class CraneDoorScenes {
             clock.idle(1);
         }
         scene.overlay().showText(TEXT_TICKS)
-                .text("For the game it is always a closed block: mobs and items stay behind, and it seals like a solid "
-                        + "wall")
+                .text("For the game it is always a closed full block: mobs and items stay behind")
                 .attachKeyFrame()
                 .colored(PonderPalette.RED)
                 .placeNearTarget()
@@ -240,8 +244,9 @@ public final class CraneDoorScenes {
     }
 
     /**
-     * The dwell in the door cell that puts {@value #MIDDLE_PERCENT} % of the scene at least {@value #MIDDLE_MARGIN} ticks
-     * inside it, given the ticks {@code before} it and {@code after} it, and never shorter than a caption.
+     * The dwell in the door cell that puts {@value #MIDDLE_PERCENT} % of the scene at least
+     * {@value #MIDDLE_MARGIN} ticks inside it, given the ticks {@code before} it and {@code after} it, and never
+     * shorter than a caption.
      */
     static int dwellTicks(int before, int after) {
         for (int dwell = TEXT_IDLE + 20; dwell <= MAX_DWELL; dwell += 5) {

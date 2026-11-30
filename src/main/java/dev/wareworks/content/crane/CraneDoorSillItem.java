@@ -15,18 +15,18 @@ import net.minecraft.world.level.block.Block;
  * The Crane Door Sill's item (issue #64, design §5.1).
  * <ul>
  * <li><b>Used on a rail</b> (not a sill, not sneaking): swaps it for a sill in one step
- * ({@link CraneDoorPlacement#swapRail}), so the warehouse never sees a gap; one sill is used and the rail goes back into
- * the player's inventory (neither in creative). A closed rail and a rail at a corner, junction or cross are refused with
- * a message. The server decides; the client only swings.</li>
+ * ({@link CraneDoorPlacement#swapRail}), so the warehouse never sees a gap; one sill is used and the rail goes back
+ * into the player's inventory (neither in creative). A closed rail and a rail at a corner, junction or cross are
+ * refused with a message. The server decides; the client only swings.</li>
  * <li><b>Sneak-used on a rail</b>, or <b>placed anywhere else</b>: ordinary placement, so a player can extend a run;
  * only into a straight run of rails ({@link CraneDoorPlacement#straightRunAxis}), refused with a message at a corner, a
  * junction or a cross.</li>
  * </ul>
  * On the server {@code ItemStack#useOn} runs inside NeoForge's placement capture, which posts the
- * {@code EntityPlaceEvent} only <b>after</b> this method returned and, if a protection mod cancels it, puts the rail and
- * the sill stack back. So the rail is not given here: the swap records its payout
- * ({@link CraneDoorPlacement#expectSwap}) and the sill's {@code onPlace} over the rail pays it, which runs only once the
- * placement stood; a cancelled swap gives nothing.
+ * {@code EntityPlaceEvent} only <b>after</b> this method returned and, if a protection mod cancels it, puts the rail
+ * and the sill stack back. So the rail is not given here: the swap records its payout
+ * ({@link CraneDoorPlacement#expectSwap}) and the sill's {@code onPlace} over the rail pays it, which runs only once
+ * the placement stood; a cancelled swap gives nothing.
  */
 public class CraneDoorSillItem extends BlockItem {
     public CraneDoorSillItem(Block block, Properties properties) {

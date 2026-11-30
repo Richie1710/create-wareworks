@@ -57,8 +57,8 @@ public final class CraneDoorPlacement {
 
     /**
      * Server thread only: swaps whose placement has not stood or fallen yet. A click settles its entry inside its own
-     * call; whatever is left is cleared at the end of every server tick and when the server stops, so no level or player
-     * is ever held past its tick ({@link #register}).
+     * call; whatever is left is cleared at the end of every server tick and when the server stops, so no level or
+     * player is ever held past its tick ({@link #register}).
      */
     private static final Map<SwapCell, Payout> PENDING_PAYOUTS = new HashMap<>();
 
@@ -114,7 +114,8 @@ public final class CraneDoorPlacement {
         Optional<Direction.Axis> axis = straightRunAxis(level, pos, lookAxis);
         if (axis.isEmpty())
             return SwapResult.NOT_STRAIGHT;
-        BlockState sill = WareworksBlocks.CRANE_DOOR_SILL.getDefaultState().setValue(WarehouseRailBlock.AXIS, axis.get())
+        BlockState sill = WareworksBlocks.CRANE_DOOR_SILL.getDefaultState()
+                .setValue(WarehouseRailBlock.AXIS, axis.get())
                 .setValue(WarehouseRailBlock.CLOSED, false).setValue(WarehouseRailBlock.WATERLOGGED, false);
         level.setBlock(pos, WarehouseRailBlock.withConnections(level, pos, sill), Block.UPDATE_ALL);
         return SwapResult.SWAPPED;
@@ -138,9 +139,10 @@ public final class CraneDoorPlacement {
     }
 
     /**
-     * Server, from the sill's {@code onPlace} over a rail: pays the payout recorded at {@code pos}, exactly once (the rail back into the player's inventory, popped into the world for a dead or removed player or
-     * without one; nothing in creative), with the place sound and game event. A sill set over a rail without a recorded
-     * swap (a command, a schematic) pays nothing.
+     * Server, from the sill's {@code onPlace} over a rail: pays the payout recorded at {@code pos}, exactly once (the
+     * rail back into the player's inventory, popped into the world for a dead or removed player or without one; nothing
+     * in creative), with the place sound and game event. A sill set over a rail without a recorded swap (a command, a
+     * schematic) pays nothing.
      */
     public static void payOutSwap(Level level, BlockPos pos, BlockState sill) {
         Payout payout = PENDING_PAYOUTS.remove(new SwapCell(level, pos));

@@ -34,9 +34,11 @@ import net.minecraft.world.phys.Vec3;
  * <p>
  * The lowest block of a stack (its <b>lead</b>, {@link CraneDoorStack#isLead}) draws the curtains of the whole stack
  * ({@code client.render.CraneDoorRenderer}). On every client tick a lead re-reads its column, at most
- * {@code maxMastHeight + 1} blocks up and, for a part, as many down to find a rail below ({@link CraneDoorStack#railBelow});
- * then it steps its opening animation towards {@link CraneDoorOpening#desired} for the cranes on its line, which it takes
- * from {@link ClientDockIndex}, never from a search of the world. Without any rail below a stack stays closed.
+ * {@code maxMastHeight + 1} blocks up and, for a part, as many down to find a rail below
+ * ({@link CraneDoorStack#railBelow}); then it steps its opening animation towards {@link CraneDoorOpening#desired} for
+ * the cranes on its line, which it takes from {@link ClientDockIndex}, never from a search of the world. Without any
+ * rail below a stack stays closed. Every other door block reads only itself and the block below and carries the run
+ * of same-axis door blocks below it up from that block ({@link CraneDoorStack#carriedRun}).
  * <p>
  * Each frame the renderer draws exactly {@link #openness(float)}: the animation, but never less open than
  * {@link CraneDoorOpening#required} for the cranes at the exact position they are drawn at in that frame.
@@ -64,6 +66,8 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
     @Nullable
     private ColumnReader columnReader;
     private boolean isLead;
+    /** Same-axis door blocks directly below, capped at {@code maxMastHeight + 1}, as of {@link #scannedAt}. */
+    private int runBelow;
     private int stackHeight;
     private double prevAnimated;
     private double animated;
@@ -85,7 +89,7 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
         // none: the door saves, syncs and filters nothing
     }
 
-    /** Create's ticker runs on both sides; only the client animates. */
+    /** Only the client ticks a door (the blocks give the server no ticker); the check stays for safety. */
     @Override
     public void tick() {
         super.tick();
@@ -115,8 +119,9 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
     /**
      * Re-reads the column: whether this block leads a stack and, for a lead, the stack's height (at most
      * {@code maxMastHeight + 1} block reads up) and whether a rail lies below (at most as many reads down). A non-lead
-     * reads its own block and the run below it directly, at most {@code maxMastHeight + 1} reads; a part on top of a
-     * full run of {@code max} same-axis cells asks the block {@code max} below whether it leads
+     * reads its own block and the one below and takes the run below it from that block's block entity (scanned first
+     * if it has not been in this tick), so a stack of n blocks costs O(n) reads per tick, not O(n²); a part on top of
+     * a full run of {@code max} same-axis cells asks the block {@code max} below whether it leads
      * ({@link CraneDoorStack#isLead(Cell, Cell, Heading.Axis, Heading.Axis, int, java.util.function.BooleanSupplier,
      * int)}), so a column taller than the cap is drawn as consecutive stacks.
      */
@@ -134,14 +139,21 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
         Heading.Axis belowAxis = axisOrNull(below);
         int run = 0;
         if (CraneDoorStack.isDoor(newBelow) && belowAxis == axis) {
-            run = 1;
-            while (run < max) {
-                BlockState next = level.getBlockState(cursor.move(Direction.DOWN));
-                if (!CraneDoorStack.isDoor(cellOf(next)) || axisOrNull(next) != axis)
-                    break;
-                run++;
+            // Carried up from the block below (its run this tick, scanning it first if it has not yet), so a part
+            // reads two blocks per tick instead of the whole run below it.
+            if (level.getBlockEntity(worldPosition.below()) instanceof CraneDoorBlockEntity belowDoor) {
+                run = CraneDoorStack.carriedRun(newBelow, belowAxis, axis, belowDoor.runThisTick(), max);
+            } else {
+                run = 1;
+                while (run < max) {
+                    BlockState next = level.getBlockState(cursor.move(Direction.DOWN));
+                    if (!CraneDoorStack.isDoor(cellOf(next)) || axisOrNull(next) != axis)
+                        break;
+                    run++;
+                }
             }
         }
+        runBelow = run;
         CraneDoorBlockEntity capLead = null;
         if (run >= max && level.getBlockEntity(worldPosition.below(max)) instanceof CraneDoorBlockEntity lower)
             capLead = lower;
@@ -176,11 +188,24 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
      * replaces the one of this block's own next tick ({@link #scannedEarly}).
      */
     private boolean leadThisTick() {
+        scanThisTick();
+        return isLead;
+    }
+
+    /**
+     * How many door blocks with this block's axis lie directly below it, capped at {@code maxMastHeight + 1}, scanned
+     * first unless it already was in this game tick (the block above carries it up by one).
+     */
+    private int runThisTick() {
+        scanThisTick();
+        return runBelow;
+    }
+
+    private void scanThisTick() {
         if (!scanned || level == null || scannedAt != level.getGameTime()) {
             scan();
             scannedEarly = true;
         }
-        return isLead;
     }
 
     /** This lead's column reader, cleared; its array is kept between scans and only grows with the cap. */
@@ -304,6 +329,11 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
         if (docks.isEmpty())
             return List.of();
         boolean alongX = doorAxis() == Direction.Axis.X;
+        // Farther along than any rule can look (the fixed rule's block, the memo's two, or twice the longest lead the
+        // travel speed cap allows), a crane is dropped before its velocity costs two more renderOffset calls.
+        double reach = CraneDoorOpening.FULL_OPEN_DISTANCE + CraneDoorOpening.EPSILON
+                + Math.max(CraneDoorOpening.MAST_MEMO_DISTANCE, 2.0 * Math.max(CraneDoorOpening.MIN_LEAD_BLOCKS,
+                        Math.max(0.0, WareworksConfig.maxBlocksPerTick()) * CraneDoorOpening.OPEN_TICKS));
         List<DoorCrane> cranes = new ArrayList<>(docks.size());
         for (StackerCraneBlockEntity dock : docks) {
             int mastHeight = dock.geometry().height();
@@ -317,7 +347,7 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
             double along = alongX ? dx : dz;
             double across = alongX ? dz : dx;
             if (!Double.isFinite(along) || !Double.isFinite(across)
-                    || Math.abs(across) >= CraneDoorOpening.LINE_HALF_WIDTH)
+                    || Math.abs(across) >= CraneDoorOpening.LINE_HALF_WIDTH || Math.abs(along) > reach)
                 continue;
             int base = (int) Math.round(dockPos.getY() + offset.y) - worldPosition.getY();
             Vec3 now = dock.renderOffset(1.0F);
@@ -370,17 +400,22 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
     }
 
     /**
-     * Client: the goggles (design §5.4), the same on every block of a stack because they read its lead. Without a rail
-     * below the stack only says that it stays closed. Otherwise the height line: red when the stack is lower than the
-     * highest mast top a crane brought near it since it was loaded ({@link #highestNeed()}), gray when it is enough or
-     * no crane has come by yet. A stack on a plain rail or a dock adds that its rail level is not sealed; a sill adds
-     * when a rail across the travel axis connects to it (a branch the door does not close).
+     * Client: the goggles (design §5.4), the same on every block of a stack because they read its lead (none at all
+     * when no lead is found). Without a rail below the stack only says that it stays closed. Otherwise the height line:
+     * red when the stack is lower than the highest mast top a crane brought near it since it was loaded
+     * ({@link #highestNeed()}), gray when it is enough or no crane has come by yet. A stack on a plain rail or a dock adds that
+     * its rail level is not sealed; a sill adds when a rail across the travel axis connects to it (a branch the door
+     * does not close).
      */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
-        WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR).forGoggles(tooltip);
         CraneDoorBlockEntity lead = goggleLead();
-        if (lead == null || !lead.railBelow()) {
+        // No lead within reach (a column longer than the walk, or one changing this tick): say nothing rather than
+        // something that may be wrong.
+        if (lead == null)
+            return false;
+        WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR).forGoggles(tooltip);
+        if (!lead.railBelow()) {
             WareworksLang.translate(WareworksLang.GOGGLES_CRANE_DOOR_NO_RAIL).style(ChatFormatting.GRAY)
                     .forGoggles(tooltip, 1);
             return true;
@@ -412,7 +447,8 @@ public class CraneDoorBlockEntity extends SmartBlockEntity implements IHaveGoggl
         Direction.Axis across = doorAxis() == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
         for (Direction side : new Direction[] {Direction.fromAxisAndDirection(across, Direction.AxisDirection.POSITIVE),
                 Direction.fromAxisAndDirection(across, Direction.AxisDirection.NEGATIVE)}) {
-            if (WarehouseRailBlock.connectsTowards(level.getBlockState(worldPosition.relative(side)), side.getOpposite()))
+            BlockState neighbour = level.getBlockState(worldPosition.relative(side));
+            if (WarehouseRailBlock.connectsTowards(neighbour, side.getOpposite()))
                 return true;
         }
         return false;

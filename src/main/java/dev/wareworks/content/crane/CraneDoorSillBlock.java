@@ -17,6 +17,8 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
@@ -160,5 +162,13 @@ public class CraneDoorSillBlock extends WarehouseRailBlock implements IBE<CraneD
     @Override
     public BlockEntityType<? extends CraneDoorBlockEntity> getBlockEntityType() {
         return WareworksBlockEntityTypes.CRANE_DOOR.get();
+    }
+
+    /** The door only animates on the client (ADR-090 D1): the server gets no ticker at all. */
+    @Override
+    @Nullable
+    public <S extends BlockEntity> BlockEntityTicker<S> getTicker(Level level, BlockState state,
+            BlockEntityType<S> type) {
+        return level.isClientSide ? IBE.super.getTicker(level, state, type) : null;
     }
 }
