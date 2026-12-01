@@ -13,9 +13,14 @@ import dev.wareworks.core.listdesk.ListDeskLimits;
  * <b>The grid</b> has {@value #COLUMNS} columns, one grid row being one clipboard page, and shows
  * {@value #VISIBLE_ROWS} rows at once. The page numbers stand in a zone left of it, which is also where the wheel
  * scrolls ({@link #pageLabels()}, beside the scroll bar), so the wheel over a cell can change its amount. Right of the
- * grid: the clipboard slot and below it the Load, Write and Clear buttons. Below the grid: the detail line of the
- * selected cell (its name, the amount field inside it, the stacks), the status line (two text lines) and the player
- * inventory.
+ * grid, in the side column: the window's title and below it the clipboard slot. Below the grid, each across the whole
+ * inner width: the row of the Load, Write and Clear buttons, the detail line of the selected cell (its name, the amount
+ * field, the stacks), the status line (two text lines) and the player inventory.
+ * <p>
+ * <b>Why the buttons have a row of their own.</b> The side column is 66 px wide, and the confirm labels are wider than
+ * that ("Überschreiben?" alone takes 80 px). In one row the buttons get the widths their longest labels need
+ * ({@code ListDeskTextWidthTest#buttonLabelsFitTheirButtons}); the title moved into the side column so that the row
+ * fits under the 240 px.
  * <p>
  * <b>Size budget.</b> The window is {@value #WIDTH} wide like the stock keeper's and at most {@value #MAX_HEIGHT}
  * high, the height vanilla keeps at every GUI scale.
@@ -25,6 +30,8 @@ public final class ListDeskMenuLayout {
     public static final int WIDTH = StockKeeperMenuLayout.WIDTH;
     /** Free space left and right. */
     public static final int MARGIN = 7;
+    /** How wide a tooltip line may be: the screen wraps its tooltips here, so they stay over the window. */
+    public static final int TOOLTIP_WIDTH = WIDTH - 2 * MARGIN;
     /** Edge length of a cell and of a slot. */
     public static final int SLOT = 18;
     /** Cells per grid row: the entries of one clipboard page. */
@@ -38,8 +45,8 @@ public final class ListDeskMenuLayout {
     /** Digits the amount field takes (1 000 000 has seven). */
     public static final int AMOUNT_DIGITS = 7;
 
-    /** Height of the title row above the grid. */
-    public static final int TITLE_HEIGHT = 14;
+    /** Top of the grid: the brass frame and two pixels. */
+    public static final int TOP = 5;
     /** Width of the page number zone left of the grid ("19" and a little room). */
     public static final int PAGE_LABEL_WIDTH = 14;
     /** Width of the scroll bar right of the grid. */
@@ -49,17 +56,23 @@ public final class ListDeskMenuLayout {
     /** Height of a button. */
     public static final int BUTTON_HEIGHT = 16;
     /** Space between two buttons. */
-    public static final int BUTTON_GAP = 3;
-    /** Height of the detail line: a slot, so the field and an icon fit. */
-    public static final int DETAIL_HEIGHT = SLOT;
+    public static final int BUTTON_GAP = 1;
+    /** Width of the Load button: "¿Sustituir?" and its padding. */
+    public static final int LOAD_WIDTH = 58;
+    /** Width of the Write button: "Überschreiben?" and its padding. */
+    public static final int WRITE_WIDTH = 84;
+    /** Height of the detail line: the amount field and a pixel above and below. */
+    public static final int DETAIL_HEIGHT = 14;
     /** Width of the amount field: seven digits and its padding. */
     public static final int AMOUNT_WIDTH = AMOUNT_DIGITS * 6 + 8;
     /** Height of the amount field. */
     public static final int AMOUNT_HEIGHT = 12;
     /** Left edge of the amount field, from the detail line's left edge: the item name stands before it. */
-    public static final int AMOUNT_OFFSET = 76;
-    /** Height of one text line. */
-    public static final int TEXT_LINE = 10;
+    public static final int AMOUNT_OFFSET = 62;
+    /** Space between the amount field and the texts beside it. */
+    public static final int DETAIL_TEXT_GAP = 4;
+    /** Height of one text line: the font's line height. */
+    public static final int TEXT_LINE = 9;
     /** Height of the status line: two text lines. */
     public static final int STATUS_HEIGHT = 2 * TEXT_LINE;
     /** Height of the player inventory's label. */
@@ -74,14 +87,15 @@ public final class ListDeskMenuLayout {
     public static final int BOTTOM_MARGIN = 5;
 
     private static final int GRID_X = MARGIN + PAGE_LABEL_WIDTH + 1;
-    private static final int GRID_Y = TITLE_HEIGHT;
+    private static final int GRID_Y = TOP;
     private static final int GRID_WIDTH = COLUMNS * SLOT;
     private static final int GRID_HEIGHT = VISIBLE_ROWS * SLOT;
     private static final int SCROLL_X = GRID_X + GRID_WIDTH + 1;
     private static final int SIDE_X = SCROLL_X + SCROLL_WIDTH + GAP;
     private static final int SIDE_WIDTH = WIDTH - MARGIN - SIDE_X;
     private static final int INNER_WIDTH = WIDTH - 2 * MARGIN;
-    private static final int DETAIL_Y = GRID_Y + GRID_HEIGHT + GAP;
+    private static final int BUTTON_Y = GRID_Y + GRID_HEIGHT + GAP;
+    private static final int DETAIL_Y = BUTTON_Y + BUTTON_HEIGHT + GAP;
     private static final int STATUS_Y = DETAIL_Y + DETAIL_HEIGHT + 1;
     private static final int PLAYER_LABEL_Y = STATUS_Y + STATUS_HEIGHT + 1;
 
@@ -140,16 +154,26 @@ public final class ListDeskMenuLayout {
         return new Box(SCROLL_X, GRID_Y, SCROLL_WIDTH, GRID_HEIGHT);
     }
 
-    /** The clipboard slot's cell; the slot's item sits one pixel inside it. */
-    public Box clipboardSlot() {
-        return new Box(SIDE_X + (SIDE_WIDTH - SLOT) / 2, GRID_Y, SLOT, SLOT);
+    /** The window's title, at the top of the side column. */
+    public Box title() {
+        return new Box(SIDE_X, GRID_Y, SIDE_WIDTH, TEXT_LINE);
     }
 
-    /** One of the three buttons, below the clipboard slot. */
+    /** The clipboard slot's cell, under the title; the slot's item sits one pixel inside it. */
+    public Box clipboardSlot() {
+        return new Box(SIDE_X + (SIDE_WIDTH - SLOT) / 2, GRID_Y + TEXT_LINE + GAP + 1, SLOT, SLOT);
+    }
+
+    /** One of the three buttons, side by side in their row under the grid: Load, Write, Clear. */
     public Box button(ListDeskButton button) {
         Objects.requireNonNull(button, "button");
-        int top = GRID_Y + SLOT + 2 * GAP + button.ordinal() * (BUTTON_HEIGHT + BUTTON_GAP);
-        return new Box(SIDE_X, top, SIDE_WIDTH, BUTTON_HEIGHT);
+        int writeX = MARGIN + LOAD_WIDTH + BUTTON_GAP;
+        int clearX = writeX + WRITE_WIDTH + BUTTON_GAP;
+        return switch (button) {
+            case LOAD -> new Box(MARGIN, BUTTON_Y, LOAD_WIDTH, BUTTON_HEIGHT);
+            case WRITE -> new Box(writeX, BUTTON_Y, WRITE_WIDTH, BUTTON_HEIGHT);
+            case CLEAR -> new Box(clearX, BUTTON_Y, WIDTH - MARGIN - clearX, BUTTON_HEIGHT);
+        };
     }
 
     /** The detail line of the selected cell; the amount field lies inside it. */
@@ -161,6 +185,17 @@ public final class ListDeskMenuLayout {
     public Box amountField() {
         return new Box(MARGIN + AMOUNT_OFFSET, DETAIL_Y + (DETAIL_HEIGHT - AMOUNT_HEIGHT) / 2, AMOUNT_WIDTH,
                 AMOUNT_HEIGHT);
+    }
+
+    /** Where the selected item's name is drawn: the detail line before the amount field (cut with an ellipsis). */
+    public Box detailName() {
+        return new Box(MARGIN, DETAIL_Y, AMOUNT_OFFSET - DETAIL_TEXT_GAP, DETAIL_HEIGHT);
+    }
+
+    /** Where "stacks + rest" is drawn: the detail line after the amount field. */
+    public Box detailStacks() {
+        int x = MARGIN + AMOUNT_OFFSET + AMOUNT_WIDTH + DETAIL_TEXT_GAP;
+        return new Box(x, DETAIL_Y, WIDTH - MARGIN - x, DETAIL_HEIGHT);
     }
 
     /** The status line: two text lines below the detail line. */
