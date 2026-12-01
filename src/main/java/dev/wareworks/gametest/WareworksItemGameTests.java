@@ -80,6 +80,8 @@ public final class WareworksItemGameTests {
     private static final TagKey<Item> PLANKS = itemTag("minecraft", "planks");
     /** The copper fluid bay's material (M30): any copper sheet, which in Create is the fluid material. */
     private static final TagKey<Item> COPPER_PLATES = itemTag("c", "plates/copper");
+    /** The List Desk's top (issue #59): any wooden slab. */
+    private static final TagKey<Item> WOODEN_SLABS = itemTag("minecraft", "wooden_slabs");
 
     private static final String ANDESITE_ALLOY = "andesite_alloy";
     private static final String ANDESITE_CASING = "andesite_casing";
@@ -89,6 +91,7 @@ public final class WareworksItemGameTests {
     private static final String BRASS_HAND = "brass_hand";
     private static final String BRASS_NUGGET = "brass_nugget";
     private static final String BRASS_SHEET = "brass_sheet";
+    private static final String CLIPBOARD = "clipboard";
     private static final String COGWHEEL = "cogwheel";
     private static final String COMPARATOR = "comparator";
     private static final String COPPER_CASING = "copper_casing";
@@ -391,9 +394,11 @@ public final class WareworksItemGameTests {
                 WareworksBlocks.WAREHOUSE_STOCK_KEEPER.asItem(),
                 // The optimizer directly after the keeper (issue #46): both act on what the warehouse holds.
                 WareworksBlocks.WAREHOUSE_OPTIMIZER.asItem(), WareworksBlocks.WAREHOUSE_HOME_POINT.asItem(),
-                // The Schematicannon Requester is the last block (issue #45): it reaches out of the warehouse to
-                // another machine.
+                // The Schematicannon Requester (issue #45): it reaches out of the warehouse to another machine.
                 WareworksBlocks.SCHEMATICANNON_REQUESTER.asItem(),
+                // The List Desk is the last block (issue #59): it stands outside the warehouse and writes the lists
+                // a terminal reads.
+                WareworksBlocks.LIST_DESK.asItem(),
                 // The three upgrade kits are the first items after the blocks (ADR-083), rack kits weakest first,
                 // then the fluid kit.
                 WareworksItems.RACK_UPGRADE_KIT_ANDESITE.asItem(), WareworksItems.RACK_UPGRADE_KIT_BRASS.asItem(),
@@ -520,6 +525,11 @@ public final class WareworksItemGameTests {
                         List.of(IngredientSpec.of(EMPTY_SCHEMATIC), IngredientSpec.of(ELECTRON_TUBE),
                                 IngredientSpec.of(BRASS_CASING), IngredientSpec.of(ELECTRON_TUBE),
                                 IngredientSpec.of(ANDESITE_ALLOY))),
+                // The List Desk (issue #59): a wooden top over an andesite casing, with the clipboard it writes on.
+                new ExpectedRecipe(WareworksBlocks.LIST_DESK, RecipeType.CRAFTING, ONE,
+                        List.of(IngredientSpec.ofTag(WOODEN_SLABS), IngredientSpec.ofTag(WOODEN_SLABS),
+                                IngredientSpec.ofTag(WOODEN_SLABS), IngredientSpec.of(CLIPBOARD),
+                                IngredientSpec.of(ANDESITE_CASING))),
                 // The hand truck (issue #37): andesite tier, cheaper than any warehouse block, because carrying a
                 // chest across a base is early-game work.
                 new ExpectedRecipe(WareworksItems.HAND_TRUCK, RecipeType.CRAFTING, ONE,

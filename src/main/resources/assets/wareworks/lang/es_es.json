@@ -17,6 +17,7 @@
   "block.wareworks.fluid_bay_copper.tooltip.condition2": "Al romperla",
   "block.wareworks.fluid_bay_copper.tooltip.condition3": "Con un kit de mejora",
   "block.wareworks.fluid_bay_copper.tooltip.summary": "Un punto de almacenamiento para _un fluido_, de 64 cubos. Las _tuberías_ se conectan por detrás.",
+  "block.wareworks.list_desk": "Atril de listas",
   "block.wareworks.rack_bay_andesite": "Bahía de items de andesita",
   "block.wareworks.rack_bay_andesite.tooltip.behaviour1": "Nada más _fuerte_ encima: la andesita nunca soporta latón.",
   "block.wareworks.rack_bay_andesite.tooltip.behaviour2": "Pasa al _siguiente nivel_ donde está, mercancía incluida.",

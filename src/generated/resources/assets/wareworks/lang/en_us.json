@@ -25,6 +25,7 @@
   "block.wareworks.fluid_bay_copper.tooltip.condition2": "When broken",
   "block.wareworks.fluid_bay_copper.tooltip.condition3": "With an upgrade kit",
   "block.wareworks.fluid_bay_copper.tooltip.summary": "A storage location for _one fluid_, 64 buckets. _Pipes_ connect at the back.",
+  "block.wareworks.list_desk": "List Desk",
   "block.wareworks.rack_bay_andesite": "Andesite Rack Bay",
   "block.wareworks.rack_bay_andesite.tooltip.behaviour1": "Nothing _stronger_ on top: andesite never carries brass.",
   "block.wareworks.rack_bay_andesite.tooltip.behaviour2": "Becomes the _next tier_ where it stands, goods included.",

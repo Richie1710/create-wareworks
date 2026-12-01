@@ -17,6 +17,7 @@ import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.crane.CraneDoorBlockEntity;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.selector.RecipeSelectorBlockEntity;
+import dev.wareworks.content.listdesk.ListDeskBlockEntity;
 import dev.wareworks.content.requester.SchematicannonRequesterBlockEntity;
 import dev.wareworks.content.station.WarehouseCrafterFeederBlockEntity;
 import dev.wareworks.content.station.WarehouseHomePointBlockEntity;
@@ -212,6 +213,15 @@ public final class WareworksBlockEntityTypes {
             .blockEntity("schematicannon_requester", SchematicannonRequesterBlockEntity::new)
             .validBlocks(WareworksBlocks.SCHEMATICANNON_REQUESTER)
             .renderer(() -> SchematicannonRequesterRenderer::new)
+            .register();
+
+    /**
+     * List Desk (issue #59): no renderer (the clipboard on its plate is part of the block model), no tick and <b>no
+     * capability at all</b>: its clipboard slot is reached through its screen only, as the terminal's list slot is.
+     */
+    public static final BlockEntityEntry<ListDeskBlockEntity> LIST_DESK = REGISTRATE
+            .blockEntity("list_desk", ListDeskBlockEntity::new)
+            .validBlocks(WareworksBlocks.LIST_DESK)
             .register();
 
     /**

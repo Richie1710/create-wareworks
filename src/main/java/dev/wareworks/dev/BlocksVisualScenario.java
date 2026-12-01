@@ -21,6 +21,7 @@ import dev.wareworks.content.controller.WarehouseControllerBlock;
 import dev.wareworks.content.crane.CraneDoorBlock;
 import dev.wareworks.content.crane.WarehouseRailBlock;
 import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.listdesk.ListDeskBlock;
 import dev.wareworks.content.requester.SchematicannonRequesterBlock;
 import dev.wareworks.content.requester.SchematicannonRequesterBlockEntity;
 import dev.wareworks.content.selector.RecipeSelectorBlock;
@@ -64,6 +65,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
@@ -123,14 +125,17 @@ public final class BlocksVisualScenario implements VisualScenario {
     private static final int SCREEN_TIMEOUT_TICKS = 100;
     /** Ticks with the screen open before the shot, so item icons and the background have rendered. */
     private static final int SCREEN_SETTLE_TICKS = 10;
-    private static final int CHEST_SLOTS = 27;
+    /** A four-row chest: since the List Desk (issue #59) the twenty-eight items no longer fit three rows. */
+    private static final int CHEST_SLOTS = 36;
+    /** Rows of {@link #CHEST_SLOTS}. */
+    private static final int CHEST_ROWS = 4;
     /**
-     * First slot the items start at, so the twenty-seven of them end in the chest's last slot: since the crane door's
-     * sill and part (issue #64) they fill the chest exactly (ADR-085's two Recipe Selectors made them twenty-five,
-     * ADR-083's three upgrade kits twenty-three, issue #45 twenty, issue #46 nineteen; the middle row's first slot was
-     * first while eighteen fitted after it).
+     * First slot the items start at: the chest's first, since the List Desk (issue #59) made them twenty-eight, one
+     * more than three rows hold. The crane door's sill and part (issue #64) had made twenty-seven fill a three-row chest
+     * exactly (ADR-085's two Recipe Selectors made them twenty-five, ADR-083's three upgrade kits twenty-three, issue
+     * #45 twenty, issue #46 nineteen; the middle row's first slot was first while eighteen fitted after it).
      */
-    private static final int FIRST_ITEM_SLOT = CHEST_SLOTS - 27;
+    private static final int FIRST_ITEM_SLOT = 0;
     /** Door parts on the crane door exhibit's sill, so its closed curtains show over four blocks (issue #64). */
     private static final int DOOR_EXHIBIT_PARTS = 3;
 
@@ -469,6 +474,10 @@ public final class BlocksVisualScenario implements VisualScenario {
             requesterExhibit("requester_west", Direction.WEST),
             requesterExhibit("requester_up", Direction.UP),
             requesterExhibit("requester_down", Direction.DOWN),
+            // The List Desk (issue #59) facing south, so its slanted plate and the clipboard drawn on it tilt towards
+            // the front camera; the back camera sees the andesite column under the plate.
+            new Exhibit("list_desk", (level, pos) -> level.setBlockAndUpdate(pos,
+                    WareworksBlocks.LIST_DESK.getDefaultState().setValue(ListDeskBlock.FACING, Direction.SOUTH))),
             // Last, because it is the only exhibit wider than its own block: a wall of wooden bays running through
             // every fill step from empty to full, left to right and bottom to top. It is built from the middle
             // column outwards and upwards so that every bay is placed beside one that is already standing, which is
@@ -941,7 +950,8 @@ public final class BlocksVisualScenario implements VisualScenario {
             container.setItem(FIRST_ITEM_SLOT + i, new ItemStack(items.get(i)));
         ServerPlayer player = context.serverPlayer(server);
         OptionalInt menu = player.openMenu(new SimpleMenuProvider(
-                (containerId, inventory, owner) -> ChestMenu.threeRows(containerId, inventory, container),
+                (containerId, inventory, owner) -> new ChestMenu(MenuType.GENERIC_9x4, containerId, inventory,
+                        container, CHEST_ROWS),
                 Component.literal(Wareworks.NAME)));
         if (menu.isEmpty())
             throw new VisualTestException("the chest screen with the Wareworks items could not be opened");
@@ -1317,8 +1327,8 @@ public final class BlocksVisualScenario implements VisualScenario {
                 WareworksBlocks.RECIPE_SELECTOR.asItem(), WareworksBlocks.ENDER_RECIPE_SELECTOR.asItem(),
                 WareworksBlocks.WAREHOUSE_STOCK_KEEPER.asItem(), WareworksBlocks.WAREHOUSE_OPTIMIZER.asItem(),
                 WareworksBlocks.WAREHOUSE_HOME_POINT.asItem(),
-                // The Schematicannon Requester is the last block (issue #45).
-                WareworksBlocks.SCHEMATICANNON_REQUESTER.asItem(),
+                // The Schematicannon Requester (issue #45), then the List Desk as the last block (issue #59).
+                WareworksBlocks.SCHEMATICANNON_REQUESTER.asItem(), WareworksBlocks.LIST_DESK.asItem(),
                 // Items that are not blocks follow every block: the three upgrade kits (ADR-083), the hand truck
                 // (issue #37) and the Warehouse Remote (issue #44).
                 WareworksItems.RACK_UPGRADE_KIT_ANDESITE.asItem(), WareworksItems.RACK_UPGRADE_KIT_BRASS.asItem(),

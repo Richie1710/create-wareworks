@@ -37,6 +37,7 @@
   "block.wareworks.schematicannon_requester.tooltip.behaviour2": "Bestellt ihn _aus dem Bestand_ und lässt den Rest nach _Muster herstellen_: bis zu einem Stapel auf einmal, _nie doppelt_.",
   "block.wareworks.schematicannon_requester.tooltip.condition3": "Wenn die Lampe rot ist",
   "block.wareworks.schematicannon_requester.tooltip.behaviour3": "Schau mit der _Ingenieursbrille_. Von Hand gesetzte Kanonen _überspringen fehlende Blöcke_: Schalte das aus.",
+  "block.wareworks.list_desk": "Listenpult",
   "block.wareworks.stacker_crane": "Regalbediengerät",
   "block.wareworks.stacker_crane.tooltip.summary": "Das _Dock_ eines Regalbediengeräts. Braucht _Rotation_ über eine _Welle_ von _unten_, seitlich verbindet nichts. Ohne eigene _Lagersteuerung_ wird es ein _weiteres Gerät_ des Lagers, in dessen _Schienen_ es zeigt.",
   "block.wareworks.stacker_crane.tooltip.condition1": "Am Wertefeld",

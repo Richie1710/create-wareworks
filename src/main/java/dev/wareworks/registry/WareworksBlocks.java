@@ -17,6 +17,7 @@ import dev.wareworks.content.crane.CraneDoorSillBlock;
 import dev.wareworks.content.crane.CraneDoorSillItem;
 import dev.wareworks.content.crane.StackerCraneBlock;
 import dev.wareworks.content.crane.WarehouseRailBlock;
+import dev.wareworks.content.listdesk.ListDeskBlock;
 import dev.wareworks.content.requester.SchematicannonRequesterBlock;
 import dev.wareworks.content.selector.RecipeSelectorBlock;
 import dev.wareworks.content.selector.RecipeSelectorBlockItem;
@@ -456,8 +457,8 @@ public final class WareworksBlocks {
     /**
      * Schematicannon Requester (issue #45, ADR-080): set against a Create Schematicannon, it orders what the cannon is
      * missing at the terminal its Warehouse Remote is linked to, from stock first and the rest made through a production
-     * pattern (ADR-081), and the crane delivers into that terminal's buffer. The last block, because it is the one that
-     * reaches out of the warehouse to another machine.
+     * pattern (ADR-081), and the crane delivers into that terminal's buffer. It stands after the warehouse's own blocks,
+     * because it is the one that reaches out of the warehouse to another machine.
      * <p>
      * Six facings, the front towards the cannon. Its own blockstate ({@link WareworksBlockStateGen#requesterBlockProvider()})
      * over the hand-made {@code models/block/schematicannon_requester/block.json} and its two lamp twins (authored with
@@ -474,6 +475,31 @@ public final class WareworksBlocks {
                     .transform(TagGen.pickaxeOnly())
                     .transform(WareworksTags.relocationProtected())
                     .blockstate(WareworksBlockStateGen.requesterBlockProvider())
+                    .item()
+                    .transform(ModelGen.customItemModel("_", "block"))
+                    .register();
+
+    /**
+     * List Desk (issue #59, spec §5.1): a desk where a player writes a list of items with amounts as ghosts and copies
+     * it onto a Create clipboard for a warehouse terminal. The last block: no warehouse member, it stands wherever the
+     * player plans.
+     * <p>
+     * Four facings towards the player, Create's plain horizontal blockstate over the hand-made
+     * {@code models/block/list_desk/block.json} (authored facing north), which the item model uses as well. It holds one
+     * item, the clipboard in its slot, which it drops itself when broken; the list is lost with the block (plain loot
+     * table). <b>No item capability</b>, not in {@code create:safe_nbt} (a schematic carries the list and never the
+     * clipboard), protected from contraptions, does not conduct redstone, and its body is not a full cube, so it does
+     * not occlude.
+     */
+    public static final BlockEntry<ListDeskBlock> LIST_DESK =
+            REGISTRATE.block("list_desk", ListDeskBlock::new)
+                    .initialProperties(SharedProperties::softMetal)
+                    .properties(p -> p.mapColor(MapColor.TERRACOTTA_YELLOW).sound(SoundType.NETHERITE_BLOCK)
+                            .noOcclusion().isRedstoneConductor((state, level, pos) -> false))
+                    .transform(TagGen.pickaxeOnly())
+                    .transform(WareworksTags.relocationProtected())
+                    .blockstate(BlockStateGen.horizontalBlockProvider(true))
+                    .lang("List Desk")
                     .item()
                     .transform(ModelGen.customItemModel("_", "block"))
                     .register();
