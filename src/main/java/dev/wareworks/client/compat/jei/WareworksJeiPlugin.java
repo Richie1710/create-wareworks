@@ -1,9 +1,11 @@
 package dev.wareworks.client.compat.jei;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.client.gui.ListDeskScreen;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.constants.RecipeTypes;
+import mezz.jei.api.registration.IGuiHandlerRegistration;
 import mezz.jei.api.registration.IRecipeTransferRegistration;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.resources.ResourceLocation;
@@ -20,9 +22,10 @@ import net.minecraft.resources.ResourceLocation;
  * <p>
  * What it adds: JEI's "+" on a crafting recipe lays that recipe into the crafting panel of an open warehouse terminal
  * ({@link TerminalCraftTransferHandler}, issue #24, slice 4, ADR-063), and JEI's "+" on a recipe of any category lays
- * it into the selected pattern of an open production station ({@link ProductionRecipeTransferHandler}, ADR-076). It
- * also keeps JEI's runtime while JEI has one
- * ({@link JeiRuntimeAccess}), which the visual harness opens JEI's recipe screen through.
+ * it into the selected pattern of an open production station ({@link ProductionRecipeTransferHandler}, ADR-076). An
+ * item dragged out of JEI's ingredient list onto a cell of an open List Desk becomes a ghost entry there
+ * ({@link ListDeskGhostHandler}, issue #59). It also keeps JEI's runtime while JEI has one
+ * ({@link JeiRuntimeAccess}), which the visual harness opens JEI's recipe screen and drops JEI's ghosts through.
  */
 @JeiPlugin
 public final class WareworksJeiPlugin implements IModPlugin {
@@ -43,6 +46,12 @@ public final class WareworksJeiPlugin implements IModPlugin {
                 RecipeTypes.CRAFTING);
         registration.addUniversalRecipeTransferHandler(
                 new ProductionRecipeTransferHandler(registration.getTransferHelper()));
+    }
+
+    /** The List Desk's cells take items dragged out of JEI's ingredient list ({@link ListDeskGhostHandler}). */
+    @Override
+    public void registerGuiHandlers(IGuiHandlerRegistration registration) {
+        registration.addGhostIngredientHandler(ListDeskScreen.class, new ListDeskGhostHandler());
     }
 
     /** JEI has started in a world: its runtime is kept for {@link JeiRuntimeAccess}. */
