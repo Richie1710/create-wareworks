@@ -77,7 +77,9 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
     private static final int DOT_SIZE = 2;
     private static final float COUNT_SCALE = 0.75F;
     private static final int COUNT_SHIFT_Z = 200;
-    private static final int FIELD_TEXT_INSET = 3;
+    private static final int FIELD_TEXT_INSET = 2;
+    /** Client ticks a wheel step's amount is shown before the shown lines count again (the server may drop it). */
+    private static final int PENDING_TICKS = 20;
 
     private static final int COLOR_TITLE = 0xFFFBDC7D;
     private static final int COLOR_TEXT = 0xFFEEEEEE;
@@ -107,7 +109,16 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
     private EditBox amountField;
     private int scroll;
     private int selected = NO_CELL;
+    /** The entry the selection follows: after a push it is found again wherever it moved, or the selection ends. */
+    @Nullable
+    private ItemKey selectedKey;
+    /** The shown lines when the selection was made, so a selection waiting for its line ends at the next push. */
+    @Nullable
+    private List<DeskLine<ItemKey>> selectionBase;
     private long clientTicks;
+    /** Fractional wheel notches over one cell, sent once they add up to a whole one (vanilla's hotbar does the same). */
+    private double wheelRest;
+    private int wheelCell = NO_CELL;
 
     /** Whether the amount field is being typed into: set when it gains focus, cleared by Enter, Escape or leaving it. */
     private boolean editing;
@@ -126,7 +137,7 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
     @Nullable
     private Pending pending;
 
-    private record Pending(int index, ItemKey key, int amount, List<DeskLine<ItemKey>> base) {
+    private record Pending(int index, ItemKey key, int amount, List<DeskLine<ItemKey>> base, long tick) {
     }
 
     public ListDeskScreen(ListDeskMenu menu, Inventory inventory, Component title) {
@@ -161,7 +172,9 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
         clientTicks++;
         // Leaving the field by any other way than a click or a key still sends what was typed; reaching it by any
         // other way than a click (keyboard navigation) starts an edit like a click does.
-        if (editing && !amountField.isFocused())
+        if (editing && !editedLineIsShown())
+            discardField(); // another player removed or replaced the line: nothing left to type into
+        else if (editing && !amountField.isFocused())
             commitField();
         else if (!editing && amountField.isFocused())
             focusField();
@@ -178,7 +191,26 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
 
     /** The selected entry, or {@link #NO_CELL}. */
     public int selected() {
-        return selected >= 0 && selected < shownLines().size() ? selected : NO_CELL;
+        if (selectedKey == null)
+            return NO_CELL;
+        List<DeskLine<ItemKey>> lines = shownLines();
+        if (selected >= 0 && selected < lines.size() && lines.get(selected).key().equals(selectedKey))
+            return selected;
+        for (int index = 0; index < lines.size(); index++) {
+            if (lines.get(index).key().equals(selectedKey)) {
+                selected = index;
+                return index;
+            }
+        }
+        if (lines != selectionBase) {
+            // A push came and the entry is not in it (removed, or an addition the server refused).
+            selected = NO_CELL;
+            selectedKey = null;
+            selectionBase = null;
+            return NO_CELL;
+        }
+        // Waiting for the push that brings the entry (an addition, a replaced ghost): the cell stays selected.
+        return selected >= 0 && selected < lines.size() ? selected : NO_CELL;
     }
 
     /** The first grid row shown. */
@@ -315,7 +347,7 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
         if (next == current)
             return false;
         send(ListDeskActionPayload.amount(menu.containerId, cell, key, next));
-        pending = new Pending(cell, key, next, lines);
+        pending = new Pending(cell, key, next, lines, clientTicks);
         return true;
     }
 
@@ -335,7 +367,11 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
             return true;
         }
         if (overField && amountField.isVisible()) {
-            focusField();
+            // A second click moves the cursor; only the first one selects the whole text.
+            if (editing)
+                amountField.mouseClicked(mouseX, mouseY, button);
+            else
+                focusField();
             return true;
         }
         int cell = cellAt(mouseX, mouseY);
@@ -368,7 +404,15 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
         if (scrollY != 0) {
             int cell = cellAt(mouseX, mouseY);
             if (cell >= 0) {
-                stepAmount(cell, scrollY, hasShiftDown());
+                if (cell != wheelCell || Math.signum(scrollY) != Math.signum(wheelRest))
+                    wheelRest = 0;
+                wheelCell = cell;
+                wheelRest += scrollY;
+                int whole = (int) wheelRest;
+                if (whole != 0) {
+                    wheelRest -= whole;
+                    stepAmount(cell, whole, hasShiftDown());
+                }
                 return true;
             }
             if (isOverScrollZone(mouseX, mouseY)) {
@@ -417,8 +461,7 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
     public boolean charTyped(char codePoint, int modifiers) {
         if (editing && amountField.isFocused()) {
             String value = amountField.getValue();
-            boolean allSelected = !value.isEmpty() && amountField.getHighlighted().equals(value);
-            if (ListDeskAmountInput.accepts(value, codePoint, allSelected))
+            if (ListDeskAmountInput.accepts(value, codePoint, amountField.getHighlighted().length()))
                 amountField.charTyped(codePoint, modifiers);
             return true;
         }
@@ -474,6 +517,9 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
     private boolean ghostOn(int cell, ItemStack stack) {
         if (cell == NO_CELL || stack == null || stack.isEmpty())
             return false;
+        // A typed amount goes first, so it lands on the entry it was typed for before that entry changes.
+        if (editing)
+            commitField();
         ItemKey key = ItemKey.of(stack);
         List<DeskLine<ItemKey>> lines = shownLines();
         for (int index = 0; index < lines.size(); index++) {
@@ -487,19 +533,34 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
         if (cell == ADD_CELL) {
             send(ListDeskActionPayload.item(menu.containerId, ListDeskAction.ADD_ITEM, lines.size(), key));
             if (lines.size() < ListDeskLimits.MAX_ENTRIES)
-                select(lines.size());
+                select(lines.size(), key);
             return true;
         }
         send(ListDeskActionPayload.item(menu.containerId, ListDeskAction.SET_ITEM, cell, key));
-        select(cell);
+        select(cell, key);
         return true;
     }
 
+    /** Selects the shown entry at {@code index}. */
     private void select(int index) {
+        select(index, shownLines().get(index).key());
+    }
+
+    /** Selects the entry of {@code key}, expected at {@code index} (or arriving there with the next push). */
+    private void select(int index, ItemKey key) {
         if (editing)
             commitField();
         selected = index;
+        selectedKey = key;
+        selectionBase = shownLines();
         syncField();
+    }
+
+    /** Whether the line being typed for still shows the key it showed when typing started. */
+    private boolean editedLineIsShown() {
+        List<DeskLine<ItemKey>> lines = shownLines();
+        return editKey != null && editIndex >= 0 && editIndex < lines.size()
+                && lines.get(editIndex).key().equals(editKey);
     }
 
     private void send(ListDeskActionPayload payload) {
@@ -539,7 +600,7 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
         int amount = ListDeskAmountInput.submit(text, shown);
         if (key != null && amount != shown) {
             send(ListDeskActionPayload.amount(menu.containerId, index, key, amount));
-            pending = new Pending(index, key, amount, shownLines());
+            pending = new Pending(index, key, amount, shownLines(), clientTicks);
         }
         syncField();
     }
@@ -578,7 +639,7 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
         DeskLine<ItemKey> line = lines.get(index);
         Pending step = pending;
         if (step != null) {
-            if (step.base() != lines) {
+            if (step.base() != lines || clientTicks - step.tick() >= PENDING_TICKS) {
                 pending = null;
             } else if (step.index() == index && step.key().equals(line.key())) {
                 return step.amount();
@@ -853,7 +914,7 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
         List<Component> tooltip = tooltipAt(mouseX, mouseY);
         if (tooltip.isEmpty())
             return;
-        // Wrapped at the window's inner width, so a tooltip over the window stays inside it.
+        // Wrapped at the window's inner width (216 px), so no tooltip line is wider than the window's content.
         List<FormattedCharSequence> lines = new ArrayList<>();
         for (Component line : tooltip)
             lines.addAll(font.split(line, ListDeskMenuLayout.TOOLTIP_WIDTH));

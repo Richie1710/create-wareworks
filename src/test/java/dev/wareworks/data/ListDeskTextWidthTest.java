@@ -46,9 +46,16 @@ class ListDeskTextWidthTest {
     private static final String WIDEST_ENTRIES = String.valueOf(ListDeskLimits.MAX_ENTRIES);
     private static final String WIDEST_PAGES = String.valueOf(ListDeskLimits.pages(ListDeskLimits.MAX_ENTRIES));
     private static final String WIDEST_LEFT_OUT = "999";
-    private static final String WIDEST_STACKS = "15625";
-    private static final String WIDEST_REST = "63";
+    /**
+     * The widest "stacks + rest" pairs the screen draws, grouped like {@code LangNumberFormat} ("," and "." are equally
+     * wide): the stack is the item's own stack size ({@code ListDeskClipboard#textStackSize}), so an unstackable item
+     * at 1,000,000 reads "1,000,000 stacks + 0"; a stack of 64 at 999,999 reads "15,624 stacks + 63", of 16
+     * "62,499 stacks + 15".
+     */
+    private static final List<String[]> WIDEST_STACK_PAIRS = List.of(new String[] { "1,000,000", "0" },
+            new String[] { "15,624", "63" }, new String[] { "62,499", "15" });
     private static final String WIDEST_AMOUNT = "1,000,000";
+    private static final String TITLE = "block.wareworks.list_desk";
 
     private static final String HINT = GUI + "hint";
     private static final String AMOUNT = GUI + "amount";
@@ -109,10 +116,12 @@ class ListDeskTextWidthTest {
             check(tooWide, name, AMOUNT, amount, besideField);
             // The word is the field's hint while the field is empty, drawn inside it.
             check(tooWide, name, AMOUNT, amount, layout.amountField().width() - BUTTON_PADDING);
-            int stacks = ItemTooltipLengthTest.width(text(lang, name, STACKS).replace("%1$s", WIDEST_STACKS)
-                    .replace("%2$s", WIDEST_REST), advances);
-            check(tooWide, name, STACKS, stacks, besideField);
-            check(tooWide, name, STACKS, stacks, layout.detailStacks().width());
+            for (String[] pair : WIDEST_STACK_PAIRS) {
+                int stacks = ItemTooltipLengthTest.width(text(lang, name, STACKS).replace("%1$s", pair[0])
+                        .replace("%2$s", pair[1]), advances);
+                check(tooWide, name, STACKS, stacks, besideField);
+                check(tooWide, name, STACKS, stacks, layout.detailStacks().width());
+            }
         }
         if (!tooWide.isEmpty())
             fail("These List Desk detail texts do not fit their line:\n  " + String.join("\n  ", tooWide));
@@ -130,8 +139,8 @@ class ListDeskTextWidthTest {
             List<String> keys = new ArrayList<>(TOOLTIPS_PLAIN);
             keys.add(CELL_AMOUNT);
             for (String key : keys) {
-                String sentence = text(lang, name, key).replace("%1$s", WIDEST_AMOUNT).replace("%2$s", WIDEST_STACKS)
-                        .replace("%3$s", WIDEST_REST);
+                String sentence = text(lang, name, key).replace("%1$s", WIDEST_AMOUNT).replace("%2$s", "1,000,000")
+                        .replace("%3$s", "63");
                 List<Integer> lines = wrappedWidths(sentence, room, advances);
                 for (int width : lines)
                     check(tooWide, name, key, width, room);
@@ -142,6 +151,23 @@ class ListDeskTextWidthTest {
         }
         if (!tooWide.isEmpty())
             fail("These List Desk tooltip lines do not fit the window:\n  " + String.join("\n  ", tooWide));
+    }
+
+    /** The window's title is the block's name, drawn at the top of the side column; it is never renamed to fit. */
+    @Test
+    void theTitleFitsTheSideColumn() throws IOException {
+        Map<Character, Integer> advances = ItemTooltipLengthTest.advances();
+        int room = new ListDeskMenuLayout().title().width();
+        List<String> tooWide = new ArrayList<>();
+        for (Map.Entry<String, Path> language : languages().entrySet()) {
+            Map<String, String> lang = ItemTooltipLengthTest.strings(language.getValue());
+            String title = lang.get(TITLE);
+            if (title == null)
+                fail("no " + language.getKey() + " name for the List Desk; run ./gradlew runData");
+            check(tooWide, language.getKey(), TITLE, ItemTooltipLengthTest.width(title, advances), room);
+        }
+        if (!tooWide.isEmpty())
+            fail("The List Desk's title does not fit the side column:\n  " + String.join("\n  ", tooWide));
     }
 
     /** Every List Desk key of the generated lang is measured above: a new one has to be added here first. */

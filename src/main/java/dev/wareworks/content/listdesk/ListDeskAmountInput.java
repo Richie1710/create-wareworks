@@ -16,10 +16,20 @@ public final class ListDeskAmountInput {
      * when {@code allSelected}, else appended) has at most {@link ListDeskMenuLayout#AMOUNT_DIGITS} characters.
      */
     public static boolean accepts(String current, char typed, boolean allSelected) {
+        return accepts(current, typed, allSelected && current != null ? current.length() : 0);
+    }
+
+    /**
+     * Whether the field takes {@code typed} while {@code selectedLength} characters of {@code current} are selected: a
+     * digit, and the text it makes ({@code typed} in place of the selection) has at most
+     * {@link ListDeskMenuLayout#AMOUNT_DIGITS} characters.
+     */
+    public static boolean accepts(String current, char typed, int selectedLength) {
         if (typed < '0' || typed > '9')
             return false;
-        int length = allSelected || current == null ? 1 : current.length() + 1;
-        return length <= ListDeskMenuLayout.AMOUNT_DIGITS;
+        int length = current == null ? 0 : current.length();
+        int replaced = Math.max(0, Math.min(selectedLength, length));
+        return length - replaced + 1 <= ListDeskMenuLayout.AMOUNT_DIGITS;
     }
 
     /** Whether {@code text} is a whole value the field may hold: digits only, at most the field's length. */

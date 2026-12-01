@@ -33,6 +33,16 @@ class ListDeskAmountInputTest {
     }
 
     @Test
+    void aPartlySelectedTextCountsWhatRemains() {
+        // Seven digits with two selected: the typed digit replaces those two, six remain.
+        assertTrue(ListDeskAmountInput.accepts("1234567", '8', 2));
+        assertFalse(ListDeskAmountInput.accepts("1234567", '8', 0));
+        assertTrue(ListDeskAmountInput.accepts("123456", '7', 0));
+        assertFalse(ListDeskAmountInput.accepts("1234567", 'x', 2));
+        assertTrue(ListDeskAmountInput.accepts("1234567", '8', 99), "a selection longer than the text is the text");
+    }
+
+    @Test
     void submitRestoresClampsAndParses() {
         assertEquals(67, ListDeskAmountInput.submit("", 67));
         assertEquals(67, ListDeskAmountInput.submit("abc", 67));

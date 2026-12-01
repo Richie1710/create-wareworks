@@ -17,7 +17,7 @@ import dev.wareworks.core.listdesk.ListDeskLimits;
  * inner width: the row of the Load, Write and Clear buttons, the detail line of the selected cell (its name, the amount
  * field, the stacks), the status line (two text lines) and the player inventory.
  * <p>
- * <b>Why the buttons have a row of their own.</b> The side column is 66 px wide, and the confirm labels are wider than
+ * <b>Why the buttons have a row of their own.</b> The side column is 68 px wide, and the confirm labels are wider than
  * that ("Überschreiben?" alone takes 80 px). In one row the buttons get the widths their longest labels need
  * ({@code ListDeskTextWidthTest#buttonLabelsFitTheirButtons}); the title moved into the side column so that the row
  * fits under the 240 px.
@@ -49,8 +49,8 @@ public final class ListDeskMenuLayout {
     public static final int TOP = 5;
     /** Width of the page number zone left of the grid ("19" and a little room). */
     public static final int PAGE_LABEL_WIDTH = 14;
-    /** Width of the scroll bar right of the grid. */
-    public static final int SCROLL_WIDTH = 6;
+    /** Width of the scroll bar right of the grid; narrow, so the title "Atril de listas" (68 px) fits the side column. */
+    public static final int SCROLL_WIDTH = 4;
     /** Space between neighbouring parts. */
     public static final int GAP = 2;
     /** Height of a button. */
@@ -64,11 +64,11 @@ public final class ListDeskMenuLayout {
     /** Height of the detail line: the amount field and a pixel above and below. */
     public static final int DETAIL_HEIGHT = 14;
     /** Width of the amount field: seven digits and its padding. */
-    public static final int AMOUNT_WIDTH = AMOUNT_DIGITS * 6 + 8;
+    public static final int AMOUNT_WIDTH = AMOUNT_DIGITS * 6 + 6;
     /** Height of the amount field. */
     public static final int AMOUNT_HEIGHT = 12;
     /** Left edge of the amount field, from the detail line's left edge: the item name stands before it. */
-    public static final int AMOUNT_OFFSET = 62;
+    public static final int AMOUNT_OFFSET = 60;
     /** Space between the amount field and the texts beside it. */
     public static final int DETAIL_TEXT_GAP = 4;
     /** Height of one text line: the font's line height. */
