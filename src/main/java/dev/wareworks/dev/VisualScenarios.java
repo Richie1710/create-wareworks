@@ -53,6 +53,8 @@ final class VisualScenarios {
             Map.entry(HandTruckVisualScenario.NAME, HandTruckVisualScenario::new),
             Map.entry(RemoteVisualScenario.NAME, RemoteVisualScenario::new),
             Map.entry(OptimizerVisualScenario.NAME, OptimizerVisualScenario::new),
+            Map.entry(ListDeskVisualScenario.NAME, ListDeskVisualScenario::new),
+            Map.entry(ListDeskJeiVisualScenario.NAME, ListDeskJeiVisualScenario::new),
             Map.entry(RequesterVisualScenario.NAME, RequesterVisualScenario::new),
             Map.entry(RequesterMakeVisualScenario.NAME, RequesterMakeVisualScenario::new),
             Map.entry(BayUpgradeVisualScenario.NAME, BayUpgradeVisualScenario::new),

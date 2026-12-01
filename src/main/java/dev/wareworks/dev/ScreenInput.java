@@ -11,6 +11,7 @@ import com.simibubi.create.content.schematics.cannon.SchematicannonScreen;
 import com.simibubi.create.foundation.gui.widget.IconButton;
 import com.simibubi.create.foundation.gui.widget.ScrollInput;
 
+import dev.wareworks.client.gui.ListDeskScreen;
 import dev.wareworks.client.gui.TerminalCraftPanel;
 import dev.wareworks.client.gui.TerminalListTable;
 import dev.wareworks.client.gui.WarehouseOptimizerScreen;
@@ -18,6 +19,7 @@ import dev.wareworks.client.gui.WarehouseProductionScreen;
 import dev.wareworks.client.gui.WarehouseStockKeeperScreen;
 import dev.wareworks.client.gui.WarehouseTerminalScreen;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.listdesk.ListDeskButton;
 import dev.wareworks.content.station.ProductionMenuLayout;
 import dev.wareworks.content.station.StockKeeperMenuLayout;
 import dev.wareworks.content.station.TerminalMenuLayout;
@@ -26,8 +28,10 @@ import dev.wareworks.core.terminal.RequestConfirmation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
@@ -144,6 +148,15 @@ final class ScreenInput {
     private static final double CANCEL_MARK_INSET = 4.0;
     private static final Method FIND_SLOT = method(AbstractContainerScreen.class, "findSlot", double.class,
             double.class);
+    /**
+     * The List Desk's tooltip, the lines of its status row, their colour and its amount field (issue #59): private to
+     * the screen, read here so a run can check what a player reads before it is photographed.
+     */
+    private static final Method LIST_DESK_TOOLTIP_AT = method(ListDeskScreen.class, "tooltipAt", int.class,
+            int.class);
+    private static final Method LIST_DESK_STATUS_LINES = method(ListDeskScreen.class, "statusLines");
+    private static final Method LIST_DESK_STATUS_COLOR = method(ListDeskScreen.class, "statusColor");
+    private static final Field LIST_DESK_AMOUNT_FIELD = field(ListDeskScreen.class, "amountField");
 
     private ScreenInput() {
     }
@@ -980,6 +993,120 @@ final class ScreenInput {
             return point;
         }
         throw new VisualTestException("the screen shows no slot for hotbar slot " + hotbarIndex);
+    }
+
+    // --- the List Desk (issue #59) ------------------------------------------------------------------------------------
+
+    /**
+     * The centre of the grid cell of entry {@code index} of the List Desk, checked with the screen's own hit test
+     * ({@code cellAt}) and checked to be no menu slot. Scrolling the entry into view is the scenario's job: an entry
+     * outside the shown rows fails here.
+     */
+    static Point listDeskCell(ListDeskScreen screen, int index) {
+        if (index < 0)
+            throw new VisualTestException("the List Desk has no entry " + index);
+        return listDeskGridCell(screen, index, "entry " + index);
+    }
+
+    /** The centre of the List Desk's "+" cell after the last entry, checked with the screen's own hit test. */
+    static Point listDeskAddCell(ListDeskScreen screen) {
+        return listDeskGridCell(screen, ListDeskScreen.ADD_CELL, "the \"+\" cell");
+    }
+
+    private static Point listDeskGridCell(ListDeskScreen screen, int cell, String what) {
+        Rect2i area = screen.cellArea(cell).orElseThrow(() -> new VisualTestException("the List Desk does not show "
+                + what + " (lines " + screen.shownLines().size() + ", scroll " + screen.scroll() + ")"));
+        Point point = centre(area);
+        int hit = screen.cellAt(point.x(), point.y());
+        if (hit != cell)
+            throw new VisualTestException("the List Desk's hit test puts " + point + " on cell " + hit + ", not on "
+                    + what);
+        if (screen.buttonAt(point.x(), point.y()).isPresent() || screen.isOverAmountField(point.x(), point.y()))
+            throw new VisualTestException("a button or the amount field of the List Desk also claims " + what + " at "
+                    + point);
+        requireNoSlot(screen, point, what);
+        return point;
+    }
+
+    /** The centre of one of the List Desk's buttons (Load, Write, Clear), checked with the screen's own hit test. */
+    static Point listDeskButton(ListDeskScreen screen, ListDeskButton button) {
+        Point point = centre(screen.buttonArea(button));
+        if (!screen.buttonAt(point.x(), point.y()).filter(button::equals).isPresent())
+            throw new VisualTestException("the List Desk's hit test puts " + point + " on "
+                    + screen.buttonAt(point.x(), point.y()) + ", not on " + button);
+        if (screen.cellAt(point.x(), point.y()) != ListDeskScreen.NO_CELL
+                || screen.isOverAmountField(point.x(), point.y()))
+            throw new VisualTestException("a cell or the amount field of the List Desk also claims the " + button
+                    + " button at " + point);
+        requireNoSlot(screen, point, "the " + button + " button");
+        return point;
+    }
+
+    /**
+     * The centre of the List Desk's amount field, checked with the screen's own hit test. The field is drawn only while
+     * an entry is selected, and a click on a hidden field does nothing, so a hidden one fails here.
+     */
+    static Point listDeskAmountField(ListDeskScreen screen) {
+        if (screen.selected() == ListDeskScreen.NO_CELL)
+            throw new VisualTestException("the List Desk selects no entry, so it draws no amount field");
+        Point point = centre(screen.amountFieldArea());
+        if (!screen.isOverAmountField(point.x(), point.y()))
+            throw new VisualTestException("the List Desk's hit test does not put " + point + " on its amount field");
+        if (screen.cellAt(point.x(), point.y()) != ListDeskScreen.NO_CELL
+                || screen.buttonAt(point.x(), point.y()).isPresent())
+            throw new VisualTestException("a cell or a button of the List Desk also claims the amount field at "
+                    + point);
+        requireNoSlot(screen, point, "the amount field");
+        return point;
+    }
+
+    /**
+     * The centre of the List Desk's page numbers, where the wheel scrolls the rows, checked with the screen's own hit
+     * test and checked to be no cell.
+     */
+    static Point listDeskScrollZone(ListDeskScreen screen) {
+        Point point = centre(screen.scrollZoneArea());
+        if (!screen.isOverScrollZone(point.x(), point.y()))
+            throw new VisualTestException("the List Desk's hit test does not put " + point + " on its scroll zone");
+        if (screen.cellAt(point.x(), point.y()) != ListDeskScreen.NO_CELL)
+            throw new VisualTestException("a cell of the List Desk also claims the scroll zone at " + point);
+        requireNoSlot(screen, point, "the scroll zone");
+        return point;
+    }
+
+    /** The tooltip the List Desk draws for a mouse at {@code point}; the scenario hovers the point first. */
+    static List<Component> listDeskTooltip(ListDeskScreen screen, Point point) {
+        @SuppressWarnings("unchecked")
+        List<Component> tooltip = (List<Component>) invoke(LIST_DESK_TOOLTIP_AT, screen, (int) point.x(),
+                (int) point.y());
+        return tooltip;
+    }
+
+    /** The one or two lines the List Desk's status row draws, before they are fitted to the row. */
+    static List<Component> listDeskStatusLines(ListDeskScreen screen) {
+        @SuppressWarnings("unchecked")
+        List<Component> lines = (List<Component>) invoke(LIST_DESK_STATUS_LINES, screen);
+        return lines;
+    }
+
+    /** The ARGB colour the List Desk draws its status row in. */
+    static int listDeskStatusColor(ListDeskScreen screen) {
+        return (Integer) invoke(LIST_DESK_STATUS_COLOR, screen);
+    }
+
+    /** The text the List Desk's amount field has selected (all of it right after the first click into it). */
+    static String listDeskAmountHighlight(ListDeskScreen screen) {
+        EditBox field = (EditBox) get(LIST_DESK_AMOUNT_FIELD, screen);
+        return field == null ? "" : field.getHighlighted();
+    }
+
+    private static Point centre(Rect2i area) {
+        return new Point(area.getX() + area.getWidth() / 2.0, area.getY() + area.getHeight() / 2.0);
+    }
+
+    private static void requireNoSlot(AbstractContainerScreen<?> screen, Point point, String what) {
+        if (invoke(FIND_SLOT, screen, point.x(), point.y()) != null)
+            throw new VisualTestException("a menu slot lies under " + what + " at " + point);
     }
 
     // --- reflection ------------------------------------------------------------------------------------------------
