@@ -109,6 +109,10 @@ public final class ListDeskClipboard {
      * The text of one entry, as {@code MaterialChecklist#entry(item, amount, true, false)} builds it: the translated
      * name with the item on hover, {@code "\n x<amount>"} in black and {@code " | <stacks>▤ +<rest>"} in gray, where a
      * stack is {@link #textStackSize}. No click event anywhere.
+     * <p>
+     * The hover shows the <b>bare item</b> (count 1, no components), unlike the checklist: the exact ghost is already
+     * the entry's icon, and a second copy of its components in the text would double what a client-chosen ghost may
+     * put onto the clipboard.
      */
     public static MutableComponent entryText(ItemKey key, int amount) {
         Objects.requireNonNull(key, "key");
@@ -118,7 +122,8 @@ public final class ListDeskClipboard {
         int remainder = amount % stack;
         MutableComponent text = Component.empty();
         text.append(Component.translatable(ghost.getDescriptionId()).setStyle(Style.EMPTY.withHoverEvent(
-                new HoverEvent(HoverEvent.Action.SHOW_ITEM, new HoverEvent.ItemStackInfo(ghost.copyWithCount(1))))));
+                new HoverEvent(HoverEvent.Action.SHOW_ITEM, new HoverEvent.ItemStackInfo(
+                        new ItemStack(ghost.getItem()))))));
         return text.append(Component.literal("\n x" + amount).withStyle(ChatFormatting.BLACK))
                 .append(Component.literal(" | " + stacks + "▤ +" + remainder).withStyle(ChatFormatting.GRAY));
     }

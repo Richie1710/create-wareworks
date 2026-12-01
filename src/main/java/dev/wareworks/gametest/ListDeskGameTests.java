@@ -50,6 +50,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
@@ -504,6 +505,12 @@ public final class ListDeskGameTests {
         desk.clipboardSlot().setStackInSlot(0, AllBlocks.CLIPBOARD.asStack());
         helper.assertValueEqual(action(player, menu.containerId, ListDeskAction.WRITE), Optional.of(true), "written");
         ItemStack written = desk.clipboard().copy();
+        ClipboardEntry bookEntry = written.get(AllDataComponents.CLIPBOARD_CONTENT).pages().get(0).get(0);
+        helper.assertTrue(ItemStack.isSameItemSameComponents(bookEntry.icon, book),
+                "the book's icon keeps its enchantment");
+        ItemStack hover = hoverStack(bookEntry.text);
+        helper.assertTrue(hover.is(Items.ENCHANTED_BOOK), "the hover shows the book: " + hover);
+        helper.assertTrue(hover.isComponentsPatchEmpty(), "but carries no components: " + hover.getComponentsPatch());
 
         BlockPos secondPos = new BlockPos(1, BASE_Y, 3);
         ListDeskBlockEntity second = placeDesk(helper, secondPos);
@@ -744,9 +751,11 @@ public final class ListDeskGameTests {
         ListDeskMenu menuB = openMenu(b, desk);
         helper.assertValueEqual(remove(a, menuA.containerId, 0, IRON), Optional.of(true), "A removes the first line");
         List<DeskLine<ItemKey>> after = List.of(new DeskLine<>(GLASS, 1), new DeskLine<>(TORCH, 1));
+        helper.assertValueEqual(add(b, menuB.containerId, TORCH), Optional.of(false), "B lists the torch again");
+        assertStatus(helper, menuB, ListDeskStatus.Kind.ALREADY_LISTED, "and is told so");
         helper.assertValueEqual(amount(b, menuB.containerId, 1, GLASS, 50), Optional.of(false),
                 "B's amount for the line it saw at 1");
-        assertStatus(helper, menuB, ListDeskStatus.Kind.NONE, "is refused quietly");
+        assertStatus(helper, menuB, ListDeskStatus.Kind.NONE, "is refused quietly, the old message cleared");
         helper.assertValueEqual(desk.list().lines(), after, "and changes nothing");
         helper.assertValueEqual(remove(b, menuB.containerId, 1, GLASS), Optional.of(false), "B's removal too");
         helper.assertValueEqual(desk.list().lines(), after, "the torch stays");
@@ -835,6 +844,22 @@ public final class ListDeskGameTests {
             if (entry.orderable())
                 lines.add(new DeskLine<>(entry.key().orElseThrow(), entry.amount()));
         return Collections.unmodifiableList(lines);
+    }
+
+    /** The stack of the first SHOW_ITEM hover in {@code text} or its siblings, however deep; empty if there is none. */
+    private static ItemStack hoverStack(Component text) {
+        HoverEvent hover = text.getStyle().getHoverEvent();
+        if (hover != null) {
+            HoverEvent.ItemStackInfo info = hover.getValue(HoverEvent.Action.SHOW_ITEM);
+            if (info != null)
+                return info.getItemStack();
+        }
+        for (Component sibling : text.getSiblings()) {
+            ItemStack found = hoverStack(sibling);
+            if (!found.isEmpty())
+                return found;
+        }
+        return ItemStack.EMPTY;
     }
 
     /** Whether {@code text} or any of its siblings, however deep, carries a click event. */
