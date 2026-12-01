@@ -1606,5 +1606,11 @@
   "wareworks.gui.list_desk.message.already_listed": "Ya está en la lista",
   "wareworks.gui.list_desk.message.full": "La lista admite como mucho 128 entradas",
   "wareworks.gui.list_desk.message.ghost_too_large": "Este objeto lleva demasiados datos",
-  "wareworks.gui.list_desk.message.list_too_large": "No queda sitio para más datos de objetos"
+  "wareworks.gui.list_desk.message.list_too_large": "No queda sitio para más datos de objetos",
+  "wareworks.ponder.list_desk.header": "Escribir listas sin almacén",
+  "wareworks.ponder.list_desk.text_1": "El Atril de listas escribe una lista de objetos y cantidades en un portapapeles, sin necesidad de almacén",
+  "wareworks.ponder.list_desk.text_2": "Haz clic derecho para abrir el atril y después mete un portapapeles en su ranura",
+  "wareworks.ponder.list_desk.text_3": "Haz clic con objetos en la lista, ajusta sus cantidades y luego pulsa Escribir",
+  "wareworks.ponder.list_desk.text_4": "Mete el portapapeles escrito en la ranura de lista de una Terminal de almacén: se trae toda la lista",
+  "wareworks.ponder.list_desk.text_5": "Cargar vuelve a leer un portapapeles. De la lista de materiales de un Esquematicañón solo toma las cantidades que aún faltan"
 }

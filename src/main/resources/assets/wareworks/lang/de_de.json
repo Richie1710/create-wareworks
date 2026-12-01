@@ -1606,5 +1606,11 @@
   "wareworks.gui.list_desk.message.already_listed": "Steht schon in der Liste",
   "wareworks.gui.list_desk.message.full": "Die Liste fasst höchstens 128 Einträge",
   "wareworks.gui.list_desk.message.ghost_too_large": "Dieser Gegenstand trägt zu viele Daten",
-  "wareworks.gui.list_desk.message.list_too_large": "Kein Platz mehr für Gegenstandsdaten"
+  "wareworks.gui.list_desk.message.list_too_large": "Kein Platz mehr für Gegenstandsdaten",
+  "wareworks.ponder.list_desk.header": "Listen schreiben ohne Lager",
+  "wareworks.ponder.list_desk.text_1": "Das Listenpult schreibt eine Liste von Gegenständen und Mengen auf ein Klemmbrett, ganz ohne Lager",
+  "wareworks.ponder.list_desk.text_2": "Rechtsklicke, um das Pult zu öffnen, und lege dann ein Klemmbrett in sein Fach",
+  "wareworks.ponder.list_desk.text_3": "Klicke Gegenstände in die Liste, stelle ihre Mengen ein und drücke dann Schreiben",
+  "wareworks.ponder.list_desk.text_4": "Lege das beschriebene Klemmbrett ins Listenfach eines Lagerterminals: Die ganze Liste wird geholt",
+  "wareworks.ponder.list_desk.text_5": "Laden liest ein Klemmbrett zurück. Von der Materialliste einer Bauplankanone nimmt es nur die Mengen, die noch fehlen"
 }

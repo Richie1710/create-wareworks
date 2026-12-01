@@ -133,7 +133,9 @@ public final class PonderVisualScenario implements VisualScenario {
             new Subject("kit-andesite", WareworksItems.RACK_UPGRADE_KIT_ANDESITE, 1),
             new Subject("kit-brass", WareworksItems.RACK_UPGRADE_KIT_BRASS, 1),
             // Issue #45: the Schematicannon Requester has its one scene of its own, a cannon fed from the warehouse.
-            new Subject("requester", WareworksBlocks.SCHEMATICANNON_REQUESTER, 1));
+            new Subject("requester", WareworksBlocks.SCHEMATICANNON_REQUESTER, 1),
+            // Issue #59: the List Desk has its one scene of its own, a list written onto a clipboard.
+            new Subject("list-desk", WareworksBlocks.LIST_DESK, 1));
 
     @Override
     public String name() {
