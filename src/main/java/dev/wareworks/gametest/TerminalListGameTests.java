@@ -19,6 +19,8 @@ import dev.wareworks.content.controller.RequestRejection;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.item.ClipboardList;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.listdesk.ListDeskBlockEntity;
+import dev.wareworks.content.listdesk.ListDeskStatus;
 import dev.wareworks.content.station.ProductionPatterns;
 import dev.wareworks.content.station.StockKeeperRules;
 import dev.wareworks.content.station.TerminalListOutcome;
@@ -31,6 +33,7 @@ import dev.wareworks.content.station.WarehouseTerminalBlockEntity;
 import dev.wareworks.content.station.WarehouseTerminalMenu;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.listdesk.DeskLine;
 import dev.wareworks.core.terminal.ListEntry;
 import dev.wareworks.core.terminal.ListLine;
 import dev.wareworks.core.terminal.ListOrderConfirmation;
@@ -41,6 +44,7 @@ import dev.wareworks.core.terminal.RequestScope;
 import dev.wareworks.network.TerminalListActionPayload;
 import dev.wareworks.network.TerminalListPayload;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
+import dev.wareworks.registry.WareworksBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.gametest.framework.AfterBatch;
@@ -117,6 +121,8 @@ public final class TerminalListGameTests {
     private static final RackPosition KEEPER_RACK = new RackPosition(4, 0, Side.RIGHT);
     /** A chest beside the aisle the full-destination test parks its filler items in. */
     private static final BlockPos SPILL = new BlockPos(10, BASE_Y, 0);
+    /** Where the List Desk stands, off the aisle (issue #59). */
+    private static final BlockPos LIST_DESK = new BlockPos(12, BASE_Y, 0);
 
     private static final ItemKey DIAMOND = ItemKey.of(Items.DIAMOND);
     private static final ItemKey EMERALD = ItemKey.of(Items.EMERALD);
@@ -282,6 +288,58 @@ public final class TerminalListGameTests {
                             == stack.get(AllDataComponents.CLIPBOARD_CONTENT),
                             "the ticked clipboard carries a new content, which is what makes the menu resync it");
                 })
+                .thenSucceed();
+    }
+
+    /**
+     * A clipboard written at a List Desk (issue #59) is a list the terminal orders like any other: the desk writes
+     * diamonds and emeralds onto a fresh clipboard, the terminal fetches both entries through the payload entry point,
+     * the crane delivers them and the list ends done, with every item accounted for on every tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void terminalListOrdersAListDeskClipboard(GameTestHelper helper) {
+        AisleFixture aisle = stockedAisle(helper, true);
+        Map<ItemKey, Long> conserved = ItemCensus.of(DIAMOND, DIAMONDS_IN_STOCK, EMERALD, EMERALDS_IN_STOCK);
+        helper.onEachTick(() -> ItemCensus.assertEquals(helper, conserved, "while a desk's list is worked off"));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> assertStocked(helper, aisle))
+                .thenExecute(() -> {
+                    helper.setBlock(LIST_DESK, WareworksBlocks.LIST_DESK.getDefaultState());
+                    ListDeskBlockEntity desk = WareworksBlockEntityTypes.LIST_DESK.getNullable(helper.getLevel(),
+                            helper.absolutePos(LIST_DESK));
+                    if (desk == null) {
+                        helper.fail("missing list desk block entity", LIST_DESK);
+                        return;
+                    }
+                    desk.list().replace(List.of(new DeskLine<>(DIAMOND, LISTED_DIAMONDS),
+                            new DeskLine<>(EMERALD, LISTED_EMERALDS)));
+                    desk.clipboardSlot().setStackInSlot(0, AllBlocks.CLIPBOARD.asStack());
+                    helper.assertValueEqual(desk.write(false).kind(), ListDeskStatus.Kind.WRITTEN,
+                            "the desk writes its list");
+
+                    WarehouseTerminalBlockEntity terminal = aisle.terminalAt(TERMINAL_RACK);
+                    putClipboard(helper, terminal, desk.clipboard());
+                    Player player = playerAt(helper, aisle.rackPos(TERMINAL_RACK));
+                    WarehouseTerminalMenu menu = openMenu(player, terminal);
+                    TerminalListOutcome outcome = submit(helper, player, menu, TerminalListActionPayload.Action.FETCH,
+                            0L, 0L);
+                    helper.assertValueEqual(outcome.result(), TerminalListResult.STARTED,
+                            "the desk's clipboard is ordered at once");
+                    TerminalListState state = terminal.listState();
+                    helper.assertValueEqual(state.entries(), 2, "both entries were taken");
+                    helper.assertValueEqual(state.wanted(), (long) (LISTED_DIAMONDS + LISTED_EMERALDS),
+                            "with both amounts");
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(aisle.stationCount(TERMINAL_RACK, DIAMOND), (long) LISTED_DIAMONDS,
+                            "the diamonds arrived in the terminal");
+                    helper.assertValueEqual(aisle.stationCount(TERMINAL_RACK, EMERALD), (long) LISTED_EMERALDS,
+                            "and the emeralds");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.terminalAt(TERMINAL_RACK).listState().state(),
+                        ListOrderState.DONE, "the list is done"))
+                .thenWaitUntil(aisle::assertIdleAndEmpty)
                 .thenSucceed();
     }
 

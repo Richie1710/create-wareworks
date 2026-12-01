@@ -1,0 +1,163 @@
+package dev.wareworks.content.listdesk;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllDataComponents;
+import com.simibubi.create.content.equipment.clipboard.ClipboardContent;
+import com.simibubi.create.content.equipment.clipboard.ClipboardEntry;
+import com.simibubi.create.content.equipment.clipboard.ClipboardOverrides.ClipboardType;
+
+import dev.wareworks.Wareworks;
+import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.core.listdesk.DeskLine;
+import dev.wareworks.core.listdesk.DeskPages;
+import io.netty.buffer.Unpooled;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.world.item.ItemStack;
+
+/**
+ * The List Desk's adapter to Create's clipboard (issue #59, spec §5.5, §5.8), verified against Create 6.0.10.
+ * <p>
+ * <b>Writing</b> builds the clipboard exactly as the Schematicannon's checklist does
+ * ({@code MaterialChecklist#createWrittenClipboard}): 7 entries a page, then an unticked gray {@code ">>>"} line; each
+ * entry a <b>new</b> {@link ClipboardEntry} whose icon is the ghost with count 1 and whose {@code itemAmount} is the
+ * amount; type {@code WRITTEN}, read-only, opened on page 0. The text is the checklist's, rebuilt (Create's method is
+ * private): the translated name with {@code HoverEvent.SHOW_ITEM}, {@code "\n x<n>"} and {@code " | <s>▤ +<r>"}. It
+ * is never blank (Create's own screen deletes blank lines when it sends a clipboard back), it shows the amount (else two
+ * lists with other amounts would look alike and stack, since {@code ClipboardEntry#equals} ignores {@code itemAmount}),
+ * and it carries <b>no</b> {@code ClickEvent}. Everything else on the component stays as it was: the copied values (the
+ * content is changed through its {@code set...} methods, never rebuilt) and the item's name.
+ * <p>
+ * <b>Only Create's Clipboard is written</b> ({@link #isWritable}), because only its screen and packet can edit it later;
+ * any other item carrying the component is only read.
+ */
+public final class ListDeskClipboard {
+    /**
+     * Whether "stacks" in the clipboard text means the item's own max stack size (true; the owner's decision
+     * 2026-12-01, so 16 ender pearls read {@code 1▤ +0} as on the desk) or Create's fixed 64 (false).
+     */
+    public static final boolean TEXT_STACK_OF_THE_ITEM = true;
+    /** The stack the Schematicannon's checklist counts in. */
+    private static final int CREATE_STACK = 64;
+    /** The page separator, as the checklist writes it between its open lines. */
+    private static final String SEPARATOR = ">>>";
+
+    private ListDeskClipboard() {
+    }
+
+    /** Whether the desk writes onto {@code stack}: Create's own Clipboard only. */
+    public static boolean isWritable(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && AllBlocks.CLIPBOARD.isIn(stack);
+    }
+
+    /**
+     * Whether {@code stack} carries no writing: no clipboard content, no pages, or only entries with blank text and no
+     * icon. The copied values (Create's copied settings) do not count as writing.
+     */
+    public static boolean isBlank(ItemStack stack) {
+        if (stack == null || stack.isEmpty())
+            return true;
+        ClipboardContent content = stack.get(AllDataComponents.CLIPBOARD_CONTENT);
+        if (content == null)
+            return true;
+        for (List<ClipboardEntry> page : content.pages()) {
+            for (ClipboardEntry entry : page) {
+                if (entry == null)
+                    continue;
+                if (!entry.icon.isEmpty() || (entry.text != null && !entry.text.getString().isBlank()))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A copy of {@code clipboard} carrying {@code lines} in the Schematicannon's format. The stack passed in is not
+     * changed; its other components, the name and the copied values included, are kept.
+     */
+    public static ItemStack written(ItemStack clipboard, List<DeskLine<ItemKey>> lines) {
+        Objects.requireNonNull(clipboard, "clipboard");
+        Objects.requireNonNull(lines, "lines");
+        List<List<ClipboardEntry>> pages = new ArrayList<>();
+        for (List<Optional<DeskLine<ItemKey>>> page : DeskPages.layout(lines)) {
+            List<ClipboardEntry> entries = new ArrayList<>(page.size());
+            for (Optional<DeskLine<ItemKey>> slot : page)
+                entries.add(slot.map(ListDeskClipboard::entry).orElseGet(ListDeskClipboard::separator));
+            pages.add(entries);
+        }
+        ItemStack copy = clipboard.copy();
+        ClipboardContent content = copy.getOrDefault(AllDataComponents.CLIPBOARD_CONTENT, ClipboardContent.EMPTY)
+                .setPages(pages)
+                .setType(ClipboardType.WRITTEN)
+                .setReadOnly(true)
+                .setPreviouslyOpenedPage(0);
+        copy.set(AllDataComponents.CLIPBOARD_CONTENT, content);
+        return copy;
+    }
+
+    /**
+     * The text of one entry, as {@code MaterialChecklist#entry(item, amount, true, false)} builds it: the translated
+     * name with the item on hover, {@code "\n x<amount>"} in black and {@code " | <stacks>▤ +<rest>"} in gray, where a
+     * stack is {@link #textStackSize}. No click event anywhere.
+     */
+    public static MutableComponent entryText(ItemKey key, int amount) {
+        Objects.requireNonNull(key, "key");
+        ItemStack ghost = key.toStack();
+        int stack = textStackSize(key);
+        int stacks = amount / stack;
+        int remainder = amount % stack;
+        MutableComponent text = Component.empty();
+        text.append(Component.translatable(ghost.getDescriptionId()).setStyle(Style.EMPTY.withHoverEvent(
+                new HoverEvent(HoverEvent.Action.SHOW_ITEM, new HoverEvent.ItemStackInfo(ghost.copyWithCount(1))))));
+        return text.append(Component.literal("\n x" + amount).withStyle(ChatFormatting.BLACK))
+                .append(Component.literal(" | " + stacks + "▤ +" + remainder).withStyle(ChatFormatting.GRAY));
+    }
+
+    /**
+     * What a "stack" is in the clipboard text: the item's own max stack size if {@link #TEXT_STACK_OF_THE_ITEM}, else
+     * Create's 64. At least 1.
+     */
+    public static int textStackSize(ItemKey key) {
+        Objects.requireNonNull(key, "key");
+        return TEXT_STACK_OF_THE_ITEM ? Math.max(1, key.getMaxStackSize()) : CREATE_STACK;
+    }
+
+    /**
+     * {@code key} encoded as the network sends it ({@code ItemKey.STREAM_CODEC}), in bytes; -1 if it cannot be
+     * encoded. The one measure of the desk's byte budget. Never throws.
+     */
+    public static int encodedBytes(ItemKey key, RegistryAccess registries) {
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(registries, "registries");
+        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+        try {
+            ItemKey.STREAM_CODEC.encode(buffer, key);
+            return buffer.readableBytes();
+        } catch (RuntimeException e) {
+            Wareworks.LOGGER.warn("Could not measure a ghost for a list desk", e);
+            return -1;
+        } finally {
+            buffer.release();
+        }
+    }
+
+    /** A new entry for {@code line}: its text, the ghost with count 1 as the icon, the amount as the entry's own. */
+    private static ClipboardEntry entry(DeskLine<ItemKey> line) {
+        return new ClipboardEntry(false, entryText(line.key(), line.amount()))
+                .displayItem(line.key().toStack(), line.amount());
+    }
+
+    private static ClipboardEntry separator() {
+        return new ClipboardEntry(false, Component.literal(SEPARATOR).withStyle(ChatFormatting.DARK_GRAY));
+    }
+}

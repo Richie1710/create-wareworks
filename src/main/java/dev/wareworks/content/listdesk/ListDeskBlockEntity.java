@@ -3,29 +3,32 @@ package dev.wareworks.content.listdesk;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.jetbrains.annotations.Nullable;
 
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import com.simibubi.create.foundation.utility.IInteractionChecker;
 
-import dev.wareworks.Wareworks;
 import dev.wareworks.content.item.ClipboardList;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.core.listdesk.DeskLine;
 import dev.wareworks.core.listdesk.DeskList;
-import io.netty.buffer.Unpooled;
+import dev.wareworks.core.listdesk.DeskLoad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.Container;
 import net.minecraft.world.Containers;
+import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -46,21 +49,28 @@ import net.neoforged.neoforge.items.ItemStackHandler;
  * <b>Dropping.</b> The clipboard drops only in {@link #destroy()} (a real break, also a sneaking wrench); the list is
  * lost, since the loot table is the plain block. {@link #clearContent()} empties the slot without a drop.
  * <p>
- * <b>Measuring.</b> The list's byte budget measures each ghost encoded for the network. {@link #read} runs inside
+ * <b>Measuring.</b> The list's byte budget measures each ghost encoded for the network
+ * ({@link ListDeskClipboard#encodedBytes}). {@link #read} runs inside
  * {@code BlockEntity#loadStatic} before the level is set, so the measure uses the level's registries when there is a
  * level, else the registries {@link #read} was handed when they are a {@link RegistryAccess}, else it answers 0
  * (unmeasured) rather than failing.
  * <p>
+ * <b>Actions.</b> {@link #edit}, {@link #write}, {@link #load} and {@link #clear} are what the screen's menu asks for
+ * ({@code ListDeskMenu#submit}, which has already checked the player); each answers with the screen's status. Only
+ * {@link #write} changes the clipboard, and only {@link #load} reads it, always the stack in the desk's own slot.
+ * <p>
  * No behaviours, no ticker and no item capability.
  */
-public class ListDeskBlockEntity extends SmartBlockEntity implements Clearable {
+public class ListDeskBlockEntity extends SmartBlockEntity implements Clearable, IInteractionChecker {
     /** NBT key of the list: a list of {@code {Item: <ItemKey>, Amount: int}} in order. */
     public static final String LINES_TAG = "Lines";
     /** NBT key of the clipboard slot ({@code ItemStackHandler#serializeNBT}); written by full saves only. */
     public static final String CLIPBOARD_TAG = "Clipboard";
     private static final String ITEM_TAG = "Item";
     private static final String AMOUNT_TAG = "Amount";
-    private static final int CLIPBOARD_SLOT = 0;
+    /** The clipboard slot's index in {@link #clipboardSlot()}. */
+    public static final int CLIPBOARD_SLOT = 0;
+    private static final float WRITE_VOLUME = 0.5F;
 
     private final DeskList<ItemKey> list = new DeskList<>(this::bytesOf);
     private final ClipboardSlot clipboardSlot = new ClipboardSlot();
@@ -92,24 +102,121 @@ public class ListDeskBlockEntity extends SmartBlockEntity implements Clearable {
         return clipboardSlot.getStackInSlot(CLIPBOARD_SLOT);
     }
 
+    /** Grows with every change of the list; an open screen compares it to know whether it has to be told. */
+    public int revision() {
+        return list.revision();
+    }
+
     /**
-     * Opens the desk's screen for {@code player}. A placeholder until the menu exists; it opens nothing yet.
+     * Opens the desk's screen for {@code player} (server only), with the desk's position as the menu's extra data.
      *
      * @return whether a screen was opened
      */
     public boolean openScreen(ServerPlayer player) {
         Objects.requireNonNull(player, "player");
-        return false;
+        if (level == null || level.isClientSide || isRemoved())
+            return false;
+        return player.openMenu(new SimpleMenuProvider((id, inventory, owner) -> ListDeskMenu.create(id, inventory, this),
+                getBlockState().getBlock().getName()), extra -> extra.writeBlockPos(worldPosition)).isPresent();
     }
 
     /**
      * Whether {@code player} may use this desk, by the rule vanilla containers use
      * ({@code Container#stillValidBlockEntity}): a broken, replaced or unloaded desk, or one out of reach, closes its
-     * screen. Never throws.
+     * screen (Create's {@code MenuBase#stillValid} asks it every tick). Never throws.
      */
+    @Override
     public boolean canPlayerUse(Player player) {
         Objects.requireNonNull(player, "player");
         return !isRemoved() && Container.stillValidBlockEntity(this, player);
+    }
+
+    // --- actions -------------------------------------------------------------------------------------------------
+
+    /**
+     * One edit of a line (spec §5.3, §5.4): {@code ADD_ITEM} and {@code SET_ITEM} take the new ghost in {@code key};
+     * {@code REMOVE} and {@code SET_AMOUNT} take the key the screen showed at {@code index} and are refused when another
+     * key sits there now. A refusal the player should read (already listed, full, too large) comes back as its status;
+     * a quiet refusal (no key, no such line, a line that moved, nothing to change) as {@link ListDeskStatus#NONE}.
+     *
+     * @throws IllegalArgumentException for an action that is not a line edit
+     */
+    public ListDeskStatus edit(ListDeskAction action, int index, Optional<ItemKey> key, long amount) {
+        Objects.requireNonNull(action, "action");
+        Objects.requireNonNull(key, "key");
+        boolean lineEdit = switch (action) {
+            case ADD_ITEM, SET_ITEM, REMOVE, SET_AMOUNT -> true;
+            default -> false;
+        };
+        if (!lineEdit)
+            throw new IllegalArgumentException("not a line edit: " + action);
+        if (key.isEmpty())
+            return ListDeskStatus.NONE;
+        ItemKey ghost = key.get();
+        DeskList.Edit result = switch (action) {
+            case ADD_ITEM -> list.add(ghost);
+            case SET_ITEM -> list.set(index, ghost);
+            case REMOVE -> list.remove(index, ghost);
+            default -> list.setAmount(index, ghost, amount);
+        };
+        if (result == DeskList.Edit.CHANGED)
+            setChanged();
+        return switch (result) {
+            case ALREADY_LISTED -> ListDeskStatus.of(ListDeskStatus.Kind.ALREADY_LISTED);
+            case FULL -> ListDeskStatus.of(ListDeskStatus.Kind.FULL);
+            case GHOST_TOO_LARGE -> ListDeskStatus.of(ListDeskStatus.Kind.GHOST_TOO_LARGE);
+            case LIST_TOO_LARGE -> ListDeskStatus.of(ListDeskStatus.Kind.LIST_TOO_LARGE);
+            case CHANGED, UNCHANGED, NO_SUCH_LINE, STALE -> ListDeskStatus.NONE;
+        };
+    }
+
+    /**
+     * Writes the list onto the clipboard in the slot (spec §5.5): only onto Create's Clipboard, never an empty list,
+     * and onto a clipboard that carries writing only when {@code overwrite} (the confirmed Write).
+     */
+    public ListDeskStatus write(boolean overwrite) {
+        ItemStack clipboard = clipboard();
+        if (clipboard.isEmpty())
+            return ListDeskStatus.of(ListDeskStatus.Kind.NO_CLIPBOARD);
+        if (!ListDeskClipboard.isWritable(clipboard))
+            return ListDeskStatus.of(ListDeskStatus.Kind.NOT_CREATE_CLIPBOARD);
+        if (list.isEmpty())
+            return ListDeskStatus.of(ListDeskStatus.Kind.LIST_EMPTY);
+        if (!overwrite && !ListDeskClipboard.isBlank(clipboard))
+            return ListDeskStatus.of(ListDeskStatus.Kind.NOT_BLANK);
+        clipboardSlot.setStackInSlot(CLIPBOARD_SLOT, ListDeskClipboard.written(clipboard, list.lines()));
+        if (level != null && !level.isClientSide)
+            level.playSound(null, worldPosition, SoundEvents.BOOK_PAGE_TURN, SoundSource.BLOCKS, WRITE_VOLUME, 1.0F);
+        return new ListDeskStatus(ListDeskStatus.Kind.WRITTEN, list.size(), 0, 0, 0);
+    }
+
+    /**
+     * Reads the clipboard in the slot into the list (spec §5.6), replacing it; a desk with a list only when
+     * {@code replace} (the confirmed Load). The clipboard is never changed.
+     */
+    public ListDeskStatus load(boolean replace) {
+        ItemStack clipboard = clipboard();
+        if (clipboard.isEmpty())
+            return ListDeskStatus.of(ListDeskStatus.Kind.NO_CLIPBOARD);
+        if (!replace && !list.isEmpty())
+            return ListDeskStatus.of(ListDeskStatus.Kind.DESK_NOT_EMPTY);
+        DeskLoad.Report<ItemKey> report = DeskLoad.read(ClipboardList.read(clipboard), this::bytesOf);
+        if (report.lines().isEmpty())
+            return new ListDeskStatus(ListDeskStatus.Kind.NOTHING_TO_LOAD, 0, report.skippedDone(), report.cutOff(),
+                    report.tooLarge());
+        list.replace(report.lines());
+        setChanged();
+        boolean partly = report.skippedDone() > 0 || report.cutOff() > 0 || report.tooLarge() > 0;
+        return new ListDeskStatus(partly ? ListDeskStatus.Kind.LOADED_PARTLY : ListDeskStatus.Kind.LOADED,
+                list.size(), report.skippedDone(), report.cutOff(), report.tooLarge());
+    }
+
+    /** Empties the whole list (spec §5.7); an empty list says so. */
+    public ListDeskStatus clear() {
+        if (!list.clear())
+            return ListDeskStatus.of(ListDeskStatus.Kind.LIST_EMPTY);
+        setChanged();
+        return ListDeskStatus.of(ListDeskStatus.Kind.CLEARED);
     }
 
     // --- dropping ------------------------------------------------------------------------------------------------
@@ -200,21 +307,7 @@ public class ListDeskBlockEntity extends SmartBlockEntity implements Clearable {
     /** The ghost's encoded size, measured with whichever registries are at hand; 0 if none are. Never throws. */
     private int bytesOf(ItemKey key) {
         RegistryAccess registries = level != null ? level.registryAccess() : readRegistries;
-        return registries == null ? 0 : encodedBytes(key, registries);
-    }
-
-    /** {@code key} encoded as the network sends it, in bytes; -1 if it cannot be encoded. Never throws. */
-    private static int encodedBytes(ItemKey key, RegistryAccess registries) {
-        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
-        try {
-            ItemKey.STREAM_CODEC.encode(buffer, key);
-            return buffer.readableBytes();
-        } catch (RuntimeException e) {
-            Wareworks.LOGGER.warn("Could not measure a ghost for a list desk", e);
-            return -1;
-        } finally {
-            buffer.release();
-        }
+        return registries == null ? 0 : ListDeskClipboard.encodedBytes(key, registries);
     }
 
     /** One clipboard and nothing else; every change marks the desk for saving. */
