@@ -473,7 +473,9 @@ open it (sneak to place a block against it) and put a **Create Clipboard** into 
 * **Clear** empties the whole list after a second click.
 * The desk **keeps its list** (also when the world is saved), so you can write as many copies as you like, one
   clipboard after the other. **Breaking the desk loses the list**: write it onto a clipboard first. The clipboard in the
-  slot drops when the desk is broken. A schematic of the desk carries its list, never its clipboard.
+  slot drops when the desk is broken. A schematic never carries the clipboard, and it carries the list only when it
+  was saved with Schematic and Quill's **instant upload**: an ordinary save is taken on your client, which is never
+  sent the list, so a desk printed from it is empty and a print from it leaves a standing desk's list as it is.
 * **There is no search field.** With **JEI** installed you can drag an item from JEI's list onto a cell or the **+**
   cell; without JEI you take the items from your inventory. JEI stays optional.
 
@@ -1229,9 +1231,9 @@ from the server's copy and leave them out.
 
 Listing Wareworks is safe: **Create prints a Wareworks block with its settings and never with its contents.** Only
 settings can travel — a filter (one item of it), a priority, a port's amount, rank and redstone mode, the aisle letter,
-the mast height and a stock keeper's rules. The rules travel only in Schematic and Quill's instant upload: an ordinary
-save is taken on your client, which is never sent them, and a print from it leaves a standing keeper's rules as they
-are. Items, fluids, buffers, the crane's load, clipboards and orders never travel. A printed rack bay, fluid bay,
+the mast height, a stock keeper's rules and a List Desk's list. The rules and the list travel only in Schematic and
+Quill's instant upload: an ordinary save is taken on your client, which is never sent them, and a print from it leaves a
+standing keeper's rules and a standing desk's list as they are. Items, fluids, buffers, the crane's load, clipboards and orders never travel. A printed rack bay, fluid bay,
 station or crane is empty, a print over a standing one leaves what it holds and what it counts where it is, and a
 pallet caught in the saved area is left out of the print (an operator's creative instant print is the exception: it
 keeps every entity as it was saved, so a saved pallet comes along). The schematic file itself can contain a block's

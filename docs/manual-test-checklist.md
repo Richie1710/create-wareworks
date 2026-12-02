@@ -4329,3 +4329,9 @@ you get tired of waiting, and put it back before judging check 160.
      is cut short for long names ("Eisenbarr..."): is that still readable? **Does every text read naturally?**
 547. **Does the Ponder scene teach it?** Hold W on the desk. **Is it clear that it needs no warehouse, how a list gets
      onto the clipboard, and that Load takes only the missing amounts from a material list?**
+548. **A schematic and the list.** On a dedicated server, fill a desk with a few lines and a clipboard. Save it with
+     Schematic and Quill the ordinary way and once more with the instant upload, then print both with a Schematicannon
+     somewhere else and once over a standing desk that has another list. Expected (GameTest
+     `listDeskListTravelsOnlyInTheInstantUpload`): the ordinary save prints an empty desk and leaves the standing desk's
+     list as it was; the instant upload prints the list and replaces the standing desk's list; neither print carries a
+     clipboard or takes one away. **Does the README's wording match what you see?**

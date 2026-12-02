@@ -8310,13 +8310,20 @@ keys as a type parameter, no Minecraft types).
   ghost at most **8 KiB** encoded with `ItemKey.STREAM_CODEC` (`ListDeskClipboard#encodedBytes`), the whole list at
   most **256 KiB**; a larger ghost is refused (`GHOST_TOO_LARGE`), one that would pass the total too
   (`LIST_TOO_LARGE`). Each key is measured once while it is listed; the total is a running sum. Measured
-  (`ListDeskGameTests#listDeskRefusesOversizedGhosts`): plain iron 5 B, a book with a 9000-character name 9029 B
-  (refused), 7000 characters 7029 B (taken); 37 such papers fill 260 073 of the 262 144 B.
+  (`ListDeskGameTests#listDeskRefusesOversizedGhosts`): plain iron 5 B, a paper carrying 9000 characters of custom
+  data 9029 B (refused), 7000 characters 7029 B (taken); 37 such papers fill 260 073 of the 262 144 B. The client does
+  not measure before it sends: one `ListDeskActionPayload` is a container id, the action's name, an index, the new
+  ghost and the key the screen saw (each a flag and an `ItemStack.OPTIONAL_STREAM_CODEC` stack, so a crafted empty
+  stack reads as no key) and an amount, so it can carry a client-chosen ghost of any size (NeoForge splits a large
+  payload); the server refuses one over 8 KiB after decoding it.
 * **Edits** (`ListDeskAction`: `ADD_ITEM`, `SET_ITEM`, `REMOVE`, `SET_AMOUNT`, `LOAD`, `LOAD_REPLACE`, `WRITE`,
   `WRITE_OVERWRITE`, `CLEAR`) travel as one `ListDeskActionPayload` each; the client never sends a list or a
   `ClipboardContent`. The menu resolves the payload against `player.containerMenu` and its `containerId`, checks reach
-  (`canPlayerUse`) and spends a budget of **8 actions per menu per game tick** (a `CLEAR` costs one). `REMOVE` and
-  `SET_AMOUNT` carry the key the screen showed at that index; the server answers `STALE` (nothing changes) when another
+  (`canPlayerUse`) and spends a budget of **8 actions per menu per game tick** (a `CLEAR` costs one). `LOAD`,
+  `LOAD_REPLACE`, `WRITE`, `WRITE_OVERWRITE` and `CLEAR` are dropped quietly for **10 game ticks**
+  (`ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS`) after one of them changed the menu's list or clipboard, since each can
+  make every open screen be sent the whole list or the clipboard. `SET_ITEM`,
+  `REMOVE` and `SET_AMOUNT` carry the key the screen showed at that index; the server answers `STALE` (nothing changes) when another
   key stands there now, so an edit aimed at a line that moved through another player's change never hits the wrong
   line. A new ghost gets amount 1; an item already listed selects its cell on the client and shows "Already in the
   list" without sending anything.
@@ -8350,8 +8357,8 @@ keys as a type parameter, no Minecraft types).
 * **Screen** (`client.gui.ListDeskScreen`, `ListDeskMenuLayout`), 230 x 240 GUI px: page numbers, a grid of 7 columns
   (one row per clipboard page, five rows visible), a scroll bar; the title and the clipboard slot right of the grid;
   the three buttons Load, Write and Clear in one row under the grid (58, 84 and 72 px, so "Überschreiben?" fits
-  without shortening); a detail line for the selected cell (name, an amount field of at most 7 digits, "n stacks +
-  r"); a two-line status line; the player inventory. The status line keeps the last answer until the next one
+  without shortening); a detail line for the selected cell (name, an amount field of at most 7 digits, "Stacks n +
+  r", worded without a plural so one stack reads right); a two-line status line; the player inventory. The status line keeps the last answer until the next one
   (`WRITTEN`/`LOADED`/`CLEARED` green, `LOADED_PARTLY` gold, the rest red). Tooltips wrap at 216 px. While the amount
   field has focus every key goes to it (the inventory key does not close the window); Esc first leaves the field and
   discards, an empty submit keeps the old amount. The wheel over a filled cell steps the amount (Shift: the item's
@@ -8363,7 +8370,11 @@ keys as a type parameter, no Minecraft types).
   carries neither list nor clipboard. Network version 33.
 * **Persistence and drops.** A full save writes `Lines` (`[{Item: <ItemKey>, Amount}]` in order) and `Clipboard` (the
   slot); `writeSafe` (a schematic print) only `Lines`, and only when the list is not empty, so a print never carries a
-  clipboard and never clears one. The clipboard slot takes one item with the clipboard component, and the clipboard
+  clipboard and never clears one. The list reaches a schematic file only through Schematic and Quill's instant upload
+  (saved from the server level): an ordinary save is taken on the client, whose desk never holds the list, so the file
+  holds `Lines: []`; a desk printed fresh from it is empty, and a print from it over a standing desk keeps that desk's
+  list (`ListDeskGameTests#listDeskListTravelsOnlyInTheInstantUpload`, which rewrites the server's file into the
+  client's form as the issue #25 keeper test does). The clipboard slot takes one item with the clipboard component, and the clipboard
   drops only in `destroy()` (also on a sneak-wrench); `Clearable#clearContent` empties it without a drop. The loot
   table gives a plain desk: **the list is lost on break** (owner's decision). The desk is not `ClipboardCloneable`, so
   Create's copy and paste with a clipboard does not reach it.

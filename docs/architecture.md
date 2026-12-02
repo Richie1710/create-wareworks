@@ -9640,11 +9640,17 @@ design (2026-11-30) and the plan's point (2026-12-01) are the owner's.
   (by me, owner §8.5): appending would silently double amounts on a second load. The clipboard is never changed.
 * **D8 Clear** (by me): one button for the whole list with a second click; one action costs one unit of the budget.
 * **D9 Network and limits.** The list lives in the block entity; one action payload per edit or button, checked against
-  the menu, `containerId`, reach and a budget of 8 actions per menu and tick; `REMOVE` and `SET_AMOUNT` carry the key
-  the client saw and are refused when the line moved. **A ghost at most 8 KiB encoded, the list at most 256 KiB** (by
-  me), refused with a message; measured in the GameTests: plain iron 5 B, a 9000-character named paper 9029 B
-  (refused), 7000 characters 7029 B, 37 such papers 260 073 of 262 144 B. One serverbound action stays far below
-  32 767 B. Sync in chunks of 32 entries, the whole list on opening and then the changed tail, to every open screen.
+  the menu, `containerId`, reach and a budget of 8 actions per menu and tick; `SET_ITEM`, `REMOVE` and `SET_AMOUNT`
+  carry the key the client saw and are refused when the line moved. **A ghost at most 8 KiB encoded, the list at most
+  256 KiB** (by me), refused with a message; measured in the GameTests with `ItemKey.STREAM_CODEC`: plain iron 5 B, a
+  paper carrying 9000 characters of custom data 9029 B (refused), 7000 characters 7029 B (taken), 37 such papers
+  260 073 of 262 144 B. One serverbound action is a container id, the action's name, an index, the new ghost and the
+  key the screen saw (each a flag and an optional stack) and an amount; it carries client-chosen ghosts of any size
+  (NeoForge splits a large payload), and the server refuses a ghost over 8 KiB after decoding it. The load, write and
+  clear actions wait 10 game ticks per menu after one that changed the list or the clipboard (one sent sooner is
+  dropped quietly, like an action over the budget), so one client cannot make every open screen be sent the whole
+  list or a new clipboard every tick by alternating them.
+  Sync in chunks of 32 entries, the whole list on opening and then the changed tail, to every open screen.
   The clipboard slot holds **one** clipboard (by me: one write is one copy). `WareworksNetwork.VERSION` 32 → 33.
 * **D10 Hover with the plain item** (ruling during the build, 2026-12-01): the `SHOW_ITEM` hover of a line carries the
   bare item, while the icon keeps the exact ghost, so a written clipboard stores each ghost's components once, not
@@ -9653,7 +9659,11 @@ design (2026-11-30) and the plan's point (2026-12-01) are the owner's.
   icon is exact.
 * **D11 Saving and breaking.** `Lines` (`[{Item, Amount}]`) and the slot are saved; a schematic carries the list,
   never the clipboard (by me: the list is configuration like a keeper's rows), and a partial tag never clears
-  anything. The clipboard drops only in `destroy()`; `clearContent` empties it without a drop. **The list is lost on
+  anything. Like a keeper's rules, the list travels only in Schematic and Quill's instant upload, which saves from the
+  server level: an ordinary save is taken on the client, whose desk never holds the list (the client packet carries
+  none, and the list is not put there: spec §5.8), so its file holds an empty list, a desk printed fresh from it is
+  empty and a print from it over a standing desk leaves that desk's list alone (GameTest
+  `listDeskListTravelsOnlyInTheInstantUpload`). The clipboard drops only in `destroy()`; `clearContent` empties it without a drop. **The list is lost on
   break** (owner, §8.1): a plain block drop, no component on the item; whoever wants to keep it writes it onto a
   clipboard first.
 * **D12 JEI, optional** (`ListDeskGhostHandler`, registered for the exact screen class): item stacks only, targets
