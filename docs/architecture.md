@@ -9575,6 +9575,111 @@ door. *Tests:* JUnit `CraneDoorOpeningTest`, `CraneDoorStackTest`, `CraneDoorLay
 rule, a rejoin with the crane in the door, goggles in English and German) and `cranedoor-climate`; the `ponder` scenario
 checks that the scene's door draws open for the scene's crane.
 
+### ADR-091 — A List Desk writes item lists onto Create clipboards in the Schematicannon's format ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59))
+
+*Context:* a player wanted to build order lists without clicking every item at a terminal. The terminal already works a
+clipboard list off and the optimizer imports one, but in Create 6.0.10 only the Schematicannon's `MaterialChecklist`
+ever calls `ClipboardEntry#displayItem`; a line typed in Create's clipboard screen never carries an item. Facts read in
+Create's code before the design: `ClipboardEntry` equality ignores `itemAmount`; Create's screen deletes every line
+with blank text on close and sends the whole content back, also when read-only; a `ClickEvent` in any text makes
+Create's edit packet drop the whole clipboard; a read-only clipboard can still be ticked; pages are capped at 51. Our
+readers (`ClipboardList`) read only the icon, the amount and the tick, never the text.
+
+*Options:* (A) a new tab in the terminal (needs a warehouse; the terminal's screen is full); **(B) a block of its own,
+the List Desk** (usable without a warehouse, its own screen; one more block, counts and lists change); (C) a mixin
+into Create's clipboard screen (no new block, but breaks with Create updates and Create deletes blank lines there).
+A search field over all items was considered and declined for the first version (owner): with JEI items are dragged
+from JEI, otherwise they come from the player's inventory.
+
+*Decision (owner): B.* The decisions below marked "by me" were mine in the design and approved with it; §8 of the
+design (2026-11-30) and the plan's point (2026-12-01) are the owner's.
+
+* **D1 Block.** `ListDeskBlock` (`IBE`, `IWrenchable`, horizontal), **not** a `WarehouseStationBlock` and so no
+  warehouse member; `softMetal`, pickaxe, no redstone conductor; `relocationProtected()` like every Wareworks block
+  entity (by me). **No item capability** (by me): with no redstone writing a hopper would bring nothing, and the
+  terminal hides its list slot for the same reason. Not `ClipboardCloneable`, so Create's clipboard copy and paste does
+  not reach it. Creative tab **after the Schematicannon Requester**, the last block, so no existing order moves (by
+  me). Names "List Desk", "Listenpult", "Atril de listas" (by me). Model: a desk with a slanted plate and a clipboard
+  drawn on it, only Create textures, no moving part, so the client packet never needs the slot (by me). Recipe in
+  Create's style: three wooden slabs over a Create Clipboard over an Andesite Casing, unlocked by the clipboard (by me).
+* **D2 Screen** (by me unless stated): a grid of **7 columns, one row per clipboard page**, page numbers left, so the
+  desk shows the pages the clipboard will get and 128 entries fit a 240 px window; a detail line for the selected cell
+  (name, a typed amount field, "stacks + rest") because a field per cell would be too small; entries without gaps,
+  a "+" cell after the last, no reordering; a separate scroll zone (page numbers and scroll bar) because the wheel over
+  a filled cell changes its amount; 230 px wide like the stock keeper. Built: the three buttons in one row under the
+  grid (58/84/72 px) so the German "Überschreiben?" fits unshortened; tooltips wrap at 216 px; four German status
+  sentences and one Spanish one were reworded shorter to fit the 216 px status line with the same meaning.
+* **D3 Editing ghosts** (owner: ghosts only, exact items with all components, right-click removes). No duplicates
+  (by me): an item already listed selects its cell and shows a hint, because the optimizer drops duplicates anyway and
+  Create's Stock Keeper might order them twice. A ghost with components gets a dot and the tooltip line "Only exactly
+  this variant" (by me), so a damaged tool from the inventory does not silently fetch only that one.
+* **D4 Amounts.** The wheel steps ±1, with Shift ± **one stack of that item** (64, 16 for ender pearls, 1 for a tool;
+  by me). Typed: digits only; Enter or leaving the field submits, Esc discards; **while the field has focus every key
+  but Esc goes to it** (by me), so the inventory key does not close the window, and Esc first only leaves the field.
+  Bounds **1 to 1,000,000** per entry (by me), clamped by the server; an amount of 0 would never be ordered.
+* **D5 Write.** Only onto Create's Clipboard (the only item Create's screen and packet can edit later); one action,
+  the server builds the content, the client never sends a `ClipboardContent`; one **new** `ClipboardEntry` per entry
+  with the ghost (count 1) as icon and the amount only in `itemAmount`; the text rebuilt from the Schematicannon's
+  private method (translated name with `SHOW_ITEM` hover, `"\n x<n>"`, `" | <s>▤ +<r>"`), never blank and never a
+  `ClickEvent`, so Create's screen keeps every line and lists differing only in amounts are different stacks. Pages
+  exactly as the material list: 7 entries, an unticked `">>>"` line, the desk's order (by me). At most **128 entries**
+  = 19 pages (owner, §8.4: fixed, independent of `maxTerminalListEntries`). **`readOnly = true`** (owner, §8.2), so an
+  `x64` edited to `x32` in Create's screen cannot disagree with `itemAmount`; ticking stays possible. Type `WRITTEN`,
+  page 0, `copiedValues` kept (by me: they are Create's copied settings) and no `CUSTOM_NAME` set, an existing one kept
+  (by me: players name lists at an anvil). A clipboard that is not blank is written only after a second click,
+  checked by the server too (by me, owner §8.5); an empty list is refused.
+* **D6 Stack size in the text** (owner's decision 2026-12-01, the plan's first point): the clipboard text divides by
+  the **item's own** stack size, as the desk's detail line does, not by Create's fixed 64; one constant,
+  `ListDeskClipboard.TEXT_STACK_OF_THE_ITEM = true`.
+* **D7 Load.** The server reads the clipboard in the desk's own slot, any type, only icon and `itemAmount`, never the
+  text; lines without an icon are skipped. **Ticked lines with an amount come back unticked** (by me: the tick is only
+  the terminal's receipt). **Lines with amount 0 are skipped and counted** (by me; owner §8.3: from a material list
+  only the amounts still missing, never full amounts from the text). **Duplicates are summed at their first place,
+  then clamped** (by me). **Past 128 entries the rest is cut and reported** (by me, owner §8.4): a foreign clipboard is
+  untrusted input. Load **replaces** the list, after a second click when the desk is not empty, checked by the server
+  (by me, owner §8.5): appending would silently double amounts on a second load. The clipboard is never changed.
+* **D8 Clear** (by me): one button for the whole list with a second click; one action costs one unit of the budget.
+* **D9 Network and limits.** The list lives in the block entity; one action payload per edit or button, checked against
+  the menu, `containerId`, reach and a budget of 8 actions per menu and tick; `REMOVE` and `SET_AMOUNT` carry the key
+  the client saw and are refused when the line moved. **A ghost at most 8 KiB encoded, the list at most 256 KiB** (by
+  me), refused with a message; measured in the GameTests: plain iron 5 B, a 9000-character named paper 9029 B
+  (refused), 7000 characters 7029 B, 37 such papers 260 073 of 262 144 B. One serverbound action stays far below
+  32 767 B. Sync in chunks of 32 entries, the whole list on opening and then the changed tail, to every open screen.
+  The clipboard slot holds **one** clipboard (by me: one write is one copy). `WareworksNetwork.VERSION` 32 → 33.
+* **D10 Hover with the plain item** (ruling during the build, 2026-12-01): the `SHOW_ITEM` hover of a line carries the
+  bare item, while the icon keeps the exact ghost, so a written clipboard stores each ghost's components once, not
+  twice (at most about 256 KiB of ghosts instead of about 512 KiB). Create's own material list hovers with its own
+  plain stack as well. Cost: an enchanted book's line hovers as a plain enchanted book name in Create's screen; the
+  icon is exact.
+* **D11 Saving and breaking.** `Lines` (`[{Item, Amount}]`) and the slot are saved; a schematic carries the list,
+  never the clipboard (by me: the list is configuration like a keeper's rows), and a partial tag never clears
+  anything. The clipboard drops only in `destroy()`; `clearContent` empties it without a drop. **The list is lost on
+  break** (owner, §8.1): a plain block drop, no component on the item; whoever wants to keep it writes it onto a
+  clipboard first.
+* **D12 JEI, optional** (`ListDeskGhostHandler`, registered for the exact screen class): item stacks only, targets
+  every visible cell and the "+" cell, computed fresh, resolved at drop time, a copy with count 1; only methods present
+  in JEI 19.8.4.110, 19.21.0.247 and 19.57.0.451. Checked in its own scenario `listdesk-jei` (the plan's second point),
+  because `JeiRuntimeAccess` imports JEI types and `listdesk` must run without JEI. JEI's `ScreenHelper` returns the
+  handler twice (exact class, then every handler whose class the screen is an instance of); harmless.
+* **D13 Shift-click on a clipboard in the inventory** (the plan's third point) adds it as a ghost like any other item;
+  the clipboard reaches the slot by picking it up and placing it, and Shift-click on the slot moves it back.
+* **D14 Opening** (built): any item but a wrench, goggles or a fake player's item opens the desk, a clipboard and a
+  Mechanical Arm included; a sneaking click does not, so a player can place a block against it.
+
+*Not done in this version:* a search field, a Stock Keeper import (its own follow-up issue), "all items" in the
+optimizer or keeper, automation (hoppers, redstone writing), JEI's "+" recipe transfer, a real mouse drag from JEI in
+a test (JEI offers no position of an entry), reordering entries. How Create's Stock Keeper merges duplicate lines is
+not verified; the desk writes none.
+
+*Consequences:* any player can make a clipboard list for a terminal, an optimizer or Create's Stock Keeper without a
+schematic. The optimizer imports only unticked lines, so a list the terminal has worked off imports nothing until it is
+loaded at the desk and written again. A written clipboard of 128 heavy ghosts is still up to 256 KiB of item data on
+one stack (a risk the owner accepted with the limits). *Tests:* JUnit `DeskListTest`, `DeskLoadTest`, `DeskPagesTest`,
+`DeskSyncTest`, `ListDeskMenuLayoutTest`, `ListDeskArmingTest`, `ListDeskAmountInputTest`, `ListDeskTextWidthTest`,
+`ListDeskModelTest`, `JeiBoundaryTest`; GameTests `ListDeskGameTests` and
+`TerminalListGameTests#terminalListOrdersAListDeskClipboard`; visual scenarios `listdesk` and `listdesk-jei`; the
+`blocks`, `tooltips` and `ponder` scenarios with the new block and scene.
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).
@@ -9695,6 +9800,11 @@ checks that the scene's door draws open for the scene's crane.
   poll. Request ids are stable over a restart, so tracking
   resumes by id; Create's printer reloads its material list, the fingerprint changes and the counter rebases. Clients
   get the remote, for the cradle, and the goggle summary under `GoggleSummary`; the lamps are block state.
+* A **List Desk** (issue #59, ADR-091) saves its list under `Lines` (`[{Item: <ItemKey>, Amount}]`, in order) and its
+  clipboard slot under `Clipboard`, both in every full save; `writeSafe` writes `Lines` only, and only while the list
+  is not empty, so a schematic print never carries or clears a clipboard. Reading skips an undecodable item and
+  re-applies the 128-entry cap and the byte budget. The client packet carries neither; an open screen gets the list
+  through its own payloads. The broken block drops a plain desk, so the list is not kept on the item.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules

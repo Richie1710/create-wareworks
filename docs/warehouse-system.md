@@ -8295,6 +8295,93 @@ buckets**, exactly as the terminal's fluid orders do (§3.9), and the player's o
   machine, item and fluid census exact on every tick, a rejoin mid order, the Recipe Selector on the Basin); the
   robustness phase "fluid supply in flight".
 
+### 3.14 List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59), M40, ADR-091)
+
+A block of its own (`content.listdesk.ListDeskBlock`, `ListDeskBlockEntity`) that writes a list of items and amounts
+onto a Create Clipboard in the Schematicannon's material-list format, and reads one back. It is **not a warehouse
+member**: no `WarehouseStationBlock`, no controller, no crane, no item capability. The warehouse only meets its work as
+a clipboard in a terminal's list slot (§3.4 *Hand it a list*, ADR-036) or on an optimizer's list cell (§3.10). The
+pure list model is `core.listdesk` (`DeskList`, `DeskLine`, `DeskLoad`, `DeskPages`, `DeskSync`, `ListDeskLimits`,
+keys as a type parameter, no Minecraft types).
+
+* **The list.** At most **128 entries**, fixed and independent of `maxTerminalListEntries`; no gaps (a removed entry
+  closes the gap), no duplicates (same item and same components: `ItemKey` equality), amount **1 to 1,000,000** per
+  entry, clamped by the server on every edit. A ghost is an `ItemKey` (count 1, all components kept). Byte budget: one
+  ghost at most **8 KiB** encoded with `ItemKey.STREAM_CODEC` (`ListDeskClipboard#encodedBytes`), the whole list at
+  most **256 KiB**; a larger ghost is refused (`GHOST_TOO_LARGE`), one that would pass the total too
+  (`LIST_TOO_LARGE`). Each key is measured once while it is listed; the total is a running sum. Measured
+  (`ListDeskGameTests#listDeskRefusesOversizedGhosts`): plain iron 5 B, a book with a 9000-character name 9029 B
+  (refused), 7000 characters 7029 B (taken); 37 such papers fill 260 073 of the 262 144 B.
+* **Edits** (`ListDeskAction`: `ADD_ITEM`, `SET_ITEM`, `REMOVE`, `SET_AMOUNT`, `LOAD`, `LOAD_REPLACE`, `WRITE`,
+  `WRITE_OVERWRITE`, `CLEAR`) travel as one `ListDeskActionPayload` each; the client never sends a list or a
+  `ClipboardContent`. The menu resolves the payload against `player.containerMenu` and its `containerId`, checks reach
+  (`canPlayerUse`) and spends a budget of **8 actions per menu per game tick** (a `CLEAR` costs one). `REMOVE` and
+  `SET_AMOUNT` carry the key the screen showed at that index; the server answers `STALE` (nothing changes) when another
+  key stands there now, so an edit aimed at a line that moved through another player's change never hits the wrong
+  line. A new ghost gets amount 1; an item already listed selects its cell on the client and shows "Already in the
+  list" without sending anything.
+* **Write** (`ListDeskClipboard#written`), only onto Create's Clipboard (`AllBlocks.CLIPBOARD.isIn`; other items with
+  the component are only read): a copy of the slot's stack with `CLIPBOARD_CONTENT` of type `WRITTEN`, `readOnly =
+  true`, previously opened page 0, its `copiedValues` and any `CUSTOM_NAME` kept (built with `setPages`/`setType`/
+  `setReadOnly`, never the three-argument constructor that drops `copiedValues`). Pages as `MaterialChecklist`
+  (`DeskPages#layout`): 7 entries, then an unticked `">>>"` line, in the desk's order, no sorting. Each entry is a
+  **new** `ClipboardEntry(false, text).displayItem(icon, amount)`; the icon is the exact ghost with count 1. The text
+  rebuilds the Schematicannon's private `entry` method: the translated name with a `HoverEvent.SHOW_ITEM`, `"\n x<n>"`
+  and `" | <s>▤ +<r>"`, where `s` and `r` use the **item's own** stack size (`TEXT_STACK_OF_THE_ITEM = true`, owner's
+  decision 2026-12-01), so the desk's detail line and the clipboard never disagree (16 ender pearls read `1▤ +0`).
+  The text is never blank (Create's screen deletes blank lines on close) and never carries a `ClickEvent` (Create's
+  edit packet would drop the whole clipboard). The hover carries only the **plain item** (`new ItemStack(item)`, no
+  components) when the ghost has components, while the icon keeps the exact ghost: the components are then stored once
+  per entry, not twice. A clipboard that is not blank (`ListDeskClipboard#isBlank`: no component, no pages, or only
+  entries with blank text and no icon) is written only by `WRITE_OVERWRITE`; an empty list is refused
+  (`LIST_EMPTY`). The write plays a quiet page-turn sound.
+* **Load** (`DeskLoad#read`) reads the clipboard in the desk's own slot, never anything the client names, of any type
+  (`EDITING` included), and only each entry's icon and `itemAmount`, never the text. Lines without an icon are skipped
+  silently; ticked lines with an amount of at least 1 come back unticked; lines with amount 0 (a material list's
+  complete lines) are skipped and counted; the same key twice is summed at its first place, then clamped; past 128
+  distinct keys the rest is cut and counted; too large ghosts are counted. The report gives the status `LOADED`,
+  `LOADED_PARTLY` (with the first non-zero counter, all counters in the status tooltip) or `NOTHING_TO_LOAD` (the list
+  stays). A desk that is not empty is replaced only by `LOAD_REPLACE`. The clipboard is never changed by a load.
+* **Second clicks.** `WRITE_OVERWRITE` (clipboard not blank), `LOAD_REPLACE` (desk not empty) and `CLEAR` (always)
+  need a second click on the same button within 60 client ticks; the server checks the first two itself and answers
+  `NOT_BLANK` or `DESK_NOT_EMPTY` to the plain action. The armed state (`ListDeskArming`) is dropped for good by any
+  other click and as soon as the slot's stack no longer `ItemStack.matches` the stack it was armed for, so a clipboard
+  swapped between the two clicks is never written or loaded unconfirmed.
+* **Screen** (`client.gui.ListDeskScreen`, `ListDeskMenuLayout`), 230 x 240 GUI px: page numbers, a grid of 7 columns
+  (one row per clipboard page, five rows visible), a scroll bar; the title and the clipboard slot right of the grid;
+  the three buttons Load, Write and Clear in one row under the grid (58, 84 and 72 px, so "Überschreiben?" fits
+  without shortening); a detail line for the selected cell (name, an amount field of at most 7 digits, "n stacks +
+  r"); a two-line status line; the player inventory. The status line keeps the last answer until the next one
+  (`WRITTEN`/`LOADED`/`CLEARED` green, `LOADED_PARTLY` gold, the rest red). Tooltips wrap at 216 px. While the amount
+  field has focus every key goes to it (the inventory key does not close the window); Esc first leaves the field and
+  discards, an empty submit keeps the old amount. The wheel over a filled cell steps the amount (Shift: the item's
+  stack size); over the page numbers or the scroll bar it scrolls.
+* **Sync.** The list lives on the server. `ListDeskMenu#takeChanges` sends the whole list on opening and then only the
+  changed tail, in `ListDeskStatePayload` chunks of at most **32 entries** (`DeskSync`), once per game tick, to every
+  open screen of the desk (the desk's revision counter), with the acting player's status. The client applies a chunk
+  only to the menu with that id, so a JEI screen covering the desk loses nothing. The block entity's client packet
+  carries neither list nor clipboard. Network version 33.
+* **Persistence and drops.** A full save writes `Lines` (`[{Item: <ItemKey>, Amount}]` in order) and `Clipboard` (the
+  slot); `writeSafe` (a schematic print) only `Lines`, and only when the list is not empty, so a print never carries a
+  clipboard and never clears one. The clipboard slot takes one item with the clipboard component, and the clipboard
+  drops only in `destroy()` (also on a sneak-wrench); `Clearable#clearContent` empties it without a drop. The loot
+  table gives a plain desk: **the list is lost on break** (owner's decision). The desk is not `ClipboardCloneable`, so
+  Create's copy and paste with a clipboard does not reach it.
+* **Opening.** A click with any item but a wrench, goggles or anything a fake player holds opens the desk (a clipboard
+  and a Mechanical Arm included: the desk is no arm target); a sneaking click does not open it, so a player can place a
+  block against it.
+* **JEI** (optional, `client.compat.jei.ListDeskGhostHandler`): every visible cell and the "+" cell are drop targets
+  for an item stack (a fluid has none), computed fresh on each call; `accept` resolves the cell at drop time through the
+  screen and takes a copy with count 1. JEI's `ScreenHelper` lists the handler twice (once for the exact class, once
+  for the class the screen is an instance of); harmless, the first target takes the drop.
+
+Proof: JUnit `DeskListTest`, `DeskLoadTest`, `DeskPagesTest`, `DeskSyncTest`, `ListDeskMenuLayoutTest`,
+`ListDeskArmingTest`, `ListDeskAmountInputTest`, `ListDeskTextWidthTest`, `ListDeskModelTest`, `JeiBoundaryTest`;
+GameTests `ListDeskGameTests` (12) and `TerminalListGameTests#terminalListOrdersAListDeskClipboard`; the visual
+scenarios `listdesk` (real clicks, Create's own clipboard screen opened and closed, a real material list loaded, the
+optimizer and a terminal order from the written clipboard, the 320 x 240 floor, English and German) and `listdesk-jei`
+(JEI 19.8.4.110, 19.21.0.247 and 19.57.0.451); the Ponder scene `list_desk/overview`.
+
 ## 4. Discovery and membership (no permanent world searches)
 
 * **`WarehouseRegistry`** (server-side, per `ServerLevel` via catnip `WorldAttached`, in-memory) maps controller position to `AisleBounds`. A controller registers in `onLoad()` (bounds become known after its first tick) and whenever its geometry changes. It unregisters in `invalidate()`/`remove()` (Create's `setRemoved` is final).
