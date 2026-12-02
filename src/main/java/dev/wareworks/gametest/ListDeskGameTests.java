@@ -78,6 +78,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.items.ItemStackHandler;
 
 /**
  * The List Desk (issue #59, spec §5.1, §5.3 to §5.9, §6): as a block (no item capability, a list lost on a break while
@@ -218,10 +219,14 @@ public final class ListDeskGameTests {
         desk.writeSafe(safe, helper.getLevel().registryAccess());
         helper.assertTrue(safe.contains(ListDeskBlockEntity.LINES_TAG), "a schematic carries the list");
         helper.assertFalse(safe.contains(ListDeskBlockEntity.CLIPBOARD_TAG), "a schematic never carries the clipboard");
+        // The standing desk the print lands on holds another list and another clipboard.
+        desk.list().replace(List.of(new DeskLine<>(DIAMOND, 3)));
+        ItemStack standingClipboard = clipboard(entry(DIAMOND, false));
+        desk.clipboardSlot().setStackInSlot(0, standingClipboard.copy());
         desk.loadWithComponents(safe, helper.getLevel().registryAccess());
-        helper.assertTrue(ItemStack.matches(desk.clipboard(), clipboard),
+        helper.assertTrue(ItemStack.matches(desk.clipboard(), standingClipboard),
                 "a print over a standing desk keeps that desk's clipboard");
-        helper.assertValueEqual(desk.list().lines(), lines, "and gives it the printed list");
+        helper.assertValueEqual(desk.list().lines(), lines, "and replaces its list with the printed one");
 
         CompoundTag update = desk.getUpdateTag(helper.getLevel().registryAccess());
         helper.assertFalse(update.contains(ListDeskBlockEntity.LINES_TAG), "a client packet carries no list");
@@ -232,6 +237,60 @@ public final class ListDeskGameTests {
         CompoundTag emptySafe = new CompoundTag();
         empty.writeSafe(emptySafe, helper.getLevel().registryAccess());
         helper.assertTrue(emptySafe.isEmpty(), "an empty desk hands a print nothing: " + emptySafe);
+        helper.succeed();
+    }
+
+    /**
+     * The list through Create's own schematic code (spec §5.8): Schematic and Quill's instant upload saves on the
+     * server and carries the list, never the clipboard, both into a fresh print and over a standing desk. An ordinary
+     * save is taken on the client, whose desk never holds the list (the client packet carries none), so its file holds
+     * an empty list: a desk printed fresh from it is empty, and a print from it over a standing desk leaves that desk's
+     * list and clipboard alone.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void listDeskListTravelsOnlyInTheInstantUpload(GameTestHelper helper) {
+        var registries = helper.getLevel().registryAccess();
+        BlockPos source = new BlockPos(1, BASE_Y, 1);
+        BlockPos freshCopy = new BlockPos(5, BASE_Y, 1);
+        BlockPos standingPos = new BlockPos(1, BASE_Y, 5);
+        BlockPos clientCopy = new BlockPos(5, BASE_Y, 5);
+        ListDeskBlockEntity desk = placeDesk(helper, source);
+        desk.list().add(IRON);
+        desk.list().setAmount(0, IRON, IRON_AMOUNT);
+        desk.list().add(GLASS);
+        desk.list().setAmount(1, GLASS, GLASS_AMOUNT);
+        desk.clipboardSlot().setStackInSlot(0, clipboard(entry(IRON, false)));
+        List<DeskLine<ItemKey>> lines = desk.list().lines();
+
+        String server = SchematicPrint.save(helper, "list_desk", source, source);
+        SchematicPrint.print(helper, server, freshCopy, false);
+        ListDeskBlockEntity fresh = deskAt(helper, freshCopy);
+        helper.assertValueEqual(fresh.list().lines(), lines, "a print from the instant upload carries the list");
+        helper.assertTrue(fresh.clipboard().isEmpty(), "and never the clipboard");
+
+        ListDeskBlockEntity standing = placeDesk(helper, standingPos);
+        List<DeskLine<ItemKey>> standingLines = List.of(new DeskLine<>(DIAMOND, 3));
+        standing.list().replace(standingLines);
+        ItemStack standingClipboard = clipboard(entry(DIAMOND, false));
+        standing.clipboardSlot().setStackInSlot(0, standingClipboard.copy());
+        SchematicPrint.print(helper, server, standingPos, true);
+        helper.assertValueEqual(standing.list().lines(), lines,
+                "a print from the instant upload over a standing desk replaces its list");
+        helper.assertTrue(ItemStack.matches(standing.clipboard(), standingClipboard), "and keeps its clipboard");
+
+        // What the client level holds: no list (never sent) and an empty slot (the client packet carries none).
+        String client = SchematicPrint.rewrite(helper, server, "list_desk_client", data -> {
+            data.put(ListDeskBlockEntity.LINES_TAG, new ListTag());
+            data.put(ListDeskBlockEntity.CLIPBOARD_TAG, new ItemStackHandler(1).serializeNBT(registries));
+        });
+        SchematicPrint.print(helper, client, clientCopy, false);
+        helper.assertTrue(deskAt(helper, clientCopy).list().isEmpty(),
+                "a desk printed from an ordinary, client-side save has no list");
+        standing.list().replace(standingLines);
+        SchematicPrint.print(helper, client, standingPos, true);
+        helper.assertValueEqual(standing.list().lines(), standingLines,
+                "a print from a client-side save over a standing desk leaves its list");
+        helper.assertTrue(ItemStack.matches(standing.clipboard(), standingClipboard), "and its clipboard");
         helper.succeed();
     }
 
@@ -267,13 +326,12 @@ public final class ListDeskGameTests {
             amount(player, id, 0, IRON, 2_000_000);
             helper.assertValueEqual(desk.list().lines().get(0).amount(), ListDeskLimits.MAX_AMOUNT,
                     "2 000 000 is clamped to 1 000 000");
-            helper.assertValueEqual(ListDeskMenu.submit(player, id, ListDeskAction.SET_ITEM, 0, Optional.of(GLASS), 0),
-                    Optional.of(true), "the ghost is replaced");
+            helper.assertValueEqual(replace(player, id, 0, IRON, GLASS), Optional.of(true), "the ghost is replaced");
             helper.assertValueEqual(desk.list().lines(), List.of(new DeskLine<>(GLASS, 1)),
                     "a new ghost starts at amount 1");
             add(player, id, IRON);
-            helper.assertValueEqual(ListDeskMenu.submit(player, id, ListDeskAction.SET_ITEM, 1, Optional.of(GLASS), 0),
-                    Optional.of(false), "glass stands at line 0 already");
+            helper.assertValueEqual(replace(player, id, 1, IRON, GLASS), Optional.of(false),
+                    "glass stands at line 0 already");
             assertStatus(helper, menu, ListDeskStatus.Kind.ALREADY_LISTED, "and is named");
             helper.assertValueEqual(remove(player, id, 1, IRON), Optional.of(true), "line 1 is removed");
             helper.assertTrue(remove(player, id, 0, GLASS).isEmpty(), "the ninth action in a tick is dropped");
@@ -298,8 +356,10 @@ public final class ListDeskGameTests {
             helper.assertTrue(add(playerAt(helper, pos), id, DIAMOND).isEmpty(), "another player's menu");
             int size = desk.list().size();
             for (int index : new int[] {-1, ListDeskLimits.MAX_ENTRIES, size})
-                helper.assertValueEqual(ListDeskMenu.submit(player, id, ListDeskAction.SET_ITEM, index,
-                        Optional.of(DIAMOND), 0), Optional.of(false), "no line at index " + index);
+                helper.assertValueEqual(replace(player, id, index, IRON, DIAMOND), Optional.of(false),
+                        "no line at index " + index);
+            helper.assertValueEqual(ListDeskMenu.submit(player, id, ListDeskAction.SET_ITEM, 0, Optional.of(DIAMOND),
+                    0), Optional.of(false), "a replace without the key the screen saw");
             helper.assertValueEqual(remove(player, id, -1, IRON), Optional.of(false), "no line at -1 to remove");
             helper.assertValueEqual(ListDeskMenu.submit(player, id, ListDeskAction.ADD_ITEM, 0, Optional.empty(), 0),
                     Optional.of(false), "an add without a key");
@@ -413,12 +473,29 @@ public final class ListDeskGameTests {
         Player player = playerAt(helper, pos);
         ListDeskMenu menu = openMenu(player, desk);
         int id = menu.containerId;
+        ItemStack[] firstWrite = new ItemStack[1];
         helper.startSequence().thenExecute(() -> {
             helper.assertValueEqual(action(player, id, ListDeskAction.WRITE), Optional.of(true),
                     "a fresh clipboard is written");
-            ItemStack first = desk.clipboard().copy();
-            helper.assertFalse(ListDeskClipboard.isBlank(first), "a written clipboard is not blank");
+            firstWrite[0] = desk.clipboard().copy();
+            helper.assertFalse(ListDeskClipboard.isBlank(firstWrite[0]), "a written clipboard is not blank");
             desk.list().replace(List.of(new DeskLine<>(GLASS, GLASS_AMOUNT)));
+            // The cooldown: no load, write or clear of this menu for 10 ticks after one that changed something,
+            // while line edits go on.
+            helper.assertTrue(action(player, id, ListDeskAction.WRITE_OVERWRITE).isEmpty(),
+                    "a confirmed Write right after a write is dropped");
+            helper.assertTrue(action(player, id, ListDeskAction.CLEAR).isEmpty(), "and so is a Clear");
+            helper.assertTrue(ItemStack.matches(desk.clipboard(), firstWrite[0]), "the clipboard is unchanged");
+            helper.assertValueEqual(desk.list().lines(), List.of(new DeskLine<>(GLASS, GLASS_AMOUNT)),
+                    "and the list too");
+            helper.assertValueEqual(amount(player, id, 0, GLASS, GLASS_AMOUNT + 1), Optional.of(true),
+                    "a line edit is not held back");
+            desk.list().setAmount(0, GLASS, GLASS_AMOUNT);
+        }).thenIdle(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS - 2).thenExecute(() -> {
+            helper.assertTrue(action(player, id, ListDeskAction.WRITE_OVERWRITE).isEmpty(),
+                    "the cooldown still holds before 10 ticks");
+        }).thenIdle(2).thenExecute(() -> {
+            ItemStack first = desk.clipboard().copy();
             helper.assertValueEqual(action(player, id, ListDeskAction.WRITE), Optional.of(false),
                     "a written clipboard is not written over by a plain Write");
             assertStatus(helper, menu, ListDeskStatus.Kind.NOT_BLANK, "the window says why");
@@ -426,7 +503,8 @@ public final class ListDeskGameTests {
             helper.assertValueEqual(action(player, id, ListDeskAction.WRITE_OVERWRITE), Optional.of(true),
                     "the confirmed Write writes over it");
             helper.assertValueEqual(orderable(desk.clipboard()), List.of(new DeskLine<>(GLASS, GLASS_AMOUNT)),
-                    "with the new list");
+                    "with the new list, once the cooldown is over");
+        }).thenIdle(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS).thenExecute(() -> {
 
             ItemStack note = clipboard(new ClipboardEntry(false, Component.literal("Notes")));
             helper.assertFalse(ListDeskClipboard.isBlank(note), "a hand-written note is writing");
@@ -470,15 +548,20 @@ public final class ListDeskGameTests {
         desk.clipboardSlot().setStackInSlot(0, AllBlocks.CLIPBOARD.asStack());
         Player player = playerAt(helper, pos);
         ListDeskMenu menu = openMenu(player, desk);
-        helper.assertValueEqual(action(player, menu.containerId, ListDeskAction.WRITE), Optional.of(true), "first");
-        ItemStack a = desk.clipboard().copy();
-        helper.assertValueEqual(amount(player, menu.containerId, 0, IRON, 32), Optional.of(true), "iron 32");
-        desk.clipboardSlot().setStackInSlot(0, AllBlocks.CLIPBOARD.asStack());
-        helper.assertValueEqual(action(player, menu.containerId, ListDeskAction.WRITE), Optional.of(true), "second");
-        ItemStack b = desk.clipboard().copy();
-        helper.assertFalse(ItemStack.matches(a, b), "the clipboards differ");
-        helper.assertFalse(ItemStack.isSameItemSameComponents(a, b), "and never stack");
-        helper.succeed();
+        ItemStack[] a = new ItemStack[1];
+        helper.startSequence().thenExecute(() -> {
+            helper.assertValueEqual(action(player, menu.containerId, ListDeskAction.WRITE), Optional.of(true),
+                    "first");
+            a[0] = desk.clipboard().copy();
+            helper.assertValueEqual(amount(player, menu.containerId, 0, IRON, 32), Optional.of(true), "iron 32");
+            desk.clipboardSlot().setStackInSlot(0, AllBlocks.CLIPBOARD.asStack());
+        }).thenIdle(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS).thenExecute(() -> {
+            helper.assertValueEqual(action(player, menu.containerId, ListDeskAction.WRITE), Optional.of(true),
+                    "second");
+            ItemStack b = desk.clipboard().copy();
+            helper.assertFalse(ItemStack.matches(a[0], b), "the clipboards differ");
+            helper.assertFalse(ItemStack.isSameItemSameComponents(a[0], b), "and never stack");
+        }).thenSucceed();
     }
 
     /**
@@ -585,14 +668,15 @@ public final class ListDeskGameTests {
         helper.assertValueEqual(menu.status().cutOff(), 0, "nothing cut off");
         helper.assertTrue(ItemStack.matches(desk.clipboard(), clipboard), "the clipboard is untouched");
 
-        helper.assertValueEqual(action(player, id, ListDeskAction.LOAD), Optional.of(false), "a second Load");
-        assertStatus(helper, menu, ListDeskStatus.Kind.DESK_NOT_EMPTY, "asks for the confirmation");
-        helper.assertValueEqual(desk.list().lines(), expected, "the list is unchanged");
-        add(player, id, DIAMOND);
-        helper.assertValueEqual(action(player, id, ListDeskAction.LOAD_REPLACE), Optional.of(true),
-                "the confirmed Load");
-        helper.assertValueEqual(desk.list().lines(), expected, "replaces the list");
-        helper.succeed();
+        helper.startSequence().thenIdle(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS).thenExecute(() -> {
+            helper.assertValueEqual(action(player, id, ListDeskAction.LOAD), Optional.of(false), "a second Load");
+            assertStatus(helper, menu, ListDeskStatus.Kind.DESK_NOT_EMPTY, "asks for the confirmation");
+            helper.assertValueEqual(desk.list().lines(), expected, "the list is unchanged");
+            add(player, id, DIAMOND);
+            helper.assertValueEqual(action(player, id, ListDeskAction.LOAD_REPLACE), Optional.of(true),
+                    "the confirmed Load");
+            helper.assertValueEqual(desk.list().lines(), expected, "replaces the list");
+        }).thenSucceed();
     }
 
     /**
@@ -633,19 +717,20 @@ public final class ListDeskGameTests {
         ItemStack many = AllBlocks.CLIPBOARD.asStack();
         many.set(AllDataComponents.CLIPBOARD_CONTENT, new ClipboardContent(ClipboardType.WRITTEN, pages, true));
         desk.clipboardSlot().setStackInSlot(0, many);
-        helper.assertValueEqual(action(player, id, ListDeskAction.LOAD_REPLACE), Optional.of(true), "130 items");
-        helper.assertValueEqual(desk.list().size(), ListDeskLimits.MAX_ENTRIES, "are cut at 128");
-        assertStatus(helper, menu, ListDeskStatus.Kind.LOADED_PARTLY, "and reported");
-        helper.assertValueEqual(menu.status().cutOff(), MANY_ITEMS - ListDeskLimits.MAX_ENTRIES, "two cut off");
-
-        List<DeskLine<ItemKey>> before = desk.list().lines();
-        ItemStack notes = clipboard(new ClipboardEntry(false, Component.literal("Buy bread")),
-                new ClipboardEntry(true, Component.literal("Call home")));
-        desk.clipboardSlot().setStackInSlot(0, notes);
-        helper.assertValueEqual(action(player, id, ListDeskAction.LOAD_REPLACE), Optional.of(false), "only notes");
-        assertStatus(helper, menu, ListDeskStatus.Kind.NOTHING_TO_LOAD, "name no item");
-        helper.assertValueEqual(desk.list().lines(), before, "the list before stays");
-        helper.succeed();
+        helper.startSequence().thenIdle(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS).thenExecute(() -> {
+            helper.assertValueEqual(action(player, id, ListDeskAction.LOAD_REPLACE), Optional.of(true), "130 items");
+            helper.assertValueEqual(desk.list().size(), ListDeskLimits.MAX_ENTRIES, "are cut at 128");
+            assertStatus(helper, menu, ListDeskStatus.Kind.LOADED_PARTLY, "and reported");
+            helper.assertValueEqual(menu.status().cutOff(), MANY_ITEMS - ListDeskLimits.MAX_ENTRIES, "two cut off");
+        }).thenIdle(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS).thenExecute(() -> {
+            List<DeskLine<ItemKey>> before = desk.list().lines();
+            ItemStack notes = clipboard(new ClipboardEntry(false, Component.literal("Buy bread")),
+                    new ClipboardEntry(true, Component.literal("Call home")));
+            desk.clipboardSlot().setStackInSlot(0, notes);
+            helper.assertValueEqual(action(player, id, ListDeskAction.LOAD_REPLACE), Optional.of(false), "only notes");
+            assertStatus(helper, menu, ListDeskStatus.Kind.NOTHING_TO_LOAD, "name no item");
+            helper.assertValueEqual(desk.list().lines(), before, "the list before stays");
+        }).thenSucceed();
     }
 
     /**
@@ -759,6 +844,14 @@ public final class ListDeskGameTests {
         helper.assertValueEqual(desk.list().lines(), after, "and changes nothing");
         helper.assertValueEqual(remove(b, menuB.containerId, 1, GLASS), Optional.of(false), "B's removal too");
         helper.assertValueEqual(desk.list().lines(), after, "the torch stays");
+        helper.assertValueEqual(replace(b, menuB.containerId, 1, GLASS, DIAMOND), Optional.of(false),
+                "B's ghost dropped on the glass it saw at 1");
+        assertStatus(helper, menuB, ListDeskStatus.Kind.NONE, "is refused quietly");
+        helper.assertValueEqual(desk.list().lines(), after, "and the torch now at 1 is not replaced");
+        helper.assertValueEqual(replace(b, menuB.containerId, 1, TORCH, DIAMOND), Optional.of(true),
+                "a replace aimed at the torch it sees now lands");
+        helper.assertValueEqual(desk.list().lines(), List.of(new DeskLine<>(GLASS, 1), new DeskLine<>(DIAMOND, 1)),
+                "on the torch's line");
         helper.succeed();
     }
 
@@ -824,6 +917,11 @@ public final class ListDeskGameTests {
         return ListDeskMenu.submit(player, containerId, ListDeskAction.REMOVE, index, Optional.of(seen), 0);
     }
 
+    private static Optional<Boolean> replace(Player player, int containerId, int index, ItemKey seen, ItemKey key) {
+        return ListDeskMenu.submit(player, containerId, ListDeskAction.SET_ITEM, index, Optional.of(key),
+                Optional.of(seen), 0);
+    }
+
     private static Optional<Boolean> amount(Player player, int containerId, int index, ItemKey seen, long amount) {
         return ListDeskMenu.submit(player, containerId, ListDeskAction.SET_AMOUNT, index, Optional.of(seen), amount);
     }
@@ -882,13 +980,23 @@ public final class ListDeskGameTests {
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
         try {
             ListDeskActionPayload.STREAM_CODEC.encode(buffer, new ListDeskActionPayload(7,
-                    Optional.of(ListDeskAction.ADD_ITEM), 3, Optional.empty(), 5L));
+                    Optional.of(ListDeskAction.ADD_ITEM), 3, Optional.empty(), Optional.empty(), 5L));
             ListDeskActionPayload read = ListDeskActionPayload.STREAM_CODEC.decode(buffer);
             helper.assertTrue(read.key().isEmpty(), "a payload without a key reads without one");
+            helper.assertTrue(read.seen().isEmpty(), "and without a seen key");
             helper.assertValueEqual(read.action(), Optional.of(ListDeskAction.ADD_ITEM), "the action by name");
             helper.assertValueEqual(read.index(), 3, "the index");
             helper.assertValueEqual(read.amount(), 5L, "the amount");
             helper.assertValueEqual(buffer.readableBytes(), 0, "and reads the whole buffer");
+
+            buffer.clear();
+            ListDeskActionPayload.STREAM_CODEC.encode(buffer, ListDeskActionPayload.replace(7, 2, IRON, GLASS));
+            ListDeskActionPayload replaced = ListDeskActionPayload.STREAM_CODEC.decode(buffer);
+            helper.assertValueEqual(replaced.action(), Optional.of(ListDeskAction.SET_ITEM), "a replace by name");
+            helper.assertValueEqual(replaced.index(), 2, "its index");
+            helper.assertValueEqual(replaced.key(), Optional.of(GLASS), "its new ghost");
+            helper.assertValueEqual(replaced.seen(), Optional.of(IRON), "the key the screen saw");
+            helper.assertValueEqual(buffer.readableBytes(), 0, "and the replace reads the whole buffer");
 
             buffer.clear();
             buffer.writeVarInt(7);
@@ -896,9 +1004,12 @@ public final class ListDeskGameTests {
             buffer.writeVarInt(0);
             buffer.writeBoolean(true);
             ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, ItemStack.EMPTY);
+            buffer.writeBoolean(true);
+            ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, ItemStack.EMPTY);
             buffer.writeVarLong(1L);
             ListDeskActionPayload crafted = ListDeskActionPayload.STREAM_CODEC.decode(buffer);
             helper.assertTrue(crafted.key().isEmpty(), "a crafted empty stack decodes to no key");
+            helper.assertTrue(crafted.seen().isEmpty(), "and to no seen key");
             helper.assertValueEqual(buffer.readableBytes(), 0, "without leaving bytes behind");
         } finally {
             buffer.release();

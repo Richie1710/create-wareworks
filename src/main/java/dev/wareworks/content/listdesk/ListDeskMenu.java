@@ -61,6 +61,8 @@ public class ListDeskMenu extends MenuBase<ListDeskBlockEntity> {
     private long budgetGameTime;
     private int actionsThisTick;
     private long lastPushGameTime;
+    /** The game tick of this menu's last load, write or clear that changed the list or the clipboard. */
+    private long heavyGameTime;
     private ListDeskStatus status;
     /** Grows with every answered action, so a repeated message is pushed again. */
     private int statusSerial;
@@ -105,6 +107,7 @@ public class ListDeskMenu extends MenuBase<ListDeskBlockEntity> {
         budgetGameTime = NEVER;
         actionsThisTick = 0;
         lastPushGameTime = NEVER;
+        heavyGameTime = NEVER;
         status = ListDeskStatus.NONE;
         statusSerial = 0;
         sentStatusSerial = 0;
@@ -164,23 +167,36 @@ public class ListDeskMenu extends MenuBase<ListDeskBlockEntity> {
     /**
      * Server: the action of a {@code ListDeskActionPayload}, resolved against the menu {@code player} really has open.
      * Empty (nothing done) when there is no player, the player has no desk menu open under {@code containerId}, or this
-     * menu has already answered {@value ListDeskLimits#MAX_ACTIONS_PER_TICK} actions in this game tick. A player out of
-     * reach is answered with {@code false}.
+     * menu has already answered {@value ListDeskLimits#MAX_ACTIONS_PER_TICK} actions in this game tick, or the action
+     * is a load, write or clear less than {@value ListDeskLimits#HEAVY_ACTION_COOLDOWN_TICKS} game ticks after the
+     * last load, write or clear of this menu that changed the list or the clipboard (each such change can make every
+     * open screen be sent the whole list or the clipboard). A player out of reach is answered with {@code false}.
      *
      * @param index  the line for {@code SET_ITEM}, {@code REMOVE} and {@code SET_AMOUNT}
      * @param key    {@code ADD_ITEM}, {@code SET_ITEM}: the new ghost; {@code REMOVE}, {@code SET_AMOUNT}: the key the
      *               screen showed at {@code index} (an edit on a line that moved is refused); else ignored
+     * @param seen   {@code SET_ITEM}: the key the screen showed at {@code index} (a replace on a line that moved, or
+     *               one without it, is refused); else ignored
      * @param amount {@code SET_AMOUNT}: the new amount, clamped by the desk
      * @return whether the list or the clipboard changed
      */
     public static Optional<Boolean> submit(@Nullable Player player, int containerId, ListDeskAction action, int index,
-            Optional<ItemKey> key, long amount) {
-        if (action == null || key == null)
+            Optional<ItemKey> key, Optional<ItemKey> seen, long amount) {
+        if (action == null || key == null || seen == null)
             return Optional.empty();
         ListDeskMenu menu = resolve(player, containerId);
-        if (menu == null)
+        if (menu == null || menu.coolingDown(action))
             return Optional.empty();
-        return Optional.of(menu.act(player, action, index, key, amount));
+        boolean changed = menu.act(player, action, index, key, seen, amount);
+        if (changed && isHeavy(action))
+            menu.heavyGameTime = menu.gameTime();
+        return Optional.of(changed);
+    }
+
+    /** {@link #submit(Player, int, ListDeskAction, int, Optional, Optional, long)} without a seen key. */
+    public static Optional<Boolean> submit(@Nullable Player player, int containerId, ListDeskAction action, int index,
+            Optional<ItemKey> key, long amount) {
+        return submit(player, containerId, action, index, key, Optional.empty(), amount);
     }
 
     /** The menu {@code player} really has open, if it is a desk menu with that id and still has budget. */
@@ -193,14 +209,15 @@ public class ListDeskMenu extends MenuBase<ListDeskBlockEntity> {
         return menu.takeBudget() ? menu : null;
     }
 
-    private boolean act(Player player, ListDeskAction action, int index, Optional<ItemKey> key, long amount) {
+    private boolean act(Player player, ListDeskAction action, int index, Optional<ItemKey> key,
+            Optional<ItemKey> seen, long amount) {
         ListDeskBlockEntity desk = contentHolder;
         if (desk == null || desk.isRemoved() || desk.getLevel() == null || !desk.canPlayerUse(player))
             return false;
         int revision = desk.revision();
         ItemStack clipboardBefore = desk.clipboard();
         ListDeskStatus answer = switch (action) {
-            case ADD_ITEM, SET_ITEM, REMOVE, SET_AMOUNT -> desk.edit(action, index, key, amount);
+            case ADD_ITEM, SET_ITEM, REMOVE, SET_AMOUNT -> desk.edit(action, index, key, seen, amount);
             case LOAD -> desk.load(false);
             case LOAD_REPLACE -> desk.load(true);
             case WRITE -> desk.write(false);
@@ -215,6 +232,20 @@ public class ListDeskMenu extends MenuBase<ListDeskBlockEntity> {
     private void say(ListDeskStatus next) {
         status = next;
         statusSerial++;
+    }
+
+    /** Load, write and clear: the actions that can change the whole list or the clipboard at once. */
+    private static boolean isHeavy(ListDeskAction action) {
+        return switch (action) {
+            case LOAD, LOAD_REPLACE, WRITE, WRITE_OVERWRITE, CLEAR -> true;
+            case ADD_ITEM, SET_ITEM, REMOVE, SET_AMOUNT -> false;
+        };
+    }
+
+    /** Whether {@code action} is a load, write or clear within the cooldown of this menu's last one that changed. */
+    private boolean coolingDown(ListDeskAction action) {
+        return isHeavy(action) && heavyGameTime != NEVER
+                && gameTime() - heavyGameTime < ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS;
     }
 
     private boolean takeBudget() {

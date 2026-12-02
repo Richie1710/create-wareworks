@@ -19,6 +19,11 @@ public final class ListDeskLimits {
     public static final int MAX_LIST_BYTES = 256 * 1024;
     /** At most this many actions per open menu and tick. */
     public static final int MAX_ACTIONS_PER_TICK = 8;
+    /**
+     * Game ticks one open menu waits after a load, write or clear before it answers the next one: each of them can
+     * change the whole list or the clipboard, and with it what every open screen is sent.
+     */
+    public static final int HEAVY_ACTION_COOLDOWN_TICKS = 10;
     /** Entries per sync packet to an open window. */
     public static final int SYNC_CHUNK = 32;
 

@@ -40,6 +40,9 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -353,6 +356,26 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
 
     // --- input ------------------------------------------------------------------------------------------------------
 
+    /**
+     * Listens for every mouse press on a screen before anything else handles it ({@link EventPriority#HIGHEST}), so a
+     * click that an overlay such as JEI's search bar takes before this screen sees it still leaves the amount field.
+     */
+    public static void register(IEventBus bus) {
+        bus.addListener(EventPriority.HIGHEST, true, ScreenEvent.MouseButtonPressed.Pre.class,
+                ListDeskScreen::onMousePressed);
+    }
+
+    private static void onMousePressed(ScreenEvent.MouseButtonPressed.Pre event) {
+        if (event.getScreen() instanceof ListDeskScreen screen)
+            screen.leaveFieldForClickAt(event.getMouseX(), event.getMouseY());
+    }
+
+    /** A click anywhere but on the amount field sends what was typed and leaves the field. */
+    public void leaveFieldForClickAt(double mouseX, double mouseY) {
+        if (editing && !isOverAmountField(mouseX, mouseY))
+            commitField();
+    }
+
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         boolean overField = isOverAmountField(mouseX, mouseY);
@@ -531,12 +554,14 @@ public class ListDeskScreen extends AbstractSimiContainerScreen<ListDeskMenu> {
             }
         }
         if (cell == ADD_CELL) {
-            send(ListDeskActionPayload.item(menu.containerId, ListDeskAction.ADD_ITEM, lines.size(), key));
+            send(ListDeskActionPayload.add(menu.containerId, key));
             if (lines.size() < ListDeskLimits.MAX_ENTRIES)
                 select(lines.size(), key);
             return true;
         }
-        send(ListDeskActionPayload.item(menu.containerId, ListDeskAction.SET_ITEM, cell, key));
+        if (cell < 0 || cell >= lines.size())
+            return false;
+        send(ListDeskActionPayload.replace(menu.containerId, cell, lines.get(cell).key(), key));
         select(cell, key);
         return true;
     }

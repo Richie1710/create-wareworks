@@ -13,8 +13,8 @@ import java.util.function.ToIntFunction;
  * The list a List Desk holds (issue #59, spec §5.3 to §5.6): at most {@link ListDeskLimits#MAX_ENTRIES} distinct
  * ghosts in order, each with an amount, within a byte budget.
  * <p>
- * Every edit answers with an {@link Edit}. Edits aimed at a line by index ({@link #remove}, {@link #setAmount}) carry
- * the key the editor saw there, and are refused as {@link Edit#STALE} when another key sits there now, so an edit sent
+ * Every edit answers with an {@link Edit}. Edits aimed at a line by index ({@link #set}, {@link #remove},
+ * {@link #setAmount}) carry the key the editor saw there, and are refused as {@link Edit#STALE} when another key sits there now, so an edit sent
  * from a screen that has not seen a removal yet never hits the wrong line.
  * <p>
  * <b>Byte budget.</b> {@code bytesOf} answers the encoded size of a key; a negative answer means it cannot be measured
@@ -100,13 +100,20 @@ public final class DeskList<K> {
         return Edit.CHANGED;
     }
 
-    /** Puts {@code key} at {@code index} in place of the ghost there; a new key starts with amount 1. */
-    public Edit set(int index, K key) {
+    /**
+     * Puts {@code key} at {@code index} in place of the ghost there, if that line still shows {@code expected}; a new
+     * key starts with amount 1.
+     */
+    public Edit set(int index, K expected, K key) {
+        Objects.requireNonNull(expected, "expected");
         Objects.requireNonNull(key, "key");
         if (index < 0 || index >= lines.size()) {
             return Edit.NO_SUCH_LINE;
         }
         K old = lines.get(index).key();
+        if (!old.equals(expected)) {
+            return Edit.STALE;
+        }
         if (old.equals(key)) {
             return Edit.UNCHANGED;
         }

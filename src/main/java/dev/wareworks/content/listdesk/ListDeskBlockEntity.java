@@ -135,27 +135,29 @@ public class ListDeskBlockEntity extends SmartBlockEntity implements Clearable, 
 
     /**
      * One edit of a line (spec §5.3, §5.4): {@code ADD_ITEM} and {@code SET_ITEM} take the new ghost in {@code key};
-     * {@code REMOVE} and {@code SET_AMOUNT} take the key the screen showed at {@code index} and are refused when another
-     * key sits there now. A refusal the player should read (already listed, full, too large) comes back as its status;
+     * {@code REMOVE} and {@code SET_AMOUNT} take the key the screen showed at {@code index} in {@code key},
+     * {@code SET_ITEM} takes it in {@code seen}, and each is refused when another key sits there now. A refusal the player should read (already listed, full, too large) comes back as its status;
      * a quiet refusal (no key, no such line, a line that moved, nothing to change) as {@link ListDeskStatus#NONE}.
      *
      * @throws IllegalArgumentException for an action that is not a line edit
      */
-    public ListDeskStatus edit(ListDeskAction action, int index, Optional<ItemKey> key, long amount) {
+    public ListDeskStatus edit(ListDeskAction action, int index, Optional<ItemKey> key, Optional<ItemKey> seen,
+            long amount) {
         Objects.requireNonNull(action, "action");
         Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(seen, "seen");
         boolean lineEdit = switch (action) {
             case ADD_ITEM, SET_ITEM, REMOVE, SET_AMOUNT -> true;
             default -> false;
         };
         if (!lineEdit)
             throw new IllegalArgumentException("not a line edit: " + action);
-        if (key.isEmpty())
+        if (key.isEmpty() || action == ListDeskAction.SET_ITEM && seen.isEmpty())
             return ListDeskStatus.NONE;
         ItemKey ghost = key.get();
         DeskList.Edit result = switch (action) {
             case ADD_ITEM -> list.add(ghost);
-            case SET_ITEM -> list.set(index, ghost);
+            case SET_ITEM -> list.set(index, seen.get(), ghost);
             case REMOVE -> list.remove(index, ghost);
             default -> list.setAmount(index, ghost, amount);
         };

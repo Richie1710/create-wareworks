@@ -21,18 +21,20 @@ import net.minecraft.world.item.ItemStack;
  * actions per tick, checks reach, and the desk checks index, amount, duplicates and size.
  * <p>
  * The action travels by <b>name</b> (at most {@value #MAX_ACTION_NAME} characters), so a build that does not know one
- * reads it as none. The key travels as a flag and an <b>optional</b> stack: a crafted empty stack decodes to "no key"
- * instead of the {@code DecoderException} of {@code ItemStack.STREAM_CODEC}, which would disconnect the sender.
+ * reads it as none. Both keys travel as a flag and an <b>optional</b> stack each: a crafted empty stack decodes to "no
+ * key" instead of the {@code DecoderException} of {@code ItemStack.STREAM_CODEC}, which would disconnect the sender.
  *
  * @param containerId the menu the player has open
  * @param action      what the player asked for, empty for an action this build does not know
  * @param index       the line ({@code SET_ITEM}, {@code REMOVE}, {@code SET_AMOUNT}); ignored otherwise
  * @param key         {@code ADD_ITEM}/{@code SET_ITEM}: the new ghost; {@code REMOVE}/{@code SET_AMOUNT}: the key the
  *                    screen showed at {@code index}; empty otherwise
+ * @param seen        {@code SET_ITEM}: the key the screen showed at {@code index}, so a replace aimed at a line that has
+ *                    moved is refused; empty otherwise
  * @param amount      {@code SET_AMOUNT}: the new amount, clamped by the server; ignored otherwise
  */
 public record ListDeskActionPayload(int containerId, Optional<ListDeskAction> action, int index, Optional<ItemKey> key,
-                                    long amount) implements CustomPacketPayload {
+                                    Optional<ItemKey> seen, long amount) implements CustomPacketPayload {
     /** Longest action name a payload may claim. */
     private static final int MAX_ACTION_NAME = 24;
 
@@ -45,34 +47,41 @@ public record ListDeskActionPayload(int containerId, Optional<ListDeskAction> ac
     public ListDeskActionPayload {
         Objects.requireNonNull(action, "action");
         Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(seen, "seen");
     }
 
     /** An action about the whole desk (Load, Write, Clear and their confirmed forms). */
     public static ListDeskActionPayload of(int containerId, ListDeskAction action) {
-        return new ListDeskActionPayload(containerId, Optional.of(action), 0, Optional.empty(), 0L);
+        return new ListDeskActionPayload(containerId, Optional.of(action), 0, Optional.empty(), Optional.empty(), 0L);
     }
 
-    /** {@code ADD_ITEM} or {@code SET_ITEM}: {@code key} is the new ghost. */
-    public static ListDeskActionPayload item(int containerId, ListDeskAction action, int index, ItemKey key) {
-        return new ListDeskActionPayload(containerId, Optional.of(action), index,
-                Optional.of(Objects.requireNonNull(key, "key")), 0L);
+    /** {@code ADD_ITEM}: {@code key} is the new ghost, appended at the end. */
+    public static ListDeskActionPayload add(int containerId, ItemKey key) {
+        return new ListDeskActionPayload(containerId, Optional.of(ListDeskAction.ADD_ITEM), 0,
+                Optional.of(Objects.requireNonNull(key, "key")), Optional.empty(), 0L);
+    }
+
+    /** {@code SET_ITEM}: {@code key} replaces the line at {@code index}, which the screen showed as {@code seen}. */
+    public static ListDeskActionPayload replace(int containerId, int index, ItemKey seen, ItemKey key) {
+        return new ListDeskActionPayload(containerId, Optional.of(ListDeskAction.SET_ITEM), index,
+                Optional.of(Objects.requireNonNull(key, "key")), Optional.of(Objects.requireNonNull(seen, "seen")), 0L);
     }
 
     /** Removes the line at {@code index}, which the screen showed as {@code seen}. */
     public static ListDeskActionPayload remove(int containerId, int index, ItemKey seen) {
         return new ListDeskActionPayload(containerId, Optional.of(ListDeskAction.REMOVE), index,
-                Optional.of(Objects.requireNonNull(seen, "seen")), 0L);
+                Optional.of(Objects.requireNonNull(seen, "seen")), Optional.empty(), 0L);
     }
 
     /** Sets the amount of the line at {@code index}, which the screen showed as {@code seen}. */
     public static ListDeskActionPayload amount(int containerId, int index, ItemKey seen, long amount) {
         return new ListDeskActionPayload(containerId, Optional.of(ListDeskAction.SET_AMOUNT), index,
-                Optional.of(Objects.requireNonNull(seen, "seen")), amount);
+                Optional.of(Objects.requireNonNull(seen, "seen")), Optional.empty(), amount);
     }
 
     private ListDeskActionPayload(RegistryFriendlyByteBuf buffer) {
         this(buffer.readVarInt(), ListDeskAction.byName(buffer.readUtf(MAX_ACTION_NAME)), buffer.readVarInt(),
-                readKey(buffer), buffer.readVarLong());
+                readKey(buffer), readKey(buffer), buffer.readVarLong());
     }
 
     private static Optional<ItemKey> readKey(RegistryFriendlyByteBuf buffer) {
@@ -85,9 +94,14 @@ public record ListDeskActionPayload(int containerId, Optional<ListDeskAction> ac
         buffer.writeVarInt(containerId);
         buffer.writeUtf(action.map(ListDeskAction::name).orElse(""), MAX_ACTION_NAME);
         buffer.writeVarInt(index);
+        writeKey(buffer, key);
+        writeKey(buffer, seen);
+        buffer.writeVarLong(amount);
+    }
+
+    private static void writeKey(RegistryFriendlyByteBuf buffer, Optional<ItemKey> key) {
         buffer.writeBoolean(key.isPresent());
         key.ifPresent(value -> ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, value.toStack()));
-        buffer.writeVarLong(amount);
     }
 
     @Override

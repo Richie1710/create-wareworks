@@ -578,7 +578,8 @@ public final class ListDeskVisualScenario implements VisualScenario {
 
     private void write(VisualScript script, Round round) {
         String tag = round.tag();
-        script.client(tag + "press Write", context -> {
+        script.waitTicks(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS)
+                .client(tag + "press Write", context -> {
                     ListDeskScreen screen = screen(context);
                     click(context, ScreenInput.listDeskButton(screen, ListDeskButton.WRITE));
                     if (screen.armed().isPresent())
@@ -663,7 +664,8 @@ public final class ListDeskVisualScenario implements VisualScenario {
 
         // Armed again, and confirmed.
         arm(script, round, ListDeskButton.WRITE, "Write once more");
-        script.client(tag + "confirm Write with the second click", context -> click(context,
+        script.waitTicks(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS)
+                .client(tag + "confirm Write with the second click", context -> click(context,
                         ScreenInput.listDeskButton(screen(context), ListDeskButton.WRITE)))
                 .serverUntil(tag + "the confirmed Write replaced the clipboard", (server, context) ->
                         desk(server, context, round).clipboard() != armedClipboard, CLICK_TIMEOUT_TICKS)
@@ -826,8 +828,9 @@ public final class ListDeskVisualScenario implements VisualScenario {
                         + "('" + WareworksLang.translateDirect(WareworksLang.LIST_DESK_LOAD_CONFIRM).getString() + "')"))
                 .waitTicks(QUIET_TICKS);
         requireArmedChangedNothing(script, round, "the armed Load");
-        script.client(tag + "confirm Load with the second click", context -> click(context,
-                ScreenInput.listDeskButton(screen(context), ListDeskButton.LOAD)));
+        script.waitTicks(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS)
+                .client(tag + "confirm Load with the second click", context -> click(context,
+                        ScreenInput.listDeskButton(screen(context), ListDeskButton.LOAD)));
         awaitLinesBy(script, round, "the checklist's missing amounts are loaded", () -> checklistLines);
         script.until(tag + "the screen says loaded partly", context -> statusIs(screen(context),
                         WareworksLang.LIST_DESK_MESSAGE_LOADED_PARTLY, number(CHECKLIST_OPEN.size())),
@@ -864,8 +867,9 @@ public final class ListDeskVisualScenario implements VisualScenario {
         arm(script, round, ListDeskButton.CLEAR, "Clear");
         script.waitTicks(QUIET_TICKS);
         requireArmedChangedNothing(script, round, "the armed Clear");
-        script.client(tag + "confirm Clear with the second click", context -> click(context,
-                ScreenInput.listDeskButton(screen(context), ListDeskButton.CLEAR)));
+        script.waitTicks(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS)
+                .client(tag + "confirm Clear with the second click", context -> click(context,
+                        ScreenInput.listDeskButton(screen(context), ListDeskButton.CLEAR)));
         awaitLines(script, round, "the list is empty", List.of());
         script.until(tag + "the screen says cleared", context -> statusIs(screen(context),
                         WareworksLang.LIST_DESK_MESSAGE_CLEARED), CLICK_TIMEOUT_TICKS)
@@ -878,12 +882,13 @@ public final class ListDeskVisualScenario implements VisualScenario {
                             + "emptied the list");
                 });
         // Load into the empty desk: one click.
-        script.client(tag + "press Load on the empty desk", context -> {
-            ListDeskScreen screen = screen(context);
-            click(context, ScreenInput.listDeskButton(screen, ListDeskButton.LOAD));
-            if (screen.armed().isPresent())
-                throw new VisualTestException("Load into an empty desk armed " + screen.armed());
-        });
+        script.waitTicks(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS)
+                .client(tag + "press Load on the empty desk", context -> {
+                    ListDeskScreen screen = screen(context);
+                    click(context, ScreenInput.listDeskButton(screen, ListDeskButton.LOAD));
+                    if (screen.armed().isPresent())
+                        throw new VisualTestException("Load into an empty desk armed " + screen.armed());
+                });
         awaitLinesBy(script, round, "the checklist is loaded back", () -> checklistLines);
         script.server(tag + "CHECK the one-click Load", (server, context) -> {
             requireLines(desk(server, context, round).list().lines(), checklistLines, "the loaded list");
@@ -1180,8 +1185,9 @@ public final class ListDeskVisualScenario implements VisualScenario {
         clickMenuSlot(script, round, "put the ticked clipboard into the desk", screen -> ScreenInput.menuSlot(screen,
                 0), context -> screen(context).getMenu().getCarried().isEmpty());
         arm(script, round, ListDeskButton.LOAD, "Load the ticked clipboard");
-        script.client(tag + "confirm Load", context -> click(context, ScreenInput.listDeskButton(screen(context),
-                ListDeskButton.LOAD)));
+        script.waitTicks(ListDeskLimits.HEAVY_ACTION_COOLDOWN_TICKS)
+                .client(tag + "confirm Load", context -> click(context, ScreenInput.listDeskButton(screen(context),
+                        ListDeskButton.LOAD)));
         awaitLinesBy(script, round, "the ticked lines are loaded", this::filledLines);
         script.server(tag + "CHECK ticked lines come back unticked", (server, context) -> {
             requireLines(desk(server, context, round).list().lines(), filledLines(), "the loaded list");

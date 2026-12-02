@@ -563,7 +563,7 @@ public final class WareworksNetwork {
      */
     private static void onListDeskAction(ListDeskActionPayload payload, IPayloadContext context) {
         payload.action().ifPresent(action -> ListDeskMenu.submit(context.player(), payload.containerId(), action,
-                payload.index(), payload.key(), payload.amount()));
+                payload.index(), payload.key(), payload.seen(), payload.amount()));
     }
 
     // --- client --------------------------------------------------------------------------------------------------

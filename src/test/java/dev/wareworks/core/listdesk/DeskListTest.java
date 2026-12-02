@@ -41,8 +41,8 @@ class DeskListTest {
     void aDuplicateIsRefusedAndKeepsItsLine() {
         fill("iron", "glass");
         assertEquals(Edit.ALREADY_LISTED, list.add("iron"));
-        assertEquals(Edit.ALREADY_LISTED, list.set(1, "iron"));
-        assertEquals(Edit.UNCHANGED, list.set(0, "iron"));
+        assertEquals(Edit.ALREADY_LISTED, list.set(1, "glass", "iron"));
+        assertEquals(Edit.UNCHANGED, list.set(0, "iron", "iron"));
         assertEquals(0, list.indexOf("iron"));
         assertEquals(-1, list.indexOf("coal"));
         assertEquals(2, list.size());
@@ -52,9 +52,9 @@ class DeskListTest {
     void setReplacesTheGhostWithAmountOne() {
         fill("iron");
         assertEquals(Edit.CHANGED, list.setAmount(0, "iron", 64));
-        assertEquals(Edit.CHANGED, list.set(0, "glass"));
+        assertEquals(Edit.CHANGED, list.set(0, "iron", "glass"));
         assertEquals(List.of(new DeskLine<>("glass", 1)), list.lines());
-        assertEquals(Edit.UNCHANGED, list.set(0, "glass"));
+        assertEquals(Edit.UNCHANGED, list.set(0, "glass", "glass"));
         assertEquals(1, list.lines().get(0).amount());
     }
 
@@ -73,6 +73,8 @@ class DeskListTest {
         int revision = list.revision();
         assertEquals(Edit.STALE, list.remove(1, "c"));
         assertEquals(Edit.STALE, list.setAmount(1, "a", 5));
+        assertEquals(Edit.STALE, list.set(1, "c", "x"));
+        assertEquals(Edit.STALE, list.set(1, "a", "c"));
         assertEquals(before, list.lines());
         assertEquals(revision, list.revision());
     }
@@ -97,8 +99,8 @@ class DeskListTest {
     void outOfRangeIndicesChangeNothing() {
         fill("a", "b");
         int revision = list.revision();
-        assertEquals(Edit.NO_SUCH_LINE, list.set(-1, "x"));
-        assertEquals(Edit.NO_SUCH_LINE, list.set(list.size(), "x"));
+        assertEquals(Edit.NO_SUCH_LINE, list.set(-1, "a", "x"));
+        assertEquals(Edit.NO_SUCH_LINE, list.set(list.size(), "a", "x"));
         assertEquals(Edit.NO_SUCH_LINE, list.setAmount(128, "a", 5));
         assertEquals(Edit.NO_SUCH_LINE, list.remove(-1, "a"));
         assertEquals(revision, list.revision());
@@ -132,7 +134,7 @@ class DeskListTest {
         assertEquals(262_144L, list.bytes());
         assertEquals(Edit.LIST_TOO_LARGE, list.add("b32"));
         assertEquals(Edit.GHOST_TOO_LARGE, list.add("broken"));
-        assertEquals(Edit.CHANGED, list.set(5, "b32"));
+        assertEquals(Edit.CHANGED, list.set(5, "b5", "b32"));
         assertEquals(262_144L, list.bytes());
         assertEquals(32, list.size());
     }
