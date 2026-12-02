@@ -1742,16 +1742,16 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_WRITE_CONFIRM), "Overwrite?");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CLEAR_CONFIRM), "Clear all?");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_AMOUNT), "Amount");
-        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_STACKS), "%1$s stacks + %2$s");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_STACKS), "Stacks %1$s + %2$s");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_ADD_CELL), "Click with an item to add it");
-        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CELL_AMOUNT), "%1$s (%2$s stacks + %3$s)");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CELL_AMOUNT), "%1$s (stacks %2$s + %3$s)");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CELL_EXACT),
                 "Only exactly this variant (name, enchantments, damage ...)");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CELL_HINT),
                 "Wheel: amount, Shift: a stack. Right-click: remove");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_SLOT), "Put a Clipboard here");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_HINT), "Click items into the list");
-        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_WRITTEN), "Wrote %1$s entries on %2$s pages");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_WRITTEN), "Written. Entries: %1$s, pages: %2$s");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_LOADED), "Loaded %1$s entries");
         lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_LOADED_PARTLY),
                 "Loaded %1$s entries, some lines left out");
