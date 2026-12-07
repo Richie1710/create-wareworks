@@ -1171,6 +1171,7 @@
   "wareworks.message.bay_upgrade_fits": "Este kit solo sirve para: %1$s",
   "wareworks.message.bay_upgrade_not_allowed": "No puedes modificar esta bahía aquí",
   "wareworks.message.crane_beacon_already_fitted": "Esta grúa ya tiene una baliza: sácala primero con una llave inglesa",
+  "wareworks.message.crane_beacon_not_allowed": "No puedes modificar este muelle de grúa aquí",
   "wareworks.message.fluid_bay_break_loses": "Romper esta bahía pierde lo que contiene: %1$s",
   "wareworks.message.fluid_bay_column_refused": "Una bahía de fluidos no puede soportar nada más fuerte encima",
   "wareworks.output.accept_filter": "Objeto aceptado",

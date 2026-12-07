@@ -1538,6 +1538,7 @@ public final class WareworksLangGen {
                 "Takes the _colour_ of the dyes, like leather armour. Undyed it is _yellow_.");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_BEACON_ALREADY_FITTED),
                 "This crane already has a beacon: take it out with a wrench first");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_BEACON_NOT_ALLOWED), "You may not change this crane dock here");
 
         // ADR-085: the one way out of a Recipe Selector station's quarantine, which nothing else on the block shows.
         tooltip(lang, "block.wareworks.warehouse_input",

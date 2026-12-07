@@ -252,6 +252,8 @@ public final class WareworksLang {
      * change the colour, take the beacon out with a wrench, dye it and fit it again.
      */
     public static final String CRANE_BEACON_ALREADY_FITTED = "message.crane_beacon_already_fitted";
+    /** Action bar text for a Crane Beacon used on a dock where the player may not change blocks (crane lights). */
+    public static final String CRANE_BEACON_NOT_ALLOWED = "message.crane_beacon_not_allowed";
     /** Action bar text after a wrench closed a warehouse rail. */
     public static final String RAIL_CLOSED = "rail.closed";
     /** Action bar text after a wrench opened a warehouse rail again. */

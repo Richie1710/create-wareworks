@@ -1215,6 +1215,7 @@
   "wareworks.message.bay_upgrade_fits": "Dieser Aufrüstsatz passt nur auf: %1$s",
   "wareworks.message.bay_upgrade_not_allowed": "Du darfst diesen Lagerplatz hier nicht ändern",
   "wareworks.message.crane_beacon_already_fitted": "Dieses Gerät hat schon eine Rundumleuchte: Baue sie erst mit dem Schraubenschlüssel aus",
+  "wareworks.message.crane_beacon_not_allowed": "Du darfst dieses Regalbediengerät hier nicht ändern",
   "wareworks.message.fluid_bay_break_loses": "Beim Abbauen geht der Inhalt verloren: %1$s",
   "wareworks.message.fluid_bay_column_refused": "Ein Flüssigkeitsplatz darf nichts Stärkeres über sich tragen",
   "wareworks.output.accept_filter": "Aufgenommener Gegenstand",

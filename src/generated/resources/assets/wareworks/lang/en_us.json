@@ -1218,6 +1218,7 @@
   "wareworks.message.bay_upgrade_fits": "This kit only fits: %1$s",
   "wareworks.message.bay_upgrade_not_allowed": "You may not change this bay here",
   "wareworks.message.crane_beacon_already_fitted": "This crane already has a beacon: take it out with a wrench first",
+  "wareworks.message.crane_beacon_not_allowed": "You may not change this crane dock here",
   "wareworks.message.fluid_bay_break_loses": "Breaking this bay loses what is in it: %1$s",
   "wareworks.message.fluid_bay_column_refused": "A fluid bay may carry nothing stronger above it",
   "wareworks.output.accept_filter": "Accepted Item",

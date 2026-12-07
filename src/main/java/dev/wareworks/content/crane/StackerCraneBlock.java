@@ -10,9 +10,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -108,15 +110,26 @@ public class StackerCraneBlock extends HorizontalKineticBlock implements IBE<Sta
     }
 
     /**
-     * A sneaking wrench takes the dock, as on every Create block; a fitted Crane Beacon is taken out first and given to
-     * the player as its own item, so the dock's {@code destroy} finds nothing to drop and it comes back exactly once.
+     * A sneaking wrench takes the dock, as on every Create block. A fitted Crane Beacon is taken out of the slot first,
+     * so the dock's {@code destroy} finds nothing to drop, and once the dock is gone it is given to the player as its
+     * own item: it comes back exactly once. When the dock still stands afterwards (another mod cancelled the break
+     * event), the beacon goes back into the slot instead: nothing duplicated, nothing lost.
      */
     @Override
     public InteractionResult onSneakWrenched(BlockState state, UseOnContext context) {
-        StackerCraneBlockEntity be = getBlockEntity(context.getLevel(), context.getClickedPos());
-        if (be != null && !context.getLevel().isClientSide)
-            CraneUpgrades.takeOut(be, context.getPlayer());
-        return super.onSneakWrenched(state, context);
+        Level level = context.getLevel();
+        BlockPos pos = context.getClickedPos();
+        StackerCraneBlockEntity be = getBlockEntity(level, pos);
+        if (be == null || level.isClientSide || be.beacon().isEmpty())
+            return super.onSneakWrenched(state, context);
+        ItemStack beacon = be.beacon().copy();
+        be.setBeacon(ItemStack.EMPTY);
+        InteractionResult result = super.onSneakWrenched(state, context);
+        if (level.getBlockEntity(pos) == be && !be.isRemoved())
+            be.setBeacon(beacon);
+        else
+            CraneUpgrades.giveBack(level, pos, beacon, context.getPlayer());
+        return result;
     }
 
     @Override

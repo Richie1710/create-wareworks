@@ -3,7 +3,9 @@ package dev.wareworks.gametest;
 import static dev.wareworks.gametest.WareworksGameTests.BASE_Y;
 import static dev.wareworks.gametest.WareworksGameTests.EMPTY_7X5X7;
 
+import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import com.simibubi.create.AllItems;
 import com.simibubi.create.content.kinetics.base.HorizontalKineticBlock;
@@ -17,6 +19,7 @@ import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
+import net.minecraft.advancements.critereon.BlockPredicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -28,13 +31,17 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.AdventureModePredicate;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.DyedItemColor;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -250,6 +257,99 @@ public final class CraneBeaconGameTests {
                 .filter(item -> ItemStack.matches(item.getItem(), WareworksItems.CRANE_BEACON.asStack())).count();
         helper.assertValueEqual(dropped, 1L, "the undyed beacon dropped");
         helper.succeed();
+    }
+
+    /**
+     * An adventure player may not change a dock: a beacon that may be placed on the dock but carries no breaking rights
+     * is refused with the action bar line and kept. (A beacon without {@code can_place_on} never reaches the item:
+     * NeoForge passes it before {@code onItemUseFirst}.)
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void beaconRefusedWhereThePlayerMayNotBuild(GameTestHelper helper) {
+        StackerCraneBlockEntity dock = placeDock(helper);
+        ClickingPlayer player = ClickingPlayer.at(helper, STAND);
+        player.setGameMode(GameType.ADVENTURE);
+        ItemStack placing = WareworksItems.CRANE_BEACON.asStack();
+        placing.set(DataComponents.CAN_PLACE_ON, new AdventureModePredicate(List.of(BlockPredicate.Builder.block()
+                .of(WareworksBlocks.STACKER_CRANE.get()).build()), true));
+        player.setItemInHand(InteractionHand.MAIN_HAND, placing);
+        Map<ItemKey, Long> census = ItemCensus.take(helper, player);
+        InteractionResult refused = click(helper, player, sideHit(helper));
+        helper.assertTrue(refused == InteractionResult.FAIL, "the beacon is refused: " + refused);
+        helper.assertTrue(dock.beacon().isEmpty(), "nothing is fitted: " + dock.beacon());
+        helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "the beacon is kept");
+        helper.assertTrue(player.toldKeys().contains(WareworksLang.key(WareworksLang.CRANE_BEACON_NOT_ALLOWED)),
+                "the player is told why: " + player.toldKeys());
+        ItemCensus.assertEquals(helper, census, "after the refusal", player);
+        helper.succeed();
+    }
+
+    /**
+     * A sneaking wrench whose break another mod cancels leaves the dock standing: the beacon stays in its slot, the
+     * player gets nothing, nothing is dropped.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void sneakWrenchKeepsTheBeaconWhenTheBreakIsCancelled(GameTestHelper helper) {
+        StackerCraneBlockEntity dock = placeDock(helper);
+        ItemStack blue = blueBeacon();
+        dock.setBeacon(blue);
+        ClickingPlayer player = ClickingPlayer.at(helper, STAND);
+        player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.WRENCH.asStack());
+        player.setShiftKeyDown(true);
+        Map<ItemKey, Long> census = ItemCensus.take(helper, player);
+        BlockPos absolute = helper.absolutePos(DOCK);
+        Consumer<BlockEvent.BreakEvent> claim = event -> {
+            if (event.getPos().equals(absolute))
+                event.setCanceled(true);
+        };
+        NeoForge.EVENT_BUS.addListener(BlockEvent.BreakEvent.class, claim);
+        try {
+            click(helper, player, sideHit(helper));
+        } finally {
+            NeoForge.EVENT_BUS.unregister(claim);
+        }
+        helper.assertBlockPresent(WareworksBlocks.STACKER_CRANE.get(), DOCK);
+        helper.assertTrue(helper.getBlockEntity(DOCK) == dock, "the same dock stands");
+        helper.assertTrue(ItemStack.matches(dock.beacon(), blue), "the beacon is back in its slot: " + dock.beacon());
+        helper.assertValueEqual(player.getInventory().countItem(WareworksItems.CRANE_BEACON.get()), 0,
+                "the player got no beacon");
+        helper.assertTrue(helper.getEntities(EntityType.ITEM).isEmpty(), "nothing was dropped");
+        ItemCensus.assertEquals(helper, census, "after the cancelled break", player);
+        helper.succeed();
+    }
+
+    /** A client packet without the key means nothing is fitted: it clears a beacon the client had. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void clientPacketWithoutUpgradesClearsTheBeacon(GameTestHelper helper) {
+        StackerCraneBlockEntity dock = placeDock(helper);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        dock.setBeacon(blueBeacon());
+        CompoundTag withBeacon = dock.getUpdateTag(registries);
+        helper.assertTrue(withBeacon.contains(StackerCraneBlockEntity.UPGRADES_TAG), "the packet carries the beacon");
+        StackerCraneBlockEntity client = fresh(helper);
+        client.handleUpdateTag(withBeacon, registries);
+        helper.assertTrue(ItemStack.matches(client.beacon(), dock.beacon()), "the client sees the beacon");
+
+        dock.setBeacon(ItemStack.EMPTY);
+        CompoundTag without = dock.getUpdateTag(registries);
+        helper.assertFalse(without.contains(StackerCraneBlockEntity.UPGRADES_TAG), "no key without a beacon");
+        client.handleUpdateTag(without, registries);
+        helper.assertTrue(client.beacon().isEmpty(), "the packet without the key cleared it: " + client.beacon());
+        helper.succeed();
+    }
+
+    /** {@code clearContent} (commands that copy or delete the block entity) empties the slot, and nothing drops. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void clearContentEmptiesTheSlotWithoutADrop(GameTestHelper helper) {
+        StackerCraneBlockEntity dock = placeDock(helper);
+        dock.setBeacon(blueBeacon());
+        dock.clearContent();
+        helper.assertTrue(dock.beacon().isEmpty(), "the slot is empty: " + dock.beacon());
+        helper.setBlock(DOCK, Blocks.AIR);
+        helper.runAfterDelay(1, () -> {
+            helper.assertTrue(helper.getEntities(EntityType.ITEM).isEmpty(), "nothing was dropped");
+            helper.succeed();
+        });
     }
 
     // --- helpers ---------------------------------------------------------------------------------------------------

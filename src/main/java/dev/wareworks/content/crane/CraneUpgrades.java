@@ -52,7 +52,7 @@ public final class CraneUpgrades {
         if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer))
             return InteractionResult.FAIL;
         if (!mayChange(serverPlayer, serverLevel, pos, context.getClickedFace(), beacon))
-            return InteractionResult.FAIL;
+            return refuse(level, player, WareworksLang.CRANE_BEACON_NOT_ALLOWED);
         dock.setBeacon(beacon);
         if (!player.hasInfiniteMaterials())
             beacon.shrink(1);
@@ -73,12 +73,22 @@ public final class CraneUpgrades {
             return false;
         ItemStack taken = beacon.copy();
         dock.setBeacon(ItemStack.EMPTY);
-        if (player != null)
-            player.getInventory().placeItemBackInInventory(taken);
-        else
-            Block.popResource(level, dock.getBlockPos(), taken);
+        giveBack(level, dock.getBlockPos(), taken, player);
         level.playSound(null, dock.getBlockPos(), SoundEvents.LANTERN_BREAK, SoundSource.BLOCKS, 1.0F, 1.0F);
         return true;
+    }
+
+    /**
+     * Server: gives a beacon taken out of the dock at {@code pos} to {@code player} (dropped at their feet when the
+     * inventory is full), or drops it at the dock without a player.
+     */
+    public static void giveBack(Level level, BlockPos pos, ItemStack beacon, @Nullable Player player) {
+        if (beacon.isEmpty())
+            return;
+        if (player != null)
+            player.getInventory().placeItemBackInInventory(beacon);
+        else
+            Block.popResource(level, pos, beacon);
     }
 
     /**
