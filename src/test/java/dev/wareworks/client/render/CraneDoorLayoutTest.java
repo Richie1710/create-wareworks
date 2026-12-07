@@ -76,7 +76,7 @@ class CraneDoorLayoutTest {
     @Test
     void theLipClearsTheMastTop() throws IOException {
         double capHeight = extent(CRANE.resolve("mast_top.json"), Y) / PX;
-        assertEquals(7.0 / PX, capHeight, EPSILON, "the mast cap is 7 px tall");
+        assertEquals(CraneModelLayout.MAST_TOP_HEIGHT_PX / PX, capHeight, EPSILON, "the mast cap is 7 px tall");
         for (int mast = 1; mast <= MAX_MAST; mast++) {
             double openBottom = mast + 1 - CraneDoorLayout.OPEN_LIP_PX / PX;
             assertTrue(openBottom >= CraneModelLayout.mastTopY(mast) + capHeight - EPSILON,

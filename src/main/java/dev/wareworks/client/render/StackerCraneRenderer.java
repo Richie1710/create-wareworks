@@ -55,7 +55,9 @@ import net.minecraft.world.phys.Vec3;
  * north — so every part from the bogies up to the held items turns together and a corner looks like a machine swinging
  * round rather than like a snap (M21, ADR-033). The arm is turned half around for the left side. Every part is lit with
  * the light of the block it is in; parts that enter a rack use the brighter of their own and the carriage's block, so they
- * are not black inside solid rack blocks. The drive cog turns with the kinetic angle through Create's static helpers (not
+ * are not black inside solid rack blocks. Mast segments, the mast cap and hoist belt pieces take the brightest block they
+ * reach into ({@code CraneLight#span}), so a cap ending just below a wall above a crane door is not black (issue #66).
+ * The drive cog turns with the kinetic angle through Create's static helpers (not
  * {@code KineticBlockEntityRenderer#renderSafe}, which draws nothing while Flywheel is active).
  * <p>
  * All block geometry goes into one {@link RenderType#cutoutMipped()} consumer first; held items are rendered last, because
@@ -165,11 +167,12 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         float mastBase = pixels(CraneModelLayout.MAST_BASE_Y_PX);
         for (int segment = 0; segment < mastHeight; segment++) {
             part(WareworksPartialModels.CRANE_MAST_SEGMENT, state).translate(0.0F, mastBase + segment, 0.0F)
-                    .light(lights.column(mastBase + segment + BLOCK_HALF)).renderInto(ms, geometry);
+                    .light(lights.span(mastBase + segment, mastBase + segment + 1.0)).renderInto(ms, geometry);
         }
         float mastTop = (float) CraneModelLayout.mastTopY(mastHeight);
         part(WareworksPartialModels.CRANE_MAST_TOP, state).translate(0.0F, mastTop, 0.0F)
-                .light(lights.column(mastTop + BLOCK_HALF)).renderInto(ms, geometry);
+                .light(lights.span(mastTop, mastTop + pixels(CraneModelLayout.MAST_TOP_HEIGHT_PX)))
+                .renderInto(ms, geometry);
 
         double beltBottom = CraneModelLayout.hoistBeltBottomY(pose.y());
         double beltLength = CraneModelLayout.hoistBeltLength(pose.y(), mastHeight);
@@ -180,7 +183,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
                 break;
             double pieceBottom = beltBottom + piece;
             part(WareworksPartialModels.CRANE_HOIST_BELT, state).translate(0.0F, (float) pieceBottom, 0.0F)
-                    .scale(1.0F, (float) pieceLength, 1.0F).light(lights.column(pieceBottom + pieceLength / 2.0))
+                    .scale(1.0F, (float) pieceLength, 1.0F).light(lights.span(pieceBottom, pieceBottom + pieceLength))
                     .renderInto(ms, geometry);
         }
     }
@@ -292,6 +295,20 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         /** A part of the crane column {@code up} blocks above the dock's floor. */
         int column(double up) {
             return at(0.0, up);
+        }
+
+        /**
+         * A part of the crane column from {@code bottom} to {@code top} blocks above the dock's floor: the brightest
+         * block it reaches into. A part's middle can lie on a block boundary or in the wall above a crane door, whose
+         * inside is dark, while the part itself is in the open door (issue #66).
+         */
+        int span(double bottom, double top) {
+            int first = CraneModelLayout.firstCell(bottom);
+            int last = CraneModelLayout.lastCell(bottom, top);
+            int light = column(first + BLOCK_HALF);
+            for (int cell = first + 1; cell <= last; cell++)
+                light = SuperByteBuffer.maxLight(light, column(cell + BLOCK_HALF));
+            return light;
         }
 
         /**
