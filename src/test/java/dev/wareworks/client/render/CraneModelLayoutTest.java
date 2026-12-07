@@ -575,6 +575,28 @@ class CraneModelLayoutTest {
     }
 
     @Test
+    void theMastCapEndsInsideTheBlockItStandsIn() {
+        // Issue #66: a crane door is H + 1 blocks high; the cap must be lit by the door's top block, not the wall above.
+        for (int mast = 1; mast <= 64; mast++) {
+            double bottom = CraneModelLayout.mastTopY(mast);
+            double top = bottom + CraneModelLayout.MAST_TOP_HEIGHT_PX / CraneModelLayout.PIXELS_PER_BLOCK;
+            assertEquals(mast, CraneModelLayout.firstCell(bottom), "cap of H = " + mast + " starts in block H");
+            assertEquals(mast, CraneModelLayout.lastCell(bottom, top), "cap of H = " + mast + " ends in block H");
+        }
+    }
+
+    @Test
+    void partsReachIntoEveryBlockTheyOverlapAndNoOther() {
+        assertEquals(0, CraneModelLayout.firstCell(0.5));
+        assertEquals(1, CraneModelLayout.lastCell(0.5, 1.5), "a mast segment on the chassis spans two blocks");
+        assertEquals(1, CraneModelLayout.firstCell(1.0), "a part on a boundary starts in the block above");
+        assertEquals(1, CraneModelLayout.lastCell(1.0, 2.0), "a part ending on a boundary stays below it");
+        assertEquals(2, CraneModelLayout.lastCell(1.0, 2.001));
+        assertEquals(3, CraneModelLayout.lastCell(3.2, 3.2), "an empty part is its own block");
+        assertEquals(-1, CraneModelLayout.firstCell(-0.25), "below the floor floors downwards");
+    }
+
+    @Test
     void carriageRestsOnTheChassisAndHangsOnTheMast() throws IOException {
         assertEquals(CraneModelLayout.CHASSIS_TOP_PX, max(boxes("base"), Y), EPSILON, "chassis top");
         assertEquals(CraneModelLayout.CHASSIS_TOP_PX, min(boxes("carriage"), Y), EPSILON, "carriage bottom at level 0");
@@ -583,6 +605,7 @@ class CraneModelLayoutTest {
         assertEquals(BLOCK, max(boxes("mast_segment"), Y), EPSILON, "mast segment is one block");
         assertEquals(BLOCK, max(boxes("hoist_belt"), Y) - min(boxes("hoist_belt"), Y), EPSILON, "belt piece is one block");
         assertEquals(0.0F, min(boxes("mast_top"), Y), EPSILON, "mast cap bottom");
+        assertEquals(CraneModelLayout.MAST_TOP_HEIGHT_PX, max(boxes("mast_top"), Y), EPSILON, "mast cap height");
         List<Box> carriage = boxes("carriage");
         assertTrue(CraneModelLayout.CARRIAGE_TOP_Y_PX > min(carriage, Y) && CraneModelLayout.CARRIAGE_TOP_Y_PX < max(carriage, Y),
                 "the belt starts inside the carriage");
