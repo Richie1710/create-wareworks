@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stacker crane drawn dark in a Crane Door ([issue #66](https://github.com/Richie1710/create-wareworks/issues/66)).**
+  When a crane stood in a crane door built exactly as high as its mast, in a solid wall, the top of the mast was drawn
+  black: its light was taken from the wall block above the door instead of from the door. Each part of the crane's
+  mast now takes the light of the brightest block it reaches into.
+
 ## [0.29.0-beta] - 2026-11-30
 
 ### Added

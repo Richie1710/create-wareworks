@@ -85,6 +85,8 @@ public final class CraneModelLayout {
 
     /** Bottom of the first mast segment (on the chassis). */
     public static final float MAST_BASE_Y_PX = CHASSIS_TOP_PX;
+    /** Height of the mast cap model: it ends inside the block its bottom stands in (issue #66). */
+    public static final float MAST_TOP_HEIGHT_PX = 7.0F;
 
     // --- carriage and arm -----------------------------------------------------------------------------------------
 
@@ -172,5 +174,25 @@ public final class CraneModelLayout {
     /** Length of the hoist belt between the carriage and the mast cap, in blocks; never negative. */
     public static double hoistBeltLength(double liftY, int mastHeight) {
         return Math.max(0.0, mastTopY(mastHeight) - hoistBeltBottomY(liftY));
+    }
+
+    /** Overlap below which a part is not counted as reaching into a block, in blocks. */
+    public static final double CELL_EPSILON = 1.0E-4;
+
+    /**
+     * The lowest block (counted from the crane's floor) a part from {@code bottom} to {@code top} blocks reaches into.
+     * A part standing exactly on a block boundary starts in the block above it.
+     */
+    public static int firstCell(double bottom) {
+        return (int) Math.floor(bottom + CELL_EPSILON);
+    }
+
+    /**
+     * The highest block (counted from the crane's floor) a part from {@code bottom} to {@code top} blocks reaches into.
+     * A part ending exactly on a block boundary does not reach into the block above: the mast cap of a crane in a crane
+     * door as high as its mast ends inside the door's top block, not in the wall above it (issue #66).
+     */
+    public static int lastCell(double bottom, double top) {
+        return Math.max(firstCell(bottom), (int) Math.floor(top - CELL_EPSILON));
     }
 }
