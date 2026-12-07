@@ -30,7 +30,10 @@ class CraneDoorLayoutTest {
     private static final List<String> CURTAIN_MODELS = List.of("curtain", "slat", "lip");
     /** The crane's moving parts (the dock's own block and item models stand still and are not the machine). */
     private static final List<String> CRANE_PARTS = List.of("base", "wheel", "mast_segment", "mast_top", "hoist_belt",
-            "carriage", "arm_outer", "arm_inner", "grabber");
+            "carriage", "arm_outer", "arm_inner", "grabber", "status_lamp", "beacon_mount", "beacon_dome");
+    /** The Crane Beacon's models in the mast cap's frame (issue #65): solid parts, glow and beam. */
+    private static final List<String> BEACON_PARTS = List.of("beacon_mount", "beacon_dome", "beacon_glow",
+            "beacon_beam");
     private static final double PX = 16.0;
     private static final double EPSILON = 1.0E-6;
     private static final int X = 0;
@@ -82,6 +85,24 @@ class CraneDoorLayoutTest {
             assertTrue(openBottom >= CraneModelLayout.mastTopY(mast) + capHeight - EPSILON,
                     "a door of H+1 = " + (mast + 1) + " cells, open, clears the mast cap of H = " + mast);
         }
+        // Issue #65: a fitted Crane Beacon changes no door. Every part of it, glow and beam included, ends at or below
+        // the cap's own line in the cap's frame, so the same open lip clears it.
+        for (String part : BEACON_PARTS) {
+            double top = top(CRANE.resolve(part + ".json")) / PX;
+            for (int mast = 1; mast <= MAX_MAST; mast++) {
+                double openBottom = mast + 1 - CraneDoorLayout.OPEN_LIP_PX / PX;
+                assertTrue(openBottom >= CraneModelLayout.mastTopY(mast) + top - EPSILON,
+                        "a door of H+1 = " + (mast + 1) + " cells, open, clears the beacon's " + part + " of H = " + mast);
+            }
+        }
+    }
+
+    /** Highest point of all elements of {@code path}, in pixels of its own frame. */
+    private static double top(Path path) throws IOException {
+        double high = -Double.MAX_VALUE;
+        for (Object element : elements(path))
+            high = Math.max(high, Math.max(corner(element, "from")[Y], corner(element, "to")[Y]));
+        return high;
     }
 
     @Test

@@ -1,6 +1,7 @@
 {
 	"credit": "Made with Blockbench",
 	"parent": "minecraft:block/block",
+	"render_type": "minecraft:translucent",
 	"textures": {
 		"base": "create:block/brass_block",
 		"dome": "create:block/signal_glow_3",
@@ -38,12 +39,12 @@
 			"from": [5.5, 3, 5.5],
 			"to": [10.5, 9, 10.5],
 			"faces": {
-				"north": {"uv": [5.5, 7, 10.5, 13], "texture": "#dome", "tintindex": 0},
-				"south": {"uv": [5.5, 7, 10.5, 13], "texture": "#dome", "tintindex": 0},
-				"east": {"uv": [5.5, 7, 10.5, 13], "texture": "#dome", "tintindex": 0},
-				"west": {"uv": [5.5, 7, 10.5, 13], "texture": "#dome", "tintindex": 0},
-				"up": {"uv": [5.5, 5.5, 10.5, 10.5], "texture": "#dome", "tintindex": 0},
-				"down": {"uv": [5.5, 5.5, 10.5, 10.5], "texture": "#dome", "tintindex": 0}
+				"north": {"uv": [0, 1, 2, 2], "texture": "#dome", "tintindex": 0},
+				"south": {"uv": [0, 1, 2, 2], "texture": "#dome", "tintindex": 0},
+				"east": {"uv": [0, 1, 2, 2], "texture": "#dome", "tintindex": 0},
+				"west": {"uv": [0, 1, 2, 2], "texture": "#dome", "tintindex": 0},
+				"up": {"uv": [0, 1, 2, 2], "texture": "#dome", "tintindex": 0},
+				"down": {"uv": [0, 1, 2, 2], "texture": "#dome", "tintindex": 0}
 			}
 		},
 		{

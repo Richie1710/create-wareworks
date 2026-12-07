@@ -1,0 +1,79 @@
+{
+	"credit": "Made with Blockbench",
+	"parent": "block/block",
+	"render_type": "minecraft:translucent",
+	"textures": {
+		"glow": "create:block/signal_glow_3",
+		"particle": "create:block/signal_glow_3"
+	},
+	"elements": [
+		{
+			"name": "north_1",
+			"from": [7.25, 4, 4],
+			"to": [8.75, 5, 7],
+			"faces": {
+				"east": {"uv": [1, 0, 2, 1], "texture": "#glow"},
+				"west": {"uv": [1, 0, 2, 1], "texture": "#glow"},
+				"up": {"uv": [1, 0, 2, 1], "texture": "#glow"},
+				"down": {"uv": [1, 0, 2, 1], "texture": "#glow"}
+			}
+		},
+		{
+			"name": "north_2",
+			"from": [6.5, 3.75, -1],
+			"to": [9.5, 5.25, 4],
+			"faces": {
+				"east": {"uv": [12, 1, 13, 2], "texture": "#glow"},
+				"west": {"uv": [12, 1, 13, 2], "texture": "#glow"},
+				"up": {"uv": [12, 1, 13, 2], "texture": "#glow"},
+				"down": {"uv": [12, 1, 13, 2], "texture": "#glow"}
+			}
+		},
+		{
+			"name": "north_3",
+			"from": [5.5, 3.5, -8],
+			"to": [10.5, 5.5, -1],
+			"faces": {
+				"north": {"uv": [11, 0, 12, 1], "texture": "#glow"},
+				"east": {"uv": [11, 0, 12, 1], "texture": "#glow"},
+				"west": {"uv": [11, 0, 12, 1], "texture": "#glow"},
+				"up": {"uv": [11, 0, 12, 1], "texture": "#glow"},
+				"down": {"uv": [11, 0, 12, 1], "texture": "#glow"}
+			}
+		},
+		{
+			"name": "south_1",
+			"from": [7.25, 4, 9],
+			"to": [8.75, 5, 12],
+			"faces": {
+				"east": {"uv": [1, 0, 2, 1], "texture": "#glow"},
+				"west": {"uv": [1, 0, 2, 1], "texture": "#glow"},
+				"up": {"uv": [1, 0, 2, 1], "texture": "#glow"},
+				"down": {"uv": [1, 0, 2, 1], "texture": "#glow"}
+			}
+		},
+		{
+			"name": "south_2",
+			"from": [6.5, 3.75, 12],
+			"to": [9.5, 5.25, 17],
+			"faces": {
+				"east": {"uv": [12, 1, 13, 2], "texture": "#glow"},
+				"west": {"uv": [12, 1, 13, 2], "texture": "#glow"},
+				"up": {"uv": [12, 1, 13, 2], "texture": "#glow"},
+				"down": {"uv": [12, 1, 13, 2], "texture": "#glow"}
+			}
+		},
+		{
+			"name": "south_3",
+			"from": [5.5, 3.5, 17],
+			"to": [10.5, 5.5, 24],
+			"faces": {
+				"east": {"uv": [11, 0, 12, 1], "texture": "#glow"},
+				"south": {"uv": [11, 0, 12, 1], "texture": "#glow"},
+				"west": {"uv": [11, 0, 12, 1], "texture": "#glow"},
+				"up": {"uv": [11, 0, 12, 1], "texture": "#glow"},
+				"down": {"uv": [11, 0, 12, 1], "texture": "#glow"}
+			}
+		}
+	]
+}

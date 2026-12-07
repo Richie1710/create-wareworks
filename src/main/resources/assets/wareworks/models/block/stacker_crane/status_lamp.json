@@ -1,0 +1,22 @@
+{
+	"credit": "Made with Blockbench",
+	"parent": "block/block",
+	"textures": {
+		"lens": "create:block/refined_radiance_block",
+		"particle": "create:block/refined_radiance_block"
+	},
+	"elements": [
+		{
+			"name": "lens",
+			"from": [11.5, 8, 1.5],
+			"to": [13.5, 9.5, 2.75],
+			"faces": {
+				"north": {"uv": [3, 3, 5, 4.5], "texture": "#lens"},
+				"east": {"uv": [3, 3, 4.25, 4.5], "texture": "#lens"},
+				"south": {"uv": [3, 3, 5, 4.5], "texture": "#lens"},
+				"west": {"uv": [3, 3, 4.25, 4.5], "texture": "#lens"},
+				"up": {"uv": [3, 3, 5, 4.25], "texture": "#lens"}
+			}
+		}
+	]
+}

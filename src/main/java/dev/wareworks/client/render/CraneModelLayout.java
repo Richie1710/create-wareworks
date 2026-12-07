@@ -88,6 +88,36 @@ public final class CraneModelLayout {
     /** Height of the mast cap model: it ends inside the block its bottom stands in (issue #66). */
     public static final float MAST_TOP_HEIGHT_PX = 7.0F;
 
+    // --- lights (issue #65) ---------------------------------------------------------------------------------------
+
+    /**
+     * Centre of the status lamp's lens ({@code status_lamp.json}): on the chassis top at its front east corner, over
+     * the east buffer, in front of the carriage's lip and below the drive cog's top, so it faces the aisle direction
+     * and is seen from in front and from above. Its glow is drawn around this point.
+     */
+    public static final float STATUS_LAMP_X_PX = 12.5F;
+    public static final float STATUS_LAMP_Y_PX = 8.75F;
+    public static final float STATUS_LAMP_Z_PX = 2.125F;
+    /** Size of the status lamp's additive glow: the lens plus about a pixel all round. */
+    public static final float STATUS_LAMP_GLOW_WIDTH_PX = 3.25F;
+    public static final float STATUS_LAMP_GLOW_HEIGHT_PX = 2.75F;
+    public static final float STATUS_LAMP_GLOW_DEPTH_PX = 2.5F;
+    /**
+     * Highest point of the Crane Beacon in the mast cap's frame: the cap's own height, so that a crane door built for
+     * the crane without a beacon still clears it ({@code CraneDoorLayoutTest#theLipClearsTheMastTop}).
+     */
+    public static final float BEACON_TOP_PX = MAST_TOP_HEIGHT_PX;
+    /**
+     * The beacon stands in front of the mast cap (the cap's front face is at this z in the north-facing frame): on
+     * the cap there is no room, its cheeks and drum fill it up to {@link #MAST_TOP_HEIGHT_PX}.
+     */
+    public static final float BEACON_MAX_Z_PX = 11.0F;
+    /**
+     * How much the beam model ({@code beacon_beam.json}, one block from the dome to each end) is stretched along its
+     * length: about three blocks of beam on each side, within the model format's -16..32 px element bounds.
+     */
+    public static final float BEACON_BEAM_LENGTH_SCALE = 3.0F;
+
     // --- carriage and arm -----------------------------------------------------------------------------------------
 
     /** Top of the carriage guide frame, where the hoist belt is attached. */
