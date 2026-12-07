@@ -702,6 +702,24 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     }
 
     /**
+     * Client levels only (crane lights): shows the crane paused for {@code reason}, for a Ponder scene that pictures
+     * the lamps without rotation ({@link CraneLampState#DARK}) or on a fault ({@link CraneLampState#FAULT}). Pose,
+     * phase, job and held items stay as shown. Never synced and never saved: the next
+     * {@link #showClientPose(NetworkGeometry, CranePose, CranePose, CranePhase, List)} or packet from the server
+     * replaces it, and {@link CranePauseReason#NONE} clears it.
+     *
+     * @return whether the pause is shown (false on a server level or without level)
+     */
+    public boolean showClientPause(CranePauseReason reason) {
+        Objects.requireNonNull(reason, "reason");
+        if (level == null || !level.isClientSide)
+            return false;
+        goggleInfo = new CraneGoggleInfo(goggleInfo.phase(), reason, goggleInfo.job(), goggleInfo.held(),
+                goggleInfo.aisleLetters(), goggleInfo.throughput(), goggleInfo.traffic());
+        return true;
+    }
+
+    /**
      * Whether the crane has not been able to proceed for a while (crane lights): the server's own clock, a client's
      * last synced flag. Never saved.
      */

@@ -4,13 +4,17 @@ import static dev.wareworks.dev.VisualTestHarness.LOGGER;
 import static dev.wareworks.dev.VisualTestHarness.PREFIX;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
 import com.tterrag.registrate.util.entry.ItemProviderEntry;
 
+import dev.wareworks.content.crane.CraneBeaconItem;
 import dev.wareworks.content.crane.CraneDoorBlockEntity;
+import dev.wareworks.content.crane.StackerCraneBlockEntity;
+import dev.wareworks.core.crane.CraneLampState;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import net.createmod.ponder.api.level.PonderLevel;
@@ -66,6 +70,10 @@ public final class PonderVisualScenario implements VisualScenario {
     /** The subject after whose middle shot the door's drawn frames are checked (Review Focus 4 of the door plan). */
     private static final String CRANE_DOOR_LABEL = "crane-door";
     private static final double FULLY_OPEN = 1.0 - 1e-9;
+    /** The subject whose scene is swept for every lamp state after its last shot (crane lights, issue #65). */
+    private static final String CRANE_BEACON_LABEL = "crane-beacon";
+    /** Scene ticks between two samples of the lamp sweep. */
+    private static final int LAMP_SWEEP_STEP = 2;
 
     /**
      * One pondered item.
@@ -135,7 +143,9 @@ public final class PonderVisualScenario implements VisualScenario {
             // Issue #45: the Schematicannon Requester has its one scene of its own, a cannon fed from the warehouse.
             new Subject("requester", WareworksBlocks.SCHEMATICANNON_REQUESTER, 1),
             // Issue #59: the List Desk has its one scene of its own, a list written onto a clipboard.
-            new Subject("list-desk", WareworksBlocks.LIST_DESK, 1));
+            new Subject("list-desk", WareworksBlocks.LIST_DESK, 1),
+            // Issue #65: the Crane Beacon is an item and has its one scene of its own, the crane's lamps and beacon.
+            new Subject("crane-beacon", WareworksItems.CRANE_BEACON, 1));
 
     @Override
     public String name() {
@@ -203,6 +213,9 @@ public final class PonderVisualScenario implements VisualScenario {
                             PonderVisualScenario::checkDoorOpen);
             }
         }
+        if (subject.label().equals(CRANE_BEACON_LABEL) && percents.length == MOMENT_PERCENT.length)
+            script.client("ponder: check the crane beacon scene shows every lamp state",
+                    PonderVisualScenario::checkLampStates);
 
         script.client("ponder: close the scenes of " + subject.label(),
                         context -> context.minecraft().setScreen(null))
@@ -286,6 +299,61 @@ public final class PonderVisualScenario implements VisualScenario {
             throw new VisualTestException("ponder: the crane door drew no fully open frame for the scene's crane: "
                     + seen);
         LOGGER.info(PREFIX + "ponder: CHECK PASS crane door open for the scene's crane ({})", seen.toString().trim());
+    }
+
+    /**
+     * Sweeps the crane beacon scene from its start to its end and samples the scene's crane every
+     * {@value #LAMP_SWEEP_STEP} ticks: the status lamp must show READY, WORKING, DARK and FAULT, the beacon must be
+     * fitted while DARK and while FAULT, it must be out at some moment after it was first fitted (the wrench), and the
+     * scene must end with a dyed beacon. A Ponder level runs no crane execution, so DARK and FAULT come only from the
+     * scene's shown pauses; this is the check that they reach the lamp.
+     */
+    private static void checkLampStates(VisualContext context) {
+        PonderUI ui = requireUi(context);
+        PonderScene scene = ui.getActiveScene();
+        int total = scene.getTotalTime();
+        EnumMap<CraneLampState, Integer> firstSeen = new EnumMap<>(CraneLampState.class);
+        boolean darkWithBeacon = false;
+        boolean faultWithBeacon = false;
+        boolean fitted = false;
+        boolean takenOut = false;
+        int lastColor = -1;
+        ui.seekToTime(1);
+        for (int time = 1; time <= total; time += LAMP_SWEEP_STEP) {
+            if (scene.getCurrentTime() < time)
+                scene.seekToTime(time);
+            StackerCraneBlockEntity crane = sceneCrane(scene);
+            CraneLampState state = crane.lampState();
+            firstSeen.putIfAbsent(state, time);
+            boolean hasBeacon = !crane.beacon().isEmpty();
+            darkWithBeacon |= state == CraneLampState.DARK && hasBeacon;
+            faultWithBeacon |= state == CraneLampState.FAULT && hasBeacon;
+            takenOut |= fitted && !hasBeacon;
+            fitted |= hasBeacon;
+            lastColor = hasBeacon ? CraneBeaconItem.colorOf(crane.beacon()) : -1;
+        }
+        String seen = String.format(Locale.ROOT, "first seen %s, dark with beacon %b, fault with beacon %b, "
+                + "taken out %b, last colour %06X", firstSeen, darkWithBeacon, faultWithBeacon, takenOut, lastColor);
+        if (firstSeen.size() != CraneLampState.values().length || !darkWithBeacon || !faultWithBeacon || !takenOut
+                || lastColor == -1 || lastColor == CraneBeaconItem.DEFAULT_COLOR)
+            throw new VisualTestException("ponder: the crane beacon scene does not show every lamp state: " + seen);
+        LOGGER.info(PREFIX + "ponder: CHECK PASS crane beacon scene shows every lamp state ({})", seen);
+    }
+
+    /** The one crane of a Ponder scene; Ponder may replace its block entity, so it is looked up at every sample. */
+    private static StackerCraneBlockEntity sceneCrane(PonderScene scene) {
+        StackerCraneBlockEntity found = null;
+        for (BlockEntity blockEntity : scene.getWorld().getBlockEntities()) {
+            if (blockEntity instanceof StackerCraneBlockEntity crane) {
+                if (found != null)
+                    throw new VisualTestException("the scene " + scene.getId() + " has more than one crane");
+                found = crane;
+            }
+        }
+        if (found == null)
+            throw new VisualTestException("the scene " + scene.getId() + " has no crane at "
+                    + scene.getCurrentTime() + " ticks");
+        return found;
     }
 
     private static Optional<PonderUI> activeUi(VisualContext context) {

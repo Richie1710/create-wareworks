@@ -94,6 +94,8 @@ OUT_DIR = REPO_ROOT / "src/main/resources/assets/wareworks/ponder"
 # The crane door scene (issue #64, ADR-090) is a 9 x 7 x 5 stage, nine long and five deep (configureBasePlate(0, -2, 9)
 #   centres it): the aisle along +X at z = 2 (controller x = 0, dock x = 1, rails x = 2..8) and the wall across it at
 #   x = 5 up to y = 4, with the sill and two door parts in it (dev.wareworks.client.ponder.scenes.CraneDoorScenes).
+# The crane lights scene (issue #65) uses the small aisle (PonderAisle.SMALL, as warehouse/interface): a crane with the
+#   Crane Beacon on its mast head and a storage location on each side (dev.wareworks.client.ponder.scenes.CraneLightScenes).
 TEMPLATES = {
     "stacker_crane/overview": (9, 7, 9),
     "warehouse/corner": (9, 7, 9),
@@ -128,6 +130,7 @@ TEMPLATES = {
     "warehouse/fluid_pattern": (9, 7, 9),
     "crane_door/overview": (9, 7, 5),
     "list_desk/overview": (7, 5, 7),
+    "crane_beacon/lights": (7, 6, 7),
 }
 
 TAG_END, TAG_INT, TAG_STRING, TAG_LIST, TAG_COMPOUND = 0, 3, 8, 9, 10
