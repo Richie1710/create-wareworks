@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "wareworks:block/list_desk/block",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "wareworks:block/list_desk/block"
+    },
+    "facing=south": {
+      "model": "wareworks:block/list_desk/block",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "wareworks:block/list_desk/block",
+      "y": 270
+    }
+  }
+}

@@ -10,26 +10,28 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
 ## A. First launch
 
 1. The creative tab **"Create: Wareworks"** appears after Create's palettes tab, its icon is the stacker crane, and it
-   lists exactly **twenty-seven** items in building order: stacker crane, warehouse rail, **crane door sill, crane
+   lists exactly **twenty-eight** items in building order: stacker crane, warehouse rail, **crane door sill, crane
    door**, warehouse controller, warehouse interface, **wooden rack bay, andesite rack bay, brass rack bay**, **copper
    fluid bay, brass fluid bay**, warehouse input, warehouse output, warehouse terminal, warehouse production station,
    **warehouse crafter feeder**, **recipe selector, ender recipe selector**, warehouse stock keeper, **warehouse
-   optimizer**, warehouse home point, **schematicannon requester**, then the items that are no blocks: the **andesite
-   and brass rack upgrade kits**, the **brass fluid bay upgrade kit**, the **hand truck** and the **warehouse remote**.
+   optimizer**, warehouse home point, **schematicannon requester**, **list desk**, then the items that are no blocks:
+   the **andesite and brass rack upgrade kits**, the **brass fluid bay upgrade kit**, the **hand truck** and the
+   **warehouse remote**.
    The crane door's two blocks stand directly after the rail, the three rack bays directly after the interface, weakest
    first, the two fluid bays directly after them, weakest first again, the crafter feeder and both recipe selectors
-   directly after the station they serve, the optimizer directly after the stock keeper and the requester, the one block
-   that serves a machine outside the warehouse, as the last block.
+   directly after the station they serve, the optimizer directly after the stock keeper, the requester, the one block
+   that serves a machine outside the warehouse, after the home point, and the list desk, which needs no warehouse at
+   all, as the last block.
    (`WareworksItemGameTests#creativeTabOrderAndIcon` pins that list; read it from there if the two ever disagree.)
 2. Every item icon shows its own model, no missing-texture checkerboard: the crane icon shows the rail bed with a
    miniature crane, the controller icon its display, the rail icon is readable (not a thin line at the slot's bottom).
-3. Holding Shift on each of the **twenty-seven** items shows a short Create-style description (issue #22): one sentence what
+3. Holding Shift on each of the **twenty-eight** items shows a short Create-style description (issue #22): one sentence what
    the block is, at most one note the Ponder scenes do not show; the stacker crane and the crafter feeder additionally
    show their stress impact. At **2560x1440 or 5120x1440 with the automatic GUI scale**, in English and in German, hover
    each bay, the terminal, the output, the crane and the crafter feeder (the tallest tooltip of all) in the **bottom row
    of your inventory**: the item name at the top of the Shift tooltip is on screen. **Does each one tell you what the
    block is for without reading like a telegram?**
-4. JEI/EMI shows **twenty-seven** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
+4. JEI/EMI shows **twenty-eight** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
    shows a **brass hand** beside its precision mechanism, rails come out **4** at a time and include a **shaft**, the
    terminal takes a **precision mechanism** (not a funnel) like the controller, the output takes two **brass nuggets**
    the input does not, and the home point stays at the andesite tier (a rose quartz lamp over an andesite casing between
@@ -38,11 +40,12 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
    andesite alloy below), the schematicannon requester is the same plus shape with Create's **empty schematic** on top,
    and the crafter feeder is one column: a precision mechanism over a brass casing over a vanilla Crafter, the hand
    truck is a shaft over andesite alloy over a cogwheel, an iron sheet and a cogwheel, and the warehouse remote is a
-   Create Transmitter over an ender pearl between two brass sheets, with a third brass sheet below. In the **vanilla
-   recipe book** the other **nineteen** appear once you hold one of their ingredients — the terminal shows up with a
-   precision mechanism, the output with a brass nugget, the optimizer with a brass hand, the requester with an empty
-   schematic and the remote with an ender pearl — while the stacker crane never does, because mechanical crafting has
-   no recipe-book category (Create's own mechanical crafting recipes behave the same).
+   Create Transmitter over an ender pearl between two brass sheets, with a third brass sheet below, and the list desk
+   is three wooden slabs of any wood over a Create **clipboard** over an andesite casing. In the **vanilla recipe book**
+   the other **twenty-seven** appear once you hold one of their ingredients — the terminal shows up with a precision
+   mechanism, the output with a brass nugget, the optimizer with a brass hand, the requester with an empty schematic,
+   the remote with an ender pearl and the list desk with a clipboard — while the stacker crane never does, because
+   mechanical crafting has no recipe-book category (Create's own mechanical crafting recipes behave the same).
 4a. Lay out the **input** recipe (funnel over casing) and then the **output** recipe (casing over funnel with a brass
     nugget on each side of the funnel) in a crafting table: each gives exactly its own block, and neither turns into
     the warehouse interface (casing + funnel + brass nugget, shapeless).
@@ -4278,3 +4281,57 @@ you get tired of waiting, and put it back before judging check 160.
     against the door from B, exactly as against the stone wall: that is Cold Sweat, not a hole.)
 537. **Does the Ponder scene teach it?** Hold W on the sill and on the door. **Is it clear that the door belongs in a
     wall of full blocks, that players need their own door beside it and that the pig stays out?**
+
+## CE. List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59))
+
+> A block of its own that writes a list of items and amounts onto a Create Clipboard in the Schematicannon's format and
+> reads one back (ADR-091, `docs/warehouse-system.md` §3.14). `DeskListTest`, `DeskLoadTest`, `DeskPagesTest`,
+> `DeskSyncTest`, `ListDeskMenuLayoutTest`, `ListDeskArmingTest`, `ListDeskAmountInputTest` and
+> `ListDeskTextWidthTest` check the rules, `ListDeskGameTests` the clipboard format, loading, the server checks, saving
+> and drops, and the `listdesk` and `listdesk-jei` visual scenarios real clicks, Create's own clipboard screen, a
+> material list, a terminal order and JEI in English and German. What is left is how it looks and feels, and Create's
+> Stock Keeper. Setup: a List Desk, a few Create Clipboards, some items with and without components (an enchanted book,
+> a damaged tool, a renamed item), a small stocked warehouse with a terminal and an optimizer.
+
+538. **Does the model look right?** Place the desk facing each of the four directions, look at it from every side and
+     from above and below, in daylight and in the dark, with Flywheel on and off (`/flywheel backend off`), and hold it
+     in your hand, in an item frame and in the inventory. **Does it read as a desk with a clipboard on it, with no
+     missing texture, gap or z-fighting?**
+539. **Does the grid feel right?** Open the desk, put a clipboard in, click items onto "+" and onto filled cells, Shift-
+     click items in your inventory, right-click cells away, and fill more than five rows so the list scrolls. The
+     selected cell's outline, the dot on a variant, the page numbers and the "+" cell should be clear at a glance.
+     **Is it obvious what a click will do before you click?**
+540. **Do the wheel and typing feel right?** Wheel over a cell, with and without Shift (iron, ender pearls, a tool), and
+     spin fast: amounts add up without jumps. Select a cell, click the amount field, type, press Enter; type and click
+     elsewhere; type and press Esc (only the field closes, then the window); press E while typing (it stays a letter
+     that is refused, the window stays open). **Is it ever unclear which amount is set?**
+541. **Does the red second click feel right?** Write onto a written clipboard, Load into a filled desk and Clear: each
+     button turns red with its question for about three seconds. Click elsewhere or swap the clipboard while it is red:
+     the question goes away. **Is the question noticed, and is three seconds long enough without being a trap?**
+542. **Is a written clipboard right in Create's own screen?** Write a list with an enchanted book and a damaged tool,
+     take the clipboard into your hand and open it: the pages show seven entries each with their icons and
+     `x64 | 1▤ +0` lines, it cannot be edited, ticking works, and closing it changes nothing (load it back to check). Hover a
+     line: the plain item's name shows (the icon keeps the exact variant, by design). **Does it look like a
+     Schematicannon list?**
+543. **Does Create's Stock Keeper read it?** Hold a written clipboard in your main hand and open a Create Stock
+     Keeper's request screen (the way Create takes a Schematicannon list): the items and amounts it offers should match
+     the desk, capped at what the network holds. How it merges duplicate lines is not verified; the desk writes none.
+     **Does it order what the desk said?**
+544. **Load a real Schematicannon list.** Load a schematic into a Schematicannon, let it print part of it, write its
+     material checklist onto a clipboard and Load that into the desk: only the amounts still missing come in, the
+     complete lines are skipped and counted in the gold status line, and the order follows the checklist's. Write it
+     onto a new clipboard and hand that to the terminal. **Is what arrives what the cannon still needed?**
+545. **Breaking and the list.** Fill a desk, break it in survival: a plain desk and the clipboard drop, the list is gone
+     (by design). Do it again with sneak and the wrench. **Does any message or tooltip make clear that the list is lost,
+     or is it a surprise?**
+546. **German and Spanish.** Repeat 539-541 in `de_de` and `es_es`: the button questions ("Überschreiben?",
+     "Ersetzen?", "Alles leeren?"), the status lines and the tooltips fit, and the German item name in the detail line
+     is cut short for long names ("Eisenbarr..."): is that still readable? **Does every text read naturally?**
+547. **Does the Ponder scene teach it?** Hold W on the desk. **Is it clear that it needs no warehouse, how a list gets
+     onto the clipboard, and that Load takes only the missing amounts from a material list?**
+548. **A schematic and the list.** On a dedicated server, fill a desk with a few lines and a clipboard. Save it with
+     Schematic and Quill the ordinary way and once more with the instant upload, then print both with a Schematicannon
+     somewhere else and once over a standing desk that has another list. Expected (GameTest
+     `listDeskListTravelsOnlyInTheInstantUpload`): the ordinary save prints an empty desk and leaves the standing desk's
+     list as it was; the instant upload prints the list and replaces the standing desk's list; neither print carries a
+     clipboard or takes one away. **Does the README's wording match what you see?**

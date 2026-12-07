@@ -20,6 +20,7 @@
     "wareworks:warehouse_stock_keeper",
     "wareworks:warehouse_optimizer",
     "wareworks:warehouse_home_point",
-    "wareworks:schematicannon_requester"
+    "wareworks:schematicannon_requester",
+    "wareworks:list_desk"
   ]
 }

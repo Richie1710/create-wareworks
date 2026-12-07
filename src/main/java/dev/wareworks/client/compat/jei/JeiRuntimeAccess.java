@@ -1,12 +1,15 @@
 package dev.wareworks.client.compat.jei;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 import org.jetbrains.annotations.Nullable;
 
 import mezz.jei.api.constants.VanillaTypes;
+import mezz.jei.api.gui.handlers.IGhostIngredientHandler;
 import mezz.jei.api.gui.handlers.IGuiProperties;
+import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.recipe.IFocus;
 import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.RecipeType;
@@ -22,7 +25,9 @@ import net.minecraft.world.item.ItemStack;
  * Wareworks itself asks nothing of the runtime: the "+" works through {@link TerminalCraftTransferHandler}, which JEI
  * calls. The visual harness does — its {@code jei} scenario opens JEI's recipe screen over a warehouse terminal the way
  * a player's R key does, and reads where JEI believes the terminal's window ends — and it may not name a JEI type
- * itself, so that it loads no JEI class in a run without JEI. This class is that door: JEI hands the runtime to
+ * itself, so that it loads no JEI class in a run without JEI. Its {@code listdesk-jei} scenario also asks JEI's ghost
+ * handlers for their drop targets over a List Desk and drops an item on one the way JEI does at the end of a drag
+ * ({@link #ghostTargets}, {@link #dropGhost}). This class is that door: JEI hands the runtime to
  * {@link WareworksJeiPlugin#onRuntimeAvailable} once it has started in a world and takes it back when it stops
  * ({@link WareworksJeiPlugin#onRuntimeUnavailable}), on leaving the world and before a restart after a resource reload.
  * <p>
@@ -123,5 +128,53 @@ public final class JeiRuntimeAccess {
     public static List<Rect2i> exclusionAreas(Screen screen) {
         IJeiRuntime current = runtime;
         return current == null ? List.of() : current.getScreenHelper().getGuiExclusionAreas(screen).toList();
+    }
+
+    /**
+     * The drop targets every ghost handler JEI has for {@code screen} offers {@code ingredient} (an {@link ItemStack},
+     * say), asked as JEI asks while it draws a drag ({@code doStart} false). Empty while JEI has no runtime, has no
+     * handler for the screen, or does not know the ingredient.
+     */
+    public static List<Rect2i> ghostTargets(Screen screen, Object ingredient) {
+        IJeiRuntime current = runtime;
+        if (current == null)
+            return List.of();
+        Optional<ITypedIngredient<Object>> typed = current.getIngredientManager().createTypedIngredient(ingredient);
+        if (typed.isEmpty())
+            return List.of();
+        List<Rect2i> areas = new ArrayList<>();
+        for (IGhostIngredientHandler<Screen> handler : current.getScreenHelper().getGhostIngredientHandlers(screen))
+            for (IGhostIngredientHandler.Target<Object> target : handler.getTargetsTyped(screen, typed.get(), false))
+                areas.add(target.getArea());
+        return areas;
+    }
+
+    /**
+     * Drops {@code ingredient} at {@code (x, y)} over {@code screen} as JEI does at the end of a drag: the targets are
+     * asked for with {@code doStart} true from every handler, the first whose area holds the point accepts the
+     * ingredient, then every handler hears {@code onComplete}.
+     *
+     * @return whether a target accepted it; {@code false} while JEI has no runtime, a handler or the ingredient
+     */
+    public static boolean dropGhost(Screen screen, Object ingredient, int x, int y) {
+        IJeiRuntime current = runtime;
+        if (current == null)
+            return false;
+        Optional<ITypedIngredient<Object>> typed = current.getIngredientManager().createTypedIngredient(ingredient);
+        if (typed.isEmpty())
+            return false;
+        List<IGhostIngredientHandler<Screen>> handlers = current.getScreenHelper().getGhostIngredientHandlers(screen);
+        List<IGhostIngredientHandler.Target<Object>> targets = new ArrayList<>();
+        for (IGhostIngredientHandler<Screen> handler : handlers)
+            targets.addAll(handler.getTargetsTyped(screen, typed.get(), true));
+        boolean accepted = false;
+        for (IGhostIngredientHandler.Target<Object> target : targets)
+            if (target.getArea().contains(x, y)) {
+                target.accept(typed.get().getIngredient());
+                accepted = true;
+                break;
+            }
+        handlers.forEach(IGhostIngredientHandler::onComplete);
+        return accepted;
     }
 }

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59)): write item lists onto a
+  clipboard, without a warehouse.** Put a Create **Clipboard** into the desk's slot, click items into its list (with an
+  item on the cursor, or Shift-click one in your inventory; only a ghost is taken, the real item stays where it is) and
+  set each amount with the mouse wheel (Shift: one stack of that item) or by typing it. **Write** puts the list onto
+  the clipboard in exactly the format of a Schematicannon's material list, seven entries to a page, so a Warehouse
+  Terminal fetches it, a Warehouse Optimizer imports it and Create's Stock Keeper reads it as it is. Items are kept
+  exactly, with their name, enchantments and damage. A written clipboard is **read-only**, like the Schematicannon's,
+  so the text you see always matches the amounts. **Load** reads a clipboard back into the desk; from a
+  Schematicannon's material list it takes only the amounts **still missing** and skips the lines that are already
+  complete. A list holds up to **128 entries**; a longer clipboard is cut at 128 and the desk says how many were left
+  out. Overwriting a clipboard that has writing on it, replacing a list that is not empty and clearing the list each
+  ask for a second click. The desk keeps its list until you clear it, so you can write as many copies as you like; it
+  is lost when the desk is broken, so write it onto a clipboard first. There is no search field: with **JEI** you can
+  also drag items from JEI's list into the desk (optional), without it you take them from your inventory. Recipe:
+  three wooden slabs over a Create Clipboard over an Andesite Casing. A Ponder scene shows it.
+
 ## [0.29.0-beta] - 2026-11-30
 
 ### Added

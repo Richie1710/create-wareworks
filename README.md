@@ -184,6 +184,10 @@ teleported: every item you put in or take out is carried by the crane, where you
 * **Warehouse Remote**: opens a **Warehouse Terminal's screen from afar**. Sneak and right-click a terminal to link the
   remote, then right-click anywhere within the server's range (256 blocks by default) to open it. What you order is
   still delivered by the crane into the terminal or to a package door, never into your inventory.
+* **List Desk**: writes a **list of items and amounts onto a Create Clipboard**, in exactly the format of a
+  Schematicannon's material list, **without a warehouse**. A terminal fetches such a list, an optimizer imports it and
+  Create's Stock Keeper reads it. **Load** reads a clipboard back into the desk, from a material list only the amounts
+  still missing. See **Writing a list at a List Desk** below.
 
 **Mechanical Arms** can use the stations directly: the warehouse input only as a target to put items into, and the
 output, terminal and production station only as a source to take items from. Clicking a station again with the arm
@@ -336,7 +340,9 @@ The twenty-eighth, **Setting a Far Factory's Recipe with Recipe Slips**, belongs
 the production station: the four sneak-clicks, the saw set as a package arrives, the slab package waiting in its port
 until the line is empty, and the two ways of bypassing the selector to avoid. The twenty-ninth, **Fluid in a Production Pattern**, belongs to the production
 station: the fluid cell, the filled bucket the crane brings, the machine behind the station that needs no arm, and the
-warnings about arms and depots.
+warnings about arms and depots. The **List Desk** has one of its own, **Writing Lists Without a Warehouse**: the desk
+with a clipboard in its slot, items clicked into the list, the written clipboard carried to a terminal's list slot, and
+Load taking only the missing amounts from a Schematicannon's material list.
 
 ## Balancing the crane
 
@@ -422,12 +428,60 @@ clipboard up at any time and the ticks tell you what arrived and what is still o
 its receipt in one. A **Schematicannon** writes its material checklist straight onto a clipboard, so "build this
 schematic" becomes "hand the warehouse the shopping list". **A clipboard you type yourself does not work as a list:**
 the warehouse reads the item attached to an entry and its amount, never the text, and typing a line attaches no item. In
-Create the Schematicannon's checklist is what carries them. That checklist cannot be retyped, but you can tick off what
+Create the Schematicannon's checklist is what carries them, and a **List Desk** writes such a list from items you pick
+(see **Writing a list at a List Desk** below). That checklist cannot be retyped, but you can tick off what
 you do not want before you hand it in. If the list
 wants more than the warehouse has, or if something on it would have to be **produced** first, the terminal asks before
 it starts and tells you the numbers for the whole list. Underneath it is nothing new: every entry becomes an ordinary
 request, so batching, filters, priorities, reserves and maxima all still apply and the crane fetches every single item
 itself.
+
+**Writing a list at a List Desk.** The **List Desk** is a block of its own and needs no warehouse. Right-click it to
+open it (sneak to place a block against it) and put a **Create Clipboard** into the slot at its top right.
+
+* **Fill the list with ghosts.** Click a cell with an item on the cursor to put that item there, or click the **+**
+  cell after the last entry to add it; **Shift-click** an item in your inventory to add it too. Only a ghost is taken:
+  the real item stays on the cursor or in your inventory, and nothing in the desk ever moves a real item. An item that
+  is already on the list is not added twice; its cell is selected instead and the desk says "Already in the list".
+  Items are taken **exactly**, with name, enchantments and damage; a small dot on a cell and a line in its tooltip
+  say that only exactly this variant will be fetched. **Right-click** a cell to remove it, and the entries after it
+  close the gap.
+* **Amounts.** The **mouse wheel** over a cell adds or takes one, with **Shift** one stack *of that item* (64 iron,
+  16 ender pearls, 1 pickaxe). Or click a cell with an empty hand to select it, then click the amount field under the
+  grid and type: digits only, **Enter** or a click elsewhere sets it, **Esc** leaves the field without changing the
+  amount (a second Esc closes the window), and an empty field keeps the old amount. Every entry holds **1 to
+  1,000,000**; beside the field the desk shows it as stacks and a rest.
+* **The grid shows the clipboard's pages.** Each row of seven cells is one page of the clipboard, numbered on the left;
+  scroll with the wheel over the page numbers or the scroll bar, or with the arrow keys, Page Up/Down, Home and End. A
+  list holds up to **128 entries** (19 pages).
+* **Write** puts the list onto the clipboard: seven entries to a page with a `>>>` line between the pages, each entry
+  with its item, its amount and the line `x64 | 1▤ +0` (stacks of the item's own size), exactly as a
+  **Schematicannon's material list**. So a Warehouse Terminal fetches the whole list, a Warehouse Optimizer imports
+  it, and Create's own **Stock Keeper** reads it as it is. The written clipboard is **read-only**, like the
+  Schematicannon's, so the text can never say a different amount from the one the warehouse reads; you can still tick
+  entries off, as the terminal does. Its name, if you gave it one at an anvil, stays. Only Create's Clipboard can be
+  written. If the clipboard already has writing on it, **Write** turns red ("Overwrite?") and a second click within
+  three seconds writes over it, so notes or addresses are never lost by a slip; swapping the clipboard in between
+  cancels the question.
+* **Load** reads a clipboard back into the desk: its items and amounts, never its text. Lines without an item (notes,
+  addresses, `>>>`, the Schematicannon's warning line) are skipped. Ticked entries come back unticked with their amount,
+  so a list the terminal has worked off can be written again. **From a Schematicannon's material list it takes only the
+  amounts still missing**; the lines that are already complete carry no amount and are skipped and counted. The same
+  item twice is added up into one entry, and past 128 entries the rest is left out; the desk says how many lines it
+  skipped. Load **replaces** the list; if the desk is not empty, Load asks "Replace?" first. The clipboard itself is not
+  changed by a load.
+* **Clear** empties the whole list after a second click.
+* The desk **keeps its list** (also when the world is saved), so you can write as many copies as you like, one
+  clipboard after the other. **Breaking the desk loses the list**: write it onto a clipboard first. The clipboard in the
+  slot drops when the desk is broken. A schematic never carries the clipboard, and it carries the list only when it
+  was saved with Schematic and Quill's **instant upload**: an ordinary save is taken on your client, which is never
+  sent the list, so a desk printed from it is empty and a print from it leaves a standing desk's list as it is.
+* **There is no search field.** With **JEI** installed you can drag an item from JEI's list onto a cell or the **+**
+  cell; without JEI you take the items from your inventory. JEI stays optional.
+
+To fetch a list, put the written clipboard into a terminal's list slot (see **Hand it a list** above). For the
+optimizer, click the clipboard onto its list *before* the terminal has fetched it: the optimizer imports only entries
+that are not ticked off.
 
 **Craft at the terminal.** The button with the grid icon beside your inventory folds out a crafting grid. Lay a
 recipe in it with **ghost** items — nothing is ordered and nothing moves while you do:
@@ -1177,9 +1231,9 @@ from the server's copy and leave them out.
 
 Listing Wareworks is safe: **Create prints a Wareworks block with its settings and never with its contents.** Only
 settings can travel — a filter (one item of it), a priority, a port's amount, rank and redstone mode, the aisle letter,
-the mast height and a stock keeper's rules. The rules travel only in Schematic and Quill's instant upload: an ordinary
-save is taken on your client, which is never sent them, and a print from it leaves a standing keeper's rules as they
-are. Items, fluids, buffers, the crane's load, clipboards and orders never travel. A printed rack bay, fluid bay,
+the mast height, a stock keeper's rules and a List Desk's list. The rules and the list travel only in Schematic and
+Quill's instant upload: an ordinary save is taken on your client, which is never sent them, and a print from it leaves a
+standing keeper's rules and a standing desk's list as they are. Items, fluids, buffers, the crane's load, clipboards and orders never travel. A printed rack bay, fluid bay,
 station or crane is empty, a print over a standing one leaves what it holds and what it counts where it is, and a
 pallet caught in the saved area is left out of the print (an operator's creative instant print is the exception: it
 keeps every entity as it was saved, so a saved pallet comes along). The schematic file itself can contain a block's

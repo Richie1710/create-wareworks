@@ -127,6 +127,7 @@ TEMPLATES = {
     "warehouse/package_mode": (9, 7, 9),
     "warehouse/fluid_pattern": (9, 7, 9),
     "crane_door/overview": (9, 7, 5),
+    "list_desk/overview": (7, 5, 7),
 }
 
 TAG_END, TAG_INT, TAG_STRING, TAG_LIST, TAG_COMPOUND = 0, 3, 8, 9, 10

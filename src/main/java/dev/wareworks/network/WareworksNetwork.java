@@ -2,6 +2,7 @@ package dev.wareworks.network;
 
 import java.util.Optional;
 
+import dev.wareworks.content.listdesk.ListDeskMenu;
 import dev.wareworks.content.station.OptimizerMenu;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.StockKeeperMenu;
@@ -261,8 +262,11 @@ public final class WareworksNetwork {
      * <b>{@code "32"} is the unreleased version after 0.28.0-beta</b>: {@code RestockOutcome} grew {@code FLUID_PATTERN}
      * at its end, and every row of {@code StockKeeperScreenState} carries the outcome by ordinal, so an older client
      * would read it as "this rule applies nothing".
+     * <p>
+     * <b>{@code "33"} is the List Desk</b> (issue #59): {@link ListDeskActionPayload} (client → server) and
+     * {@link ListDeskStatePayload} (server → client) are new; nothing else changed shape.
      */
-    public static final String VERSION = "32";
+    public static final String VERSION = "33";
 
     private WareworksNetwork() {
     }
@@ -334,6 +338,10 @@ public final class WareworksNetwork {
                 WareworksNetwork::onOptimizerScreen);
         registrar.playToServer(OptimizerActionPayload.TYPE, OptimizerActionPayload.STREAM_CODEC,
                 WareworksNetwork::onOptimizerAction);
+        registrar.playToServer(ListDeskActionPayload.TYPE, ListDeskActionPayload.STREAM_CODEC,
+                WareworksNetwork::onListDeskAction);
+        registrar.playToClient(ListDeskStatePayload.TYPE, ListDeskStatePayload.STREAM_CODEC,
+                WareworksNetwork::onListDeskState);
     }
 
     // --- server --------------------------------------------------------------------------------------------------
@@ -548,6 +556,16 @@ public final class WareworksNetwork {
                 payload.row(), payload.key()));
     }
 
+    /**
+     * A player clicked in their open List Desk screen (issue #59). The payload moves no item: the server edits the
+     * desk's list of ghosts, or writes or reads the clipboard in the desk's own slot, after resolving the menu the player
+     * really has open. An action this build does not know does nothing.
+     */
+    private static void onListDeskAction(ListDeskActionPayload payload, IPayloadContext context) {
+        payload.action().ifPresent(action -> ListDeskMenu.submit(context.player(), payload.containerId(), action,
+                payload.index(), payload.key(), payload.seen(), payload.amount()));
+    }
+
     // --- client --------------------------------------------------------------------------------------------------
 
     private static void onTerminalStock(TerminalStockPayload payload, IPayloadContext context) {
@@ -651,5 +669,10 @@ public final class WareworksNetwork {
     private static void onOptimizerScreen(OptimizerScreenPayload payload, IPayloadContext context) {
         if (FMLEnvironment.dist.isClient())
             dev.wareworks.client.gui.OptimizerScreenUpdates.onState(payload);
+    }
+
+    private static void onListDeskState(ListDeskStatePayload payload, IPayloadContext context) {
+        if (FMLEnvironment.dist.isClient())
+            dev.wareworks.client.gui.ListDeskScreenUpdates.onState(payload);
     }
 }

@@ -77,7 +77,7 @@ public final class TooltipsVisualScenario implements VisualScenario {
             "fluid_bay_brass", "warehouse_input", "warehouse_output", "warehouse_terminal", "warehouse_production",
             "warehouse_crafter_feeder", "recipe_selector", "ender_recipe_selector", "warehouse_stock_keeper",
             "warehouse_optimizer", "warehouse_home_point",
-            "schematicannon_requester", "rack_upgrade_kit_andesite", "rack_upgrade_kit_brass",
+            "schematicannon_requester", "list_desk", "rack_upgrade_kit_andesite", "rack_upgrade_kit_brass",
             "fluid_bay_upgrade_kit_brass", "hand_truck", "warehouse_remote");
 
     /** The Shift tooltip of every item in the language measured last, by item path, for the shots after it. */

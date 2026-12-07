@@ -4,6 +4,7 @@ import com.simibubi.create.foundation.data.CreateRegistrate;
 import com.tterrag.registrate.util.entry.MenuEntry;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.content.listdesk.ListDeskMenu;
 import dev.wareworks.content.station.OptimizerMenu;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.StockKeeperMenu;
@@ -44,6 +45,11 @@ public final class WareworksMenuTypes {
     public static final MenuEntry<OptimizerMenu> WAREHOUSE_OPTIMIZER = REGISTRATE
             .menu("warehouse_optimizer", OptimizerMenu::new,
                     () -> dev.wareworks.client.gui.WarehouseOptimizerScreen::new)
+            .register();
+
+    /** The List Desk's screen (issue #59). */
+    public static final MenuEntry<ListDeskMenu> LIST_DESK = REGISTRATE
+            .menu("list_desk", ListDeskMenu::new, () -> dev.wareworks.client.gui.ListDeskScreen::new)
             .register();
 
     private WareworksMenuTypes() {

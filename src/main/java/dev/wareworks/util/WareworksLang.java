@@ -2303,6 +2303,71 @@ public final class WareworksLang {
     /** Prefix of the one line of each requester status ({@link #requesterStatusKey}). */
     public static final String GOGGLES_REQUESTER_STATUS_PREFIX = "gui.goggles.requester.";
 
+    // --- List Desk (issue #59) ----------------------------------------------------------------------------------------
+
+    /** The Load button. */
+    public static final String LIST_DESK_LOAD = "gui.list_desk.load";
+    /** The Write button. */
+    public static final String LIST_DESK_WRITE = "gui.list_desk.write";
+    /** The Clear button. */
+    public static final String LIST_DESK_CLEAR = "gui.list_desk.clear";
+    /** The armed Load button: a second click replaces the desk's list. */
+    public static final String LIST_DESK_LOAD_CONFIRM = "gui.list_desk.load_confirm";
+    /** The armed Write button: a second click overwrites the clipboard. */
+    public static final String LIST_DESK_WRITE_CONFIRM = "gui.list_desk.write_confirm";
+    /** The armed Clear button: a second click empties the list. */
+    public static final String LIST_DESK_CLEAR_CONFIRM = "gui.list_desk.clear_confirm";
+    /** The amount field's hint while it is empty, and its tooltip title. */
+    public static final String LIST_DESK_AMOUNT = "gui.list_desk.amount";
+    /** {@code "%1$s stacks + %2$s"}: the selected amount in stacks of the item and the rest. */
+    public static final String LIST_DESK_STACKS = "gui.list_desk.stacks";
+    /** Tooltip of the "+" cell. */
+    public static final String LIST_DESK_ADD_CELL = "gui.list_desk.add_cell";
+    /** {@code "%1$s (%2$s stacks + %3$s)"}: a cell's exact amount in its tooltip. */
+    public static final String LIST_DESK_CELL_AMOUNT = "gui.list_desk.cell_amount";
+    /** A cell's tooltip line for a ghost with components: only exactly this variant counts. */
+    public static final String LIST_DESK_CELL_EXACT = "gui.list_desk.cell_exact";
+    /** How a filled cell is used. */
+    public static final String LIST_DESK_CELL_HINT = "gui.list_desk.cell_hint";
+    /** Tooltip of the empty clipboard slot. */
+    public static final String LIST_DESK_SLOT = "gui.list_desk.slot";
+    /** The status line while nothing happened yet. */
+    public static final String LIST_DESK_HINT = "gui.list_desk.hint";
+    /** {@code "Wrote %1$s entries on %2$s pages"} ({@code ListDeskStatus.Kind#WRITTEN}). */
+    public static final String LIST_DESK_MESSAGE_WRITTEN = "gui.list_desk.message.written";
+    /** {@code "Loaded %1$s entries"}. */
+    public static final String LIST_DESK_MESSAGE_LOADED = "gui.list_desk.message.loaded";
+    /** {@code "Loaded %1$s entries, some lines left out"}; the second status line says which. */
+    public static final String LIST_DESK_MESSAGE_LOADED_PARTLY = "gui.list_desk.message.loaded_partly";
+    /** {@code "%1$s done lines without an amount skipped"}: a load's amount-0 lines. */
+    public static final String LIST_DESK_MESSAGE_SKIPPED_DONE = "gui.list_desk.message.skipped_done";
+    /** {@code "%1$s entries past 128 left out"}: a load's cut. */
+    public static final String LIST_DESK_MESSAGE_CUT_OFF = "gui.list_desk.message.cut_off";
+    /** {@code "%1$s items carry too much data"}: a load's oversized ghosts. */
+    public static final String LIST_DESK_MESSAGE_TOO_LARGE = "gui.list_desk.message.too_large";
+    /** A load found no item on the clipboard. */
+    public static final String LIST_DESK_MESSAGE_NOTHING_TO_LOAD = "gui.list_desk.message.nothing_to_load";
+    /** The list was emptied. */
+    public static final String LIST_DESK_MESSAGE_CLEARED = "gui.list_desk.message.cleared";
+    /** A plain Write refused: the clipboard has writing. */
+    public static final String LIST_DESK_MESSAGE_NOT_BLANK = "gui.list_desk.message.not_blank";
+    /** A plain Load refused: the desk's list is not empty. */
+    public static final String LIST_DESK_MESSAGE_DESK_NOT_EMPTY = "gui.list_desk.message.desk_not_empty";
+    /** Load or Write without a clipboard in the slot. */
+    public static final String LIST_DESK_MESSAGE_NO_CLIPBOARD = "gui.list_desk.message.no_clipboard";
+    /** Write refused: only Create's Clipboard is written. */
+    public static final String LIST_DESK_MESSAGE_NOT_CREATE_CLIPBOARD = "gui.list_desk.message.not_create_clipboard";
+    /** Write or Clear of an empty list. */
+    public static final String LIST_DESK_MESSAGE_LIST_EMPTY = "gui.list_desk.message.list_empty";
+    /** An item that the list already has. */
+    public static final String LIST_DESK_MESSAGE_ALREADY_LISTED = "gui.list_desk.message.already_listed";
+    /** The list holds 128 entries. */
+    public static final String LIST_DESK_MESSAGE_FULL = "gui.list_desk.message.full";
+    /** A ghost over its NBT budget ({@code ListDeskLimits#MAX_GHOST_BYTES}). */
+    public static final String LIST_DESK_MESSAGE_GHOST_TOO_LARGE = "gui.list_desk.message.ghost_too_large";
+    /** The list's ghosts would pass their NBT budget ({@code ListDeskLimits#MAX_LIST_BYTES}). */
+    public static final String LIST_DESK_MESSAGE_LIST_TOO_LARGE = "gui.list_desk.message.list_too_large";
+
     private WareworksLang() {
     }
 

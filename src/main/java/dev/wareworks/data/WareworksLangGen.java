@@ -1719,6 +1719,63 @@ public final class WareworksLangGen {
         severalCranes(lang);
         optimizer(lang);
         requester(lang);
+        listDesk(lang);
+    }
+
+    /**
+     * Issue #59: the List Desk — its description, its buttons, the texts of its cells and detail line, and the status
+     * line's messages ({@code ListDeskStatus.Kind#langKey}; {@code NONE} shows the hint).
+     */
+    private static void listDesk(BiConsumer<String, String> lang) {
+        tooltip(lang, "block.wareworks.list_desk",
+                "Writes a _list of items and amounts_ onto a _Clipboard_, in the _Schematicannon's_ format, without a "
+                        + "warehouse.",
+                "When written",
+                "_Terminals_, _Optimizers_ and Create's _Stock Keeper_ read it as it is.",
+                "When loading",
+                "Reads a clipboard back; from a _material list_ only the _missing_ amounts.");
+
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_LOAD), "Load");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_WRITE), "Write");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CLEAR), "Clear");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_LOAD_CONFIRM), "Replace?");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_WRITE_CONFIRM), "Overwrite?");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CLEAR_CONFIRM), "Clear all?");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_AMOUNT), "Amount");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_STACKS), "Stacks %1$s + %2$s");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_ADD_CELL), "Click with an item to add it");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CELL_AMOUNT), "%1$s (stacks %2$s + %3$s)");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CELL_EXACT),
+                "Only exactly this variant (name, enchantments, damage ...)");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_CELL_HINT),
+                "Wheel: amount, Shift: a stack. Right-click: remove");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_SLOT), "Put a Clipboard here");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_HINT), "Click items into the list");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_WRITTEN), "Written. Entries: %1$s, pages: %2$s");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_LOADED), "Loaded %1$s entries");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_LOADED_PARTLY),
+                "Loaded %1$s entries, some lines left out");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_SKIPPED_DONE),
+                "%1$s done lines without an amount skipped");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_CUT_OFF), "%1$s entries past 128 left out");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_TOO_LARGE), "%1$s items carry too much data");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_NOTHING_TO_LOAD),
+                "There are no items on this clipboard");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_CLEARED), "List cleared");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_NOT_BLANK),
+                "The clipboard already has writing on it");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_DESK_NOT_EMPTY), "The list is not empty");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_NO_CLIPBOARD),
+                "Put a clipboard into the slot first");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_NOT_CREATE_CLIPBOARD),
+                "Only Create's Clipboard can be written");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_LIST_EMPTY), "The list is empty");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_ALREADY_LISTED), "Already in the list");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_FULL), "The list holds at most 128 entries");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_GHOST_TOO_LARGE),
+                "This item carries too much data");
+        lang.accept(WareworksLang.key(WareworksLang.LIST_DESK_MESSAGE_LIST_TOO_LARGE),
+                "No room left for more item data");
     }
 
     /**

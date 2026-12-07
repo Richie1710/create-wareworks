@@ -1,5 +1,6 @@
 package dev.wareworks;
 
+import dev.wareworks.client.gui.ListDeskScreen;
 import dev.wareworks.client.gui.WarehouseTerminalScreen;
 import dev.wareworks.client.selector.RecipeSlipTooltip;
 import dev.wareworks.client.handtruck.HandTruckClientEvents;
@@ -49,6 +50,9 @@ public final class WareworksClient {
         HandTruckClientEvents.register(NeoForge.EVENT_BUS);
         // ADR-085: a package that carries a recipe slip names the slip's result in its tooltip.
         RecipeSlipTooltip.register(NeoForge.EVENT_BUS);
+        // Issue #59: a click the List Desk's screen never sees (JEI's search bar takes it first) still leaves the desk's
+        // amount field, so keys typed for JEI do not go into the field.
+        ListDeskScreen.register(NeoForge.EVENT_BUS);
         // Issue #37: the truck's own renderer draws the carried container on it, and a loaded truck is pushed with both
         // arms. Fired before the first model bake, so Create's model swap still sees the item.
         modEventBus.addListener(WareworksClient::onRegisterClientExtensions);

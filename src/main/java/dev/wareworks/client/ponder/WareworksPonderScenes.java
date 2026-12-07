@@ -10,6 +10,7 @@ import dev.wareworks.client.ponder.scenes.CrafterFeederScenes;
 import dev.wareworks.client.ponder.scenes.FluidBayScenes;
 import dev.wareworks.client.ponder.scenes.FluidPatternScenes;
 import dev.wareworks.client.ponder.scenes.HandTruckScenes;
+import dev.wareworks.client.ponder.scenes.ListDeskScenes;
 import dev.wareworks.client.ponder.scenes.NetworkScenes;
 import dev.wareworks.client.ponder.scenes.PackageScenes;
 import dev.wareworks.client.ponder.scenes.PortScenes;
@@ -71,6 +72,7 @@ import net.minecraft.resources.ResourceLocation;
  *   <tr><td>hand_truck</td><td>hand_truck/carrying</td></tr>
  *   <tr><td>schematicannon_requester</td><td>requester/ordering</td></tr>
  *   <tr><td>crane_door_sill, crane_door</td><td>crane_door/overview</td></tr>
+ *   <tr><td>list_desk</td><td>list_desk/overview</td></tr>
  * </table>
  */
 public final class WareworksPonderScenes {
@@ -279,5 +281,10 @@ public final class WareworksPonderScenes {
         // stories, and the door is a thing a player builds into a wall once those work.
         scenes.forComponents(WareworksBlocks.CRANE_DOOR_SILL, WareworksBlocks.CRANE_DOOR)
                 .addStoryBoard("crane_door/overview", CraneDoorScenes::overview, WareworksPonderTags.WAREHOUSE);
+
+        // The List Desk (issue #59), registered last so no scene of any other block moves (ADR-016). It belongs to the
+        // desk alone: the terminal's own scene already shows its list slot, and the desk needs no warehouse.
+        scenes.forComponents(WareworksBlocks.LIST_DESK)
+                .addStoryBoard("list_desk/overview", ListDeskScenes::overview, AllCreatePonderTags.LOGISTICS);
     }
 }

@@ -34,8 +34,12 @@ import net.neoforged.neoforge.common.Tags;
  * The answer depends only on the held stack, on whether the player is a fake one and on whether the player may build
  * (synced with the abilities) — never on block entity state a client does not have — so the client predicts exactly
  * what the server does.
+ * <p>
+ * The <b>List Desk</b> ({@code content.listdesk.ListDeskBlock}, issue #59) opens its screen by the same split, with a
+ * shorter list of items that keep their click ({@link #useItemOnDesk}): the desk is no arm target and no clipboard
+ * target, so the Mechanical Arm and a clipboard open the desk like any other item.
  */
-final class StationScreenClick {
+public final class StationScreenClick {
     private StationScreenClick() {
     }
 
@@ -51,6 +55,34 @@ final class StationScreenClick {
     static ItemInteractionResult useItemOn(ItemStack stack, Player player) {
         return keepsItsOwnClick(stack, player) ? ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION
                 : ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+    }
+
+    /**
+     * The {@code useItemOn} of the List Desk (issue #59, spec §5.1): {@code SKIP_DEFAULT_BLOCK_INTERACTION} for a
+     * wrench where the player {@linkplain Player#mayBuild() may build} (it turns the desk, and Shift picks it up),
+     * for Create's goggles and for any item a fake player holds; {@code PASS_TO_DEFAULT_BLOCK_INTERACTION} for
+     * everything else, so the screen opens from {@code useWithoutItem}.
+     * <p>
+     * Unlike at the stations, a <b>clipboard</b> opens the desk: writing the desk's list onto a clipboard is what the
+     * desk is for, and the clipboard goes into the desk's own slot in its screen, so its editor would only be in the
+     * way. The desk is no arm target either, so the <b>Mechanical Arm</b> item opens it too. As at the stations it
+     * must be {@code SKIP} and not {@code PASS_TO_DEFAULT} for the wrench: the latter would run
+     * {@code useWithoutItem} first, and the screen would swallow it.
+     */
+    public static ItemInteractionResult useItemOnDesk(ItemStack stack, Player player) {
+        return keepsItsOwnClickAtTheDesk(stack, player) ? ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION
+                : ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+    }
+
+    /** Whether a right-click with {@code stack} on the List Desk is the item's own ({@link #useItemOnDesk}). */
+    static boolean keepsItsOwnClickAtTheDesk(ItemStack stack, Player player) {
+        if (stack.isEmpty())
+            return false;
+        if (player != null && player.isFakePlayer())
+            return true;
+        if (isWrench(stack))
+            return player != null && player.mayBuild();
+        return AllItems.GOGGLES.isIn(stack);
     }
 
     /**
@@ -103,8 +135,13 @@ final class StationScreenClick {
      * the Wand of Symmetry — opens the screen as it would open a chest, and does its own thing with Shift.
      */
     static boolean actsOnTheBlock(ItemStack stack, Player player) {
-        if (stack.is(Tags.Items.TOOLS_WRENCH) || AllItems.WRENCH.isIn(stack))
+        if (isWrench(stack))
             return player != null && player.mayBuild();
         return AllBlocks.MECHANICAL_ARM.isIn(stack) || AllBlocks.CLIPBOARD.isIn(stack) || AllItems.GOGGLES.isIn(stack);
+    }
+
+    /** A wrench: the {@code c:tools/wrench} tag, or Create's wrench by name in case a pack takes it out of the tag. */
+    private static boolean isWrench(ItemStack stack) {
+        return stack.is(Tags.Items.TOOLS_WRENCH) || AllItems.WRENCH.isIn(stack);
     }
 }

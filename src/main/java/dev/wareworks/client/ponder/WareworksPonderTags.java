@@ -96,6 +96,8 @@ public final class WareworksPonderTags {
                 // materials from the warehouse: it orders them, and the crane, a funnel and a belt bring them.
                 .add(WareworksBlocks.SCHEMATICANNON_REQUESTER)
                 // The Ender Recipe Selector (ADR-085) judges every package a Packager is about to unpack.
-                .add(WareworksBlocks.ENDER_RECIPE_SELECTOR);
+                .add(WareworksBlocks.ENDER_RECIPE_SELECTOR)
+                // The List Desk (issue #59) writes the clipboard lists that terminals and Create's stock keepers read.
+                .add(WareworksBlocks.LIST_DESK);
     }
 }
