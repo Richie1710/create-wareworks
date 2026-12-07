@@ -34,6 +34,8 @@ import dev.wareworks.core.address.BranchGeometry;
 import dev.wareworks.core.address.Heading;
 import dev.wareworks.core.address.NetworkGeometry;
 import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.crane.CraneLamp;
+import dev.wareworks.core.crane.CraneLampState;
 import dev.wareworks.core.crane.CraneNetwork;
 import dev.wareworks.core.crane.HomeReturn;
 import dev.wareworks.core.crane.CranePhase;
@@ -154,6 +156,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * client packet never carries the claim, whose committed route the save keeps under the same name.
      */
     private static final String DETOUR_TAG = "Route";
+    /**
+     * Key of the client packet: the crane has not been able to proceed for a while (crane lights). Written only while
+     * true and never saved: the flag is derived on the server ({@code CraneStuckClock}).
+     */
+    private static final String STUCK_TAG = "Stuck";
     /** Key inside the client packet's {@link #GOGGLE_TAG}: why the dock is no crane of the warehouse it faces. */
     private static final String JOIN_TAG = "Join";
 
@@ -284,6 +291,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private CraneGoggleInfo goggleInfo = CraneGoggleInfo.NONE;
     /** Client: whether a crane packet arrived (the first one always snaps). */
     private boolean clientSynced;
+    /** Client: whether the server says the crane is stuck ({@link #STUCK_TAG}). Never saved. */
+    private boolean clientStuck;
     /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
      * visual — never saved, never synced — and the only thing that can turn the wheels correctly now that
@@ -677,6 +686,33 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         goggleInfo = new CraneGoggleInfo(goggleInfo.phase(), goggleInfo.pauseReason(), goggleInfo.job(),
                 goggleInfo.held(), goggleInfo.aisleLetters(), goggleInfo.throughput(), Optional.ofNullable(info));
         return true;
+    }
+
+    /**
+     * Whether the crane has not been able to proceed for a while (crane lights): the server's own clock, a client's
+     * last synced flag. Never saved.
+     */
+    public boolean isStuck() {
+        return onServer() ? execution.isStuck() : clientStuck;
+    }
+
+    /**
+     * The state the crane's lamps show (crane lights, {@link CraneLamp#of}). A client reads the synced goggle data (pause
+     * reason, traffic line, whether a job runs) and the synced stuck flag; a server level reads its own fields the same
+     * way. Both sides read the phase, pose and target of {@link #craneState()}.
+     */
+    public CraneLampState lampState() {
+        boolean server = onServer();
+        CranePauseReason pause = server ? execution.pauseReason() : goggleInfo.pauseReason();
+        boolean stranded = (server ? trafficInfo() : goggleInfo.traffic())
+                .map(info -> info.line() == CraneTrafficInfo.Line.STRANDED).orElse(false);
+        boolean hasJob = server ? craneState.job().isPresent() : goggleInfo.job().isPresent();
+        return CraneLamp.of(pause.lampPower(), isStuck(), stranded, hasJob, craneState.phase(),
+                craneState.pose().equals(craneState.target()));
+    }
+
+    private boolean onServer() {
+        return level != null && !level.isClientSide;
     }
 
     /** Whether the traffic ledger holds this crane where it stands (both sides). */
@@ -1345,6 +1381,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         // No throughput: a shown pose is a picture, and a Ponder scene or a visual scenario measures nothing.
         goggleInfo = new CraneGoggleInfo(phase, CranePauseReason.NONE, Optional.empty(), held,
                 goggleInfo.aisleLetters(), Optional.empty());
+        clientStuck = false;
         clientSynced = true;
         return true;
     }
@@ -1809,6 +1846,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         }
         if (clientPacket) {
             tag.putBoolean(CONTROLLER_LINKED_TAG, controllerLinked);
+            if (execution.isStuck())
+                tag.putBoolean(STUCK_TAG, true);
             tag.put(CranePersistence.SYNC_TAG, CranePersistence.writeSync(craneState, restingYaw()));
             CompoundTag goggles = new CompoundTag();
             // The throughput is merged in here and nowhere else, so every client packet carries the same numbers
@@ -1881,6 +1920,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return;
         }
         controllerLinked = tag.getBoolean(CONTROLLER_LINKED_TAG);
+        clientStuck = tag.getBoolean(STUCK_TAG);
         readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG));
         goggleInfo = CraneGoggleInfo.read(tag.getCompound(GOGGLE_TAG));
         observedJoin = DockJoinStatus.read(tag.getCompound(GOGGLE_TAG).getCompound(JOIN_TAG)).orElse(null);
