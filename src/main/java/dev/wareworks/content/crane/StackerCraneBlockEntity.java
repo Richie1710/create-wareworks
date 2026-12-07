@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 
 import com.simibubi.create.content.kinetics.base.HorizontalKineticBlock;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 
@@ -65,13 +66,16 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.Containers;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -163,6 +167,13 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private static final String STUCK_TAG = "Stuck";
     /** Key inside the client packet's {@link #GOGGLE_TAG}: why the dock is no crane of the warehouse it faces. */
     private static final String JOIN_TAG = "Join";
+    /**
+     * Key of the dock's upgrade slot (crane lights): a list of item stacks, today at most one, the fitted
+     * {@link CraneBeaconItem}. Written only while something is fitted, in saves, client packets and schematics alike.
+     * A save or client packet without it has nothing fitted; a schematic without it leaves a standing dock's beacon
+     * alone, as a schematic leaves everything it does not describe.
+     */
+    public static final String UPGRADES_TAG = "Upgrades";
 
     /**
      * "Mast Height" value box. Assigned in {@link #addBehaviours}, which {@code SmartBlockEntity} calls from its
@@ -293,6 +304,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private boolean clientSynced;
     /** Client: whether the server says the crane is stuck ({@link #STUCK_TAG}). Never saved. */
     private boolean clientStuck;
+    /** The fitted Crane Beacon (count 1, with its colour), or {@link ItemStack#EMPTY}; saved and synced. */
+    private ItemStack beacon = ItemStack.EMPTY;
     /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
      * visual — never saved, never synced — and the only thing that can turn the wheels correctly now that
@@ -1664,6 +1677,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public void clearContent() {
         endJobWithoutItems();
         head.clear();
+        // The fitted beacon was copied or is deleted with the rest, so it must not drop either.
+        beacon = ItemStack.EMPTY;
         setChanged();
     }
 
@@ -1679,6 +1694,12 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return;
         head.spill(level, worldPosition, key -> true);
         endJobWithoutItems();
+        // The fitted beacon drops as its own item, with its colour (a sneaking wrench has already taken it out).
+        if (!beacon.isEmpty()) {
+            ItemStack dropped = beacon;
+            beacon = ItemStack.EMPTY;
+            Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), dropped);
+        }
     }
 
     private void endJobWithoutItems() {
@@ -1819,6 +1840,67 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         sendData();
     }
 
+    // --- upgrade slot (crane lights) ------------------------------------------------------------------------------
+
+    /**
+     * The fitted Crane Beacon (count 1, with its colour), or {@link ItemStack#EMPTY} when none is fitted. On clients it
+     * is the synced one. The stack belongs to the dock: read it, never change it.
+     */
+    public ItemStack beacon() {
+        return beacon;
+    }
+
+    /**
+     * Server: fits {@code stack} (one item of it, a copy) or, with an empty stack, takes the beacon out without giving
+     * it to anybody, and syncs the change. Callers move the item themselves ({@link CraneUpgrades}).
+     */
+    public void setBeacon(ItemStack stack) {
+        beacon = stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1);
+        notifyUpdate();
+    }
+
+    private void writeUpgrades(CompoundTag tag, HolderLookup.Provider registries) {
+        if (beacon.isEmpty())
+            return;
+        ListTag upgrades = new ListTag();
+        upgrades.add(beacon.save(registries));
+        tag.put(UPGRADES_TAG, upgrades);
+    }
+
+    /** The beacon in an {@link #UPGRADES_TAG} list; empty for an empty or unreadable list. */
+    private static ItemStack readBeacon(CompoundTag tag, HolderLookup.Provider registries) {
+        ListTag upgrades = tag.getList(UPGRADES_TAG, Tag.TAG_COMPOUND);
+        for (int i = 0; i < upgrades.size(); i++) {
+            ItemStack stack = ItemStack.parseOptional(registries, upgrades.getCompound(i));
+            if (stack.getItem() instanceof CraneBeaconItem)
+                return stack.copyWithCount(1);
+        }
+        return ItemStack.EMPTY;
+    }
+
+    /**
+     * Schematics: Create's safe tag (settings only) plus the upgrade slot, only while a beacon is fitted, so a dock
+     * without one adds nothing to a schematic.
+     */
+    @Override
+    public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeSafe(tag, registries);
+        writeUpgrades(tag, registries);
+    }
+
+    /**
+     * Schematicannon: a fitted beacon costs one beacon of exactly its colour
+     * ({@link ItemRequirement.StrictNbtStackRequirement}, as Create asks for a banner).
+     */
+    @Override
+    public ItemRequirement getRequiredItems(BlockState state) {
+        ItemRequirement required = super.getRequiredItems(state);
+        if (beacon.isEmpty())
+            return required;
+        return required.union(new ItemRequirement(
+                new ItemRequirement.StrictNbtStackRequirement(beacon.copy(), ItemRequirement.ItemUseType.CONSUME)));
+    }
+
     // --- persistence, sync, rendering bounds, goggles -------------------------------------------------------------
 
     @Override
@@ -1844,6 +1926,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             }
             tag.put(CraneMembership.TAG, traffic);
         }
+        writeUpgrades(tag, registries);
         if (clientPacket) {
             tag.putBoolean(CONTROLLER_LINKED_TAG, controllerLinked);
             if (execution.isStuck())
@@ -1905,6 +1988,20 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             mastHeight.value = Mth.clamp(DEFAULT_MAST_HEIGHT, MIN_MAST_HEIGHT, maxMastHeight());
         else if (mastHeight.getValue() > AisleGeometry.MAX_HEIGHT)
             mastHeight.value = AisleGeometry.MAX_HEIGHT;
+        // The upgrade slot before the schematic return below: a schematic that carries a beacon fits it, one without
+        // the key leaves a standing dock's beacon alone; a save or client packet without the key has none fitted.
+        boolean schematic = !clientPacket && !tag.contains(CranePersistence.STATE_TAG)
+                && !tag.contains(CranePersistence.HEAD_TAG);
+        if (tag.contains(UPGRADES_TAG, Tag.TAG_LIST)) {
+            ItemStack fitted = beacon;
+            beacon = readBeacon(tag, registries);
+            // A schematic print brings its own beacon (the Schematicannon was paid one) onto a standing dock that
+            // already had one: that one drops instead of vanishing.
+            if (schematic && !fitted.isEmpty() && level != null && !level.isClientSide)
+                Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(),
+                        fitted);
+        } else if (!schematic)
+            beacon = ItemStack.EMPTY;
         if (!clientPacket) {
             // A tag carrying neither the crane nor its head is no save of this dock: it is a schematic print landing on
             // a dock that is already standing (BlockHelper.placeSchematicBlock loads the printer's settings-only tag
@@ -2007,6 +2104,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         else
             WareworksLang.translate(WareworksLang.GOGGLES_NO_CONTROLLER).style(ChatFormatting.GOLD)
                     .forGoggles(tooltip, 1);
+        if (!beacon.isEmpty())
+            CraneGoggleInfo.beaconLine(beacon).forGoggles(tooltip, 1);
         // Several cranes on one warehouse (issue #14): which one this is, and — for a dock that faces into a
         // warehouse's rails without being one of its cranes — why not. Neither line exists for one crane.
         goggleInfo.traffic().ifPresent(info -> CraneTrafficLang.craneNumber(info.number(), info.craneCount())

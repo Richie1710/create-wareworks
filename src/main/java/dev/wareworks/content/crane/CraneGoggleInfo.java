@@ -18,12 +18,15 @@ import dev.wareworks.core.crane.RemainingTrip;
 import dev.wareworks.core.inventory.KeyCount;
 import dev.wareworks.util.CraneTrafficLang;
 import dev.wareworks.util.WareworksLang;
+import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 
 /**
  * What the goggle tooltip of a stacker crane shows and what M4 rendering needs besides the pose, as synced to clients:
@@ -252,6 +255,24 @@ public record CraneGoggleInfo(CranePhase phase, CranePauseReason pauseReason, Op
         // is the question a player asks after reading what it is doing right now, not before.
         throughput.ifPresent(measured -> CraneThroughputLines.addGoggleLines(tooltip, indent, measured, detailed,
                 bending));
+    }
+
+    /**
+     * The dock's goggle line for a fitted Crane Beacon: {@code "Beacon: <colour>"}, the colour as the name of the dye
+     * whose colour it is exactly (one dye on an undyed beacon), otherwise as {@code #RRGGBB}, drawn in that colour.
+     */
+    public static LangBuilder beaconLine(ItemStack beacon) {
+        int color = CraneBeaconItem.colorOf(beacon);
+        Component name = null;
+        for (DyeColor dye : DyeColor.values())
+            if ((dye.getTextureDiffuseColor() & 0xFFFFFF) == color) {
+                name = Component.translatable("color.minecraft." + dye.getName());
+                break;
+            }
+        if (name == null)
+            name = Component.literal(String.format(Locale.ROOT, "#%06X", color));
+        return WareworksLang.translate(WareworksLang.GOGGLES_CRANE_BEACON,
+                name.copy().withStyle(style -> style.withColor(color))).style(ChatFormatting.GRAY);
     }
 
     private void addHeldLines(List<Component> tooltip, int indent) {

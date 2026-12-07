@@ -108,6 +108,8 @@ final class ItemCensus {
             } else if (be instanceof StackerCraneBlockEntity crane) {
                 for (HeldItems.Entry entry : crane.heldItems().entries())
                     add(counts, entry.key(), entry.count());
+                // A fitted Crane Beacon is an item in the dock's upgrade slot.
+                add(counts, crane.beacon());
             } else if (be instanceof ArmBlockEntity arm) {
                 add(counts, MechanicalArmFixture.heldItem(arm, level.registryAccess()));
             } else {

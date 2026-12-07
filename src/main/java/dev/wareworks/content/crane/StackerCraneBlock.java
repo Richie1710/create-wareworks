@@ -87,10 +87,17 @@ public class StackerCraneBlock extends HorizontalKineticBlock implements IBE<Sta
      * Wrenching the top or bottom face rotates the aisle direction, unless the crane refuses it (from M3 on: while it has
      * a job or holds items, because the aisle would change under a running job). A refused rotation tells the player why
      * in the action bar (server side, so it shows once).
+     * <p>
+     * A fitted Crane Beacon comes first (crane lights): any face of the wrench takes it out and gives it to the player,
+     * and the aisle does not turn. Without a beacon the wrench turns the dock as it always did.
      */
     @Override
     public InteractionResult onWrenched(BlockState state, UseOnContext context) {
         StackerCraneBlockEntity be = getBlockEntity(context.getLevel(), context.getClickedPos());
+        if (be != null && !be.beacon().isEmpty()) {
+            CraneUpgrades.takeOut(be, context.getPlayer());
+            return InteractionResult.SUCCESS;
+        }
         if (be != null && !be.canChangeAisleDirection()) {
             Player player = context.getPlayer();
             if (player != null && !context.getLevel().isClientSide)
@@ -98,6 +105,18 @@ public class StackerCraneBlock extends HorizontalKineticBlock implements IBE<Sta
             return InteractionResult.PASS;
         }
         return super.onWrenched(state, context);
+    }
+
+    /**
+     * A sneaking wrench takes the dock, as on every Create block; a fitted Crane Beacon is taken out first and given to
+     * the player as its own item, so the dock's {@code destroy} finds nothing to drop and it comes back exactly once.
+     */
+    @Override
+    public InteractionResult onSneakWrenched(BlockState state, UseOnContext context) {
+        StackerCraneBlockEntity be = getBlockEntity(context.getLevel(), context.getClickedPos());
+        if (be != null && !context.getLevel().isClientSide)
+            CraneUpgrades.takeOut(be, context.getPlayer());
+        return super.onSneakWrenched(state, context);
     }
 
     @Override
