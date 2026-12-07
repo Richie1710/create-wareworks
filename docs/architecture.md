@@ -9641,12 +9641,35 @@ design (2026-11-30) and the plan's point (2026-12-01) are the owner's.
 * **D8 Clear** (by me): one button for the whole list with a second click; one action costs one unit of the budget.
 * **D9 Network and limits.** The list lives in the block entity; one action payload per edit or button, checked against
   the menu, `containerId`, reach and a budget of 8 actions per menu and tick; `SET_ITEM`, `REMOVE` and `SET_AMOUNT`
-  carry the key the client saw and are refused when the line moved. **A ghost at most 8 KiB encoded, the list at most
-  256 KiB** (by me), refused with a message; measured in the GameTests with `ItemKey.STREAM_CODEC`: plain iron 5 B, a
-  paper carrying 9000 characters of custom data 9029 B (refused), 7000 characters 7029 B (taken), 37 such papers
-  260 073 of 262 144 B. One serverbound action is a container id, the action's name, an index, the new ghost and the
+  carry the key the client saw and are refused when the line moved. **A ghost at most 2 KiB, the list's ghosts
+  together at most 128 KiB, counted as a client's NBT read charges them** (2026-12-07, owner's decision to lower the
+  first 8 KiB and 256 KiB of network bytes; the 128 KiB by me, so that 128 enchanted books still fit), refused with a
+  message. The measure is `ListDeskClipboard#ghostNbtBytes`: the entry's icon as `ClipboardEntry.CODEC` writes it,
+  written as binary NBT and read back through an `NbtAccounter` (`ListDeskClipboard#nbtReadBytes`), exactly as
+  `FriendlyByteBuf#readNbt` reads it. Under NeoForge a string costs 38 bytes and its UTF-8 length (one byte per ASCII
+  character, three per CJK character), a compound 50 bytes and per entry 44, its key and its value, so data made of
+  many tiny tags costs many times its size on the network. Measured in
+  `ListDeskGameTests#listDeskRefusesOversizedGhosts`: plain iron 215 B, an enchanted book (Sharpness V) 621 B, a
+  paper carrying 2000 characters of custom data 2576 B (refused), 1400 characters 1976 B (taken), 66 such papers
+  130 416 of 131 072 B; 300 CJK characters cost 600 B more than 300 ASCII ones (asserted).
+  *Why these numbers:* items that carry much data can lock players out ("book banning"). Between NeoForge peers a
+  large packet is split (`GenericPacketSplitter`), so the 8 MiB packet limit does not drop anyone; what does is an NBT
+  read over its 2 MiB quota (`FriendlyByteBuf#readNbt`), and a chunk packet reads each block entity's tag as one: a
+  placed Create clipboard (`ClipboardBlockEntity` writes its components into that tag) is charged the clipboard's
+  whole NBT at once. The desk copies a ghost from one item as often as it likes, onto clipboards that are cheap to
+  make, so it must stay far from that quota. Every entry also carries Create's fixed text (name, hover, amounts; the
+  Schematicannon writes the same format), about 1.7 KiB of read accounting per entry. The heaviest clipboard
+  the desk can write is therefore 128 entries of the longest vanilla id (`wayfinder_armor_trim_smithing_template`) at
+  1,000,000 whose ghosts share the whole budget: **357 247 B** of read accounting (93 276 B on the network), below a
+  quarter of the 2 MiB quota, which the GameTest asserts. The same 128 entries without data are 257 791 B, so the
+  ghost budget adds about two fifths to what Create's own format weighs; a full Book and Quill is 116 833 B (102 707 B
+  on the network, ASCII text). Under the first limits, counted on the network, ghosts made of tiny tags could put
+  several times the quota onto one clipboard, so a placed clipboard could drop every player who loads its chunk.
+  Longer modded ids make the fixed text heavier (about two bytes per character and entry for the name and the
+  hover). No mod can rule out book banning as such: a shulker box of full vanilla books held on a depot passes 2 MiB
+  too; that is the server's to guard. One serverbound action is a container id, the action's name, an index, the new ghost and the
   key the screen saw (each a flag and an optional stack) and an amount; it carries client-chosen ghosts of any size
-  (NeoForge splits a large payload), and the server refuses a ghost over 8 KiB after decoding it. The load, write and
+  (NeoForge splits a large payload), and the server refuses a ghost over 2 KiB after decoding it. The load, write and
   clear actions wait 10 game ticks per menu after one that changed the list or the clipboard (one sent sooner is
   dropped quietly, like an action over the budget), so one client cannot make every open screen be sent the whole
   list or a new clipboard every tick by alternating them.
@@ -9654,7 +9677,8 @@ design (2026-11-30) and the plan's point (2026-12-01) are the owner's.
   The clipboard slot holds **one** clipboard (by me: one write is one copy). `WareworksNetwork.VERSION` 32 → 33.
 * **D10 Hover with the plain item** (ruling during the build, 2026-12-01): the `SHOW_ITEM` hover of a line carries the
   bare item, while the icon keeps the exact ghost, so a written clipboard stores each ghost's components once, not
-  twice (at most about 256 KiB of ghosts instead of about 512 KiB). Create's own material list hovers with its own
+  twice (under the first limits at most about 256 KiB of ghosts instead of about 512 KiB; D9 now counts them
+  in NBT). Create's own material list hovers with its own
   plain stack as well. Cost: an enchanted book's line hovers as a plain enchanted book name in Create's screen; the
   icon is exact.
 * **D11 Saving and breaking.** `Lines` (`[{Item, Amount}]`) and the slot are saved; a schematic carries the list,
@@ -9683,8 +9707,8 @@ not verified; the desk writes none.
 
 *Consequences:* any player can make a clipboard list for a terminal, an optimizer or Create's Stock Keeper without a
 schematic. The optimizer imports only unticked lines, so a list the terminal has worked off imports nothing until it is
-loaded at the desk and written again. A written clipboard of 128 heavy ghosts is still up to 256 KiB of item data on
-one stack (a risk the owner accepted with the limits). *Tests:* JUnit `DeskListTest`, `DeskLoadTest`, `DeskPagesTest`,
+loaded at the desk and written again. A written clipboard of heavy ghosts with vanilla ids is still up to about 350 KiB
+of read accounting on one stack, below a quarter of the 2 MiB read quota (D9); longer modded ids add a little. *Tests:* JUnit `DeskListTest`, `DeskLoadTest`, `DeskPagesTest`,
 `DeskSyncTest`, `ListDeskMenuLayoutTest`, `ListDeskArmingTest`, `ListDeskAmountInputTest`, `ListDeskTextWidthTest`,
 `ListDeskModelTest`, `JeiBoundaryTest`; GameTests `ListDeskGameTests` and
 `TerminalListGameTests#terminalListOrdersAListDeskClipboard`; visual scenarios `listdesk` and `listdesk-jei`; the

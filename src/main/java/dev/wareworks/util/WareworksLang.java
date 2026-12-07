@@ -2363,9 +2363,9 @@ public final class WareworksLang {
     public static final String LIST_DESK_MESSAGE_ALREADY_LISTED = "gui.list_desk.message.already_listed";
     /** The list holds 128 entries. */
     public static final String LIST_DESK_MESSAGE_FULL = "gui.list_desk.message.full";
-    /** A ghost over 8 KiB. */
+    /** A ghost over its NBT budget ({@code ListDeskLimits#MAX_GHOST_BYTES}). */
     public static final String LIST_DESK_MESSAGE_GHOST_TOO_LARGE = "gui.list_desk.message.ghost_too_large";
-    /** The list's ghosts would pass 256 KiB. */
+    /** The list's ghosts would pass their NBT budget ({@code ListDeskLimits#MAX_LIST_BYTES}). */
     public static final String LIST_DESK_MESSAGE_LIST_TOO_LARGE = "gui.list_desk.message.list_too_large";
 
     private WareworksLang() {

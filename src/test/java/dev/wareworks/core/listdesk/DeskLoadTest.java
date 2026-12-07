@@ -83,23 +83,27 @@ class DeskLoadTest {
 
     @Test
     void tooLargeGhostsAreCounted() {
-        sizes.put("huge", 9_000);
+        sizes.put("huge", ListDeskLimits.MAX_GHOST_BYTES + 1);
         DeskLoad.Report<String> one = read(List.of(ListEntry.of(0, 0, "huge", 1), ListEntry.of(0, 1, "huge", 2),
                 ListEntry.of(0, 2, "iron", 1)));
         assertEquals(1, one.tooLarge());
         assertEquals(List.of(new DeskLine<>("iron", 1)), one.lines());
 
+        int size = ListDeskLimits.MAX_GHOST_BYTES * 7 / 8;
+        int kept = ListDeskLimits.MAX_LIST_BYTES / size;
+        int offered = kept + 3;
+        assertTrue(offered < ListDeskLimits.MAX_ENTRIES, "the budget, not the entry cap, ends this load");
         List<ListEntry<String>> entries = new ArrayList<>();
-        for (int i = 0; i < 40; i++) {
-            sizes.put("m" + i, 7_000);
+        for (int i = 0; i < offered; i++) {
+            sizes.put("m" + i, size);
             entries.add(ListEntry.of(i / 7, i % 7, "m" + i, 1));
         }
         DeskLoad.Report<String> many = read(entries);
-        assertEquals(37, many.lines().size());
-        assertEquals("m36", many.lines().get(36).key());
+        assertEquals(kept, many.lines().size());
+        assertEquals("m" + (kept - 1), many.lines().get(kept - 1).key());
         assertEquals(3, many.tooLarge());
         assertEquals(0, many.cutOff());
-        assertFalse(many.lines().stream().anyMatch(line -> line.key().equals("m37")));
+        assertFalse(many.lines().stream().anyMatch(line -> line.key().equals("m" + kept)));
     }
 
     @Test

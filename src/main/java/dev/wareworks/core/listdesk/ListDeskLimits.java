@@ -13,10 +13,20 @@ public final class ListDeskLimits {
     public static final int MIN_AMOUNT = 1;
     /** The largest amount an entry asks for; the server always clamps to it. */
     public static final int MAX_AMOUNT = 1_000_000;
-    /** The largest encoded size of one ghost, in bytes. */
-    public static final int MAX_GHOST_BYTES = 8 * 1024;
-    /** The largest encoded size of the whole list (the sum of its ghosts), in bytes. */
-    public static final int MAX_LIST_BYTES = 256 * 1024;
+    /**
+     * The largest cost of one ghost (owner's decision 2026-12-07, first 8 KiB), counted as a client's NBT read charges
+     * it ({@code ListDeskClipboard#ghostNbtBytes}): a byte per ASCII character, up to three per other character, and
+     * far more than its size for data made of many tiny tags. Refuses only items with unusual amounts of data.
+     */
+    public static final int MAX_GHOST_BYTES = 2 * 1024;
+    /**
+     * The largest cost of all ghosts of the list together (lowered 2026-12-07, first 256 KiB), counted the same way:
+     * 1 KiB per entry on average, so 128 enchanted books (about 620 bytes each) still fit. With the entries' fixed
+     * text (Create's format) the heaviest written clipboard stays below a quarter of the 2 MiB quota at which
+     * Minecraft drops a connection reading it as one tag (ADR-091 D9, asserted by
+     * {@code ListDeskGameTests#listDeskRefusesOversizedGhosts}).
+     */
+    public static final int MAX_LIST_BYTES = 128 * 1024;
     /** At most this many actions per open menu and tick. */
     public static final int MAX_ACTIONS_PER_TICK = 8;
     /**

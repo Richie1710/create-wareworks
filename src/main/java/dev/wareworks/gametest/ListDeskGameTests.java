@@ -41,6 +41,7 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -52,6 +53,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.server.network.Filterable;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -63,6 +65,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.WritableBookContent;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.enchantment.Enchantment;
@@ -101,10 +104,12 @@ public final class ListDeskGameTests {
     private static final int IRON_AMOUNT = 64;
     private static final int GLASS_AMOUNT = 32;
     private static final int OTHER_CONTAINER_ID = 9999;
-    /** A string longer than a ghost may carry once encoded (spec §5.8: 8 KiB). */
-    private static final int OVERSIZED_CHARS = 9_000;
-    /** A string that keeps a ghost below 8 KiB but fills the 256 KiB list in a few dozen entries. */
-    private static final int LARGE_CHARS = 7_000;
+    /** A string that costs a ghost more than its 2 KiB (owner's decision 2026-12-07). */
+    private static final int OVERSIZED_CHARS = 2_000;
+    /** A string that keeps a ghost below 2 KiB but fills the 128 KiB list in a few dozen entries. */
+    private static final int LARGE_CHARS = 1_400;
+    /** A CJK character: three bytes of UTF-8, three bytes of a client's NBT read. */
+    private static final String CJK = "\u5009";
     private static final int MOVED_AWAY = 10;
     private static final int MANY_ITEMS = 130;
     private static final int HALF_OF_TOO_MUCH = 600_000;
@@ -734,8 +739,12 @@ public final class ListDeskGameTests {
     }
 
     /**
-     * The byte budget (spec §5.8): a ghost over 8 KiB is refused, the list stops at 256 KiB, a load counts what it
-     * left out for size, and a schematic print drops an oversized line. The real sizes are measured and logged.
+     * The byte budget (spec §5.8, limits lowered by the owner on 2026-12-07 and counted as a client's NBT read charges
+     * them since): a ghost over 2 KiB is refused, the list stops at 128 KiB, a load counts what it left out for size,
+     * and a schematic print drops an oversized line. The heaviest clipboard the desk can write, 128 entries of the
+     * longest item id at the largest amount whose ghosts fill the budget, stays below a quarter of the 2 MiB quota at
+     * which Minecraft drops a connection reading it (a placed clipboard's block entity is read as one tag). The real
+     * sizes are logged.
      */
     @GameTest(template = EMPTY_7X5X7)
     public static void listDeskRefusesOversizedGhosts(GameTestHelper helper) {
@@ -746,14 +755,14 @@ public final class ListDeskGameTests {
         int id = menu.containerId;
         var registries = helper.getLevel().registryAccess();
         ItemKey oversized = paper(OVERSIZED_CHARS, 0);
-        int ironBytes = ListDeskClipboard.encodedBytes(IRON, registries);
-        int oversizedBytes = ListDeskClipboard.encodedBytes(oversized, registries);
-        int largeBytes = ListDeskClipboard.encodedBytes(paper(LARGE_CHARS, 0), registries);
+        int ironBytes = ListDeskClipboard.ghostNbtBytes(IRON, registries);
+        int oversizedBytes = ListDeskClipboard.ghostNbtBytes(oversized, registries);
+        int largeBytes = ListDeskClipboard.ghostNbtBytes(paper(LARGE_CHARS, 0), registries);
         helper.assertTrue(oversizedBytes > ListDeskLimits.MAX_GHOST_BYTES, "the oversized paper: " + oversizedBytes);
         helper.assertTrue(largeBytes <= ListDeskLimits.MAX_GHOST_BYTES, "a large paper still fits: " + largeBytes);
 
         helper.startSequence().thenExecute(() -> {
-            helper.assertValueEqual(add(player, id, oversized), Optional.of(false), "a ghost over 8 KiB");
+            helper.assertValueEqual(add(player, id, oversized), Optional.of(false), "a ghost over 2 KiB");
             assertStatus(helper, menu, ListDeskStatus.Kind.GHOST_TOO_LARGE, "is refused");
             helper.assertTrue(desk.list().isEmpty(), "and not listed");
             int listed = 0;
@@ -765,11 +774,61 @@ public final class ListDeskGameTests {
             long total = desk.list().bytes();
             helper.assertTrue(listed < ListDeskLimits.MAX_ENTRIES, "the byte budget ends the list first");
             helper.assertValueEqual(add(player, id, next), Optional.of(false), "one more large paper");
-            assertStatus(helper, menu, ListDeskStatus.Kind.LIST_TOO_LARGE, "passes 256 KiB");
+            assertStatus(helper, menu, ListDeskStatus.Kind.LIST_TOO_LARGE, "passes 128 KiB");
             Wareworks.LOGGER.info("listDeskRefusesOversizedGhosts: plain iron {} bytes, {}-char paper {} bytes, "
                     + "{}-char paper {} bytes, {} large papers listed in {} bytes (limits {} / {})", ironBytes,
                     OVERSIZED_CHARS, oversizedBytes, LARGE_CHARS, largeBytes, listed, total,
                     ListDeskLimits.MAX_GHOST_BYTES, ListDeskLimits.MAX_LIST_BYTES);
+
+            int papersNbt = readBytes(ListDeskClipboard.written(AllBlocks.CLIPBOARD.asStack(),
+                    desk.list().lines()), registries);
+
+            // The measure charges what a client's read charges: three bytes for a CJK character, one for ASCII.
+            int asciiBytes = ListDeskClipboard.ghostNbtBytes(heavy(Items.PAPER, 300, 0), registries);
+            int cjkBytes = ListDeskClipboard.ghostNbtBytes(heavyText(Items.PAPER, CJK.repeat(300)), registries);
+            helper.assertValueEqual(cjkBytes - asciiBytes, 600, "300 CJK characters cost 600 bytes more than ASCII");
+            ItemStack books = EnchantedBookItem.createForEnchantment(new EnchantmentInstance(
+                    registries.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.SHARPNESS), 5));
+            int bookGhost = ListDeskClipboard.ghostNbtBytes(ItemKey.of(books), registries);
+            helper.assertTrue((long) bookGhost * ListDeskLimits.MAX_ENTRIES <= ListDeskLimits.MAX_LIST_BYTES,
+                    "128 enchanted books fit the list: " + bookGhost + " bytes each");
+
+            // Why the limits are what they are: the heaviest clipboard the desk can write. Every entry carries
+            // Create's fixed text (name, hover, amounts) besides its ghost, so the worst case is the most entries, of
+            // the longest item id at the largest amount, whose ghosts share the whole budget between them.
+            Item longest = BuiltInRegistries.ITEM.stream()
+                    .max(Comparator.comparingInt(item -> BuiltInRegistries.ITEM.getKey(item).toString().length()))
+                    .orElseThrow();
+            int share = ListDeskLimits.MAX_LIST_BYTES / ListDeskLimits.MAX_ENTRIES;
+            int chars = 0;
+            helper.assertTrue(ListDeskClipboard.ghostNbtBytes(heavy(longest, 0, 0), registries) > 0, "measurable");
+            while (ListDeskClipboard.ghostNbtBytes(heavy(longest, chars + 1, 0), registries) <= share - 4)
+                chars++;
+            List<DeskLine<ItemKey>> worst = new ArrayList<>();
+            for (int i = 0; i < ListDeskLimits.MAX_ENTRIES; i++)
+                worst.add(new DeskLine<>(heavy(longest, chars, i), ListDeskLimits.MAX_AMOUNT));
+            desk.list().replace(worst);
+            helper.assertValueEqual(desk.list().size(), ListDeskLimits.MAX_ENTRIES, "the worst case fits the list");
+            long worstGhosts = desk.list().bytes();
+            helper.assertTrue(worstGhosts > ListDeskLimits.MAX_LIST_BYTES - ListDeskLimits.MAX_ENTRIES * 8L,
+                    "and fills its budget: " + worstGhosts);
+            ItemStack heaviest = ListDeskClipboard.written(AllBlocks.CLIPBOARD.asStack(), desk.list().lines());
+            int heaviestNbt = readBytes(heaviest, registries);
+            ItemStack book = fullBookAndQuill();
+            List<DeskLine<ItemKey>> plainLines = new ArrayList<>();
+            for (int i = 0; i < ListDeskLimits.MAX_ENTRIES; i++)
+                plainLines.add(new DeskLine<>(ItemKey.of(longest), ListDeskLimits.MAX_AMOUNT));
+            int plainNbt = readBytes(ListDeskClipboard.written(AllBlocks.CLIPBOARD.asStack(), plainLines), registries);
+            Wareworks.LOGGER.info("listDeskRefusesOversizedGhosts: 300 ASCII characters {} bytes, 300 CJK {}, an "
+                    + "enchanted book {}", asciiBytes, cjkBytes, bookGhost);
+            Wareworks.LOGGER.info("listDeskRefusesOversizedGhosts: the clipboard of the large papers {} bytes in NBT; "
+                    + "the heaviest clipboard ({} entries of {}, {} ghost bytes) {} bytes in NBT and {} on the "
+                    + "network; the same {} entries without data {} in NBT; a full Book and Quill {} in NBT and {} "
+                    + "on the network", papersNbt, ListDeskLimits.MAX_ENTRIES, BuiltInRegistries.ITEM.getKey(longest),
+                    worstGhosts, heaviestNbt, networkBytes(heaviest, registries), ListDeskLimits.MAX_ENTRIES, plainNbt,
+                    readBytes(book, registries), networkBytes(book, registries));
+            helper.assertTrue(heaviestNbt < NBT_READ_QUOTA / 4,
+                    "the heaviest clipboard " + heaviestNbt + " stays below a quarter of the 2 MiB read quota");
 
             desk.list().clear();
             desk.clipboardSlot().setStackInSlot(0, clipboard(amountEntry(IRON, 3, false),
@@ -1016,12 +1075,59 @@ public final class ListDeskGameTests {
         }
     }
 
+    /** The NBT quota of one network read ({@code FriendlyByteBuf.DEFAULT_NBT_QUOTA}), a block entity tag included. */
+    private static final int NBT_READ_QUOTA = 2 * 1024 * 1024;
+
+    /** What a client's NBT read of {@code stack} charges against its quota, in bytes. */
+    private static int readBytes(ItemStack stack, RegistryAccess registries) {
+        return Math.toIntExact(ListDeskClipboard.nbtReadBytes(stack.save(registries)));
+    }
+
+    /** {@code stack} as {@code ItemStack.STREAM_CODEC} sends it, in bytes. */
+    private static int networkBytes(ItemStack stack, RegistryAccess registries) {
+        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+        try {
+            ItemStack.STREAM_CODEC.encode(buffer, stack);
+            return buffer.readableBytes();
+        } finally {
+            buffer.release();
+        }
+    }
+
+    /** A Book and Quill as full as vanilla lets a player write it: every page at its full edit length. */
+    private static ItemStack fullBookAndQuill() {
+        List<Filterable<String>> pages = new ArrayList<>();
+        for (int i = 0; i < WritableBookContent.MAX_PAGES; i++) {
+            pages.add(Filterable.passThrough(
+                    "x".repeat(WritableBookContent.PAGE_EDIT_LENGTH)));
+        }
+        ItemStack book = new ItemStack(Items.WRITABLE_BOOK);
+        book.set(DataComponents.WRITABLE_BOOK_CONTENT,
+                new WritableBookContent(pages));
+        return book;
+    }
+
     /** A paper whose custom data carries {@code chars} characters, made distinct by {@code index}. */
     private static ItemKey paper(int chars, int index) {
+        return heavy(Items.PAPER, chars, index);
+    }
+
+    /** {@code item} whose custom data carries {@code chars} characters, made distinct by {@code index}. */
+    private static ItemKey heavy(Item item, int chars, int index) {
+        return heavyText(item, "x".repeat(chars), index);
+    }
+
+    /** {@code item} whose custom data carries {@code text}. */
+    private static ItemKey heavyText(Item item, String text) {
+        return heavyText(item, text, 0);
+    }
+
+    /** {@code item} whose custom data carries {@code text}, made distinct by {@code index}. */
+    private static ItemKey heavyText(Item item, String text, int index) {
         CompoundTag data = new CompoundTag();
-        data.putString("Text", "x".repeat(chars));
+        data.putString("Text", text);
         data.putInt("Index", index);
-        ItemStack stack = new ItemStack(Items.PAPER);
+        ItemStack stack = new ItemStack(item);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
         return ItemKey.of(stack);
     }

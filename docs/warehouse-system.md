@@ -8307,15 +8307,20 @@ keys as a type parameter, no Minecraft types).
 * **The list.** At most **128 entries**, fixed and independent of `maxTerminalListEntries`; no gaps (a removed entry
   closes the gap), no duplicates (same item and same components: `ItemKey` equality), amount **1 to 1,000,000** per
   entry, clamped by the server on every edit. A ghost is an `ItemKey` (count 1, all components kept). Byte budget: one
-  ghost at most **8 KiB** encoded with `ItemKey.STREAM_CODEC` (`ListDeskClipboard#encodedBytes`), the whole list at
-  most **256 KiB**; a larger ghost is refused (`GHOST_TOO_LARGE`), one that would pass the total too
-  (`LIST_TOO_LARGE`). Each key is measured once while it is listed; the total is a running sum. Measured
-  (`ListDeskGameTests#listDeskRefusesOversizedGhosts`): plain iron 5 B, a paper carrying 9000 characters of custom
-  data 9029 B (refused), 7000 characters 7029 B (taken); 37 such papers fill 260 073 of the 262 144 B. The client does
+  ghost at most **2 KiB**, the list's ghosts together at most **128 KiB**, both counted as a client's NBT read
+  charges them (`ListDeskClipboard#ghostNbtBytes`: the icon as `ClipboardEntry.CODEC` writes it, read back through an
+  `NbtAccounter` by `ListDeskClipboard#nbtReadBytes`; 2026-12-07, first 8 KiB and 256 KiB of network bytes; why:
+  ADR-091 D9); a larger ghost is refused (`GHOST_TOO_LARGE`), one that would pass the total too (`LIST_TOO_LARGE`).
+  Each key is measured once while it is listed; the total is a running sum. Measured
+  (`ListDeskGameTests#listDeskRefusesOversizedGhosts`): plain iron 215 B, an enchanted book 621 B, a paper carrying
+  2000 characters of custom data 2576 B (refused), 1400 characters 1976 B (taken); 66 such papers fill 130 416 of the
+  131 072 B. The heaviest clipboard the desk can write (128 entries of the longest vanilla id at 1,000,000, ghosts
+  sharing the whole budget) costs 357 247 B of read accounting, below a quarter of the 2 MiB quota of one NBT read (a
+  placed clipboard's block entity tag in a chunk packet); the test asserts it. The client does
   not measure before it sends: one `ListDeskActionPayload` is a container id, the action's name, an index, the new
   ghost and the key the screen saw (each a flag and an `ItemStack.OPTIONAL_STREAM_CODEC` stack, so a crafted empty
   stack reads as no key) and an amount, so it can carry a client-chosen ghost of any size (NeoForge splits a large
-  payload); the server refuses one over 8 KiB after decoding it.
+  payload); the server refuses one over 2 KiB after decoding it.
 * **Edits** (`ListDeskAction`: `ADD_ITEM`, `SET_ITEM`, `REMOVE`, `SET_AMOUNT`, `LOAD`, `LOAD_REPLACE`, `WRITE`,
   `WRITE_OVERWRITE`, `CLEAR`) travel as one `ListDeskActionPayload` each; the client never sends a list or a
   `ClipboardContent`. The menu resolves the payload against `player.containerMenu` and its `containerId`, checks reach

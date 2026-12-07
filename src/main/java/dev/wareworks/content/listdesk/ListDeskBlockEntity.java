@@ -49,8 +49,8 @@ import net.neoforged.neoforge.items.ItemStackHandler;
  * <b>Dropping.</b> The clipboard drops only in {@link #destroy()} (a real break, also a sneaking wrench); the list is
  * lost, since the loot table is the plain block. {@link #clearContent()} empties the slot without a drop.
  * <p>
- * <b>Measuring.</b> The list's byte budget measures each ghost encoded for the network
- * ({@link ListDeskClipboard#encodedBytes}). {@link #read} runs inside
+ * <b>Measuring.</b> The list's byte budget measures what each ghost costs a client's NBT read
+ * ({@link ListDeskClipboard#ghostNbtBytes}). {@link #read} runs inside
  * {@code BlockEntity#loadStatic} before the level is set, so the measure uses the level's registries when there is a
  * level, else the registries {@link #read} was handed when they are a {@link RegistryAccess}, else it answers 0
  * (unmeasured) rather than failing.
@@ -306,10 +306,10 @@ public class ListDeskBlockEntity extends SmartBlockEntity implements Clearable, 
 
     // --- measuring -----------------------------------------------------------------------------------------------
 
-    /** The ghost's encoded size, measured with whichever registries are at hand; 0 if none are. Never throws. */
+    /** The ghost's NBT cost, measured with whichever registries are at hand; 0 if none are. Never throws. */
     private int bytesOf(ItemKey key) {
         RegistryAccess registries = level != null ? level.registryAccess() : readRegistries;
-        return registries == null ? 0 : ListDeskClipboard.encodedBytes(key, registries);
+        return registries == null ? 0 : ListDeskClipboard.ghostNbtBytes(key, registries);
     }
 
     /** One clipboard and nothing else; every change marks the desk for saving. */

@@ -17,10 +17,10 @@ import java.util.function.ToIntFunction;
  * {@link #setAmount}) carry the key the editor saw there, and are refused as {@link Edit#STALE} when another key sits there now, so an edit sent
  * from a screen that has not seen a removal yet never hits the wrong line.
  * <p>
- * <b>Byte budget.</b> {@code bytesOf} answers the encoded size of a key; a negative answer means it cannot be measured
- * and counts as too large. A ghost larger than {@link ListDeskLimits#MAX_GHOST_BYTES} is never listed, and the sum
- * over the list never passes {@link ListDeskLimits#MAX_LIST_BYTES}. Each listed key is measured once and its answer
- * kept while it stays listed, so {@link #bytes()} never measures again.
+ * <b>Byte budget.</b> {@code bytesOf} answers the size of a key as the content layer measures it; a negative answer
+ * means it cannot be measured and counts as too large. A ghost larger than {@link ListDeskLimits#MAX_GHOST_BYTES} is
+ * never listed, and the sum over the list never passes {@link ListDeskLimits#MAX_LIST_BYTES}. Each listed key is
+ * measured once and its answer kept while it stays listed, so {@link #bytes()} never measures again.
  *
  * @param <K> item key type
  */
@@ -51,7 +51,10 @@ public final class DeskList<K> {
     private long bytes;
     private int revision;
 
-    /** @param bytesOf the encoded size of a key in bytes; negative if it cannot be measured. Must never throw. */
+    /**
+     * @param bytesOf the size of a key in bytes, as the content layer measures it; negative if it cannot be measured.
+     *                Must never throw.
+     */
     public DeskList(ToIntFunction<K> bytesOf) {
         this.bytesOf = Objects.requireNonNull(bytesOf, "bytesOf");
     }
@@ -213,7 +216,7 @@ public final class DeskList<K> {
         revision++;
     }
 
-    /** The sum of the encoded sizes of the listed ghosts. */
+    /** The sum of the measured sizes of the listed ghosts. */
     public long bytes() {
         return bytes;
     }

@@ -118,25 +118,36 @@ class DeskListTest {
 
     @Test
     void theByteBudgetHolds() {
-        sizes.put("huge", 8_193);
+        int ghost = ListDeskLimits.MAX_GHOST_BYTES;
+        int fit = ListDeskLimits.MAX_LIST_BYTES / ghost;
+        assertTrue(fit >= 2 && fit < ListDeskLimits.MAX_ENTRIES, "the budget, not the entry cap, ends this list");
+        sizes.put("huge", ghost + 1);
         sizes.put("broken", -1);
         assertEquals(Edit.GHOST_TOO_LARGE, list.add("huge"));
-        sizes.put("big", 8_192);
+        sizes.put("big", ghost);
         assertEquals(Edit.CHANGED, list.add("big"));
         assertTrue(list.clear());
 
-        for (int i = 0; i < 33; i++) {
-            sizes.put("b" + i, 8_192);
+        for (int i = 0; i <= fit; i++) {
+            sizes.put("b" + i, ghost);
         }
-        for (int i = 0; i < 32; i++) {
+        for (int i = 0; i < fit; i++) {
             assertEquals(Edit.CHANGED, list.add("b" + i));
         }
-        assertEquals(262_144L, list.bytes());
-        assertEquals(Edit.LIST_TOO_LARGE, list.add("b32"));
+        long full = (long) fit * ghost;
+        assertTrue(full <= ListDeskLimits.MAX_LIST_BYTES && full + ghost > ListDeskLimits.MAX_LIST_BYTES);
+        assertEquals(full, list.bytes());
+        assertEquals(Edit.LIST_TOO_LARGE, list.add("b" + fit));
         assertEquals(Edit.GHOST_TOO_LARGE, list.add("broken"));
-        assertEquals(Edit.CHANGED, list.set(5, "b5", "b32"));
-        assertEquals(262_144L, list.bytes());
-        assertEquals(32, list.size());
+        assertEquals(Edit.CHANGED, list.set(5, "b5", "b" + fit));
+        assertEquals(full, list.bytes());
+        assertEquals(fit, list.size());
+    }
+
+    @Test
+    void theLimitsStayAsDecided() {
+        assertEquals(2 * 1024, ListDeskLimits.MAX_GHOST_BYTES);
+        assertEquals(128 * 1024, ListDeskLimits.MAX_LIST_BYTES);
     }
 
     @Test
@@ -169,20 +180,24 @@ class DeskListTest {
     @Test
     void replaceKeepsTheByteBudget() {
         List<DeskLine<String>> lines = new ArrayList<>();
-        sizes.put("huge", 8_193);
+        int size = ListDeskLimits.MAX_GHOST_BYTES * 7 / 8;
+        int kept = ListDeskLimits.MAX_LIST_BYTES / size;
+        int offered = kept + 4;
+        assertTrue(offered < ListDeskLimits.MAX_ENTRIES, "the budget, not the entry cap, cuts this list");
+        sizes.put("huge", ListDeskLimits.MAX_GHOST_BYTES + 1);
         sizes.put("broken", -1);
         lines.add(new DeskLine<>("huge", 1));
         lines.add(new DeskLine<>("broken", 1));
         List<String> mid = new ArrayList<>();
-        for (int i = 0; i < 40; i++) {
-            sizes.put("m" + i, 7_000);
+        for (int i = 0; i < offered; i++) {
+            sizes.put("m" + i, size);
             mid.add("m" + i);
             lines.add(new DeskLine<>("m" + i, 2));
         }
         list.replace(lines);
-        assertEquals(mid.subList(0, 37), list.lines().stream().map(DeskLine::key).toList());
+        assertEquals(mid.subList(0, kept), list.lines().stream().map(DeskLine::key).toList());
         assertTrue(list.bytes() <= ListDeskLimits.MAX_LIST_BYTES);
-        assertEquals(37L * 7_000, list.bytes());
+        assertEquals((long) kept * size, list.bytes());
         list.bytes();
         list.lines();
         measured.values().forEach(count -> assertEquals(1, count));

@@ -1,5 +1,11 @@
 package dev.wareworks.content.listdesk;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -15,10 +21,12 @@ import dev.wareworks.Wareworks;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.core.listdesk.DeskLine;
 import dev.wareworks.core.listdesk.DeskPages;
-import io.netty.buffer.Unpooled;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
@@ -138,21 +146,39 @@ public final class ListDeskClipboard {
     }
 
     /**
-     * {@code key} encoded as the network sends it ({@code ItemKey.STREAM_CODEC}), in bytes; -1 if it cannot be
-     * encoded. The one measure of the desk's byte budget. Never throws.
+     * What the ghost {@code key} costs a client that reads it: the entry's icon as {@code ClipboardEntry.CODEC} writes
+     * it ({@code ItemStack.OPTIONAL_CODEC}), charged as {@link #nbtReadBytes} charges it. The one measure of the
+     * desk's byte budget (ADR-091 D9); -1 if it cannot be encoded. Never throws.
      */
-    public static int encodedBytes(ItemKey key, RegistryAccess registries) {
+    public static int ghostNbtBytes(ItemKey key, RegistryAccess registries) {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(registries, "registries");
-        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
         try {
-            ItemKey.STREAM_CODEC.encode(buffer, key);
-            return buffer.readableBytes();
+            return ItemStack.OPTIONAL_CODEC.encodeStart(registries.createSerializationContext(NbtOps.INSTANCE),
+                    key.toStack()).result().map(ListDeskClipboard::nbtReadBytes).map(Math::toIntExact).orElse(-1);
         } catch (RuntimeException e) {
             Wareworks.LOGGER.warn("Could not measure a ghost for a list desk", e);
             return -1;
-        } finally {
-            buffer.release();
+        }
+    }
+
+    /**
+     * What reading {@code tag} charges against an {@code NbtAccounter}'s quota, the 2 MiB of one
+     * {@code FriendlyByteBuf#readNbt}: the tag written as binary NBT and read back with an unlimited accounter. Under
+     * NeoForge a string costs 38 bytes and its UTF-8 length (one byte per ASCII character, up to three per character
+     * beyond), a compound 50 bytes and per entry 44, its key's UTF-8 length and its value, so data made of many tiny
+     * tags costs many times its size on the network. Throws if the tag cannot be written or read.
+     */
+    public static long nbtReadBytes(Tag tag) {
+        Objects.requireNonNull(tag, "tag");
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            NbtIo.writeAnyTag(tag, new DataOutputStream(bytes));
+            NbtAccounter accounter = NbtAccounter.unlimitedHeap();
+            NbtIo.readAnyTag(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())), accounter);
+            return accounter.getUsage();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
