@@ -1,6 +1,7 @@
 package dev.wareworks;
 
 import dev.wareworks.client.gui.ListDeskScreen;
+import dev.wareworks.config.WareworksClientConfig;
 import dev.wareworks.client.gui.WarehouseTerminalScreen;
 import dev.wareworks.client.selector.RecipeSlipTooltip;
 import dev.wareworks.client.handtruck.HandTruckClientEvents;
@@ -16,6 +17,7 @@ import net.createmod.ponder.foundation.PonderIndex;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.loading.FMLLoader;
@@ -29,7 +31,8 @@ import net.neoforged.neoforge.common.NeoForge;
  */
 @Mod(value = Wareworks.ID, dist = Dist.CLIENT)
 public final class WareworksClient {
-    public WareworksClient(IEventBus modEventBus) {
+    public WareworksClient(IEventBus modEventBus, ModContainer container) {
+        WareworksClientConfig.register(container);
         // Partial models must exist before model baking (ADR-013); the constructor runs before the first resource reload.
         WareworksPartialModels.init();
         modEventBus.addListener(WareworksClient::onClientSetup);
