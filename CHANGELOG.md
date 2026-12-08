@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Crane lights: a status lamp on every Stacker Crane and a Crane Beacon
+  ([issue #65](https://github.com/Richie1710/create-wareworks/issues/65)).** Every crane has a small **status lamp**
+  on its chassis: **green** when it is ready, **yellow** while it works, **blinking red** on a fault (a network that
+  is overstressed, a chunk that is not loaded, a crane that has made no progress for 5 seconds because a rail is
+  missing, its load has nowhere to go or it is held up by another crane for that long), and **dark** without
+  rotation: no power, no light. The new **Crane Beacon** is a turning warning light for the top of the mast: use it on
+  a crane dock to fit it (one per crane, nothing to open or see on the dock; goggles name its colour) and take it out
+  again with a Wrench, with its colour. It turns with a faint beam while the crane works, glows dimly and stands still
+  when it is ready, is off without rotation and **turns red on a fault**. Undyed it is industrial yellow; **dye it
+  like leather armour** in a crafting grid to tell your cranes apart. Breaking the dock drops the beacon, and a
+  schematic carries it. Recipe: glass pane over glowstone dust over a brass plate. The lights are only drawn, never
+  real light, so nothing around the crane gets brighter and shader packs may show them flat. Crane doors and mast
+  heights are unchanged. A Ponder scene shows it. There is a new client option in `wareworks-client.toml`,
+  `rendering.showCraneLights` (default on), that switches all crane lights off for you only.
 - **List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59)): write item lists onto a
   clipboard, without a warehouse.** Put a Create **Clipboard** into the desk's slot, click items into its list (with an
   item on the cursor, or Shift-click one in your inventory; only a ghost is taken, the real item stays where it is) and

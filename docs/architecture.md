@@ -9714,6 +9714,78 @@ of read accounting on one stack, below a quarter of the 2 MiB read quota (D9); l
 `TerminalListGameTests#terminalListOrdersAListDeskClipboard`; visual scenarios `listdesk` and `listdesk-jei`; the
 `blocks`, `tooltips` and `ponder` scenarios with the new block and scene.
 
+### ADR-092 — Crane lights: a status lamp on every crane, a Crane Beacon in the dock's invisible upgrade slot, the first client config ([issue #65](https://github.com/Richie1710/create-wareworks/issues/65))
+
+*Context:* a player asked for lights on the stacker crane: status colours and a lamp that can be seen in the dark,
+without real light (it costs the server, and light blocks that follow a crane would orphan). Facts read in the code
+before the design: the client already knows pose, target, phase and pause reason of every crane in view (the dock's
+packet), but not that a single crane with a job is making no progress (the server sorts that as `BLOCKED`, for the
+goggles only); `showClientPose` (Ponder, scenarios) sets no job; the mast head is 7 px high and every crane door is cut
+to it (issue #66, ADR-090), so a lamp above it would make every standing door too low; the rack kits (ADR-083/084) are
+the pattern for an item used on a block; the mod had no client config.
+
+*Options:* a visible upgrade field on the dock (the top face holds the mast-height value box already: dropped); real
+light with light blocks (cost and orphans: dropped); **an invisible slot in the dock, the beacon on the mast as its
+only sign** (chosen).
+
+*Decision:*
+
+* **D1 Drawn light only.** Nothing in the world gets brighter: no light blocks, no light level. The lamps are drawn
+  with `LightTexture.FULL_BRIGHT`, an additive glow and a faint turning beam (`StackerCraneRenderer`, one extra
+  additive pass after the held items). Shaders may show them flat (no shader support is promised).
+* **D2 Four states from one pure function.** `core.crane.CraneLamp.of` gives `DARK` (pause `NO_ROTATION` or
+  `SPEED_FACTOR_ZERO`: **no rotation, no light**, status lamp and beacon off), `FAULT` (`OVERSTRESSED`,
+  `CHUNK_NOT_LOADED`, stuck, or traffic line `STRANDED`), `WORKING` (a job, a phase other than `IDLE`, or a pose that is
+  not the target; `WAITING_FOR_TARGET` and `REROUTE` alone count as working, they are the normal way of serving a
+  full station) and `READY`. Colours: green `0x40FF40` ready, yellow `0xFFC000` working, red `0xFF2020` blinking 10
+  ticks on and 10 off by game time for a fault.
+* **D3 A stuck clock on the server, one boolean on the wire.** `CraneStuckClock` counts ticks in which a crane with a
+  job is in a motion phase and its pose does not change, in `HOLDING`/`REROUTE` without a drop (the two alternate, so
+  the clock runs across both) and while it waits for another crane's rail; `STUCK_TICKS = 100`. It is never saved and a
+  packet goes out only when the flag changes. A normal crane never reaches 100, a crane at a missing rail or with a
+  full warehouse does. `WAITING_FOR_TARGET`, `PICK`/`DROP` and a paused crane do not run it.
+* **D4 The status lamp is on every crane**, small, on the chassis front over the east buffer, not higher than the
+  drive cog; it grows no bounding box and changes no clearance (`CraneModelLayoutTest`).
+* **D5 The Crane Beacon is an item, one per crane, in an invisible upgrade slot of the dock.** `CraneUpgrades#fit` runs
+  from `CraneBeaconItem#onItemUseFirst` with the rack kits' protection checks; a second beacon is refused in the
+  action bar and nothing is used up; creative mode uses none up. A wrench on the dock takes it out (with its colour);
+  without a beacon the wrench turns the aisle as before; a sneaking wrench takes it out first, and the beacon goes
+  back if the break is cancelled. Breaking the dock drops it once; `clearContent` empties the slot. The slot is a list
+  (`Upgrades`, written only while it is not empty, in saves, client packets and schematics), so later upgrades fit; the
+  schematic reads it before its early return and a print asks the cannon for the item. The goggles name its colour.
+  Recipe: glass pane over glowstone dust over a brass plate. `WareworksNetwork.VERSION` 33 to 34 (new item).
+* **D6 Colour is vanilla dyeing.** The item is in `#minecraft:dyeable`, so `ArmorDyeRecipe` dyes it into
+  `DYED_COLOR` (and mixes); undyed it is industrial yellow `0xFFB000`. A client item colour handler tints the icon's
+  dome. A fault draws the beacon red whatever its dye; ready dims it to 40 % and stops it; working turns it one
+  revolution per 20 ticks, with the beam; dark leaves it unlit.
+* **D7 It sits inside the 7 px of the mast head.** Mount in front of the cap (z below 11 px), top at most 7 px, inside
+  the 9 px turning sweep. Crane doors, `CraneDoorLayoutTest#theLipClearsTheMastTop` (extended to the light parts) and
+  every door a player has built are unchanged. A beam is drawn geometry: it is hidden by solid blocks but is drawn
+  through the open slots of a door's wall, it is not stopped by the door's cells (manual check 555).
+* **D8 The first client config.** `wareworks-client.toml` (`WareworksClientConfig`, registered from the
+  `WareworksClient` constructor), key `rendering.showCraneLights`, default true; off draws no lamp, no glow and no
+  beam, and the fitted beacon stays fitted. The getter falls back to the default while the config is not loaded.
+  Ponder draws the lights as well; so do Flywheel on and off.
+* **D9 The kept additive type, and why.** The glows use Create's own `RenderTypes.additive()`, which also writes
+  depth. Glass and water behind a glow or beam lose their few pixels there, because block entities are drawn before
+  the translucent terrain. A type that writes colour only drew glass and water *over* the beam and made it a dull
+  grey stick in front of a tank (measured on the pixels in the `cranelights` scenario), so it was dropped. A cleaner fix
+  would store the glow poses and draw them at `RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS` (Ponder levels
+  and Fabulous graphics need care); *possible follow-up* if it shows up in play. Beam brightness 45 % of the dome's
+  colour (30 % read as brown wood at night).
+* **D10 Dev hook.** `StackerCraneBlockEntity#recordDrawn` keeps what the renderer drew per frame, only after a
+  watcher called `resetDrawn()` (no list otherwise) and until `stopDrawn()`; the `cranelights` scenario checks every
+  frame against `CraneLampColors`. A client-only `showClientPause` lets Ponder show the dark and the fault state.
+
+*Not done in this version:* real light, a shader integration, a visible upgrade field, further upgrades, a config key
+for the 100 ticks.
+
+*Consequences:* a crane with no beacon still shows its status lamp, with the config on. Every crane packet carries one
+more boolean and the beacon stack (only while fitted); nothing else costs the server. *Tests:* JUnit `CraneLampTest`,
+`CraneStuckClockTest`, `CraneLampColorsTest`, `CraneModelLayoutTest`, `CraneDoorLayoutTest`, `LangConsistencyTest`;
+GameTests `CraneBeaconGameTests`, `CraneLampGameTests`; visual scenarios `cranelights`, `poses`, `cranedoor`, `blocks`,
+`tooltips`, `ponder`; `runRobustnessTest` (crane persistence changed).
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).

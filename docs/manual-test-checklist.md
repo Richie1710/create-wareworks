@@ -4335,3 +4335,42 @@ you get tired of waiting, and put it back before judging check 160.
      `listDeskListTravelsOnlyInTheInstantUpload`): the ordinary save prints an empty desk and leaves the standing desk's
      list as it was; the instant upload prints the list and replaces the standing desk's list; neither print carries a
      clipboard or takes one away. **Does the README's wording match what you see?**
+
+## CF. Crane lights ([issue #65](https://github.com/Richie1710/create-wareworks/issues/65))
+
+> A status lamp on every stacker crane and the Crane Beacon item in the dock's invisible upgrade slot (ADR-092,
+> `docs/stacker-crane.md` §7.2). `CraneLampTest`, `CraneStuckClockTest`, `CraneLampColorsTest`, `CraneModelLayoutTest`
+> and `CraneDoorLayoutTest` check the rules and the geometry, `CraneLampGameTests` and `CraneBeaconGameTests` the
+> server side, and the `cranelights` scenario compares every drawn frame with the rules (30 checks, 24 shots). What
+> only eyes can judge is below.
+
+549. **Lights in the dark.** At night (or in a cave with every torch removed) watch a crane with a fitted beacon work an
+     order. **Is the status lamp yellow while it moves, green when it stands, and does the beacon turn with a faint
+     beam that you see from across the hall? Does nothing around it get brighter (no real light)?**
+550. **Fault and no power.** Remove a water wheel so the crane is overstressed: **does the lamp blink red (about one
+     second on, one off) and the beacon turn red whatever its dye?** Stop the motor: **are the lamp and the beacon dark?**
+     Mine out a rail in front of a working crane: **does the lamp turn red after about 5 seconds, and green or yellow
+     again when you put the rail back?** A busy two-crane aisle must not flicker red at ordinary meetings.
+551. **Dye colours.** Dye beacons red, blue and green in a crafting grid, also mixed (two dyes), and fit each on its own
+     crane. **Is each recognisable at night, and does the item's dome show the same colour in your hand and in the
+     creative tab?** An undyed one is industrial yellow.
+552. **Fitting and taking out.** Click a dock with a beacon: one is used up (none in creative mode). A second click
+     says it is already fitted and uses nothing. A Wrench takes it out with its colour; a Wrench on a dock without one
+     still turns the aisle. Break the dock: the beacon drops once. **Do the goggles on the dock name the colour?**
+553. **Shaders (Iris).** Load a shader pack and look at the lamps, the glow and the beam in the dark and by day.
+     **Do they still read as lights (the spec only promises "may look flat")? Does anything flicker or vanish?**
+554. **The client switch.** Set `rendering.showCraneLights = false` in `config/wareworks-client.toml` (and in the mod's
+     config screen if it shows one). **Are lamp, glow and beam gone from every crane, the beacon still fitted
+     (goggles), and back after switching it on?**
+555. **Beam through the wall at a crane door.** Put a beacon on a crane that drives through a crane door of the
+     default height, so the mast top is at the lintel. **The beam is drawn geometry and may be seen through the stone
+     wall beside the door at mast-top height. Is that acceptable to you, or too distracting?**
+556. **Dim ready beacon and dark beacon.** At night, compare a ready crane (dim dome) with one without rotation
+     (unlit dome). **The two domes look much alike; the status lamp (green against dark) tells them apart. Is that
+     enough?**
+557. **Glass and water behind a glow.** Stand a pane of stained glass or a water pool right behind the lamp's glow and
+     the turning beam. **A few pixels of the glass or water directly behind the glow or the beam are not drawn (the
+     glow layer writes depth). Do you notice it at normal size? If so, the follow-up is to draw glows after the
+     translucent terrain.**
+558. **The Ponder scene.** Hold W on the Crane Beacon. **Does it show the lamp colours, fitting, no power, a fault,
+     taking it out with a Wrench and a dyed beacon, and is every text readable in German and Spanish?**
