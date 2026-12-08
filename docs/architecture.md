@@ -9745,7 +9745,8 @@ only sign** (chosen).
   the clock runs across both) and while it waits for another crane's rail; `STUCK_TICKS = 100`. It is never saved and a
   packet goes out only when the flag changes. A normal crane never reaches 100; a crane that cannot finish its trip
   because its load has nowhere to go does (`CraneLampGameTests#cutOffCraneWithNowhereToGoGetsStuck`). A cut rail alone
-  is not stuck: the crane takes another way (`#brokenRailAloneReroutesWithoutGettingStuck`). `WAITING_FOR_TARGET`, `PICK`/`DROP` and a paused crane do not run it.
+  is not stuck: the crane takes another way (`#brokenRailAloneReroutesWithoutGettingStuck`). `WAITING_FOR_TARGET`,
+  `PICK`/`DROP` and a paused crane do not run it.
 * **D4 The status lamp is on every crane**, small, on the chassis front over the east buffer, not higher than the
   drive cog; it grows no bounding box and changes no clearance (`CraneModelLayoutTest`).
 * **D5 The Crane Beacon is an item, one per crane, in an invisible upgrade slot of the dock.** `CraneUpgrades#fit` runs

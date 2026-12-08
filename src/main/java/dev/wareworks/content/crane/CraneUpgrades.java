@@ -24,7 +24,7 @@ import net.neoforged.neoforge.event.EventHooks;
  * <p>
  * <b>Fitting</b> is a click with the beacon on the dock ({@link #fit}, from {@code CraneBeaconItem#onItemUseFirst}, so
  * it comes before the dock's own use). It passes the same protection checks as a rack upgrade kit
- ({@code BayUpgrades#mayChange}): the level's {@code mayInteract}, the player's {@code mayUseItemAt} and adventure
+ * ({@code BayUpgrades#mayChange}): the level's {@code mayInteract}, the player's {@code mayUseItemAt} and adventure
  * mode, then the place event ({@code EventHooks#onBlockPlace}) claim mods and loggers hook. A dock that already has a
  * beacon refuses a second one in the action bar and nothing is used up; a crane at work may get one. A creative player
  * keeps the beacon in hand.
