@@ -60,14 +60,16 @@ public final class CraneLampColors {
     }
 
     /**
-     * The beacon's turn in degrees ({@code 0..360}) at {@code renderTime} ticks (partial ticks included): one
-     * revolution per {@value #TICKS_PER_TURN} ticks while it turns, 0 otherwise.
+     * The beacon's turn in degrees ({@code 0..360}) at {@code ticks} whole ticks plus {@code partialTicks}: one
+     * revolution per {@value #TICKS_PER_TURN} ticks while it turns, 0 otherwise. The whole ticks are reduced modulo one
+     * revolution first, so a large tick count costs no float precision.
      */
-    public static float beaconAngle(CraneLampState state, float renderTime) {
+    public static float beaconAngle(CraneLampState state, long ticks, float partialTicks) {
         if (!turns(state))
             return 0.0F;
         float degreesPerTick = FULL_TURN_DEGREES / TICKS_PER_TURN;
-        float angle = (renderTime * degreesPerTick) % FULL_TURN_DEGREES;
+        float angle = (Math.floorMod(ticks, (long) TICKS_PER_TURN) + partialTicks) * degreesPerTick;
+        angle %= FULL_TURN_DEGREES;
         return angle < 0.0F ? angle + FULL_TURN_DEGREES : angle;
     }
 

@@ -64,19 +64,21 @@ class CraneLampColorsTest {
     @Test
     void theBeaconTurnsEighteenDegreesPerTickOnlyWhileItWorksOrIsStuck() {
         for (CraneLampState state : new CraneLampState[] {CraneLampState.WORKING, CraneLampState.FAULT}) {
-            assertEquals(0.0F, CraneLampColors.beaconAngle(state, 0.0F), EPSILON);
-            assertEquals(18.0F, CraneLampColors.beaconAngle(state, 1.0F), EPSILON);
-            assertEquals(9.0F, CraneLampColors.beaconAngle(state, 0.5F), EPSILON, "partial ticks turn it smoothly");
-            assertEquals(180.0F, CraneLampColors.beaconAngle(state, 10.0F), EPSILON);
-            assertEquals(18.0F, CraneLampColors.beaconAngle(state, 21.0F), EPSILON, "one revolution per 20 ticks");
-            float late = CraneLampColors.beaconAngle(state, 123_457.25F);
+            assertEquals(0.0F, CraneLampColors.beaconAngle(state, 0, 0.0F), EPSILON);
+            assertEquals(18.0F, CraneLampColors.beaconAngle(state, 1, 0.0F), EPSILON);
+            assertEquals(9.0F, CraneLampColors.beaconAngle(state, 0, 0.5F), EPSILON, "partial ticks turn it smoothly");
+            assertEquals(180.0F, CraneLampColors.beaconAngle(state, 10, 0.0F), EPSILON);
+            assertEquals(18.0F, CraneLampColors.beaconAngle(state, 21, 0.0F), EPSILON, "one revolution per 20 ticks");
+            float late = CraneLampColors.beaconAngle(state, 1_727_999L, 0.25F);
             assertTrue(late >= 0.0F && late < 360.0F, "stays in one revolution: " + late);
+            assertEquals(CraneLampColors.beaconAngle(state, 19, 0.25F), late, EPSILON, "a whole tick count of any size");
+            assertEquals(4.5F, CraneLampColors.beaconAngle(state, 1_000_000_000_000L, 0.25F), EPSILON);
             assertTrue(CraneLampColors.beamVisible(state), state + " throws the beam");
         }
         for (CraneLampState state : new CraneLampState[] {CraneLampState.READY, CraneLampState.DARK}) {
-            float first = CraneLampColors.beaconAngle(state, 0.0F);
-            for (float time = 0.0F; time < 40.0F; time += 0.75F)
-                assertEquals(first, CraneLampColors.beaconAngle(state, time), EPSILON, state + " stands still");
+            float first = CraneLampColors.beaconAngle(state, 0, 0.0F);
+            for (int time = 0; time < 40; time++)
+                assertEquals(first, CraneLampColors.beaconAngle(state, time, 0.5F), EPSILON, state + " stands still");
             assertFalse(CraneLampColors.beamVisible(state), state + " throws no beam");
         }
     }

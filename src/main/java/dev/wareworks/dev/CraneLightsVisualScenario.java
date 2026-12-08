@@ -1285,6 +1285,11 @@ public final class CraneLightsVisualScenario implements VisualScenario {
             if (running)
                 NeoForge.EVENT_BUS.unregister(listener);
             running = false;
+            ClientLevel level = Minecraft.getInstance().level;
+            if (level != null && origin != null)
+                for (KnownDock dock : DOCKS)
+                    if (level.getBlockEntity(origin.offset(dock.pos())) instanceof StackerCraneBlockEntity crane)
+                        crane.stopDrawn();
         }
 
         void beginWindow() {

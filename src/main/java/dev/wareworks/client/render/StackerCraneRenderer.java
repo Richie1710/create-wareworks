@@ -91,7 +91,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
     /** Offset from a part's lower bound to the point whose block gives its light. */
     private static final double BLOCK_HALF = 0.5;
     private static final int ITEM_SEED = 0;
-    /** Glows and the beam are drawn only this close to the camera, like Create's Nixie tube glow. */
+    /** Glows and the beam are drawn only this close to the camera, a bit closer than Create's Nixie tube glow (96). */
     private static final int GLOW_VIEW_DISTANCE = 64;
     /** The lens of a status lamp that is off: a dark glass in the world's light. */
     private static final int LAMP_OFF_COLOR = 0x3A3A3A;
@@ -260,9 +260,9 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
             ItemStack fitted = crane.beacon();
             if (fitted.isEmpty())
                 return new Lamps(status, false, 0, false, 0.0F, false);
-            float renderTime = AnimationTickHolder.getRenderTime(level);
             return new Lamps(status, true, CraneLampColors.beaconColor(lamp, CraneBeaconItem.colorOf(fitted)),
-                    CraneLampColors.beaconLit(lamp), CraneLampColors.beaconAngle(lamp, renderTime) * DEGREES_TO_RADIANS,
+                    CraneLampColors.beaconLit(lamp), CraneLampColors.beaconAngle(lamp, AnimationTickHolder.getTicks(level),
+                            AnimationTickHolder.getPartialTicks(level)) * DEGREES_TO_RADIANS,
                     CraneLampColors.beamVisible(lamp));
         }
     }

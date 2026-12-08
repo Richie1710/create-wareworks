@@ -308,7 +308,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private ItemStack beacon = ItemStack.EMPTY;
     /** Whether a dev watcher asked for lamp draw records ({@link #resetDrawn()}); nothing is kept before that. */
     private boolean recordingDrawn;
-    private final List<DrawnLamps> drawn = new ArrayList<>();
+    /** Created by the first {@link #resetDrawn()}, dropped by {@link #stopDrawn()}: no list on a normal dock. */
+    @Nullable
+    private List<DrawnLamps> drawn;
     private int drawnCount;
     /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
@@ -2181,7 +2183,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         if (!recordingDrawn)
             return;
         drawnCount++;
-        if (drawn.size() < MAX_RECORDED_FRAMES)
+        if (drawn != null && drawn.size() < MAX_RECORDED_FRAMES)
             drawn.add(lamps);
     }
 
@@ -2192,7 +2194,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     /** The frames recorded since the last {@link #resetDrawn()} (at most {@value #MAX_RECORDED_FRAMES}). */
     public List<DrawnLamps> drawnSinceReset() {
-        return List.copyOf(drawn);
+        return drawn == null ? List.of() : List.copyOf(drawn);
     }
 
     /** How many frames were drawn since the last {@link #resetDrawn()}, also past the recorded ones. */
@@ -2203,7 +2205,16 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     /** Forgets the recorded frames and starts recording. */
     public void resetDrawn() {
         recordingDrawn = true;
+        if (drawn == null)
+            drawn = new ArrayList<>();
         drawn.clear();
+        drawnCount = 0;
+    }
+
+    /** Stops recording and drops what was kept, so nothing is built per frame any more. */
+    public void stopDrawn() {
+        recordingDrawn = false;
+        drawn = null;
         drawnCount = 0;
     }
 }
