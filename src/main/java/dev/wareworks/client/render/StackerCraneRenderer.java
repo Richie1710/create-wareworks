@@ -20,6 +20,7 @@ import dev.wareworks.content.controller.WarehouseLayout;
 import dev.wareworks.content.crane.ClientDockIndex;
 import dev.wareworks.content.crane.CraneBeaconItem;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
+import dev.wareworks.content.crane.StackerCraneBlockEntity.DrawnLamps;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.crane.CraneLampState;
 import dev.wareworks.core.crane.CranePose;
@@ -73,8 +74,11 @@ import net.minecraft.world.phys.Vec3;
  * Crane lights (issue #65): the status lamp on the chassis and a fitted Crane Beacon on the mast head are part of that
  * cutout batch, drawn full-bright ({@link LightTexture#FULL_BRIGHT}, no diffuse shading) and tinted at run time like
  * Create's Nixie tubes; their glows and the beacon's beam come after the held items in Create's additive layer
- * ({@link RenderTypes#additive()}), only within {@value #GLOW_VIEW_DISTANCE} blocks of the camera. No light level of the
- * world changes. The client config {@code showCraneLights} turns all of it off ({@link WareworksClientConfig}).
+ * ({@link RenderTypes#additive()}), only within {@value #GLOW_VIEW_DISTANCE} blocks of the camera. That layer writes
+ * depth, so translucent terrain behind a glow (drawn later) is missing in the glow's few pixels; a layer without depth
+ * writes was tried and is worse: glass and water drawn later grey out a beam in front of them (issue #65, the
+ * {@code cranelights} scenario). No light level of the world changes. The client config {@code showCraneLights} turns
+ * all of it off ({@link WareworksClientConfig}).
  */
 public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBlockEntity> {
     /** Vanilla's block entity view distance, measured from the dock. */
@@ -91,8 +95,11 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
     private static final int GLOW_VIEW_DISTANCE = 64;
     /** The lens of a status lamp that is off: a dark glass in the world's light. */
     private static final int LAMP_OFF_COLOR = 0x3A3A3A;
-    /** Brightness of the beam against the dome's colour, in percent: a faint fan (the model fades it outwards). */
-    private static final int BEAM_BRIGHTNESS_PERCENT = 30;
+    /**
+     * Brightness of the beam against the dome's colour, in percent: a faint fan (the model fades it outwards). At 30 the
+     * default amber came out brown at night and the beam read as a wooden slat (the {@code cranelights} scenario).
+     */
+    private static final int BEAM_BRIGHTNESS_PERCENT = 45;
     /** Brightness of the glows against the lens colour, in percent. */
     private static final int GLOW_BRIGHTNESS_PERCENT = 80;
     private static final float DEGREES_TO_RADIANS = (float) (Math.PI / 180.0);
@@ -135,8 +142,14 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         renderBase(crane, state, pose, lights, ms, geometry);
         renderMast(state, pose, mastHeight, lights, ms, geometry);
         Lamps lamps = WareworksClientConfig.showCraneLights() ? Lamps.of(crane, level) : null;
+        boolean glows = lamps != null && glowInView(level, crane.getBlockPos(), offset, partialTicks);
         if (lamps != null)
             renderLamps(lamps, state, mastHeight, lights, ms, geometry);
+        if (crane.isRecordingDrawn())
+            crane.recordDrawn(lamps == null ? DrawnLamps.hidden(level.getGameTime(), partialTicks)
+                    : new DrawnLamps(true, lamps.status(), lamps.hasBeacon(), lamps.beacon(), lamps.beaconLit(),
+                            glows && lamps.hasBeacon() && lamps.beaconLit() && lamps.beam(), level.getGameTime(),
+                            partialTicks));
 
         ms.pushPose();
         ms.translate(0.0, pose.y(), 0.0);
@@ -158,7 +171,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         ms.popPose();
 
         // After the items as well: the additive layer is another render type of the buffer source.
-        if (lamps != null && glowInView(level, crane.getBlockPos(), offset, partialTicks))
+        if (glows)
             renderGlows(lamps, state, mastHeight, ms, buffer.getBuffer(RenderTypes.additive()));
         ms.popPose();
     }

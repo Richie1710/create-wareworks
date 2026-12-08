@@ -306,6 +306,10 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private boolean clientStuck;
     /** The fitted Crane Beacon (count 1, with its colour), or {@link ItemStack#EMPTY}; saved and synced. */
     private ItemStack beacon = ItemStack.EMPTY;
+    /** Whether a dev watcher asked for lamp draw records ({@link #resetDrawn()}); nothing is kept before that. */
+    private boolean recordingDrawn;
+    private final List<DrawnLamps> drawn = new ArrayList<>();
+    private int drawnCount;
     /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
      * visual — never saved, never synced — and the only thing that can turn the wheels correctly now that
@@ -2148,5 +2152,58 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             tooltip.addAll(kineticStats);
         }
         return true;
+    }
+
+    // --- dev hooks (the cranelights screenshot scenario) ---------------------------------------------------------
+
+    /** Frames {@link #recordDrawn} keeps after a {@link #resetDrawn()}; later frames are only counted. */
+    private static final int MAX_RECORDED_FRAMES = 256;
+
+    /**
+     * What the renderer drew of the crane's lights in one frame (dev hook, crane lights): whether the lights were drawn
+     * at all ({@code false} while the client config hides them), the status lens colour ({@code 0} for the dark lens
+     * of a lamp that is off), whether a beacon was drawn, its dome colour, whether it glowed, whether its beam was
+     * drawn, and the level's game time and partial tick of the frame.
+     */
+    public record DrawnLamps(boolean shown, int status, boolean beaconDrawn, int beacon, boolean beaconLit,
+            boolean beam, long gameTime, float partialTicks) {
+        /** A frame in which the client config hid every light. */
+        public static DrawnLamps hidden(long gameTime, float partialTicks) {
+            return new DrawnLamps(false, 0, false, 0, false, false, gameTime, partialTicks);
+        }
+    }
+
+    /**
+     * Render thread only: the renderer drew {@code lamps} in one frame; kept once a watcher has called
+     * {@link #resetDrawn()}, never before, so a normal client keeps nothing.
+     */
+    public void recordDrawn(DrawnLamps lamps) {
+        if (!recordingDrawn)
+            return;
+        drawnCount++;
+        if (drawn.size() < MAX_RECORDED_FRAMES)
+            drawn.add(lamps);
+    }
+
+    /** Whether a watcher asked for draw records, so the renderer need not build one otherwise. */
+    public boolean isRecordingDrawn() {
+        return recordingDrawn;
+    }
+
+    /** The frames recorded since the last {@link #resetDrawn()} (at most {@value #MAX_RECORDED_FRAMES}). */
+    public List<DrawnLamps> drawnSinceReset() {
+        return List.copyOf(drawn);
+    }
+
+    /** How many frames were drawn since the last {@link #resetDrawn()}, also past the recorded ones. */
+    public int drawnCountSinceReset() {
+        return drawnCount;
+    }
+
+    /** Forgets the recorded frames and starts recording. */
+    public void resetDrawn() {
+        recordingDrawn = true;
+        drawn.clear();
+        drawnCount = 0;
     }
 }
