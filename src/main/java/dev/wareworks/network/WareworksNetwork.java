@@ -265,8 +265,12 @@ public final class WareworksNetwork {
      * <p>
      * <b>{@code "33"} is the List Desk</b> (issue #59): {@link ListDeskActionPayload} (client → server) and
      * {@link ListDeskStatePayload} (server → client) are new; nothing else changed shape.
+     * <p>
+     * <b>{@code "34"} is the Crane Beacon</b> (crane lights): a new item ({@code wareworks:crane_beacon}) that an older
+     * client does not know, and the dock's client packet may carry the {@code Upgrades} list and the {@code Stuck}
+     * flag.
      */
-    public static final String VERSION = "33";
+    public static final String VERSION = "34";
 
     private WareworksNetwork() {
     }

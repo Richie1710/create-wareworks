@@ -78,7 +78,7 @@ public final class TooltipsVisualScenario implements VisualScenario {
             "warehouse_crafter_feeder", "recipe_selector", "ender_recipe_selector", "warehouse_stock_keeper",
             "warehouse_optimizer", "warehouse_home_point",
             "schematicannon_requester", "list_desk", "rack_upgrade_kit_andesite", "rack_upgrade_kit_brass",
-            "fluid_bay_upgrade_kit_brass", "hand_truck", "warehouse_remote");
+            "fluid_bay_upgrade_kit_brass", "crane_beacon", "hand_truck", "warehouse_remote");
 
     /** The Shift tooltip of every item in the language measured last, by item path, for the shots after it. */
     private final Map<String, List<Component>> measured = new HashMap<>();

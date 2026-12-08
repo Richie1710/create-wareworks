@@ -241,10 +241,19 @@ public final class WareworksLang {
     public static final String GOGGLES_NO_CONTROLLER = "gui.goggles.no_controller";
     /** {@code "Controller linked"}. */
     public static final String GOGGLES_CONTROLLER_LINKED = "gui.goggles.controller_linked";
+    /** {@code "Beacon: %1$s"}: the dock's fitted Crane Beacon and its colour (a dye name or {@code #RRGGBB}). */
+    public static final String GOGGLES_CRANE_BEACON = "gui.goggles.crane_beacon";
     /** {@code "Mast Height"}: label of the stacker crane's value box. */
     public static final String CRANE_MAST_HEIGHT = "crane.mast_height";
     /** Action bar text when a wrench cannot turn a busy stacker crane dock. */
     public static final String CRANE_ROTATION_LOCKED = "crane.rotation_locked";
+    /**
+     * Action bar text when a Crane Beacon is used on a dock that already has one (crane lights): nothing is used up; to
+     * change the colour, take the beacon out with a wrench, dye it and fit it again.
+     */
+    public static final String CRANE_BEACON_ALREADY_FITTED = "message.crane_beacon_already_fitted";
+    /** Action bar text for a Crane Beacon used on a dock where the player may not change blocks (crane lights). */
+    public static final String CRANE_BEACON_NOT_ALLOWED = "message.crane_beacon_not_allowed";
     /** Action bar text after a wrench closed a warehouse rail. */
     public static final String RAIL_CLOSED = "rail.closed";
     /** Action bar text after a wrench opened a warehouse rail again. */

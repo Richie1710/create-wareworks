@@ -10,19 +10,27 @@ import com.mojang.math.Axis;
 import com.simibubi.create.AllPartialModels;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntityRenderer;
 import com.simibubi.create.foundation.blockEntity.renderer.SafeBlockEntityRenderer;
+import com.simibubi.create.foundation.render.RenderTypes;
 
 import dev.engine_room.flywheel.lib.model.baked.PartialModel;
 import dev.engine_room.flywheel.lib.transform.TransformStack;
+import dev.wareworks.config.WareworksClientConfig;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseLayout;
 import dev.wareworks.content.crane.ClientDockIndex;
+import dev.wareworks.content.crane.CraneBeaconItem;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
+import dev.wareworks.content.crane.StackerCraneBlockEntity.DrawnLamps;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.crane.CraneLampState;
 import dev.wareworks.core.crane.CranePose;
 import dev.wareworks.core.inventory.KeyCount;
+import net.createmod.catnip.animation.AnimationTickHolder;
 import net.createmod.catnip.render.CachedBuffers;
 import net.createmod.catnip.render.SuperByteBuffer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
@@ -62,6 +70,15 @@ import net.minecraft.world.phys.Vec3;
  * <p>
  * All block geometry goes into one {@link RenderType#cutoutMipped()} consumer first; held items are rendered last, because
  * item rendering requests other render types from the buffer source.
+ * <p>
+ * Crane lights (issue #65): the status lamp on the chassis and a fitted Crane Beacon on the mast head are part of that
+ * cutout batch, drawn full-bright ({@link LightTexture#FULL_BRIGHT}, no diffuse shading) and tinted at run time like
+ * Create's Nixie tubes; their glows and the beacon's beam come after the held items in Create's additive layer
+ * ({@link RenderTypes#additive()}), only within {@value #GLOW_VIEW_DISTANCE} blocks of the camera. That layer writes
+ * depth, so translucent terrain behind a glow (drawn later) is missing in the glow's few pixels; a layer without depth
+ * writes was tried and is worse: glass and water drawn later grey out a beam in front of them (issue #65, the
+ * {@code cranelights} scenario). No light level of the world changes. The client config {@code showCraneLights} turns
+ * all of it off ({@link WareworksClientConfig}).
  */
 public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBlockEntity> {
     /** Vanilla's block entity view distance, measured from the dock. */
@@ -74,6 +91,18 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
     /** Offset from a part's lower bound to the point whose block gives its light. */
     private static final double BLOCK_HALF = 0.5;
     private static final int ITEM_SEED = 0;
+    /** Glows and the beam are drawn only this close to the camera, a bit closer than Create's Nixie tube glow (96). */
+    private static final int GLOW_VIEW_DISTANCE = 64;
+    /** The lens of a status lamp that is off: a dark glass in the world's light. */
+    private static final int LAMP_OFF_COLOR = 0x3A3A3A;
+    /**
+     * Brightness of the beam against the dome's colour, in percent: a faint fan (the model fades it outwards). At 30 the
+     * default amber came out brown at night and the beam read as a wooden slat (the {@code cranelights} scenario).
+     */
+    private static final int BEAM_BRIGHTNESS_PERCENT = 45;
+    /** Brightness of the glows against the lens colour, in percent. */
+    private static final int GLOW_BRIGHTNESS_PERCENT = 80;
+    private static final float DEGREES_TO_RADIANS = (float) (Math.PI / 180.0);
     private static final float[] WHEEL_AXLES_Z_PX = {CraneModelLayout.FRONT_WHEEL_Z_PX, CraneModelLayout.REAR_WHEEL_Z_PX};
 
     private final ItemRenderer itemRenderer;
@@ -112,6 +141,17 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
 
         renderBase(crane, state, pose, lights, ms, geometry);
         renderMast(state, pose, mastHeight, lights, ms, geometry);
+        // Ponder's clock in a Ponder scene (it stands still while the game is paused), the client's otherwise.
+        int blinkTicks = AnimationTickHolder.getTicks(level);
+        Lamps lamps = WareworksClientConfig.showCraneLights() ? Lamps.of(crane, level, blinkTicks) : null;
+        boolean glows = lamps != null && glowInView(level, crane.getBlockPos(), offset, partialTicks);
+        if (lamps != null)
+            renderLamps(lamps, state, mastHeight, lights, ms, geometry);
+        if (crane.isRecordingDrawn())
+            crane.recordDrawn(lamps == null ? DrawnLamps.hidden(blinkTicks, partialTicks)
+                    : new DrawnLamps(true, lamps.status(), lamps.hasBeacon(), lamps.beacon(), lamps.beaconLit(),
+                            glows && lamps.hasBeacon() && lamps.beaconLit() && lamps.beam(), blinkTicks,
+                            partialTicks));
 
         ms.pushPose();
         ms.translate(0.0, pose.y(), 0.0);
@@ -132,7 +172,101 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         renderHeldItems(level, crane.goggleInfo().held(), inner, headLight, ms, buffer);
         ms.popPose();
 
+        // After the items as well: the additive layer is another render type of the buffer source.
+        if (glows)
+            renderGlows(lamps, state, mastHeight, ms, buffer.getBuffer(RenderTypes.additive()));
         ms.popPose();
+    }
+
+    /**
+     * The status lamp and, with a beacon fitted, its mount and dome, into the shared cutout batch. A lit lens is drawn
+     * full-bright in its colour; a lamp that is off is a dark lens and a beacon without power its own colour, both in
+     * the world's light.
+     */
+    private static void renderLamps(Lamps lamps, BlockState state, int mastHeight, CraneLight lights, PoseStack ms,
+            VertexConsumer geometry) {
+        SuperByteBuffer lens = part(WareworksPartialModels.CRANE_STATUS_LAMP, state);
+        if (lamps.status() != 0)
+            lens.light(LightTexture.FULL_BRIGHT).disableDiffuse().color(lamps.status());
+        else
+            lens.light(lights.base()).color(LAMP_OFF_COLOR);
+        lens.renderInto(ms, geometry);
+        if (!lamps.hasBeacon())
+            return;
+        float mastTop = (float) CraneModelLayout.mastTopY(mastHeight);
+        int headLight = lights.span(mastTop, mastTop + pixels(CraneModelLayout.MAST_TOP_HEIGHT_PX));
+        part(WareworksPartialModels.CRANE_BEACON_MOUNT, state).translate(0.0F, mastTop, 0.0F).light(headLight)
+                .renderInto(ms, geometry);
+        SuperByteBuffer dome = part(WareworksPartialModels.CRANE_BEACON_DOME, state).translate(0.0F, mastTop, 0.0F)
+                .rotateCentered(lamps.beaconRadians(), Direction.UP);
+        if (lamps.beaconLit())
+            dome.light(LightTexture.FULL_BRIGHT).disableDiffuse();
+        else
+            dome.light(headLight);
+        dome.color(lamps.beacon()).renderInto(ms, geometry);
+    }
+
+    /** The additive glows of the lit status lamp and beacon, and the turning beacon's beam. */
+    private static void renderGlows(Lamps lamps, BlockState state, int mastHeight, PoseStack ms, VertexConsumer additive) {
+        if (lamps.status() != 0) {
+            ms.pushPose();
+            ms.translate(pixels(CraneModelLayout.STATUS_LAMP_X_PX), pixels(CraneModelLayout.STATUS_LAMP_Y_PX),
+                    pixels(CraneModelLayout.STATUS_LAMP_Z_PX));
+            // Create's 1 px glow cube, centred on its origin, scaled in pixels (NixieTubeRenderer#drawTube).
+            part(AllPartialModels.SIGNAL_COMPUTER_WHITE_GLOW, state)
+                    .scale(CraneModelLayout.STATUS_LAMP_GLOW_WIDTH_PX, CraneModelLayout.STATUS_LAMP_GLOW_HEIGHT_PX,
+                            CraneModelLayout.STATUS_LAMP_GLOW_DEPTH_PX)
+                    .light(LightTexture.FULL_BRIGHT).disableDiffuse()
+                    .color(CraneLampColors.scaled(lamps.status(), GLOW_BRIGHTNESS_PERCENT)).renderInto(ms, additive);
+            ms.popPose();
+        }
+        if (!lamps.hasBeacon() || !lamps.beaconLit())
+            return;
+        float mastTop = (float) CraneModelLayout.mastTopY(mastHeight);
+        part(WareworksPartialModels.CRANE_BEACON_GLOW, state).translate(0.0F, mastTop, 0.0F)
+                .rotateCentered(lamps.beaconRadians(), Direction.UP).light(LightTexture.FULL_BRIGHT).disableDiffuse()
+                .color(CraneLampColors.scaled(lamps.beacon(), GLOW_BRIGHTNESS_PERCENT)).renderInto(ms, additive);
+        if (!lamps.beam())
+            return;
+        part(WareworksPartialModels.CRANE_BEACON_BEAM, state).translate(0.0F, mastTop, 0.0F)
+                .rotateCentered(lamps.beaconRadians(), Direction.UP)
+                .translate((float) BLOCK_HALF, 0.0F, (float) BLOCK_HALF)
+                .scale(1.0F, 1.0F, CraneModelLayout.BEACON_BEAM_LENGTH_SCALE)
+                .translate((float) -BLOCK_HALF, 0.0F, (float) -BLOCK_HALF)
+                .light(LightTexture.FULL_BRIGHT).disableDiffuse()
+                .color(CraneLampColors.scaled(lamps.beacon(), BEAM_BRIGHTNESS_PERCENT)).renderInto(ms, additive);
+    }
+
+    /**
+     * Whether the crane is close enough to the camera for its glows. A Ponder scene or any other level that is not the
+     * one the player is in is always close enough: its coordinates are not the camera's world.
+     */
+    private static boolean glowInView(Level level, BlockPos dock, Vec3 offset, float partialTicks) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level != level || minecraft.cameraEntity == null)
+            return true;
+        Vec3 machine = Vec3.atBottomCenterOf(dock).add(offset);
+        return minecraft.cameraEntity.getEyePosition(partialTicks).distanceToSqr(machine)
+                < (double) GLOW_VIEW_DISTANCE * GLOW_VIEW_DISTANCE;
+    }
+
+    /**
+     * What the lamps of one crane show this frame ({@link CraneLampColors}): the status lamp's colour (0 when off), the
+     * beacon's colour, whether it glows, its turn and its beam.
+     */
+    private record Lamps(int status, boolean hasBeacon, int beacon, boolean beaconLit, float beaconRadians,
+            boolean beam) {
+        static Lamps of(StackerCraneBlockEntity crane, Level level, int blinkTicks) {
+            CraneLampState lamp = crane.lampState();
+            int status = CraneLampColors.statusColor(lamp, blinkTicks);
+            ItemStack fitted = crane.beacon();
+            if (fitted.isEmpty())
+                return new Lamps(status, false, 0, false, 0.0F, false);
+            return new Lamps(status, true, CraneLampColors.beaconColor(lamp, CraneBeaconItem.colorOf(fitted)),
+                    CraneLampColors.beaconLit(lamp), CraneLampColors.beaconAngle(lamp, blinkTicks,
+                            AnimationTickHolder.getPartialTicks(level)) * DEGREES_TO_RADIANS,
+                    CraneLampColors.beamVisible(lamp));
+        }
     }
 
     /** Chassis, both wheels (turned by the travelled distance) and the drive cog (turned with the kinetic network). */

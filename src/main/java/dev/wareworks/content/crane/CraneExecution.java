@@ -34,6 +34,7 @@ import dev.wareworks.core.crane.CranePhase;
 import dev.wareworks.core.crane.CranePose;
 import dev.wareworks.core.crane.CraneState;
 import dev.wareworks.core.crane.CraneStateMachine;
+import dev.wareworks.core.crane.CraneStuckClock;
 import dev.wareworks.core.crane.CraneThroughput;
 import dev.wareworks.core.crane.CraneTickMotion;
 import dev.wareworks.core.crane.CraneTimings;
@@ -157,6 +158,13 @@ final class CraneExecution {
      * has not run a single tick would then open with "1 trip" on a machine that has not moved since the world loaded.
      */
     private boolean resuming;
+    /**
+     * Counts the ticks in which the crane could not proceed (crane lights, {@link CraneStuckClock}). Derived, never
+     * saved: a crane that has just loaded starts counting from zero. Clients learn the flag only when it changes.
+     */
+    private final CraneStuckClock stuckClock = new CraneStuckClock();
+    /** Whether a drop or an exchange was reported in the tick being applied; reset at the top of every tick. */
+    private boolean deliveredThisTick;
     private long nextLocationCheckTick = CHECK_NOW;
     private long nextMovingSyncTick = CHECK_NOW;
     private long nextControllerLookupTick = CHECK_NOW;
@@ -189,6 +197,11 @@ final class CraneExecution {
         return pauseReason;
     }
 
+    /** Whether the crane has not been able to proceed for {@link CraneStuckClock#STUCK_TICKS} ticks. */
+    boolean isStuck() {
+        return stuckClock.stuck();
+    }
+
     /** The crane's sounds (motion, arm, transfers; {@code docs/stacker-crane.md} §8). */
     CraneSounds sounds() {
         return sounds;
@@ -206,6 +219,7 @@ final class CraneExecution {
     void onLoaded() {
         resumePending = true;
         syncRequested = true;
+        stuckClock.reset();
         nextLocationCheckTick = CHECK_NOW;
         nextControllerLookupTick = CHECK_NOW;
     }
@@ -256,6 +270,7 @@ final class CraneExecution {
     void tick(Level level) {
         long now = level.getGameTime();
         tickQuarterTurnsSwung = 0.0;
+        deliveredThisTick = false;
         linkControllerIfNeeded(now);
         if (resumePending) {
             resumePending = false;
@@ -301,6 +316,10 @@ final class CraneExecution {
                 || !after.job().equals(before.job()))
             syncRequested = true;
         if (after.isMoving() && now >= nextMovingSyncTick)
+            syncRequested = true;
+        // Crane lights: whether the crane could proceed this tick. Clients are told only when the flag flips.
+        if (stuckClock.tick(new CraneStuckClock.Input(paused, after.job().isPresent(), after.phase(),
+                !before.pose().equals(after.pose()), traffic.step() == TrafficStep.HOLD, deliveredThisTick)))
             syncRequested = true;
         publishIfRequested(level);
     }
@@ -898,6 +917,7 @@ final class CraneExecution {
         // tick run before its own classification, so a delivery in the first tick of a new second is credited to the
         // second before it and forgotten a second early. That is the whole error, it is under one second of
         // attribution, and it is not worth per-tick state to remove.
+        deliveredThisTick = true;
         if (!resuming)
             window.addItems(delivered.delivered());
         boolean requestOpen = crane.linkedControllerEntity()
@@ -917,6 +937,7 @@ final class CraneExecution {
      * they arrive somewhere. Counting them here as well would count one bucket twice.
      */
     private void reportExchanged(CraneEffect.ReportExchanged<ItemKey, RackPosition> exchanged) {
+        deliveredThisTick = true;
         crane.linkedControllerEntity().ifPresent(controller -> controller.onCraneExchanged(crane, exchanged.job(),
                 exchanged.target(), exchanged.formerKey(), exchanged.amount()));
         syncRequested = true;

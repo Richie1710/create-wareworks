@@ -7,6 +7,7 @@ import java.util.StringJoiner;
 import com.simibubi.create.content.kinetics.base.HorizontalKineticBlock;
 
 import dev.wareworks.content.controller.BranchLayout;
+import dev.wareworks.content.crane.CraneBeaconItem;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.WarehouseRailBlock;
 import dev.wareworks.core.address.AisleGeometry;
@@ -17,14 +18,19 @@ import dev.wareworks.core.crane.CranePose;
 import dev.wareworks.core.inventory.KeyCount;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.DyedItemColor;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -42,6 +48,10 @@ import net.minecraft.world.phys.Vec3;
  * <p>
  * Shots per pass: the whole scene from above, one view per crane from in front of it, and a low view of a crane's base on
  * the rail.
+ * <p>
+ * Crane lights (issue #65): every crane shows its status lamp (a shown pose is a working crane: yellow); the north
+ * crane has a blue-dyed Crane Beacon and the south crane an undyed one fitted on the server, so the turning dome and
+ * its beam are in the {@code pose-north} and {@code pose-south} shots.
  */
 public final class CranePosesVisualScenario implements VisualScenario {
     public static final String NAME = "poses";
@@ -56,6 +66,9 @@ public final class CranePosesVisualScenario implements VisualScenario {
     private static final int FULL_STACK = 64;
     private static final int HALF_STACK = 32;
     private static final int FEW_ITEMS = 10;
+    /** {@link Stand#beacon} of a crane without a Crane Beacon, and of one with an undyed beacon. */
+    private static final int NO_BEACON = -2;
+    private static final int UNDYED_BEACON = -1;
 
     /** Camera in front of a crane: this far along the aisle direction, to its right and above its carriage. */
     private static final double FRONT_VIEW_AHEAD = 4.0;
@@ -76,7 +89,17 @@ public final class CranePosesVisualScenario implements VisualScenario {
 
     /** One posed crane. */
     private record Stand(String label, Direction facing, BlockPos dockOffset, CranePose pose, CranePhase phase,
-                         List<KeyCount<Item>> held) {
+                         List<KeyCount<Item>> held, int beacon) {
+        /** The Crane Beacon fitted to this crane: none, undyed, or dyed in this colour. */
+        ItemStack beaconStack() {
+            if (beacon == NO_BEACON)
+                return ItemStack.EMPTY;
+            ItemStack stack = WareworksItems.CRANE_BEACON.asStack();
+            if (beacon != UNDYED_BEACON)
+                stack.set(DataComponents.DYED_COLOR, new DyedItemColor(beacon, true));
+            return stack;
+        }
+
         BranchLayout layout(BlockPos origin) {
             return BranchLayout.of(origin.offset(dockOffset), facing,
                     AisleGeometry.of(RAILS, StackerCraneBlockEntity.DEFAULT_MAST_HEIGHT));
@@ -112,15 +135,17 @@ public final class CranePosesVisualScenario implements VisualScenario {
     private static final List<Stand> STANDS = List.of(
             new Stand("north", Direction.NORTH, new BlockPos(-DOCK_OFFSET, 0, DOCK_OFFSET),
                     new CranePose(2.0, 1.0, CranePose.EXTENDED, Side.LEFT), CranePhase.DROP,
-                    List.of(new KeyCount<>(Items.IRON_INGOT, FULL_STACK), new KeyCount<>(Items.REDSTONE, FEW_ITEMS))),
+                    List.of(new KeyCount<>(Items.IRON_INGOT, FULL_STACK), new KeyCount<>(Items.REDSTONE, FEW_ITEMS)),
+                    DyeColor.BLUE.getTextureDiffuseColor() & 0xFFFFFF),
             new Stand("east", Direction.EAST, new BlockPos(-DOCK_OFFSET, 0, -DOCK_OFFSET),
-                    new CranePose(3.0, 0.0, CranePose.EXTENDED, Side.RIGHT), CranePhase.PICK, List.of()),
+                    new CranePose(3.0, 0.0, CranePose.EXTENDED, Side.RIGHT), CranePhase.PICK, List.of(), NO_BEACON),
             new Stand("south", Direction.SOUTH, new BlockPos(DOCK_OFFSET, 0, -DOCK_OFFSET),
                     new CranePose(1.0, 2.0, 0.5, Side.RIGHT), CranePhase.EXTEND_TARGET,
-                    List.of(new KeyCount<>(Items.DIAMOND, FEW_ITEMS), new KeyCount<>(Items.OAK_PLANKS, FULL_STACK))),
+                    List.of(new KeyCount<>(Items.DIAMOND, FEW_ITEMS), new KeyCount<>(Items.OAK_PLANKS, FULL_STACK)),
+                    UNDYED_BEACON),
             new Stand("west", Direction.WEST, new BlockPos(DOCK_OFFSET, 0, DOCK_OFFSET),
                     new CranePose(2.5, 1.5, CranePose.RETRACTED, Side.LEFT), CranePhase.TRAVEL_TO_TARGET,
-                    List.of(new KeyCount<>(Items.COPPER_INGOT, HALF_STACK))));
+                    List.of(new KeyCount<>(Items.COPPER_INGOT, HALF_STACK)), NO_BEACON));
 
     @Override
     public String name() {
@@ -132,6 +157,7 @@ public final class CranePosesVisualScenario implements VisualScenario {
         script.server("poses: clear the area and build four aisles", CranePosesVisualScenario::build)
                 .serverUntil("poses: wait until every dock counted its rails", CranePosesVisualScenario::docksReady,
                         SCENE_READY_TIMEOUT_TICKS)
+                .server("poses: fit the Crane Beacons", CranePosesVisualScenario::fitBeacons)
                 .until("poses: wait until the client has every dock with its rails", CranePosesVisualScenario::clientReady,
                         SCENE_READY_TIMEOUT_TICKS);
     }
@@ -158,8 +184,10 @@ public final class CranePosesVisualScenario implements VisualScenario {
                 continue;
             }
             CranePose pose = crane.craneState().pose();
-            joiner.add(String.format(Locale.ROOT, "%s=%.1f/%.1f/%.1f%c(H%d,held%d)", stand.label(), pose.x(), pose.y(),
-                    pose.arm(), pose.side().letter(), crane.geometry().height(), crane.goggleInfo().heldCount()));
+            joiner.add(String.format(Locale.ROOT, "%s=%.1f/%.1f/%.1f%c(H%d,held%d,lamp=%s,beacon=%s)", stand.label(),
+                    pose.x(), pose.y(), pose.arm(), pose.side().letter(), crane.geometry().height(),
+                    crane.goggleInfo().heldCount(), crane.lampState(), crane.beacon().isEmpty() ? "none"
+                            : String.format(Locale.ROOT, "%06X", CraneBeaconItem.colorOf(crane.beacon()))));
         }
         return joiner.toString();
     }
@@ -208,6 +236,17 @@ public final class CranePosesVisualScenario implements VisualScenario {
         return true;
     }
 
+    private static void fitBeacons(MinecraftServer server, VisualContext context) {
+        ServerLevel level = server.overworld();
+        for (Stand stand : STANDS) {
+            StackerCraneBlockEntity crane = WareworksBlockEntityTypes.STACKER_CRANE.getNullable(level,
+                    stand.layout(context.origin()).dock());
+            if (crane == null)
+                throw new VisualTestException("no " + stand.label() + " dock to fit a beacon to");
+            crane.setBeacon(stand.beaconStack());
+        }
+    }
+
     // --- client -----------------------------------------------------------------------------------------------------
 
     private static boolean clientReady(VisualContext context) {
@@ -216,7 +255,7 @@ public final class CranePosesVisualScenario implements VisualScenario {
             return false;
         for (Stand stand : STANDS) {
             if (!(level.getBlockEntity(stand.layout(context.origin()).dock()) instanceof StackerCraneBlockEntity crane)
-                    || crane.aisleLength() != RAILS)
+                    || crane.aisleLength() != RAILS || crane.beacon().isEmpty() != (stand.beacon() == NO_BEACON))
                 return false;
         }
         return true;

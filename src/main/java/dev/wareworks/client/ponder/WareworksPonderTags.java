@@ -5,6 +5,7 @@ import com.tterrag.registrate.util.entry.RegistryEntry;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
 import net.createmod.ponder.api.registration.PonderTagRegistrationHelper;
 import net.minecraft.resources.ResourceLocation;
 
@@ -44,6 +45,8 @@ public final class WareworksPonderTags {
                 // The crane door's sill and part go into the rail line (issue #64), so they stand beside the rail.
                 .add(WareworksBlocks.CRANE_DOOR_SILL)
                 .add(WareworksBlocks.CRANE_DOOR)
+                // The Crane Beacon (issue #65) is fitted to the crane's dock, so it stands beside the crane's blocks.
+                .add(WareworksItems.CRANE_BEACON)
                 .add(WareworksBlocks.WAREHOUSE_CONTROLLER)
                 .add(WareworksBlocks.WAREHOUSE_INTERFACE)
                 .add(WareworksBlocks.WAREHOUSE_INPUT)

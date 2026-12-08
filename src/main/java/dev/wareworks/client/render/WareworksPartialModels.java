@@ -37,6 +37,16 @@ public final class WareworksPartialModels {
     public static final PartialModel CRANE_ARM_INNER = block("arm_inner");
     /** Brass handling head at the tip of the inner stage; moves with it. */
     public static final PartialModel CRANE_GRABBER = block("grabber");
+    /** The status lamp's lens on the chassis front (issue #65): drawn full-bright in the state's colour. */
+    public static final PartialModel CRANE_STATUS_LAMP = block("status_lamp");
+    /** The Crane Beacon's bracket, plate, collar and top cap in front of the mast cap (mast cap frame). */
+    public static final PartialModel CRANE_BEACON_MOUNT = block("beacon_mount");
+    /** The Crane Beacon's dome: tinted with its colour and turned about the block's vertical axis. */
+    public static final PartialModel CRANE_BEACON_DOME = block("beacon_dome");
+    /** The additive glow around the dome; turns with it. */
+    public static final PartialModel CRANE_BEACON_GLOW = block("beacon_glow");
+    /** The additive beam the turning beacon throws both ways, stretched to length by the renderer. */
+    public static final PartialModel CRANE_BEACON_BEAM = block("beacon_beam");
 
     /**
      * The deck of a pallet ({@link PalletRenderer}): wooden top boards on three runners, 3 px tall and a block wide,

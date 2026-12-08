@@ -1329,10 +1329,10 @@ public final class BlocksVisualScenario implements VisualScenario {
                 WareworksBlocks.WAREHOUSE_HOME_POINT.asItem(),
                 // The Schematicannon Requester (issue #45), then the List Desk as the last block (issue #59).
                 WareworksBlocks.SCHEMATICANNON_REQUESTER.asItem(), WareworksBlocks.LIST_DESK.asItem(),
-                // Items that are not blocks follow every block: the three upgrade kits (ADR-083), the hand truck
-                // (issue #37) and the Warehouse Remote (issue #44).
+                // Items that are not blocks follow every block: the three upgrade kits (ADR-083), the Crane Beacon,
+                // the hand truck (issue #37) and the Warehouse Remote (issue #44).
                 WareworksItems.RACK_UPGRADE_KIT_ANDESITE.asItem(), WareworksItems.RACK_UPGRADE_KIT_BRASS.asItem(),
-                WareworksItems.FLUID_BAY_UPGRADE_KIT_BRASS.asItem(),
+                WareworksItems.FLUID_BAY_UPGRADE_KIT_BRASS.asItem(), WareworksItems.CRANE_BEACON.asItem(),
                 WareworksItems.HAND_TRUCK.asItem(), WareworksItems.WAREHOUSE_REMOTE.asItem());
         if (!shown.equals(expected) || icon != WareworksBlocks.STACKER_CRANE.asItem())
             throw new VisualTestException("unexpected creative tab: icon " + icon + ", items " + shown);

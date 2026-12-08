@@ -188,6 +188,11 @@ teleported: every item you put in or take out is carried by the crane, where you
   Schematicannon's material list, **without a warehouse**. A terminal fetches such a list, an optimizer imports it and
   Create's Stock Keeper reads it. **Load** reads a clipboard back into the desk, from a material list only the amounts
   still missing. See **Writing a list at a List Desk** below.
+* **Crane lights** ([issue #65](https://github.com/Richie1710/create-wareworks/issues/65)): every Stacker Crane has a
+  small **status lamp** (green ready, yellow working, blinking red on a fault, dark without rotation). The **Crane
+  Beacon** is a turning warning light for the mast: click it onto the crane dock (one per crane), take it out again
+  with a Wrench, and **dye it** to tell your cranes apart; on a fault it turns red. Drawn light only, nothing in the
+  world gets brighter; `rendering.showCraneLights` in `config/wareworks-client.toml` turns it off on your client.
 
 **Mechanical Arms** can use the stations directly: the warehouse input only as a target to put items into, and the
 output, terminal and production station only as a source to take items from. Clicking a station again with the arm

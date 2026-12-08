@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 
 import com.simibubi.create.content.kinetics.base.HorizontalKineticBlock;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 
@@ -34,6 +35,8 @@ import dev.wareworks.core.address.BranchGeometry;
 import dev.wareworks.core.address.Heading;
 import dev.wareworks.core.address.NetworkGeometry;
 import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.crane.CraneLamp;
+import dev.wareworks.core.crane.CraneLampState;
 import dev.wareworks.core.crane.CraneNetwork;
 import dev.wareworks.core.crane.HomeReturn;
 import dev.wareworks.core.crane.CranePhase;
@@ -63,13 +66,16 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.Containers;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -154,8 +160,20 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * client packet never carries the claim, whose committed route the save keeps under the same name.
      */
     private static final String DETOUR_TAG = "Route";
+    /**
+     * Key of the client packet: the crane has not been able to proceed for a while (crane lights). Written only while
+     * true and never saved: the flag is derived on the server ({@code CraneStuckClock}).
+     */
+    private static final String STUCK_TAG = "Stuck";
     /** Key inside the client packet's {@link #GOGGLE_TAG}: why the dock is no crane of the warehouse it faces. */
     private static final String JOIN_TAG = "Join";
+    /**
+     * Key of the dock's upgrade slot (crane lights): a list of item stacks, today at most one, the fitted
+     * {@link CraneBeaconItem}. Written only while something is fitted, in saves, client packets and schematics alike.
+     * A save or client packet without it has nothing fitted; a schematic without it leaves a standing dock's beacon
+     * alone, as a schematic leaves everything it does not describe.
+     */
+    public static final String UPGRADES_TAG = "Upgrades";
 
     /**
      * "Mast Height" value box. Assigned in {@link #addBehaviours}, which {@code SmartBlockEntity} calls from its
@@ -284,6 +302,16 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private CraneGoggleInfo goggleInfo = CraneGoggleInfo.NONE;
     /** Client: whether a crane packet arrived (the first one always snaps). */
     private boolean clientSynced;
+    /** Client: whether the server says the crane is stuck ({@link #STUCK_TAG}). Never saved. */
+    private boolean clientStuck;
+    /** The fitted Crane Beacon (count 1, with its colour), or {@link ItemStack#EMPTY}; saved and synced. */
+    private ItemStack beacon = ItemStack.EMPTY;
+    /** Whether a dev watcher asked for lamp draw records ({@link #resetDrawn()}); nothing is kept before that. */
+    private boolean recordingDrawn;
+    /** Created by the first {@link #resetDrawn()}, dropped by {@link #stopDrawn()}: no list on a normal dock. */
+    @Nullable
+    private List<DrawnLamps> drawn;
+    private int drawnCount;
     /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
      * visual — never saved, never synced — and the only thing that can turn the wheels correctly now that
@@ -677,6 +705,51 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         goggleInfo = new CraneGoggleInfo(goggleInfo.phase(), goggleInfo.pauseReason(), goggleInfo.job(),
                 goggleInfo.held(), goggleInfo.aisleLetters(), goggleInfo.throughput(), Optional.ofNullable(info));
         return true;
+    }
+
+    /**
+     * Client levels only (crane lights): shows the crane paused for {@code reason}, for a Ponder scene that pictures
+     * the lamps without rotation ({@link CraneLampState#DARK}) or on a fault ({@link CraneLampState#FAULT}). Pose,
+     * phase, job and held items stay as shown. Never synced and never saved: the next
+     * {@link #showClientPose(NetworkGeometry, CranePose, CranePose, CranePhase, List)} or packet from the server
+     * replaces it, and {@link CranePauseReason#NONE} clears it.
+     *
+     * @return whether the pause is shown (false on a server level or without level)
+     */
+    public boolean showClientPause(CranePauseReason reason) {
+        Objects.requireNonNull(reason, "reason");
+        if (level == null || !level.isClientSide)
+            return false;
+        goggleInfo = new CraneGoggleInfo(goggleInfo.phase(), reason, goggleInfo.job(), goggleInfo.held(),
+                goggleInfo.aisleLetters(), goggleInfo.throughput(), goggleInfo.traffic());
+        return true;
+    }
+
+    /**
+     * Whether the crane has not been able to proceed for a while (crane lights): the server's own clock, a client's
+     * last synced flag. Never saved.
+     */
+    public boolean isStuck() {
+        return onServer() ? execution.isStuck() : clientStuck;
+    }
+
+    /**
+     * The state the crane's lamps show (crane lights, {@link CraneLamp#of}). A client reads the synced goggle data (pause
+     * reason, traffic line, whether a job runs) and the synced stuck flag; a server level reads its own fields the same
+     * way. Both sides read the phase, pose and target of {@link #craneState()}.
+     */
+    public CraneLampState lampState() {
+        boolean server = onServer();
+        CranePauseReason pause = server ? execution.pauseReason() : goggleInfo.pauseReason();
+        boolean stranded = (server ? trafficInfo() : goggleInfo.traffic())
+                .map(info -> info.line() == CraneTrafficInfo.Line.STRANDED).orElse(false);
+        boolean hasJob = server ? craneState.job().isPresent() : goggleInfo.job().isPresent();
+        return CraneLamp.of(pause.lampPower(), isStuck(), stranded, hasJob, craneState.phase(),
+                craneState.pose().equals(craneState.target()));
+    }
+
+    private boolean onServer() {
+        return level != null && !level.isClientSide;
     }
 
     /** Whether the traffic ledger holds this crane where it stands (both sides). */
@@ -1345,6 +1418,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         // No throughput: a shown pose is a picture, and a Ponder scene or a visual scenario measures nothing.
         goggleInfo = new CraneGoggleInfo(phase, CranePauseReason.NONE, Optional.empty(), held,
                 goggleInfo.aisleLetters(), Optional.empty());
+        clientStuck = false;
         clientSynced = true;
         return true;
     }
@@ -1627,6 +1701,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public void clearContent() {
         endJobWithoutItems();
         head.clear();
+        // The fitted beacon was copied or is deleted with the rest, so it must not drop either.
+        beacon = ItemStack.EMPTY;
         setChanged();
     }
 
@@ -1642,6 +1718,12 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return;
         head.spill(level, worldPosition, key -> true);
         endJobWithoutItems();
+        // The fitted beacon drops as its own item, with its colour (a sneaking wrench has already taken it out).
+        if (!beacon.isEmpty()) {
+            ItemStack dropped = beacon;
+            beacon = ItemStack.EMPTY;
+            Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), dropped);
+        }
     }
 
     private void endJobWithoutItems() {
@@ -1782,6 +1864,67 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         sendData();
     }
 
+    // --- upgrade slot (crane lights) ------------------------------------------------------------------------------
+
+    /**
+     * The fitted Crane Beacon (count 1, with its colour), or {@link ItemStack#EMPTY} when none is fitted. On clients it
+     * is the synced one. The stack belongs to the dock: read it, never change it.
+     */
+    public ItemStack beacon() {
+        return beacon;
+    }
+
+    /**
+     * Server: fits {@code stack} (one item of it, a copy) or, with an empty stack, takes the beacon out without giving
+     * it to anybody, and syncs the change. Callers move the item themselves ({@link CraneUpgrades}).
+     */
+    public void setBeacon(ItemStack stack) {
+        beacon = stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1);
+        notifyUpdate();
+    }
+
+    private void writeUpgrades(CompoundTag tag, HolderLookup.Provider registries) {
+        if (beacon.isEmpty())
+            return;
+        ListTag upgrades = new ListTag();
+        upgrades.add(beacon.save(registries));
+        tag.put(UPGRADES_TAG, upgrades);
+    }
+
+    /** The beacon in an {@link #UPGRADES_TAG} list; empty for an empty or unreadable list. */
+    private static ItemStack readBeacon(CompoundTag tag, HolderLookup.Provider registries) {
+        ListTag upgrades = tag.getList(UPGRADES_TAG, Tag.TAG_COMPOUND);
+        for (int i = 0; i < upgrades.size(); i++) {
+            ItemStack stack = ItemStack.parseOptional(registries, upgrades.getCompound(i));
+            if (stack.getItem() instanceof CraneBeaconItem)
+                return stack.copyWithCount(1);
+        }
+        return ItemStack.EMPTY;
+    }
+
+    /**
+     * Schematics: Create's safe tag (settings only) plus the upgrade slot, only while a beacon is fitted, so a dock
+     * without one adds nothing to a schematic.
+     */
+    @Override
+    public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeSafe(tag, registries);
+        writeUpgrades(tag, registries);
+    }
+
+    /**
+     * Schematicannon: a fitted beacon costs one beacon of exactly its colour
+     * ({@link ItemRequirement.StrictNbtStackRequirement}, as Create asks for a banner).
+     */
+    @Override
+    public ItemRequirement getRequiredItems(BlockState state) {
+        ItemRequirement required = super.getRequiredItems(state);
+        if (beacon.isEmpty())
+            return required;
+        return required.union(new ItemRequirement(
+                new ItemRequirement.StrictNbtStackRequirement(beacon.copy(), ItemRequirement.ItemUseType.CONSUME)));
+    }
+
     // --- persistence, sync, rendering bounds, goggles -------------------------------------------------------------
 
     @Override
@@ -1807,8 +1950,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             }
             tag.put(CraneMembership.TAG, traffic);
         }
+        writeUpgrades(tag, registries);
         if (clientPacket) {
             tag.putBoolean(CONTROLLER_LINKED_TAG, controllerLinked);
+            if (execution.isStuck())
+                tag.putBoolean(STUCK_TAG, true);
             tag.put(CranePersistence.SYNC_TAG, CranePersistence.writeSync(craneState, restingYaw()));
             CompoundTag goggles = new CompoundTag();
             // The throughput is merged in here and nowhere else, so every client packet carries the same numbers
@@ -1866,6 +2012,20 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             mastHeight.value = Mth.clamp(DEFAULT_MAST_HEIGHT, MIN_MAST_HEIGHT, maxMastHeight());
         else if (mastHeight.getValue() > AisleGeometry.MAX_HEIGHT)
             mastHeight.value = AisleGeometry.MAX_HEIGHT;
+        // The upgrade slot before the schematic return below: a schematic that carries a beacon fits it, one without
+        // the key leaves a standing dock's beacon alone; a save or client packet without the key has none fitted.
+        boolean schematic = !clientPacket && !tag.contains(CranePersistence.STATE_TAG)
+                && !tag.contains(CranePersistence.HEAD_TAG);
+        if (tag.contains(UPGRADES_TAG, Tag.TAG_LIST)) {
+            ItemStack fitted = beacon;
+            beacon = readBeacon(tag, registries);
+            // A schematic print brings its own beacon (the Schematicannon was paid one) onto a standing dock that
+            // already had one: that one drops instead of vanishing.
+            if (schematic && !fitted.isEmpty() && level != null && !level.isClientSide)
+                Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(),
+                        fitted);
+        } else if (!schematic)
+            beacon = ItemStack.EMPTY;
         if (!clientPacket) {
             // A tag carrying neither the crane nor its head is no save of this dock: it is a schematic print landing on
             // a dock that is already standing (BlockHelper.placeSchematicBlock loads the printer's settings-only tag
@@ -1881,6 +2041,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return;
         }
         controllerLinked = tag.getBoolean(CONTROLLER_LINKED_TAG);
+        clientStuck = tag.getBoolean(STUCK_TAG);
         readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG));
         goggleInfo = CraneGoggleInfo.read(tag.getCompound(GOGGLE_TAG));
         observedJoin = DockJoinStatus.read(tag.getCompound(GOGGLE_TAG).getCompound(JOIN_TAG)).orElse(null);
@@ -1967,6 +2128,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         else
             WareworksLang.translate(WareworksLang.GOGGLES_NO_CONTROLLER).style(ChatFormatting.GOLD)
                     .forGoggles(tooltip, 1);
+        if (!beacon.isEmpty())
+            CraneGoggleInfo.beaconLine(beacon).forGoggles(tooltip, 1);
         // Several cranes on one warehouse (issue #14): which one this is, and — for a dock that faces into a
         // warehouse's rails without being one of its cranes — why not. Neither line exists for one crane.
         goggleInfo.traffic().ifPresent(info -> CraneTrafficLang.craneNumber(info.number(), info.craneCount())
@@ -1991,5 +2154,68 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             tooltip.addAll(kineticStats);
         }
         return true;
+    }
+
+    // --- dev hooks (the cranelights screenshot scenario) ---------------------------------------------------------
+
+    /** Frames {@link #recordDrawn} keeps after a {@link #resetDrawn()}; later frames are only counted. */
+    private static final int MAX_RECORDED_FRAMES = 256;
+
+    /**
+     * What the renderer drew of the crane's lights in one frame (dev hook, crane lights): whether the lights were drawn
+     * at all ({@code false} while the client config hides them), the status lens colour ({@code 0} for the dark lens
+     * of a lamp that is off), whether a beacon was drawn, its dome colour, whether it glowed, whether its beam was
+     * drawn, and the animation ticks ({@code AnimationTickHolder#getTicks(level)}, the clock of the blink and the
+     * beacon's turn) and partial tick of the frame.
+     */
+    public record DrawnLamps(boolean shown, int status, boolean beaconDrawn, int beacon, boolean beaconLit,
+            boolean beam, long animationTicks, float partialTicks) {
+        /** A frame in which the client config hid every light. */
+        public static DrawnLamps hidden(long animationTicks, float partialTicks) {
+            return new DrawnLamps(false, 0, false, 0, false, false, animationTicks, partialTicks);
+        }
+    }
+
+    /**
+     * Render thread only: the renderer drew {@code lamps} in one frame; kept once a watcher has called
+     * {@link #resetDrawn()}, never before, so a normal client keeps nothing.
+     */
+    public void recordDrawn(DrawnLamps lamps) {
+        if (!recordingDrawn)
+            return;
+        drawnCount++;
+        if (drawn != null && drawn.size() < MAX_RECORDED_FRAMES)
+            drawn.add(lamps);
+    }
+
+    /** Whether a watcher asked for draw records, so the renderer need not build one otherwise. */
+    public boolean isRecordingDrawn() {
+        return recordingDrawn;
+    }
+
+    /** The frames recorded since the last {@link #resetDrawn()} (at most {@value #MAX_RECORDED_FRAMES}). */
+    public List<DrawnLamps> drawnSinceReset() {
+        return drawn == null ? List.of() : List.copyOf(drawn);
+    }
+
+    /** How many frames were drawn since the last {@link #resetDrawn()}, also past the recorded ones. */
+    public int drawnCountSinceReset() {
+        return drawnCount;
+    }
+
+    /** Forgets the recorded frames and starts recording. */
+    public void resetDrawn() {
+        recordingDrawn = true;
+        if (drawn == null)
+            drawn = new ArrayList<>();
+        drawn.clear();
+        drawnCount = 0;
+    }
+
+    /** Stops recording and drops what was kept, so nothing is built per frame any more. */
+    public void stopDrawn() {
+        recordingDrawn = false;
+        drawn = null;
+        drawnCount = 0;
     }
 }

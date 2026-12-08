@@ -4,10 +4,12 @@ import com.simibubi.create.foundation.data.CreateRegistrate;
 import com.tterrag.registrate.util.entry.ItemEntry;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.content.crane.CraneBeaconItem;
 import dev.wareworks.content.storage.BayUpgradeKitItem;
 import dev.wareworks.content.handtruck.HandTruckItem;
 import dev.wareworks.content.remote.WarehouseRemoteItem;
 import dev.wareworks.core.storage.BayUpgrade;
+import net.minecraft.tags.ItemTags;
 
 /**
  * Item registrations that are not block items.
@@ -41,6 +43,20 @@ public final class WareworksItems {
     public static final ItemEntry<BayUpgradeKitItem> FLUID_BAY_UPGRADE_KIT_BRASS = upgradeKit(
             "fluid_bay_upgrade_kit_brass", BayUpgrade.BRASS_FLUID, "Brass Fluid Bay Upgrade Kit", "brass_block",
             "fluid_tank");
+
+    /**
+     * The Crane Beacon: right-clicked on a stacker crane dock, it is fitted into the dock's one upgrade slot and turns
+     * on the crane's mast head; a wrench takes it out again. It is dyeable like leather armour (vanilla's dye recipe,
+     * the colour in {@code minecraft:dyed_color}); undyed it is industrial yellow,
+     * {@link CraneBeaconItem#DEFAULT_COLOR}. Its look is the hand-made {@code models/item/crane_beacon/item.json}.
+     */
+    public static final ItemEntry<CraneBeaconItem> CRANE_BEACON = REGISTRATE.item("crane_beacon", CraneBeaconItem::new)
+            .properties(p -> p.stacksTo(64))
+            .lang("Crane Beacon")
+            .tag(ItemTags.DYEABLE)
+            .model((context, provider) -> provider.withExistingParent(context.getName(),
+                    provider.modLoc("item/crane_beacon/item")))
+            .register();
 
     /**
      * The hand truck (issue #37, ADR-070, {@code docs/hand-truck.md}): right-click a chest or barrel with the empty

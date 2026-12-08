@@ -51,11 +51,21 @@ import dev.wareworks.core.warehouse.LocationKind;
 class CraneModelLayoutTest {
     private static final Path MODELS = Path.of("src/main/resources/assets/wareworks/models/block/stacker_crane");
     private static final Path RAIL_MODEL = Path.of("src/main/resources/assets/wareworks/models/block/warehouse_rail/block.json");
-    private static final List<String> PARTIALS = List.of("base", "wheel", "mast_segment", "mast_top", "hoist_belt",
-            "carriage", "arm_outer", "arm_inner", "grabber");
+    /** The machine's own parts, which the dock's item model bakes (it shows no lamp and never a beacon). */
+    private static final List<String> MACHINE_PARTIALS = List.of("base", "wheel", "mast_segment", "mast_top",
+            "hoist_belt", "carriage", "arm_outer", "arm_inner", "grabber");
+    /** The crane lights' solid parts (issue #65); their glows and the beam are additive overlays, not layout parts. */
+    private static final List<String> LIGHT_PARTIALS = List.of("status_lamp", "beacon_mount", "beacon_dome");
+    /** Every partial of the crane that is a solid part of the machine. */
+    private static final List<String> PARTIALS = Stream.concat(MACHINE_PARTIALS.stream(), LIGHT_PARTIALS.stream())
+            .toList();
     /** Parts that stand in the aisle block while the crane travels (the arm retracted). */
     private static final List<String> AISLE_PARTS = List.of("base", "mast_segment", "mast_top", "hoist_belt", "carriage",
-            "arm_outer", "arm_inner", "grabber");
+            "arm_outer", "arm_inner", "grabber", "status_lamp", "beacon_mount", "beacon_dome");
+    /** The beacon's parts in the mast cap's frame: the solid ones and the additive glow around the dome. */
+    private static final List<String> BEACON_PARTS = List.of("beacon_mount", "beacon_dome", "beacon_glow");
+    /** The beacon's additive overlays, which declare a render type because their texels are half see-through. */
+    private static final List<String> LIGHT_OVERLAYS = List.of("beacon_glow", "beacon_beam");
     private static final int X = 0;
     private static final int Y = 1;
     private static final int Z = 2;
@@ -194,13 +204,17 @@ class CraneModelLayoutTest {
     private static final String JSON_SUFFIX = ".json";
     /**
      * The block models that are drawn <b>outside</b> the solid layer, where an empty texel is a hole rather than
-     * black, and which {@link #everyBlockModelIsCutFromTexelsThatAreReallyThere} therefore does not sweep. All three
-     * are the crane's mast: the rack's teeth and the pulley belt's gaps are what those textures are for.
+     * black, and which {@link #everyBlockModelIsCutFromTexelsThatAreReallyThere} therefore does not sweep. Three
+     * are the crane's mast: the rack's teeth and the pulley belt's gaps are what those textures are for. The other two
+     * are the Crane Beacon's glow and beam (issue #65), which the renderer draws in Create's additive layer and whose
+     * {@code signal_glow_3} texels are half see-through on purpose, like Create's own signal glows.
      */
     private static final Map<String, String> CUTOUT_BLOCK_MODELS = Map.of(
             "stacker_crane/hoist_belt", "minecraft:cutout",
             "stacker_crane/mast_segment", "minecraft:cutout",
-            "stacker_crane/mast_top", "minecraft:cutout");
+            "stacker_crane/mast_top", "minecraft:cutout",
+            "stacker_crane/beacon_glow", "minecraft:translucent",
+            "stacker_crane/beacon_beam", "minecraft:translucent");
     /** Texture files already read by {@link #theRackIsCutFromTexelsThatAreReallyThere}, by their reference. */
     private static final Map<String, BufferedImage> TEXTURE_FILES = new HashMap<>();
     /** Copies of a flat item the renderer stacks on the stage at most. */
@@ -246,6 +260,8 @@ class CraneModelLayoutTest {
     @Test
     void everyPartialIsAValidBlockModel() throws IOException {
         for (String name : PARTIALS)
+            assertValidBlockModel(MODELS.resolve(name + ".json"), name);
+        for (String name : LIGHT_OVERLAYS)
             assertValidBlockModel(MODELS.resolve(name + ".json"), name);
         // The dock's own two hand-made models: the block a player places and the bake its item icon shows.
         for (String name : List.of("block", "item"))
@@ -331,7 +347,7 @@ class CraneModelLayoutTest {
             }
         }
         // Parts above the dock level must not share the plane of a controller's face behind the dock.
-        for (String name : List.of("mast_segment", "mast_top", "hoist_belt", "carriage"))
+        for (String name : List.of("mast_segment", "mast_top", "hoist_belt", "carriage", "beacon_mount", "beacon_dome"))
             assertTrue(max(boxes(name), Z) < BLOCK, name + " keeps off the block boundary behind the crane");
     }
 
@@ -436,7 +452,7 @@ class CraneModelLayoutTest {
             machineParts++;
             assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
         }
-        assertTrue(machineParts >= PARTIALS.size(),
+        assertTrue(machineParts >= MACHINE_PARTIALS.size(),
                 "the item bakes the whole machine, not only the dock: " + machineParts + " parts");
     }
 
@@ -514,7 +530,7 @@ class CraneModelLayoutTest {
     private static float lowestPlacedY(String part) {
         return switch (part) {
             case "mast_segment" -> CraneModelLayout.MAST_BASE_Y_PX;
-            case "mast_top" -> (float) CraneModelLayout.mastTopY(1) * BLOCK;
+            case "mast_top", "beacon_mount", "beacon_dome" -> (float) CraneModelLayout.mastTopY(1) * BLOCK;
             case "hoist_belt" -> CraneModelLayout.CARRIAGE_TOP_Y_PX;
             default -> 0.0F;
         };
@@ -672,6 +688,118 @@ class CraneModelLayoutTest {
             assertNoSharedFacePlanes(outerStage, grabber);
             assertNoSharedFacePlanes(innerStage, grabber);
         }
+        // Crane lights (issue #65): the lens on the chassis, the beacon in front of the mast cap and the dome on its
+        // mount (the dome is square, so a quarter turn puts its faces back in the same planes).
+        List<Box> lamp = boxes("status_lamp");
+        assertNoSharedFacePlanes(lamp, base);
+        assertNoSharedFacePlanes(lamp, carriage);
+        List<Box> mastTop = boxes("mast_top");
+        List<Box> mount = boxes("beacon_mount");
+        List<Box> dome = boxes("beacon_dome");
+        assertNoSharedFacePlanes(mount, mastTop);
+        assertNoSharedFacePlanes(dome, mastTop);
+        assertNoSharedFacePlanes(mount, dome);
+    }
+
+    /**
+     * <b>The Crane Beacon keeps every crane door a player has built</b> (issue #65, design §5.6). A crane door is as
+     * high as the mast plus one cell, and its open lip clears exactly the mast cap's {@value
+     * CraneModelLayout#MAST_TOP_HEIGHT_PX} px ({@code CraneDoorLayoutTest#theLipClearsTheMastTop}); the cap is full up
+     * to that line with its cheeks and drum. So the beacon stands on a bracket <b>in front of</b> the cap, never higher
+     * than the cap: every one of its elements, the glow around the dome and the beam included, ends at or under the
+     * line, and the solid ones and the glow stay in front of the cap's face, also with the dome turned to any angle,
+     * without sharing a volume with the cap or with each other.
+     */
+    @Test
+    void theBeaconStaysUnderTheMastTopLine() throws IOException {
+        List<Box> mastTop = boxes("mast_top");
+        List<Box> beacon = new ArrayList<>();
+        for (String name : BEACON_PARTS)
+            beacon.addAll(boxes(name));
+        // The dome and its glow turn about the block's vertical axis: take the envelope of any angle.
+        List<Box> turning = new ArrayList<>();
+        for (String name : List.of("beacon_dome", "beacon_glow"))
+            boxes(name).forEach(box -> turning.add(turnedAboutTheBlockCentre(box)));
+        for (Box box : beacon) {
+            assertTrue(box.max(Y) <= CraneModelLayout.BEACON_TOP_PX + EPSILON,
+                    box + " reaches " + box.max(Y) + " px, over the mast cap's line " + CraneModelLayout.BEACON_TOP_PX);
+            assertTrue(box.min(Y) >= 0.0F, box + " hangs below the mast cap's frame");
+            // In front of the cap's face; only the bracket that holds the beacon reaches back to touch it.
+            assertTrue(box.name().equals("bracket") ? box.max(Z) <= CraneModelLayout.BEACON_MAX_Z_PX + EPSILON
+                    : box.max(Z) < CraneModelLayout.BEACON_MAX_Z_PX,
+                    box + " is not in front of the mast cap (z " + box.max(Z) + ")");
+        }
+        for (Box box : turning) {
+            assertTrue(box.max(Z) < CraneModelLayout.BEACON_MAX_Z_PX, box + " turns into the mast cap");
+            assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
+        }
+        for (Box box : boxes("beacon_beam"))
+            assertTrue(box.max(Y) <= CraneModelLayout.BEACON_TOP_PX + EPSILON,
+                    box + " reaches " + box.max(Y) + " px, over the mast cap's line");
+        assertEquals(CraneModelLayout.MAST_TOP_HEIGHT_PX, CraneModelLayout.BEACON_TOP_PX, EPSILON,
+                "the beacon's line is the mast cap's height");
+        assertEquals(CraneModelLayout.BEACON_MAX_Z_PX, min(mastTop.stream().filter(box -> box.name().equals("cap"))
+                .toList(), Z), EPSILON, "the beacon's front limit is the cap's front face");
+        List<Box> solid = new ArrayList<>(boxes("beacon_mount"));
+        boxes("beacon_dome").forEach(box -> solid.add(turnedAboutTheBlockCentre(box)));
+        for (Box part : solid) {
+            for (Box cap : mastTop)
+                assertFalse(part.overlaps(cap), part + " inside " + cap);
+        }
+        for (Box mount : boxes("beacon_mount")) {
+            for (Box dome : boxes("beacon_dome"))
+                assertFalse(mount.overlaps(dome), mount + " inside " + dome);
+        }
+        // The beam is stretched by the renderer and stays one fan on each side of the dome, starting outside it.
+        float domeReach = 0.0F;
+        for (Box dome : boxes("beacon_dome"))
+            domeReach = Math.max(domeReach, turnedAboutTheBlockCentre(dome).max(X) - CraneModelLayout.BLOCK_CENTER_PX);
+        for (Box beam : boxes("beacon_beam")) {
+            float near = Math.min(Math.abs(beam.min(Z) - CraneModelLayout.BLOCK_CENTER_PX),
+                    Math.abs(beam.max(Z) - CraneModelLayout.BLOCK_CENTER_PX));
+            assertTrue(near * CraneModelLayout.BEACON_BEAM_LENGTH_SCALE >= domeReach,
+                    beam + " starts inside the dome once stretched");
+        }
+    }
+
+    /**
+     * <b>The status lamp sits on the chassis where nothing else is</b> (issue #65): on the chassis top at its front,
+     * below the drive cog's top and in front of the carriage resting at level 0, so the carriage, the cog and the
+     * lamp never share a volume, and the layout's lamp centre (where its glow is drawn) is the lens's own.
+     */
+    @Test
+    void theStatusLampSitsOnTheChassisFront() throws IOException {
+        List<Box> lamp = boxes("status_lamp");
+        Box chassis = boxes("base").stream().filter(box -> box.name().equals("chassis")).findFirst().orElseThrow();
+        assertEquals(CraneModelLayout.CHASSIS_TOP_PX, min(lamp, Y), EPSILON, "the lamp stands on the chassis top");
+        assertEquals(chassis.min(Z), min(lamp, Z), EPSILON, "the lens is flush with the chassis front");
+        double cogTop = CraneModelLayout.DRIVE_COG_Y_PX
+                + CraneModelLayout.DRIVE_COG_MODEL_RADIUS_PX * CraneModelLayout.DRIVE_COG_SCALE;
+        assertTrue(max(lamp, Y) <= cogTop, "the lamp stays below the drive cog's top " + cogTop);
+        double cogHalf = CraneModelLayout.DRIVE_COG_MODEL_RADIUS_PX * CraneModelLayout.DRIVE_COG_SCALE;
+        assertTrue(min(lamp, X) >= CraneModelLayout.BLOCK_CENTER_PX + cogHalf,
+                "the lamp stands beside the drive cog, not behind it");
+        for (Box part : lamp) {
+            for (Box carriage : boxes("carriage"))
+                assertFalse(part.overlaps(carriage), part + " inside " + carriage + " at level 0");
+            for (Box base : boxes("base"))
+                assertFalse(part.overlaps(base), part + " inside " + base);
+        }
+        assertEquals(CraneModelLayout.STATUS_LAMP_X_PX, (min(lamp, X) + max(lamp, X)) / 2.0F, EPSILON);
+        assertEquals(CraneModelLayout.STATUS_LAMP_Y_PX, (min(lamp, Y) + max(lamp, Y)) / 2.0F, EPSILON);
+        assertEquals(CraneModelLayout.STATUS_LAMP_Z_PX, (min(lamp, Z) + max(lamp, Z)) / 2.0F, EPSILON);
+    }
+
+    /** {@code box} turned about the block's vertical centre line by any angle, as the envelope it can occupy. */
+    private static Box turnedAboutTheBlockCentre(Box box) {
+        float reach = 0.0F;
+        for (float x : new float[] {box.min(X), box.max(X)}) {
+            for (float z : new float[] {box.min(Z), box.max(Z)})
+                reach = Math.max(reach, (float) CraneModelLayout.sweepRadiusPx(x, z));
+        }
+        float centre = CraneModelLayout.BLOCK_CENTER_PX;
+        return new Box(box.model(), box.name() + " (turned)", new float[] {centre - reach, box.min(Y), centre - reach},
+                new float[] {centre + reach, box.max(Y), centre + reach}, false, box.faces());
     }
 
     /**

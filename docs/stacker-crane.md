@@ -559,6 +559,43 @@ Classes: `client.render.StackerCraneRenderer` (`SafeBlockEntityRenderer<StackerC
 * **Chassis chamfer (M21).** The chassis really did clip the corner. Rotating about the block centre put the front buffers 10.00 px and the chassis corners 9.60 px from the pivot, while half a block is 8 px — so a turning machine swept up to 2 px into the neighbouring blocks, which at a corner are rack positions holding chests. The chassis corners and buffers are chamfered, which is also a visual-weight win, and `CraneModelLayoutTest#chassisSweepStaysInsideItsBlock` pins it to the pixel alongside the wheel-through-chassis and arm-through-port clearances this repo already pins. `WarehouseRailModelTest` (with the shared `ModelJson` reader) does the same for the five rail models.
 * **Render distance limit made worse in principle (M21).** The M4 limit above is unchanged in mechanism, but a bent warehouse can put the crane much further from its **dock** than a straight aisle could, and the dock's chunk section is what decides whether the machine is drawn at all. The per-chunk proxy renderer named above is the real fix and is not part of M21; the `maxNetworkRails` config comment says so.
 
+### 7.2 Lamps and the Crane Beacon (issue #65, ADR-092)
+Every crane has a **status lamp** on the chassis front (over the east buffer, facing the aisle). Its colour comes from
+`CraneLamp.of` (`core.crane`, pure) out of what the client knows: pause reason, phase, job, whether the pose differs
+from the target, the traffic line and one synced boolean, the server's **stuck** flag.
+
+| State | When | Status lamp | Beacon (if fitted) |
+|---|---|---|---|
+| `DARK` | pause `NO_ROTATION` or `SPEED_FACTOR_ZERO` | dark lens | unlit, still, no beam |
+| `FAULT` | pause `OVERSTRESSED` or `CHUNK_NOT_LOADED`, stuck, traffic `STRANDED` | red, 10 ticks on, 10 off | red whatever its dye, turns, beam |
+| `WORKING` | a job, a phase other than `IDLE`, or a pose that is not the target | yellow | its colour, turns once per 20 ticks, beam |
+| `READY` | otherwise | green | its colour at 40 %, still, no beam |
+
+`WAITING_FOR_TARGET` and `REROUTE` alone are `WORKING` (a full station is the normal way of being served); a held load
+with nowhere to go (`HOLDING`) turns red only through the stuck clock. **Stuck** (`CraneStuckClock`, `STUCK_TICKS =
+100`, server only, never saved, one packet when it changes): ticks with a job in a motion phase and no pose change,
+ticks in `HOLDING`/`REROUTE` without a drop, ticks held back by another crane's rail; reset by anything else. Without
+rotation there is no light, even with a job.
+
+The **Crane Beacon** is an item (`crane_beacon`, in `#minecraft:dyeable`, undyed `0xFFB000`, `DYED_COLOR` overrides).
+A click with it on the **dock** fits it into the dock's invisible upgrade slot (one per crane; a second is refused,
+creative mode uses none up); a wrench on the dock takes it out with its colour (without a beacon it rotates the aisle
+as before). The beacon sits on a bracket in front of the mast cap, with its top at most `MAST_TOP_HEIGHT_PX` (7 px)
+high and inside the 9 px turning sweep, so **crane doors do not change** (`CraneDoorLayoutTest#theLipClearsTheMastTop`
+covers the light parts). Parts: `status_lamp`, `beacon_mount`, `beacon_dome`, `beacon_glow`, `beacon_beam`
+(`models/block/stacker_crane/`); the dock's item model shows none of them.
+
+Drawing (`StackerCraneRenderer#renderLamps`, `#renderGlows`, colours and angle in `CraneLampColors`): lens and dome are
+drawn full-bright in the cutout batch, the glow and the beam (a flat fan of about 3 blocks each way, 45 % of the
+dome's colour) in Create's additive layer after the held items, only within 64 blocks of the camera. The turn is
+`(ticks mod 20 + partialTicks) * 18` degrees and the red lamp blinks 10 ticks on and 10 off; both run on Create's
+animation ticks (`AnimationTickHolder#getTicks(level)`: the client's ticks, in a Ponder scene Ponder's own), not on
+the level's game time, so a Ponder scene still blinks and turns while the game is paused. The client config
+`rendering.showCraneLights` (default true) stops drawing the lamp and the fitted beacon (mount, dome, glow and beam)
+altogether. No light level changes. Glass or water directly behind a glow or beam loses a few pixels (the additive
+layer writes depth), the beam is drawn geometry and is hidden by solid blocks only by depth. Dev hook:
+`StackerCraneBlockEntity#recordDrawn`.
+
 ## 8. Sounds
 
 Create-like, short, server-played at the crane's world position. Movement start/stop and pick/drop use existing Create or vanilla sound events, chosen in M4.

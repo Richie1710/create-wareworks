@@ -48,6 +48,7 @@ import dev.wareworks.core.cranedoor.CraneDoorStack;
 import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -273,6 +274,10 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 .server(TAG + "clear the area and place the creative motors", this::placeMotors)
                 .server(TAG + "build aisles A and B, the doors, the walls, the input and the rack", this::build)
                 .server(TAG + "dock B's mast to " + MAST_B, this::setMastB)
+                // Issue #65: a fitted beacon changes no door; crane 1 carries one through door A's shots.
+                .server(TAG + "fit an undyed Crane Beacon to crane 1", (server, context) ->
+                        dock(server.overworld(), context.origin().offset(DOCK_1))
+                                .setBeacon(WareworksItems.CRANE_BEACON.asStack()))
                 .serverUntil(TAG + "wait until both warehouses are ready", this::sceneReady, SCENE_READY_TIMEOUT_TICKS)
                 .server(TAG + "lift the player into the air", this::liftPlayer)
                 .server(TAG + "the player wears Engineer's Goggles", (server, context) -> {
@@ -416,7 +421,7 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 || !(level.getBlockEntity(o.offset(DOCK_B)) instanceof StackerCraneBlockEntity b))
             return false;
         if (one.aisleLength() != aisleALength || !two.isMember() || b.mastHeight() != MAST_B
-                || b.aisleLength() != RAILS_B)
+                || b.aisleLength() != RAILS_B || one.beacon().isEmpty())
             return false;
         for (BlockPos cell : doorCells())
             if (!(level.getBlockEntity(o.offset(cell)) instanceof CraneDoorBlockEntity))

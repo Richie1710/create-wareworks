@@ -88,6 +88,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_ON_AISLE), "On aisle %1$s at position %2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_NO_CONTROLLER), "No controller");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CONTROLLER_LINKED), "Controller linked");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_BEACON), "Beacon: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_MAST_HEIGHT), "Mast Height");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_ROTATION_LOCKED),
                 "The stacker crane is busy: it can only be turned without a job and with an empty grabber");
@@ -1524,6 +1525,20 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.BAY_UPGRADE_COLUMN),
                 "Upgrade the bay below first: no bay may carry a stronger one");
         lang.accept(WareworksLang.key(WareworksLang.BAY_UPGRADE_NOT_ALLOWED), "You may not change this bay here");
+
+        // Crane lights: the Crane Beacon, fitted into the dock's one upgrade slot. Its name comes from the item builder.
+        tooltip(lang, "item.wareworks.crane_beacon",
+                "A _rotating beacon_ for the mast head of a _stacker crane_. It turns while the crane _works_ and "
+                        + "turns _red_ on a fault.",
+                "When used on a crane dock",
+                "_Fits_ it to that crane. One beacon per crane.",
+                "When wrenched",
+                "A _wrench_ on the dock takes the beacon _out_ again, with its colour.",
+                "When crafted with dyes",
+                "Takes the _colour_ of the dyes, like leather armour. Undyed it is _yellow_.");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_BEACON_ALREADY_FITTED),
+                "This crane already has a beacon: take it out with a wrench first");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_BEACON_NOT_ALLOWED), "You may not change this crane dock here");
 
         // ADR-085: the one way out of a Recipe Selector station's quarantine, which nothing else on the block shows.
         tooltip(lang, "block.wareworks.warehouse_input",

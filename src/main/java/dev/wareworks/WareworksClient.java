@@ -1,6 +1,8 @@
 package dev.wareworks;
 
 import dev.wareworks.client.gui.ListDeskScreen;
+import dev.wareworks.config.WareworksClientConfig;
+import dev.wareworks.content.crane.CraneBeaconItem;
 import dev.wareworks.client.gui.WarehouseTerminalScreen;
 import dev.wareworks.client.selector.RecipeSlipTooltip;
 import dev.wareworks.client.handtruck.HandTruckClientEvents;
@@ -16,10 +18,12 @@ import net.createmod.ponder.foundation.PonderIndex;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.RegisterColorHandlersEvent;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
@@ -29,7 +33,15 @@ import net.neoforged.neoforge.common.NeoForge;
  */
 @Mod(value = Wareworks.ID, dist = Dist.CLIENT)
 public final class WareworksClient {
-    public WareworksClient(IEventBus modEventBus) {
+    /** Tint index of the Crane Beacon item's dome. */
+    private static final int BEACON_DOME_TINT = 0;
+    /** Item colours are ARGB; a tint must be opaque. */
+    private static final int OPAQUE = 0xFF000000;
+    /** The item colour that leaves a face as it is. */
+    private static final int UNTINTED = -1;
+
+    public WareworksClient(IEventBus modEventBus, ModContainer container) {
+        WareworksClientConfig.register(container);
         // Partial models must exist before model baking (ADR-013); the constructor runs before the first resource reload.
         WareworksPartialModels.init();
         modEventBus.addListener(WareworksClient::onClientSetup);
@@ -56,6 +68,8 @@ public final class WareworksClient {
         // Issue #37: the truck's own renderer draws the carried container on it, and a loaded truck is pushed with both
         // arms. Fired before the first model bake, so Create's model swap still sees the item.
         modEventBus.addListener(WareworksClient::onRegisterClientExtensions);
+        // Issue #65: the Crane Beacon's dome shows its dye (tint index 0 of models/item/crane_beacon/item.json).
+        modEventBus.addListener(WareworksClient::onRegisterItemColors);
         // Dev tooling (ADR-014), like the harness below: open the window on another monitor when build.gradle passes
         // one (Gradle property wareworks.windowMonitor or the environment variable WAREWORKS_WINDOW_MONITOR).
         String windowMonitor = System.getProperty(WindowPlacement.PROPERTY);
@@ -87,6 +101,11 @@ public final class WareworksClient {
     private static void onRegisterClientExtensions(RegisterClientExtensionsEvent event) {
         event.registerItem(HandTruckClientExtensions.create(WareworksItems.HAND_TRUCK.get()),
                 WareworksItems.HAND_TRUCK.get());
+    }
+
+    private static void onRegisterItemColors(RegisterColorHandlersEvent.Item event) {
+        event.register((stack, tintIndex) -> tintIndex == BEACON_DOME_TINT
+                ? OPAQUE | CraneBeaconItem.colorOf(stack) : UNTINTED, WareworksItems.CRANE_BEACON.get());
     }
 
     private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {

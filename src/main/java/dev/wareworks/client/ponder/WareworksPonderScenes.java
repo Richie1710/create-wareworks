@@ -5,6 +5,7 @@ import com.tterrag.registrate.util.entry.ItemProviderEntry;
 import com.tterrag.registrate.util.entry.RegistryEntry;
 
 import dev.wareworks.client.ponder.scenes.CraneDoorScenes;
+import dev.wareworks.client.ponder.scenes.CraneLightScenes;
 import dev.wareworks.client.ponder.scenes.CraneScenes;
 import dev.wareworks.client.ponder.scenes.CrafterFeederScenes;
 import dev.wareworks.client.ponder.scenes.FluidBayScenes;
@@ -73,6 +74,7 @@ import net.minecraft.resources.ResourceLocation;
  *   <tr><td>schematicannon_requester</td><td>requester/ordering</td></tr>
  *   <tr><td>crane_door_sill, crane_door</td><td>crane_door/overview</td></tr>
  *   <tr><td>list_desk</td><td>list_desk/overview</td></tr>
+ *   <tr><td>crane_beacon</td><td>crane_beacon/lights</td></tr>
  * </table>
  */
 public final class WareworksPonderScenes {
@@ -286,5 +288,11 @@ public final class WareworksPonderScenes {
         // desk alone: the terminal's own scene already shows its list slot, and the desk needs no warehouse.
         scenes.forComponents(WareworksBlocks.LIST_DESK)
                 .addStoryBoard("list_desk/overview", ListDeskScenes::overview, AllCreatePonderTags.LOGISTICS);
+
+        // The crane lights (issue #65), registered last so no scene of any other block moves (ADR-016). It belongs to
+        // the Crane Beacon alone: the status lamp needs no item, and the crane's own four scenes stay as they were, so
+        // the beacon's scene is where both lights are explained.
+        scenes.forComponents(WareworksItems.CRANE_BEACON)
+                .addStoryBoard("crane_beacon/lights", CraneLightScenes::lights, WareworksPonderTags.WAREHOUSE);
     }
 }

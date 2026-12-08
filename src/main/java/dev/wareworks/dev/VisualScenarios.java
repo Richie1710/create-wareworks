@@ -64,6 +64,7 @@ final class VisualScenarios {
             Map.entry(PackageModeVisualScenario.NAME, PackageModeVisualScenario::new),
             Map.entry(CraneDoorClimateVisualScenario.NAME, CraneDoorClimateVisualScenario::new),
             Map.entry(CraneDoorVisualScenario.NAME, CraneDoorVisualScenario::new),
+            Map.entry(CraneLightsVisualScenario.NAME, CraneLightsVisualScenario::new),
             Map.entry(ArmDedicatedServerScenario.NAME, ArmDedicatedServerScenario::new));
 
     private VisualScenarios() {
