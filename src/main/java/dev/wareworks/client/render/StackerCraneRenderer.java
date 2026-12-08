@@ -141,14 +141,16 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
 
         renderBase(crane, state, pose, lights, ms, geometry);
         renderMast(state, pose, mastHeight, lights, ms, geometry);
-        Lamps lamps = WareworksClientConfig.showCraneLights() ? Lamps.of(crane, level) : null;
+        // Ponder's clock in a Ponder scene (it stands still while the game is paused), the client's otherwise.
+        int blinkTicks = AnimationTickHolder.getTicks(level);
+        Lamps lamps = WareworksClientConfig.showCraneLights() ? Lamps.of(crane, level, blinkTicks) : null;
         boolean glows = lamps != null && glowInView(level, crane.getBlockPos(), offset, partialTicks);
         if (lamps != null)
             renderLamps(lamps, state, mastHeight, lights, ms, geometry);
         if (crane.isRecordingDrawn())
-            crane.recordDrawn(lamps == null ? DrawnLamps.hidden(level.getGameTime(), partialTicks)
+            crane.recordDrawn(lamps == null ? DrawnLamps.hidden(blinkTicks, partialTicks)
                     : new DrawnLamps(true, lamps.status(), lamps.hasBeacon(), lamps.beacon(), lamps.beaconLit(),
-                            glows && lamps.hasBeacon() && lamps.beaconLit() && lamps.beam(), level.getGameTime(),
+                            glows && lamps.hasBeacon() && lamps.beaconLit() && lamps.beam(), blinkTicks,
                             partialTicks));
 
         ms.pushPose();
@@ -254,14 +256,14 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
      */
     private record Lamps(int status, boolean hasBeacon, int beacon, boolean beaconLit, float beaconRadians,
             boolean beam) {
-        static Lamps of(StackerCraneBlockEntity crane, Level level) {
+        static Lamps of(StackerCraneBlockEntity crane, Level level, int blinkTicks) {
             CraneLampState lamp = crane.lampState();
-            int status = CraneLampColors.statusColor(lamp, level.getGameTime());
+            int status = CraneLampColors.statusColor(lamp, blinkTicks);
             ItemStack fitted = crane.beacon();
             if (fitted.isEmpty())
                 return new Lamps(status, false, 0, false, 0.0F, false);
             return new Lamps(status, true, CraneLampColors.beaconColor(lamp, CraneBeaconItem.colorOf(fitted)),
-                    CraneLampColors.beaconLit(lamp), CraneLampColors.beaconAngle(lamp, AnimationTickHolder.getTicks(level),
+                    CraneLampColors.beaconLit(lamp), CraneLampColors.beaconAngle(lamp, blinkTicks,
                             AnimationTickHolder.getPartialTicks(level)) * DEGREES_TO_RADIANS,
                     CraneLampColors.beamVisible(lamp));
         }

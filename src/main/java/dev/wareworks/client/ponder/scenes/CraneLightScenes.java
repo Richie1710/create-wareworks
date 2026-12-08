@@ -202,11 +202,24 @@ public final class CraneLightScenes {
         scene.world().modifyBlockEntity(dock, StackerCraneBlockEntity.class, crane -> crane.showClientPause(reason));
     }
 
-    /** The status lamp of a crane parked on {@code dock}, on the chassis face that looks down the aisle (+X). */
+    /**
+     * The lens of the status lamp of a crane parked on {@code dock}: the lens centre of the north-facing model
+     * ({@code CraneModelLayout#STATUS_LAMP_*_PX}) turned about the block centre so that the model's north looks down
+     * the aisle ({@link PonderAisle#AISLE}), as the renderer turns the machine.
+     */
     private static Vec3 lampOf(BlockPos dock) {
         double pixel = 1.0 / CraneModelLayout.PIXELS_PER_BLOCK;
-        return new Vec3(dock.getX() + 1.0 - CraneModelLayout.STATUS_LAMP_Z_PX * pixel,
-                dock.getY() + CraneModelLayout.STATUS_LAMP_Y_PX * pixel, dock.getZ() + 0.5);
+        double dx = CraneModelLayout.STATUS_LAMP_X_PX * pixel - 0.5;
+        double dz = CraneModelLayout.STATUS_LAMP_Z_PX * pixel - 0.5;
+        // Clockwise quarter turns from north to the aisle direction: (dx, dz) -> (-dz, dx) each.
+        int quarters = Math.floorMod(PonderAisle.AISLE.get2DDataValue() - Direction.NORTH.get2DDataValue(), 4);
+        for (int turn = 0; turn < quarters; turn++) {
+            double x = -dz;
+            dz = dx;
+            dx = x;
+        }
+        return new Vec3(dock.getX() + 0.5 + dx, dock.getY() + CraneModelLayout.STATUS_LAMP_Y_PX * pixel,
+                dock.getZ() + 0.5 + dz);
     }
 
     /** The beacon on the mast head of a crane parked on {@code dock}, at the scenes' mast height. */

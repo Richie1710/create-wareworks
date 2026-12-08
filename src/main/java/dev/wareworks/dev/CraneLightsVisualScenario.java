@@ -53,6 +53,7 @@ import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
+import net.createmod.catnip.animation.AnimationTickHolder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -106,7 +107,8 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
  * <p>
  * <b>The per-frame check</b> ({@link LampWatch}): on every rendered frame, each dock's draw record is cleared before the
  * block entities are drawn and read afterwards: every crane draws its lights exactly once, and what it drew equals
- * {@link CraneLampColors} for the block entity's {@link StackerCraneBlockEntity#lampState()} at the frame's game time
+ * {@link CraneLampColors} for the block entity's {@link StackerCraneBlockEntity#lampState()} at the frame's animation
+ * ticks (Create's {@code AnimationTickHolder}, the clock of the blink and the beacon's turn)
  * (nothing at all while the config hides the lights). Each act then opens a window of frames in which every frame must
  * show the colours the spec writes out (literal values here, not read from the code) for the state the act expects.
  * <p>
@@ -188,9 +190,13 @@ public final class CraneLightsVisualScenario implements VisualScenario {
     private static final int WINDOW_TICKS = 6;
     private static final int SETTLE_TICKS = 10;
     private static final int LANGUAGE_TIMEOUT_TICKS = 600;
-    /** Server game time within the lit half of the blink in which a FAULT moment is frozen. */
-    private static final int ON_HALF_FROM = 2;
-    private static final int ON_HALF_TO = 6;
+    /**
+     * The blink runs on the client's animation ticks, which go on while the server's ticks are frozen: a lit window
+     * starts at this phase of the blink (its first lit tick), so the window's frames all fall into the lit half ...
+     */
+    private static final int LIT_WINDOW_PHASE = 0;
+    /** ... and a lit shot is taken no later than this phase, so its frame is still lit. */
+    private static final int LIT_SHOT_LAST_PHASE = 5;
     /** Crane 1 is cut off while it carries, before this position (its target rack is at 5). */
     private static final double CUT_BEFORE_X = 3.5;
     /** ... and after this one, so it stands between the input and the rack. */
@@ -633,11 +639,12 @@ public final class CraneLightsVisualScenario implements VisualScenario {
                 .camera(LOW);
         window(script, "stuck, blinking", Map.of(CRANE_1, CraneLampState.FAULT, CRANE_2, CraneLampState.READY,
                 CRANE_3, CraneLampState.READY), false);
-        freezeLit(script, DOCK_1);
+        freezeAtFault(script, DOCK_1);
         script.camera("stuck", context -> stuckView(context));
-        window(script, "stuck, lit half", Map.of(CRANE_1, CraneLampState.FAULT, CRANE_2, CraneLampState.READY,
-                CRANE_3, CraneLampState.READY), true);
-        script.shot("cranelights-stuck").freeze(false)
+        litWindow(script, "stuck, lit half", Map.of(CRANE_1, CraneLampState.FAULT, CRANE_2, CraneLampState.READY,
+                CRANE_3, CraneLampState.READY));
+        litShot(script, "cranelights-stuck");
+        script.freeze(false)
                 .server(TAG + "put the rack's interface and the input back", (server, context) -> {
                     set(server.overworld(), context.origin().offset(STUCK_RACK), rackInterface());
                     set(server.overworld(), context.origin().offset(INPUT), input());
@@ -853,10 +860,13 @@ public final class CraneLightsVisualScenario implements VisualScenario {
                 .camera(CRANE_3_VIEW);
         window(script, "overstressed, blinking", Map.of(CRANE_1, CraneLampState.READY, CRANE_2, CraneLampState.READY,
                 CRANE_3, CraneLampState.FAULT), false);
-        freezeLit(script, DOCK_3);
-        window(script, "overstressed, lit half", Map.of(CRANE_1, CraneLampState.READY, CRANE_2, CraneLampState.READY,
-                CRANE_3, CraneLampState.FAULT), true);
-        script.shot("cranelights-fault").camera(OVERVIEW).shot("cranelights-fault-overview").freeze(false)
+        freezeAtFault(script, DOCK_3);
+        litWindow(script, "overstressed, lit half", Map.of(CRANE_1, CraneLampState.READY, CRANE_2,
+                CraneLampState.READY, CRANE_3, CraneLampState.FAULT));
+        litShot(script, "cranelights-fault");
+        script.camera(OVERVIEW);
+        litShot(script, "cranelights-fault-overview");
+        script.freeze(false)
                 .server(TAG + "put the wheel back", (server, context) -> placeWheel(server.overworld(),
                         context.origin(), WHEELS - 1))
                 .serverUntil(TAG + "wait until crane 3 runs again", (server, context) -> {
@@ -869,23 +879,40 @@ public final class CraneLightsVisualScenario implements VisualScenario {
     }
 
     /**
-     * Freezes the ticks in a server tick of the lit half of the blink while the crane at {@code dockPos} shows FAULT,
-     * and waits until the client has that very game time (the server's time packet sets it while frozen).
+     * Freezes the ticks while the crane at {@code dockPos} shows FAULT, and waits until the client has that very game
+     * time (the server's time packet sets it while frozen). The blink goes on: it runs on the client's animation ticks
+     * ({@code AnimationTickHolder}), not on the frozen game time.
      */
-    private void freezeLit(VisualScript script, BlockPos dockPos) {
-        script.serverUntil(TAG + "freeze the ticks in the lit half of the blink", (server, context) -> {
-            long time = server.overworld().getGameTime();
-            long phase = Math.floorMod(time, 2L * SPEC_BLINK_HALF);
-            if (phase < ON_HALF_FROM || phase > ON_HALF_TO
-                    || dock(server.overworld(), context.origin().offset(dockPos)).lampState() != CraneLampState.FAULT)
+    private void freezeAtFault(VisualScript script, BlockPos dockPos) {
+        script.serverUntil(TAG + "freeze the ticks while the crane shows FAULT", (server, context) -> {
+            if (dock(server.overworld(), context.origin().offset(dockPos)).lampState() != CraneLampState.FAULT)
                 return false;
             server.tickRateManager().setFrozen(true);
-            frozenAt = time;
-            LOGGER.info(PREFIX + TAG + "frozen in the lit half at game time {}", time);
+            frozenAt = server.overworld().getGameTime();
+            LOGGER.info(PREFIX + TAG + "frozen in FAULT at game time {}", frozenAt);
             return true;
         }, SYNC_TIMEOUT_TICKS)
                 .until(TAG + "the client is frozen at the server's game time", context -> clientFrozen(context)
                         && level(context).getGameTime() == frozenAt, SYNC_TIMEOUT_TICKS);
+    }
+
+    /** The blink's phase on the client now: {@code 0..}{@value #SPEC_BLINK_HALF}{@code -1} is the lit half. */
+    private static long blinkPhase(VisualContext context) {
+        return Math.floorMod(AnimationTickHolder.getTicks(level(context)), 2L * SPEC_BLINK_HALF);
+    }
+
+    /** A window of frames that starts at the first tick of the lit half, so a FAULT lamp is lit in every frame. */
+    private void litWindow(VisualScript script, String what, Map<KnownDock, CraneLampState> expected) {
+        script.until(TAG + "wait for the start of the lit half of the blink", context -> blinkPhase(context)
+                == LIT_WINDOW_PHASE, 4 * SPEC_BLINK_HALF);
+        window(script, what, expected, true);
+    }
+
+    /** A shot taken early in the lit half of the blink. */
+    private void litShot(VisualScript script, String label) {
+        script.until(TAG + "wait for the lit half of the blink for " + label, context -> blinkPhase(context)
+                <= LIT_SHOT_LAST_PHASE, 4 * SPEC_BLINK_HALF)
+                .shot(label);
     }
 
     private boolean clientFrozen(VisualContext context) {
@@ -1127,7 +1154,7 @@ public final class CraneLightsVisualScenario implements VisualScenario {
             return "hidden";
         return String.format(Locale.ROOT, "lamp #%06X beacon %s lit %s beam %s at %d", frame.status(),
                 frame.beaconDrawn() ? String.format(Locale.ROOT, "#%06X", frame.beacon()) : "-", frame.beaconLit(),
-                frame.beam(), frame.gameTime());
+                frame.beam(), frame.animationTicks());
     }
 
     // =================================================================================================================
@@ -1368,9 +1395,10 @@ public final class CraneLightsVisualScenario implements VisualScenario {
                 List<DrawnLamps> inWindow = window.computeIfAbsent(dock.name(), name -> new ArrayList<>());
                 if (inWindow.size() < MAX_WINDOW_FRAMES)
                     inWindow.add(frame);
-                if (frame.gameTime() != level.getGameTime())
-                    fail(dock.name() + " drew at game time " + frame.gameTime() + ", the level is at "
-                            + level.getGameTime());
+                int ticks = AnimationTickHolder.getTicks(level);
+                if (frame.animationTicks() != ticks)
+                    fail(dock.name() + " drew at animation tick " + frame.animationTicks() + ", the client is at "
+                            + ticks);
                 if (!shownByConfig) {
                     hiddenDraws++;
                     if (frame.shown())
@@ -1382,7 +1410,7 @@ public final class CraneLightsVisualScenario implements VisualScenario {
                     continue;
                 }
                 CraneLampState state = crane.lampState();
-                int status = CraneLampColors.statusColor(state, level.getGameTime());
+                int status = CraneLampColors.statusColor(state, ticks);
                 if (status == CraneLampColors.RED)
                     litFaultDraws++;
                 ItemStack beacon = crane.beacon();

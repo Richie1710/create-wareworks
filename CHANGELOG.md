@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Crane lights: a status lamp on every Stacker Crane and a Crane Beacon
   ([issue #65](https://github.com/Richie1710/create-wareworks/issues/65)).** Every crane has a small **status lamp**
   on its chassis: **green** when it is ready, **yellow** while it works, **blinking red** on a fault (a network that
-  is overstressed, a chunk that is not loaded, a crane that has made no progress for 5 seconds because a rail is
-  missing, its load has nowhere to go or it is held up by another crane for that long), and **dark** without
+  is overstressed, a chunk that is not loaded, a crane that cannot finish its trip for 5 seconds because its load
+  has nowhere to go or another crane holds it up that long), and **dark** without
   rotation: no power, no light. The new **Crane Beacon** is a turning warning light for the top of the mast: use it on
   a crane dock to fit it (one per crane, nothing to open or see on the dock; goggles name its colour) and take it out
   again with a Wrench, with its colour. It turns with a faint beam while the crane works, glows dimly and stands still

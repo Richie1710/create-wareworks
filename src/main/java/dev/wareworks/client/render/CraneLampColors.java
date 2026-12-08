@@ -7,8 +7,9 @@ import dev.wareworks.core.crane.CraneLampState;
  * Java, so {@code CraneLampColorsTest} pins every colour, the blink and the turn without a client.
  * <p>
  * Colours are {@code 0xRRGGBB}. The status lamp is green when ready, yellow at work and red when stuck, blinking
- * {@value #BLINK_HALF_TICKS} ticks on and {@value #BLINK_HALF_TICKS} off by the level's game time; it is off (0) without
- * power. The beacon turns once per {@value #TICKS_PER_TURN} ticks while the crane works or is stuck (red then,
+ * {@value #BLINK_HALF_TICKS} ticks on and {@value #BLINK_HALF_TICKS} off by the renderer's animation ticks (Create's
+ * {@code AnimationTickHolder}, the same clock as the beacon's turn, so a paused Ponder scene still blinks); it is off
+ * (0) without power. The beacon turns once per {@value #TICKS_PER_TURN} ticks while the crane works or is stuck (red then,
  * whatever its dye), stands still and glows at {@value #READY_BRIGHTNESS_PERCENT} % of its colour when ready, and is
  * unlit in its own colour without power.
  */
@@ -32,13 +33,13 @@ public final class CraneLampColors {
     private CraneLampColors() {
     }
 
-    /** The status lamp's colour at {@code gameTime}, or 0 while it is off (no power, or the dark half of the blink). */
-    public static int statusColor(CraneLampState state, long gameTime) {
+    /** The status lamp's colour at {@code ticks}, or 0 while it is off (no power, or the dark half of the blink). */
+    public static int statusColor(CraneLampState state, long ticks) {
         return switch (state) {
             case DARK -> 0;
             case READY -> GREEN;
             case WORKING -> YELLOW;
-            case FAULT -> Math.floorMod(gameTime, 2L * BLINK_HALF_TICKS) < BLINK_HALF_TICKS ? RED : 0;
+            case FAULT -> Math.floorMod(ticks, 2L * BLINK_HALF_TICKS) < BLINK_HALF_TICKS ? RED : 0;
         };
     }
 

@@ -588,8 +588,11 @@ covers the light parts). Parts: `status_lamp`, `beacon_mount`, `beacon_dome`, `b
 Drawing (`StackerCraneRenderer#renderLamps`, `#renderGlows`, colours and angle in `CraneLampColors`): lens and dome are
 drawn full-bright in the cutout batch, the glow and the beam (a flat fan of about 3 blocks each way, 45 % of the
 dome's colour) in Create's additive layer after the held items, only within 64 blocks of the camera. The turn is
-`(gameTime mod 20 + partialTicks) * 18` degrees. The client config `rendering.showCraneLights` (default true) turns
-all of it off. No light level changes. Glass or water directly behind a glow or beam loses a few pixels (the additive
+`(ticks mod 20 + partialTicks) * 18` degrees and the red lamp blinks 10 ticks on and 10 off; both run on Create's
+animation ticks (`AnimationTickHolder#getTicks(level)`: the client's ticks, in a Ponder scene Ponder's own), not on
+the level's game time, so a Ponder scene still blinks and turns while the game is paused. The client config
+`rendering.showCraneLights` (default true) stops drawing the lamp and the fitted beacon (mount, dome, glow and beam)
+altogether. No light level changes. Glass or water directly behind a glow or beam loses a few pixels (the additive
 layer writes depth), the beam is drawn geometry and is hidden by solid blocks only by depth. Dev hook:
 `StackerCraneBlockEntity#recordDrawn`.
 

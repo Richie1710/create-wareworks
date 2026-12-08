@@ -27,6 +27,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
@@ -34,7 +35,13 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.AdventureModePredicate;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.DyedItemColor;
+import net.minecraft.world.item.crafting.ArmorDyeRecipe;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -84,6 +91,38 @@ public final class CraneBeaconGameTests {
         helper.assertTrue(player.toldKeys().contains(WareworksLang.key(WareworksLang.CRANE_BEACON_ALREADY_FITTED)),
                 "the player is told why: " + player.toldKeys());
         ItemCensus.assertEquals(helper, census, "after the refusal", player);
+        helper.succeed();
+    }
+
+    /** An undyed beacon is industrial yellow; a dyed one has exactly its {@code DYED_COLOR}. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void beaconColourIsYellowUnlessDyed(GameTestHelper helper) {
+        helper.assertValueEqual(CraneBeaconItem.colorOf(WareworksItems.CRANE_BEACON.asStack()), 0xFFB000,
+                "an undyed beacon is industrial yellow");
+        helper.assertValueEqual(CraneBeaconItem.colorOf(blueBeacon()), BLUE, "a dyed beacon has its dye");
+        ItemStack odd = WareworksItems.CRANE_BEACON.asStack();
+        odd.set(DataComponents.DYED_COLOR, new DyedItemColor(0x123456, true));
+        helper.assertValueEqual(CraneBeaconItem.colorOf(odd), 0x123456, "any dyed colour is read as it is");
+        helper.succeed();
+    }
+
+    /**
+     * Vanilla's dye recipe ({@code ArmorDyeRecipe}, found through the recipe manager) colours a beacon with a dye: the
+     * beacon is in {@code #minecraft:dyeable}.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void vanillaDyeRecipeColoursTheBeacon(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        CraftingInput input = CraftingInput.of(2, 1,
+                List.of(WareworksItems.CRANE_BEACON.asStack(), new ItemStack(Items.BLUE_DYE)));
+        RecipeHolder<CraftingRecipe> recipe = level.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, input, level)
+                .orElse(null);
+        helper.assertTrue(recipe != null, "a crafting recipe takes a beacon and a dye");
+        helper.assertTrue(recipe.value() instanceof ArmorDyeRecipe, "it is vanilla's dye recipe: " + recipe.value());
+        ItemStack dyed = recipe.value().assemble(input, level.registryAccess());
+        helper.assertTrue(WareworksItems.CRANE_BEACON.isIn(dyed), "the result is a beacon: " + dyed);
+        helper.assertValueEqual(dyed.getCount(), 1, "one beacon");
+        helper.assertValueEqual(CraneBeaconItem.colorOf(dyed), BLUE, "the beacon is blue");
         helper.succeed();
     }
 
@@ -285,6 +324,66 @@ public final class CraneBeaconGameTests {
     }
 
     /**
+     * A claim mod or a logger cancels the place event the beacon posts, as for a rack upgrade kit: nothing is fitted,
+     * the beacon is kept and the player is told why.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void beaconFitRefusedWhenThePlaceEventIsCancelled(GameTestHelper helper) {
+        StackerCraneBlockEntity dock = placeDock(helper);
+        ClickingPlayer player = ClickingPlayer.at(helper, STAND);
+        player.setItemInHand(InteractionHand.MAIN_HAND, WareworksItems.CRANE_BEACON.asStack());
+        Map<ItemKey, Long> census = ItemCensus.take(helper, player);
+        InteractionResult refused;
+        Consumer<BlockEvent.EntityPlaceEvent> claim = claimOnDock(helper);
+        NeoForge.EVENT_BUS.addListener(BlockEvent.EntityPlaceEvent.class, claim);
+        try {
+            refused = click(helper, player, sideHit(helper));
+        } finally {
+            NeoForge.EVENT_BUS.unregister(claim);
+        }
+        helper.assertTrue(refused == InteractionResult.FAIL, "the beacon is refused: " + refused);
+        helper.assertTrue(dock.beacon().isEmpty(), "nothing is fitted: " + dock.beacon());
+        helper.assertValueEqual(player.getMainHandItem().getCount(), 1, "the beacon is kept");
+        helper.assertTrue(player.toldKeys().contains(WareworksLang.key(WareworksLang.CRANE_BEACON_NOT_ALLOWED)),
+                "the player is told why: " + player.toldKeys());
+        ItemCensus.assertEquals(helper, census, "after the refusal", player);
+        helper.succeed();
+    }
+
+    /**
+     * Taking the beacon out with a plain wrench passes the same checks as fitting it: when another mod cancels the
+     * place event, the beacon stays in the dock with its colour, the player gets nothing and is told why, and the
+     * aisle does not turn.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void wrenchTakeOutRefusedWhenThePlaceEventIsCancelled(GameTestHelper helper) {
+        StackerCraneBlockEntity dock = placeDock(helper);
+        ItemStack blue = blueBeacon();
+        dock.setBeacon(blue);
+        ClickingPlayer player = ClickingPlayer.at(helper, STAND);
+        player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.WRENCH.asStack());
+        Map<ItemKey, Long> census = ItemCensus.take(helper, player);
+        InteractionResult refused;
+        Consumer<BlockEvent.EntityPlaceEvent> claim = claimOnDock(helper);
+        NeoForge.EVENT_BUS.addListener(BlockEvent.EntityPlaceEvent.class, claim);
+        try {
+            refused = click(helper, player, topHit(helper));
+        } finally {
+            NeoForge.EVENT_BUS.unregister(claim);
+        }
+        helper.assertTrue(refused == InteractionResult.FAIL, "the take-out is refused: " + refused);
+        helper.assertTrue(ItemStack.matches(dock.beacon(), blue), "the beacon stays in the dock: " + dock.beacon());
+        helper.assertValueEqual(player.getInventory().countItem(WareworksItems.CRANE_BEACON.get()), 0,
+                "the player got no beacon");
+        helper.assertTrue(helper.getEntities(EntityType.ITEM).isEmpty(), "nothing was dropped");
+        helper.assertValueEqual(facing(helper), FACING, "the aisle did not turn");
+        helper.assertTrue(player.toldKeys().contains(WareworksLang.key(WareworksLang.CRANE_BEACON_NOT_ALLOWED)),
+                "the player is told why: " + player.toldKeys());
+        ItemCensus.assertEquals(helper, census, "after the refused take-out", player);
+        helper.succeed();
+    }
+
+    /**
      * A sneaking wrench whose break another mod cancels leaves the dock standing: the beacon stays in its slot, the
      * player gets nothing, nothing is dropped.
      */
@@ -362,6 +461,15 @@ public final class CraneBeaconGameTests {
             throw new IllegalStateException("unreachable");
         }
         return dock;
+    }
+
+    /** A claim on the dock's position: cancels every place event there. */
+    private static Consumer<BlockEvent.EntityPlaceEvent> claimOnDock(GameTestHelper helper) {
+        BlockPos absolute = helper.absolutePos(DOCK);
+        return event -> {
+            if (event.getPos().equals(absolute))
+                event.setCanceled(true);
+        };
     }
 
     private static StackerCraneBlockEntity fresh(GameTestHelper helper) {

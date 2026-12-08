@@ -2165,13 +2165,14 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * What the renderer drew of the crane's lights in one frame (dev hook, crane lights): whether the lights were drawn
      * at all ({@code false} while the client config hides them), the status lens colour ({@code 0} for the dark lens
      * of a lamp that is off), whether a beacon was drawn, its dome colour, whether it glowed, whether its beam was
-     * drawn, and the level's game time and partial tick of the frame.
+     * drawn, and the animation ticks ({@code AnimationTickHolder#getTicks(level)}, the clock of the blink and the
+     * beacon's turn) and partial tick of the frame.
      */
     public record DrawnLamps(boolean shown, int status, boolean beaconDrawn, int beacon, boolean beaconLit,
-            boolean beam, long gameTime, float partialTicks) {
+            boolean beam, long animationTicks, float partialTicks) {
         /** A frame in which the client config hid every light. */
-        public static DrawnLamps hidden(long gameTime, float partialTicks) {
-            return new DrawnLamps(false, 0, false, 0, false, false, gameTime, partialTicks);
+        public static DrawnLamps hidden(long animationTicks, float partialTicks) {
+            return new DrawnLamps(false, 0, false, 0, false, false, animationTicks, partialTicks);
         }
     }
 

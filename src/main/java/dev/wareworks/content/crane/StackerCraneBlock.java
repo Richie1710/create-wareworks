@@ -91,15 +91,14 @@ public class StackerCraneBlock extends HorizontalKineticBlock implements IBE<Sta
      * in the action bar (server side, so it shows once).
      * <p>
      * A fitted Crane Beacon comes first (crane lights): any face of the wrench takes it out and gives it to the player,
-     * and the aisle does not turn. Without a beacon the wrench turns the dock as it always did.
+     * and the aisle does not turn. Taking it out passes the same protection checks as fitting it; a refusal keeps it in
+     * the dock. Without a beacon the wrench turns the dock as it always did.
      */
     @Override
     public InteractionResult onWrenched(BlockState state, UseOnContext context) {
         StackerCraneBlockEntity be = getBlockEntity(context.getLevel(), context.getClickedPos());
-        if (be != null && !be.beacon().isEmpty()) {
-            CraneUpgrades.takeOut(be, context.getPlayer());
-            return InteractionResult.SUCCESS;
-        }
+        if (be != null && !be.beacon().isEmpty())
+            return CraneUpgrades.takeOut(be, context);
         if (be != null && !be.canChangeAisleDirection()) {
             Player player = context.getPlayer();
             if (player != null && !context.getLevel().isClientSide)

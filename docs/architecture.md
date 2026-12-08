@@ -9738,12 +9738,14 @@ only sign** (chosen).
   `CHUNK_NOT_LOADED`, stuck, or traffic line `STRANDED`), `WORKING` (a job, a phase other than `IDLE`, or a pose that is
   not the target; `WAITING_FOR_TARGET` and `REROUTE` alone count as working, they are the normal way of serving a
   full station) and `READY`. Colours: green `0x40FF40` ready, yellow `0xFFC000` working, red `0xFF2020` blinking 10
-  ticks on and 10 off by game time for a fault.
+  ticks on and 10 off for a fault, on Create's animation ticks (`AnimationTickHolder#getTicks(level)`, the beacon's
+  clock too), so a Ponder scene blinks while the game is paused.
 * **D3 A stuck clock on the server, one boolean on the wire.** `CraneStuckClock` counts ticks in which a crane with a
   job is in a motion phase and its pose does not change, in `HOLDING`/`REROUTE` without a drop (the two alternate, so
   the clock runs across both) and while it waits for another crane's rail; `STUCK_TICKS = 100`. It is never saved and a
-  packet goes out only when the flag changes. A normal crane never reaches 100, a crane at a missing rail or with a
-  full warehouse does. `WAITING_FOR_TARGET`, `PICK`/`DROP` and a paused crane do not run it.
+  packet goes out only when the flag changes. A normal crane never reaches 100; a crane that cannot finish its trip
+  because its load has nowhere to go does (`CraneLampGameTests#cutOffCraneWithNowhereToGoGetsStuck`). A cut rail alone
+  is not stuck: the crane takes another way (`#brokenRailAloneReroutesWithoutGettingStuck`). `WAITING_FOR_TARGET`, `PICK`/`DROP` and a paused crane do not run it.
 * **D4 The status lamp is on every crane**, small, on the chassis front over the east buffer, not higher than the
   drive cog; it grows no bounding box and changes no clearance (`CraneModelLayoutTest`).
 * **D5 The Crane Beacon is an item, one per crane, in an invisible upgrade slot of the dock.** `CraneUpgrades#fit` runs

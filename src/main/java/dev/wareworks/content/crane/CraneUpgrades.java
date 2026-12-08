@@ -15,19 +15,23 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.event.EventHooks;
 
 /**
  * The stacker crane dock's upgrade slot (crane lights): one invisible slot, today for the {@link CraneBeaconItem}.
  * <p>
  * <b>Fitting</b> is a click with the beacon on the dock ({@link #fit}, from {@code CraneBeaconItem#onItemUseFirst}, so
  * it comes before the dock's own use). It passes the same protection checks as a rack upgrade kit
- * ({@code BayUpgrades#mayChange}): the level's {@code mayInteract}, the player's {@code mayUseItemAt} and adventure
- * mode. A dock that already has a beacon refuses a second one in the action bar and nothing is used up; a crane at
- * work may get one. A creative player keeps the beacon in hand.
+ ({@code BayUpgrades#mayChange}): the level's {@code mayInteract}, the player's {@code mayUseItemAt} and adventure
+ * mode, then the place event ({@code EventHooks#onBlockPlace}) claim mods and loggers hook. A dock that already has a
+ * beacon refuses a second one in the action bar and nothing is used up; a crane at work may get one. A creative player
+ * keeps the beacon in hand.
  * <p>
  * <b>Taking out</b> is the wrench's job ({@code StackerCraneBlock#onWrenched}: a fitted beacon comes out instead of the
- * aisle turning; {@code #onSneakWrenched}: out first, then the dock is taken). Breaking the dock drops the beacon in
+ * aisle turning, after the same checks as fitting; {@code #onSneakWrenched}: out first, then the dock is taken, which
+ * Create guards with its break event). Breaking the dock drops the beacon in
  * {@code StackerCraneBlockEntity#destroy}. The item moves between hand and slot as the very stack, so it keeps its
  * colour.
  */
@@ -53,6 +57,8 @@ public final class CraneUpgrades {
             return InteractionResult.FAIL;
         if (!mayChange(serverPlayer, serverLevel, pos, context.getClickedFace(), beacon))
             return refuse(level, player, WareworksLang.CRANE_BEACON_NOT_ALLOWED);
+        if (placeCancelled(serverPlayer, serverLevel, pos, context.getClickedFace()))
+            return refuse(level, player, WareworksLang.CRANE_BEACON_NOT_ALLOWED);
         dock.setBeacon(beacon);
         if (!player.hasInfiniteMaterials())
             beacon.shrink(1);
@@ -61,21 +67,33 @@ public final class CraneUpgrades {
     }
 
     /**
-     * Server: takes the fitted beacon out of {@code dock} and gives it to {@code player} (dropped at their feet when
-     * the inventory is full), or drops it at the dock without a player.
-     *
-     * @return false when no beacon was fitted
+     * The wrench's click on a dock with a fitted beacon ({@code StackerCraneBlock#onWrenched}): runs on both sides,
+     * changes the world on the server only. Taking out passes the same checks as fitting ({@link #mayChange} with the
+     * held wrench, then the place event), since it changes the same dock the same way; a refusal keeps the beacon in
+     * the dock and tells a real player why. Without a player the beacon drops at the dock.
      */
-    public static boolean takeOut(StackerCraneBlockEntity dock, @Nullable Player player) {
+    public static InteractionResult takeOut(StackerCraneBlockEntity dock, UseOnContext context) {
         ItemStack beacon = dock.beacon();
         Level level = dock.getLevel();
-        if (beacon.isEmpty() || level == null || level.isClientSide)
-            return false;
+        if (beacon.isEmpty() || level == null)
+            return InteractionResult.PASS;
+        if (level.isClientSide)
+            return InteractionResult.SUCCESS;
+        BlockPos pos = dock.getBlockPos();
+        Player player = context.getPlayer();
+        if (player != null) {
+            if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer))
+                return InteractionResult.FAIL;
+            Direction face = context.getClickedFace();
+            if (!mayChange(serverPlayer, serverLevel, pos, face, context.getItemInHand())
+                    || placeCancelled(serverPlayer, serverLevel, pos, face))
+                return refuse(level, player, WareworksLang.CRANE_BEACON_NOT_ALLOWED);
+        }
         ItemStack taken = beacon.copy();
         dock.setBeacon(ItemStack.EMPTY);
-        giveBack(level, dock.getBlockPos(), taken, player);
-        level.playSound(null, dock.getBlockPos(), SoundEvents.LANTERN_BREAK, SoundSource.BLOCKS, 1.0F, 1.0F);
-        return true;
+        giveBack(level, pos, taken, player);
+        level.playSound(null, pos, SoundEvents.LANTERN_BREAK, SoundSource.BLOCKS, 1.0F, 1.0F);
+        return InteractionResult.SUCCESS;
     }
 
     /**
@@ -100,6 +118,17 @@ public final class CraneUpgrades {
             ItemStack beacon) {
         return level.mayInteract(player, pos) && player.mayUseItemAt(pos.relative(face), face, beacon)
                 && !player.blockActionRestricted(level, pos, player.gameMode.getGameModeForPlayer());
+    }
+
+    /**
+     * Posts the place event a rack upgrade kit posts ({@code BayUpgrades#use}), so claim mods and loggers can refuse a
+     * change of the dock. The dock's block does not change, so the snapshot is the standing dock and nothing has to be
+     * undone when the event is cancelled: this runs before the slot changes.
+     *
+     * @return whether another mod cancelled the change
+     */
+    private static boolean placeCancelled(ServerPlayer player, ServerLevel level, BlockPos pos, Direction face) {
+        return EventHooks.onBlockPlace(player, BlockSnapshot.create(level.dimension(), level, pos), face);
     }
 
     /**

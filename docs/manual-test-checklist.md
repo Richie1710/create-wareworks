@@ -4347,10 +4347,12 @@ you get tired of waiting, and put it back before judging check 160.
 549. **Lights in the dark.** At night (or in a cave with every torch removed) watch a crane with a fitted beacon work an
      order. **Is the status lamp yellow while it moves, green when it stands, and does the beacon turn with a faint
      beam that you see from across the hall? Does nothing around it get brighter (no real light)?**
-550. **Fault and no power.** Remove a water wheel so the crane is overstressed: **does the lamp blink red (about one
-     second on, one off) and the beacon turn red whatever its dye?** Stop the motor: **are the lamp and the beacon dark?**
-     Mine out a rail in front of a working crane: **does the lamp turn red after about 5 seconds, and green or yellow
-     again when you put the rail back?** A busy two-crane aisle must not flicker red at ordinary meetings.
+550. **Fault and no power.** Remove a water wheel so the crane is overstressed: **does the lamp blink red (half a
+     second on, half a second off) and the beacon turn red whatever its dye?** Stop the motor: **are the lamp and the
+     beacon dark?** Give a crane a trip it cannot finish because its load has nowhere to go (while it carries a stack
+     to a rack, break that rack's interface and the input, with every other rack full): **does the lamp turn red after
+     about 5 seconds, and green or yellow again once you put the interface back?** A crane at a mined-out rail drives
+     another way and stays yellow. A busy two-crane aisle must not flicker red at ordinary meetings.
 551. **Dye colours.** Dye beacons red, blue and green in a crafting grid, also mixed (two dyes), and fit each on its own
      crane. **Is each recognisable at night, and does the item's dome show the same colour in your hand and in the
      creative tab?** An undyed one is industrial yellow.

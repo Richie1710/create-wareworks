@@ -32,7 +32,10 @@ public final class WareworksClientConfig {
         container.registerConfig(ModConfig.Type.CLIENT, CLIENT_SPEC);
     }
 
-    /** Whether the drawn status lamp and beacon glow of stacker cranes are shown. True while the config is not loaded. */
+    /**
+     * Whether the status lamp and a fitted Crane Beacon (mount and dome) of stacker cranes are drawn at all. True while
+     * the config is not loaded.
+     */
     public static boolean showCraneLights() {
         if (CLIENT_SPEC.isLoaded()) {
             try {
@@ -50,8 +53,9 @@ public final class WareworksClientConfig {
         Client(ModConfigSpec.Builder builder) {
             builder.push("rendering");
             showCraneLights = builder
-                    .comment("Draw the status lamp and the beacon glow of stacker cranes. Turning this off hides them on "
-                            + "this client only; it changes no light level and nothing on the server.")
+                    .comment("Draw the status lamp and a fitted Crane Beacon of stacker cranes. Turning this off does not draw "
+                            + "the lamp or the beacon (mount and dome) at all, on this client only; the beacon stays "
+                            + "fitted, and no light level and nothing on the server changes.")
                     .define("showCraneLights", DEFAULT_SHOW_CRANE_LIGHTS);
             builder.pop();
         }
