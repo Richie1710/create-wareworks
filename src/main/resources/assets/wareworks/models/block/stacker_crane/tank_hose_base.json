@@ -67,6 +67,7 @@
 				"north": {"uv": [0, 0, 0.75, 1], "texture": "#brass"},
 				"east": {"uv": [0, 0, 0.5, 1], "texture": "#brass"},
 				"south": {"uv": [0, 0, 0.75, 1], "texture": "#brass"},
+				"west": {"uv": [0, 0, 0.5, 1], "texture": "#brass"},
 				"up": {"uv": [0, 0, 0.75, 0.5], "texture": "#brass"},
 				"down": {"uv": [0, 0, 0.75, 0.5], "texture": "#brass"}
 			}

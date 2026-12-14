@@ -103,7 +103,8 @@ public final class CraneModelLayout {
     /**
      * Centre and size of the status lamp's additive glow: the lens plus about half a pixel all round, except on its west
      * side, where the glow stops an eighth of a pixel east of the tank's frame ({@link #TANK_MAX_X_PX}) so it never
-     * shines out of the tank (owner, 14.12.); its centre is therefore a little east of the lens's.
+     * shines out of the tank (owner, 14.12.). The lens itself touches the frame, so on that side the glow leaves the
+     * lens's westmost eighth of a pixel uncovered; its centre is therefore a little east of the lens's.
      */
     public static final float STATUS_LAMP_GLOW_X_PX = 13.375F;
     public static final float STATUS_LAMP_GLOW_WIDTH_PX = 2.5F;

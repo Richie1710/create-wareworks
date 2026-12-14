@@ -927,6 +927,8 @@ class CraneModelLayoutTest {
     /**
      * <b>The status lamp's glow stays out of the tank</b> (owner, 14.12.): the additive box around the lens ends east of
      * the tank's frame, and still stands proud of the lens on every side the lamp is seen from (front, east, top, bottom).
+     * The west side is left out on purpose: the lens touches the tank's frame there, so a glow that stays out of the tank
+     * cannot cover the lens's westmost eighth of a pixel.
      */
     @Test
     void theStatusLampGlowStaysOutOfTheTank() throws IOException {
@@ -968,8 +970,8 @@ class CraneModelLayoutTest {
                 && mastRun.min(Z) >= last.min(Z) - EPSILON && mastRun.max(Z) <= last.max(Z) + EPSILON,
                 "the mast run rises out of " + last);
         assertEquals(last.max(Y), mastRun.min(Y), EPSILON, last + " ends under the mast run");
-        assertLiesAgainstTheMast(mastRun);
-        assertLiesAgainstTheMast(last);
+        assertSitsInTheMastCorner(mastRun);
+        assertSitsInTheMastCorner(last);
         for (Box box : boxes("tank_hose_base")) {
             assertTrue(box.min(Y) >= CraneModelLayout.RAIL_TOP_PX, box + " hangs into the rail");
             assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
@@ -986,13 +988,15 @@ class CraneModelLayoutTest {
     }
 
     /**
-     * Fails unless {@code hose} lies against the mast (owner, 14.12.: the hose directly at the mast) in the front east
-     * corner of its east column: its west face in the plane of the column's east face and its back face in the plane of
-     * the column's front face, each within {@value #HOSE_JOIN_PX} px, so it touches the mast with no gap and is never
-     * inside it. The corner is the one place where the hose passes the carriage: in front of the east guide and east of
-     * the front guide, below the held items' path.
+     * Fails unless {@code hose} sits in the front east corner of the mast's east column (owner, 14.12.: the hose directly
+     * at the mast): its west face in the plane of the column's east face and its back face in the plane of the column's
+     * front face, each within {@value #HOSE_JOIN_PX} px. It therefore touches the column along the corner's vertical
+     * edge only and shares no face area with it: it is never inside the mast, but it does not lie flat against a face
+     * either. The corner is the one place where the hose passes the carriage: in front of the east guide and east of
+     * the front guide, below the held items' path. Lying flat against the east face would need a slot in the carriage's
+     * east guide, which changes every crane; whether the corner reads as "at the mast" is the owner's visual call.
      */
-    private static void assertLiesAgainstTheMast(Box hose) throws IOException {
+    private static void assertSitsInTheMastCorner(Box hose) throws IOException {
         Box column = boxes("mast_segment").stream().filter(box -> box.name().equals("column_east")).findFirst()
                 .orElseThrow();
         assertEquals(column.max(X), hose.min(X), HOSE_JOIN_PX, hose + " lies in the plane of the mast's east face");
@@ -1018,7 +1022,7 @@ class CraneModelLayoutTest {
             List<Box> run = mastRun(piece, (float) length);
             for (Box box : run) {
                 assertTrue(box.min(X) >= min(carriage, X) && box.max(X) <= max(carriage, X), box + " beside the carriage");
-                assertLiesAgainstTheMast(box);
+                assertSitsInTheMastCorner(box);
                 assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
             }
             assertNoOverlap(run, moved(carriage, 0.0F, (float) lift * BLOCK, 0.0F));
@@ -1050,7 +1054,7 @@ class CraneModelLayoutTest {
         assertEquals(mastRun.max(Z), riser.max(Z), EPSILON, "the riser continues the mast run");
         assertEquals(CraneModelLayout.TANK_HOSE_CARRIAGE_Y_PX, riser.min(Y), EPSILON,
                 "the riser starts where the mast run ends");
-        assertLiesAgainstTheMast(riser);
+        assertSitsInTheMastCorner(riser);
         for (boolean left : new boolean[] {false, true}) {
             List<Box> link = hose(left ? "tank_hose_carriage_left" : "tank_hose_carriage_right");
             assertEquals(riser.min(X), link.getFirst().min(X), EPSILON, "both sides start on the mast run");
@@ -1209,7 +1213,7 @@ class CraneModelLayoutTest {
         for (String model : List.of("tank_hose_carriage_right", "tank_hose_carriage_left")) {
             List<Box> clips = clips(model);
             for (Box clip : clips)
-                assertLiesAgainstTheMast(clip);
+                assertSitsInTheMastCorner(clip);
             assertNoOverlap(clips, boxes("carriage"));
             for (int segment = 0; segment < 2; segment++)
                 assertNoOverlap(clips, moved(boxes("mast_segment"), 0.0F, segment * BLOCK - CraneModelLayout.MAST_BASE_Y_PX,
