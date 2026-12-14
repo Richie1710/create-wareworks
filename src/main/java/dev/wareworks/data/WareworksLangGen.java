@@ -89,6 +89,8 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_NO_CONTROLLER), "No controller");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CONTROLLER_LINKED), "Controller linked");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_BEACON), "Beacon: %1$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_TANK), "Tank: %1$s %2$s / %3$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_TANK_EMPTY), "Tank: empty");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_MAST_HEIGHT), "Mast Height");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_ROTATION_LOCKED),
                 "The stacker crane is busy: it can only be turned without a job and with an empty grabber");
@@ -1553,6 +1555,21 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.CRANE_BEACON_ALREADY_FITTED),
                 "This crane already has a beacon: take it out with a wrench first");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_BEACON_NOT_ALLOWED), "You may not change this crane dock here");
+
+        // Issue #70: the Crane Fluid Tank, the slot's second upgrade. Its name comes from the item builder.
+        tooltip(lang, "item.wareworks.crane_fluid_tank",
+                "A _4000 mB tank_ for a _stacker crane_: it pumps fluid from a _Fluid Bay_ straight into a "
+                        + "_production station_.",
+                "When used on a crane dock",
+                "_Fits_ it beside a beacon. One tank per crane.",
+                "When wrenched",
+                "Takes the tank _out_ again _with its fluid_, not while the crane pours.",
+                "With a tank",
+                "Fluid ingredients travel _in the tank_ instead of in buckets. Only a dock fills or empties it.");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_TANK_HOLDS), "Holds: %1$s %2$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_TANK_ALREADY_FITTED), "This crane already has a fluid tank");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_TANK_BUSY),
+                "The crane is pumping or pouring; wait until its trip ends");
 
         // ADR-085: the one way out of a Recipe Selector station's quarantine, which nothing else on the block shows.
         tooltip(lang, "block.wareworks.warehouse_input",

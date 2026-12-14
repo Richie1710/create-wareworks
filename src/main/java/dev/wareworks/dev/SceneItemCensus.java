@@ -166,6 +166,10 @@ final class SceneItemCensus {
             } else if (be instanceof StackerCraneBlockEntity crane) {
                 for (HeldItems.Entry entry : crane.heldItems().entries())
                     add(counts, entry.key(), entry.count());
+                // A fitted Crane Fluid Tank is an item in the dock's upgrade slot (issue #70): the plain item, because
+                // its fluid is in the dock's tank, which SceneFluidCensus reads through the dock's null view. Taken
+                // out, the item carries the fluid in a component and is another key.
+                add(counts, crane.fluidTankItem());
             } else if (be instanceof ArmBlockEntity arm) {
                 add(counts, armClaw(arm, level.registryAccess()));
             } else if (be instanceof ItemDrainBlockEntity drain) {

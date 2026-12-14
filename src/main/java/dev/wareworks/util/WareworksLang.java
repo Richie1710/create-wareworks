@@ -244,6 +244,13 @@ public final class WareworksLang {
     public static final String GOGGLES_CONTROLLER_LINKED = "gui.goggles.controller_linked";
     /** {@code "Beacon: %1$s"}: the dock's fitted Crane Beacon and its colour (a dye name or {@code #RRGGBB}). */
     public static final String GOGGLES_CRANE_BEACON = "gui.goggles.crane_beacon";
+    /**
+     * {@code "Tank: %1$s %2$s / %3$s mB"}: a dock's fitted Crane Fluid Tank, its fluid, millibuckets and capacity
+     * (issue #70, ADR-093).
+     */
+    public static final String GOGGLES_CRANE_TANK = "gui.goggles.crane_tank";
+    /** {@code "Tank: empty"}: a dock's fitted Crane Fluid Tank holding nothing (issue #70). */
+    public static final String GOGGLES_CRANE_TANK_EMPTY = "gui.goggles.crane_tank_empty";
     /** {@code "Mast Height"}: label of the stacker crane's value box. */
     public static final String CRANE_MAST_HEIGHT = "crane.mast_height";
     /** Action bar text when a wrench cannot turn a busy stacker crane dock. */
@@ -255,6 +262,15 @@ public final class WareworksLang {
     public static final String CRANE_BEACON_ALREADY_FITTED = "message.crane_beacon_already_fitted";
     /** Action bar text for a Crane Beacon used on a dock where the player may not change blocks (crane lights). */
     public static final String CRANE_BEACON_NOT_ALLOWED = "message.crane_beacon_not_allowed";
+    /** Action bar text when a Crane Fluid Tank is used on a dock that already has one (issue #70): nothing is used. */
+    public static final String CRANE_TANK_ALREADY_FITTED = "message.crane_tank_already_fitted";
+    /**
+     * Action bar text when a wrench would take out the Crane Fluid Tank of a crane on a pour trip (issue #70): the tank
+     * stays until the trip ends.
+     */
+    public static final String CRANE_TANK_BUSY = "message.crane_tank_busy";
+    /** {@code "Holds: %1$s %2$s mB"}: the fluid a Crane Fluid Tank item keeps, in its tooltip (issue #70). */
+    public static final String CRANE_TANK_HOLDS = "crane_fluid_tank.holds";
     /** Action bar text after a wrench closed a warehouse rail. */
     public static final String RAIL_CLOSED = "rail.closed";
     /** Action bar text after a wrench opened a warehouse rail again. */

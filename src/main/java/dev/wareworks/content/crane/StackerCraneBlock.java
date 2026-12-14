@@ -90,14 +90,15 @@ public class StackerCraneBlock extends HorizontalKineticBlock implements IBE<Sta
      * a job or holds items, because the aisle would change under a running job). A refused rotation tells the player why
      * in the action bar (server side, so it shows once).
      * <p>
-     * A fitted Crane Beacon comes first (crane lights): any face of the wrench takes it out and gives it to the player,
-     * and the aisle does not turn. Taking it out passes the same protection checks as fitting it; a refusal keeps it in
-     * the dock. Without a beacon the wrench turns the dock as it always did.
+     * A fitted upgrade comes first (crane lights, issue #70): any face of the wrench takes the last fitted Crane Beacon
+     * or Crane Fluid Tank out and gives it to the player, and the aisle does not turn ({@link CraneUpgrades#takeOut}: a
+     * tank on a pour trip stays). Taking it out passes the same protection checks as fitting it; a refusal keeps it in
+     * the dock. With an empty slot the wrench turns the dock as it always did.
      */
     @Override
     public InteractionResult onWrenched(BlockState state, UseOnContext context) {
         StackerCraneBlockEntity be = getBlockEntity(context.getLevel(), context.getClickedPos());
-        if (be != null && !be.beacon().isEmpty())
+        if (be != null && (!be.beacon().isEmpty() || be.hasTank()))
             return CraneUpgrades.takeOut(be, context);
         if (be != null && !be.canChangeAisleDirection()) {
             Player player = context.getPlayer();
@@ -109,25 +110,38 @@ public class StackerCraneBlock extends HorizontalKineticBlock implements IBE<Sta
     }
 
     /**
-     * A sneaking wrench takes the dock, as on every Create block. A fitted Crane Beacon is taken out of the slot first,
-     * so the dock's {@code destroy} finds nothing to drop, and once the dock is gone it is given to the player as its
-     * own item: it comes back exactly once. When the dock still stands afterwards (another mod cancelled the break
-     * event), the beacon goes back into the slot instead: nothing duplicated, nothing lost.
+     * A sneaking wrench takes the dock, as on every Create block. A fitted Crane Beacon and Crane Fluid Tank are taken
+     * out of the slot first (the tank as an item keeping its fluid), so the dock's {@code destroy} finds nothing to
+     * drop, and once the dock is gone they are given to the player as their own items: each comes back exactly once.
+     * When the dock still stands afterwards (another mod cancelled the break event), they go back into the slot in
+     * their old order instead, the tank with its fluid: nothing duplicated, nothing lost.
      */
     @Override
     public InteractionResult onSneakWrenched(BlockState state, UseOnContext context) {
         Level level = context.getLevel();
         BlockPos pos = context.getClickedPos();
         StackerCraneBlockEntity be = getBlockEntity(level, pos);
-        if (be == null || level.isClientSide || be.beacon().isEmpty())
+        if (be == null || level.isClientSide || (be.beacon().isEmpty() && !be.hasTank()))
             return super.onSneakWrenched(state, context);
+        boolean tankLast = be.tankComesOutFirst();
         ItemStack beacon = be.beacon().copy();
+        ItemStack tank = be.fluidTankItemWithContent();
         be.setBeacon(ItemStack.EMPTY);
+        be.setFluidTankItem(ItemStack.EMPTY);
         InteractionResult result = super.onSneakWrenched(state, context);
-        if (level.getBlockEntity(pos) == be && !be.isRemoved())
-            be.setBeacon(beacon);
-        else
+        if (level.getBlockEntity(pos) == be && !be.isRemoved()) {
+            // Fitted again in the old order, so the next wrench still takes the last fitted first.
+            if (tankLast) {
+                be.setBeacon(beacon);
+                be.setFluidTankItem(tank);
+            } else {
+                be.setFluidTankItem(tank);
+                be.setBeacon(beacon);
+            }
+        } else {
             CraneUpgrades.giveBack(level, pos, beacon, context.getPlayer());
+            CraneUpgrades.giveBack(level, pos, tank, context.getPlayer());
+        }
         return result;
     }
 

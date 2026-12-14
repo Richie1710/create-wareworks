@@ -106,12 +106,15 @@ public final class WareworksItemGameTests {
     private static final String ELECTRON_TUBE = "electron_tube";
     private static final String EMPTY_SCHEMATIC = "empty_schematic";
     private static final String FILTER = "filter";
+    private static final String FLUID_PIPE = "fluid_pipe";
+    private static final String FLUID_TANK = "fluid_tank";
     private static final String GLASS_PANE = "glass_pane";
     private static final String GLOWSTONE_DUST = "glowstone_dust";
     private static final String ENDER_PEARL = "ender_pearl";
     private static final String INDUSTRIAL_IRON_BLOCK = "industrial_iron_block";
     private static final String IRON_SHEET = "iron_sheet";
     private static final String LARGE_COGWHEEL = "large_cogwheel";
+    private static final String MECHANICAL_PUMP = "mechanical_pump";
     private static final String NIXIE_TUBE = "nixie_tube";
     private static final String PRECISION_MECHANISM = "precision_mechanism";
     private static final String ROSE_QUARTZ_LAMP = "rose_quartz_lamp";
@@ -354,6 +357,10 @@ public final class WareworksItemGameTests {
         // The Crane Beacon: a column of glass pane, glowstone dust and a brass sheet.
         CraftingInput beacon = grid(1, 3, vanilla(GLASS_PANE), vanilla(GLOWSTONE_DUST), sheet);
         assertCrafts(helper, recipes, level, beacon, WareworksItems.CRANE_BEACON.asItem(), ONE);
+        // The Crane Fluid Tank (issue #70): a fluid tank, a mechanical pump and two fluid pipes, in any arrangement.
+        CraftingInput fluidTank = grid(2, 2, stack(FLUID_TANK), stack(FLUID_PIPE), stack(MECHANICAL_PUMP),
+                stack(FLUID_PIPE));
+        assertCrafts(helper, recipes, level, fluidTank, WareworksItems.CRANE_FLUID_TANK.asItem(), ONE);
 
         // The crane is mechanical crafting. MechanicalCraftingRecipe#matches rejects every input that is not a
         // MechanicalCraftingInput, so the grid has to be built the way a crafter tower builds it.
@@ -443,8 +450,9 @@ public final class WareworksItemGameTests {
                 // then the fluid kit.
                 WareworksItems.RACK_UPGRADE_KIT_ANDESITE.asItem(), WareworksItems.RACK_UPGRADE_KIT_BRASS.asItem(),
                 WareworksItems.FLUID_BAY_UPGRADE_KIT_BRASS.asItem(),
-                // The Crane Beacon right after the kits: it is the crane's own upgrade.
-                WareworksItems.CRANE_BEACON.asItem(),
+                // The Crane Beacon right after the kits: it is the crane's own upgrade, and the Crane Fluid Tank, the
+                // other upgrade of the same slot, right after it (issue #70).
+                WareworksItems.CRANE_BEACON.asItem(), WareworksItems.CRANE_FLUID_TANK.asItem(),
                 // The hand truck is no block, so it stands after every block (issue #37), and the Warehouse Remote
                 // after it (issue #44).
                 WareworksItems.HAND_TRUCK.asItem(), WareworksItems.WAREHOUSE_REMOTE.asItem()),
@@ -603,7 +611,12 @@ public final class WareworksItemGameTests {
                 // The Crane Beacon: a glass pane over glowstone dust on a brass sheet, unlocked by the crane dock.
                 new ExpectedRecipe(WareworksItems.CRANE_BEACON, RecipeType.CRAFTING, ONE,
                         List.of(IngredientSpec.ofVanilla(GLASS_PANE), IngredientSpec.ofVanilla(GLOWSTONE_DUST),
-                                IngredientSpec.ofTag(BRASS_PLATES))));
+                                IngredientSpec.ofTag(BRASS_PLATES))),
+                // The Crane Fluid Tank (issue #70): shapeless, a fluid tank, a mechanical pump and two fluid pipes,
+                // unlocked by the crane dock.
+                new ExpectedRecipe(WareworksItems.CRANE_FLUID_TANK, RecipeType.CRAFTING, ONE,
+                        List.of(IngredientSpec.of(FLUID_TANK), IngredientSpec.of(MECHANICAL_PUMP),
+                                IngredientSpec.of(FLUID_PIPE), IngredientSpec.of(FLUID_PIPE))));
     }
 
     /** Asserts that the recipe's filled slots are exactly the expected ingredients, in any order and with duplicates. */

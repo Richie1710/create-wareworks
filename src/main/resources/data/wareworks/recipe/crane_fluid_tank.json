@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "create:fluid_tank" },
+    { "item": "create:mechanical_pump" },
+    { "item": "create:fluid_pipe" },
+    { "item": "create:fluid_pipe" }
+  ],
+  "result": { "count": 1, "id": "wareworks:crane_fluid_tank" }
+}
