@@ -100,7 +100,9 @@ public final class CraneUpgrades {
         boolean tankFirst = dock.tankComesOutFirst();
         boolean takeTank = dock.hasTank() && !tankBusy && (tankFirst || dock.beacon().isEmpty());
         boolean takeBeacon = !takeTank && !dock.beacon().isEmpty();
-        if (tankBusy && player != null)
+        // Told only when the busy tank is the upgrade that would have come out (with no beacon, nothing comes out):
+        // a beacon fitted last comes out anyway, and nothing was refused.
+        if (tankBusy && tankFirst && player != null)
             refuse(level, player, WareworksLang.CRANE_TANK_BUSY);
         if (!takeTank && !takeBeacon)
             return InteractionResult.FAIL;

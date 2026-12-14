@@ -43,6 +43,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
@@ -58,6 +59,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -372,6 +374,96 @@ public final class CraneTankGameTests {
                     dock.cancelJob(pour.id());
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * A busy tank fitted last is skipped for the beacon: the beacon comes out, the tank stays, the player is told why
+     * the tank stayed and the aisle does not turn. With the beacon fitted last it simply comes out, and nothing is
+     * said about the tank.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 200)
+    public static void wrenchTakesTheBeaconBesideABusyTank(GameTestHelper helper) {
+        AisleFixture aisle = new AisleFixture(helper, 3, 6).build(true);
+        RackPosition bay = new RackPosition(3, 0, Side.LEFT);
+        RackPosition station = new RackPosition(5, 0, Side.RIGHT);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(aisle.dock().canAcceptJob(), "the crane is ready"))
+                .thenExecute(() -> {
+                    StackerCraneBlockEntity dock = aisle.dock();
+                    dock.setBeacon(WareworksItems.CRANE_BEACON.asStack());
+                    dock.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    TransportJob<ItemKey, RackPosition> pour = TransportJob.pour(UUID.randomUUID(), bay, station,
+                            ItemKey.of(new ItemStack(Items.WATER_BUCKET)), 1000, UUID.randomUUID());
+                    helper.assertTrue(dock.assignJob(pour), "the crane took the pour job");
+                    ClickingPlayer player = ClickingPlayer.at(helper, aisle.dockPos().relative(Direction.NORTH));
+                    player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.WRENCH.asStack());
+                    BlockState before = helper.getBlockState(aisle.dockPos());
+
+                    InteractionResult taken = click(helper, player, topHit(helper, aisle.dockPos()));
+                    helper.assertTrue(taken.consumesAction(), "the wrench takes the beacon: " + taken);
+                    helper.assertTrue(dock.beacon().isEmpty(), "the beacon is out");
+                    helper.assertTrue(dock.hasTank(), "the busy tank stays");
+                    helper.assertValueEqual(player.getInventory().countItem(WareworksItems.CRANE_BEACON.get()), 1,
+                            "the player got the beacon");
+                    helper.assertValueEqual(player.getInventory().countItem(WareworksItems.CRANE_FLUID_TANK.get()), 0,
+                            "the player got no tank");
+                    helper.assertTrue(player.toldKeys().contains(WareworksLang.key(WareworksLang.CRANE_TANK_BUSY)),
+                            "the player is told why the tank stayed: " + player.toldKeys());
+                    helper.assertValueEqual(helper.getBlockState(aisle.dockPos()), before, "the aisle did not turn");
+
+                    player.told.clear();
+                    player.getInventory().clearContent();
+                    player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.WRENCH.asStack());
+                    dock.setBeacon(WareworksItems.CRANE_BEACON.asStack());
+                    taken = click(helper, player, topHit(helper, aisle.dockPos()));
+                    helper.assertTrue(taken.consumesAction(), "the beacon fitted last comes out: " + taken);
+                    helper.assertTrue(dock.beacon().isEmpty() && dock.hasTank(), "the beacon is out, the tank stays");
+                    helper.assertFalse(player.toldKeys().contains(WareworksLang.key(WareworksLang.CRANE_TANK_BUSY)),
+                            "nothing is said about the tank: " + player.toldKeys());
+                    helper.assertValueEqual(helper.getBlockState(aisle.dockPos()), before, "the aisle did not turn");
+                    dock.cancelJob(pour.id());
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * A fluid with data components keeps them through the item: wrenched out, saved and loaded as an item stack and
+     * fitted into another dock, it is still the same fluid key, so the fluid census does not change.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void tankItemKeepsTheFluidsComponents(GameTestHelper helper) {
+        StackerCraneBlockEntity dock = placeDock(helper, DOCK);
+        StackerCraneBlockEntity other = placeDock(helper, OTHER_DOCK);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        FluidStack named = new FluidStack(Fluids.WATER, 1);
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("Tea"));
+        FluidKey tea = FluidKey.of(named);
+        helper.assertFalse(tea.equals(WATER), "the named water is its own fluid key");
+        dock.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+        dock.setTankContent(Optional.of(tea), HELD_MB);
+        ClickingPlayer player = ClickingPlayer.at(helper, STAND);
+        player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.WRENCH.asStack());
+        Map<FluidKey, Long> fluid = FluidCensus.take(helper, ItemCensus.take(helper, player));
+        helper.assertValueEqual(fluid, FluidCensus.of(tea, HELD_MB), "the census sees the named water");
+
+        helper.assertTrue(click(helper, player, topHit(helper, DOCK)).consumesAction(), "the wrench answers");
+        ItemStack taken = takeTank(player);
+        CraneTankContent content = CraneFluidTankItem.content(taken).orElse(null);
+        helper.assertTrue(content != null && content.fluidKey().equals(Optional.of(tea))
+                && content.millibuckets() == HELD_MB, "the item keeps the named water: " + content);
+        ItemStack reloaded = ItemStack.parseOptional(registries, (CompoundTag) taken.save(registries));
+        helper.assertTrue(ItemStack.isSameItemSameComponents(reloaded, taken), "the item survives a save and load");
+        player.getInventory().add(reloaded.copy());
+        helper.assertValueEqual(FluidCensus.take(helper, ItemCensus.take(helper, player)), fluid,
+                "the census sees the named water in the item");
+
+        player.getInventory().clearContent();
+        player.setItemInHand(InteractionHand.MAIN_HAND, reloaded);
+        helper.assertTrue(click(helper, player, sideHit(helper, OTHER_DOCK)).consumesAction(), "fitted again");
+        assertTank(helper, other, tea, HELD_MB);
+        helper.assertValueEqual(FluidCensus.take(helper, ItemCensus.take(helper, player)), fluid,
+                "and the census sees it in the other crane");
+        helper.succeed();
     }
 
     /**

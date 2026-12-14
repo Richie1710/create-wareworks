@@ -1734,9 +1734,13 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         head.clear();
         // The fitted beacon and tank (with its fluid) were copied or are deleted with the rest, so they must not drop
         // either.
+        boolean hadTank = hasTank();
         beacon = ItemStack.EMPTY;
         fluidTankItem = ItemStack.EMPTY;
         tank.clear();
+        // Like fitting or taking out a tank: a cached fluid handler must ask the dock again.
+        if (hadTank && level != null && !level.isClientSide)
+            level.invalidateCapabilities(worldPosition);
         setChanged();
     }
 
