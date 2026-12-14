@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import dev.wareworks.content.crane.CraneFluidTankItem;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
@@ -127,6 +128,9 @@ final class SceneFluidCensus {
     private static void addContainers(Map<FluidKey, Long> amounts, Map<ItemKey, Long> items) {
         items.forEach((key, count) -> FluidContainers.contents(key)
                 .ifPresent(contents -> put(amounts, contents.fluid(), contents.millibuckets() * count)));
+        // A Crane Fluid Tank keeps its fluid in a component no fluid handler shows (issue #70): its own branch.
+        items.forEach((key, count) -> CraneFluidTankItem.content(key.toStack(1)).ifPresent(content -> content
+                .fluidKey().ifPresent(fluid -> put(amounts, fluid, (long) content.millibuckets() * count))));
     }
 
     /**

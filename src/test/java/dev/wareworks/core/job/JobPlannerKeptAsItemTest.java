@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -27,6 +28,12 @@ import dev.wareworks.core.inventory.StockIndex;
  * shelf takes it.
  */
 class JobPlannerKeptAsItemTest {
+    /**
+     * Every job type that carries items in the handling head: a pour carries fluid in the crane's tank and is rerouted
+     * only into a bay ({@code JobPlanner#planPourReroute}, issue #70), never through the item ladder.
+     */
+    private static final List<JobType> ITEM_JOBS = Arrays.stream(JobType.values())
+            .filter(type -> !type.carriesFluid()).toList();
     private static final String BUCKET = "water bucket";
     private static final CraneSpeeds SPEEDS = new CraneSpeeds(0.25, 0.25, 0.5);
 
@@ -104,7 +111,7 @@ class JobPlannerKeptAsItemTest {
 
     @Test
     void aRerouteTakesAnAwaitedContainerToAPlaceThatKeepsIt() {
-        for (JobType type : JobType.values()) {
+        for (JobType type : ITEM_JOBS) {
             Optional<RerouteTarget<RackPosition>> with = planner.planReroute(input().keptAsItem(AWAITED).build(),
                     BUCKET, 1, type, null);
             assertEquals(Optional.of(CHEST), with.map(RerouteTarget::location), type + " goes to the shelf");
@@ -113,7 +120,7 @@ class JobPlannerKeptAsItemTest {
 
     @Test
     void aRerouteWouldRatherPourThanLeaveTheCraneHolding() {
-        for (JobType type : JobType.values()) {
+        for (JobType type : ITEM_JOBS) {
             PlannerInput<String, RackPosition> only = input().storageLocations(List.of(BAY)).inputs(List.of())
                     .keptAsItem(AWAITED).build();
             assertEquals(Optional.empty(), planner.planRerouteKeepingItem(only, BUCKET, 1, type, null)

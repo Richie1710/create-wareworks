@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -30,7 +31,9 @@ class CraneDoorLayoutTest {
     private static final List<String> CURTAIN_MODELS = List.of("curtain", "slat", "lip");
     /** The crane's moving parts (the dock's own block and item models stand still and are not the machine). */
     private static final List<String> CRANE_PARTS = List.of("base", "wheel", "mast_segment", "mast_top", "hoist_belt",
-            "carriage", "arm_outer", "arm_inner", "grabber", "status_lamp", "beacon_mount", "beacon_dome");
+            "carriage", "arm_outer", "arm_inner", "grabber", "status_lamp", "beacon_mount", "beacon_dome",
+            "tank_shell", "tank_hose_base", "tank_hose", "tank_hose_carriage_right", "tank_hose_carriage_left",
+            "tank_hose_outer", "tank_hose_inner", "tank_nozzle");
     /** The Crane Beacon's models in the mast cap's frame (issue #65): solid parts, glow and beam. */
     private static final List<String> BEACON_PARTS = List.of("beacon_mount", "beacon_dome", "beacon_glow",
             "beacon_beam");
@@ -136,6 +139,105 @@ class CraneDoorLayoutTest {
                 "a crane turning two cells away does not sweep into the door cell");
         assertEquals(1.0, CraneDoorOpening.required(List.of(new DoorCrane(1.0, 0.0, 0, 4, 0.0)), 5),
                 "a crane turning on the neighbour cell's centre holds the door open");
+    }
+
+    /**
+     * <b>A tank crane passes every door</b> (issue #70): with the tank, its hose up to the carriage at every lift in
+     * quarter blocks, the carriage's hose for either arm side and the arm's hoses and nozzle retracted on both sides (a
+     * crane travels with its arm in, and an extended arm reaches sideways into the racks, never along the door's line),
+     * the crane is moved along the door's line in steps of a pixel past doors of every height. Wherever the fixed rule draws the door closed, no part of the tank reaches the door cell's
+     * curtains; wherever it holds the door open, none reaches the open lip at the top of the stack or the sill's rail
+     * and sleepers on the floor.
+     */
+    @Test
+    void aTankCranePassesEveryDoor() throws IOException {
+        List<double[]> sill = new ArrayList<>();
+        for (Object element : elements(SILL.resolve("block.json")))
+            sill.add(box(element));
+        for (int mast = 1; mast <= 8; mast++) {
+            int stack = mast + 1;
+            for (int quarter = 0; quarter <= (mast - 1) * 4; quarter++) {
+                double lift = quarter / 4.0;
+                List<double[]> tank = tankCraneParts(lift);
+                for (int step = -48; step <= 48; step++) {
+                    double along = step / PX;
+                    double required = CraneDoorOpening.required(List.of(new DoorCrane(along, 0.0, 0, mast, 0.0)), stack);
+                    for (double[] part : tank) {
+                        double[] placed = part.clone();
+                        placed[2] += along * PX;
+                        placed[5] += along * PX;
+                        String where = "mast " + mast + ", lift " + lift + ", along " + along;
+                        if (required < 1.0) {
+                            for (double[] curtain : List.of(
+                                    new double[] {0, 0, CraneDoorLayout.CURTAIN_INSET_PX, PX, stack * PX,
+                                            CraneDoorLayout.CURTAIN_INSET_PX + CraneDoorLayout.CURTAIN_DEPTH_PX},
+                                    new double[] {0, 0, PX - CraneDoorLayout.CURTAIN_INSET_PX
+                                            - CraneDoorLayout.CURTAIN_DEPTH_PX, PX, stack * PX,
+                                            PX - CraneDoorLayout.CURTAIN_INSET_PX}))
+                                assertTrue(!overlaps(placed, curtain), "a closed curtain cuts the tank crane at " + where);
+                        } else {
+                            double lipBottom = stack * PX - CraneDoorLayout.OPEN_LIP_PX;
+                            assertTrue(placed[4] <= lipBottom + EPSILON, "the open lip cuts the tank crane at " + where);
+                            for (double[] rail : sill)
+                                assertTrue(!overlaps(placed, rail), "the sill cuts the tank crane at " + where);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The tank crane's own parts at carriage level {@code lift} (blocks), arm retracted, in pixels of the crane's frame:
+     * the carriage's hose of both arm sides, and the arm's hoses and nozzle on the right and turned half around for the
+     * left. A tank crane draws no drive cog.
+     */
+    private static List<double[]> tankCraneParts(double lift) throws IOException {
+        List<double[]> parts = new ArrayList<>();
+        for (String part : List.of("tank_shell", "tank_hose_base"))
+            for (Object element : elements(CRANE.resolve(part + ".json")))
+                parts.add(box(element));
+        double hoseTop = CraneModelLayout.TANK_HOSE_BASE_Y_PX + CraneModelLayout.tankHoseLength(lift) * PX;
+        for (Object element : elements(CRANE.resolve("tank_hose.json"))) {
+            double[] hose = box(element);
+            hose[1] = CraneModelLayout.TANK_HOSE_BASE_Y_PX;
+            hose[4] = hoseTop;
+            if (hoseTop > hose[1])
+                parts.add(hose);
+        }
+        for (String part : List.of("tank_hose_carriage_right", "tank_hose_carriage_left"))
+            for (Object element : elements(CRANE.resolve(part + ".json")))
+                parts.add(lifted(box(element), lift));
+        for (String part : List.of("tank_hose_outer", "tank_hose_inner", "tank_nozzle"))
+            for (Object element : elements(CRANE.resolve(part + ".json"))) {
+                double[] right = lifted(box(element), lift);
+                parts.add(right);
+                // The left side's arm is the right one turned half around the block's vertical centre line.
+                parts.add(new double[] {PX - right[3], right[1], PX - right[5], PX - right[0], right[4], PX - right[2]});
+            }
+        return parts;
+    }
+
+    /** {@code box} raised by {@code lift} blocks. */
+    private static double[] lifted(double[] box, double lift) {
+        box[1] += lift * PX;
+        box[4] += lift * PX;
+        return box;
+    }
+
+    /** {@code element} as {@code {minX, minY, minZ, maxX, maxY, maxZ}} in pixels. */
+    private static double[] box(Object element) {
+        double[] from = corner(element, "from");
+        double[] to = corner(element, "to");
+        return new double[] {Math.min(from[X], to[X]), Math.min(from[Y], to[Y]), Math.min(from[Z], to[Z]),
+                Math.max(from[X], to[X]), Math.max(from[Y], to[Y]), Math.max(from[Z], to[Z])};
+    }
+
+    private static boolean overlaps(double[] a, double[] b) {
+        for (int axis = 0; axis < 3; axis++)
+            if (Math.min(a[axis + 3], b[axis + 3]) - Math.max(a[axis], b[axis]) <= EPSILON)
+                return false;
+        return true;
     }
 
     @Test

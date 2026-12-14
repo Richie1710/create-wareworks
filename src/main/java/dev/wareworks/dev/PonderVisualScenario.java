@@ -145,7 +145,9 @@ public final class PonderVisualScenario implements VisualScenario {
             // Issue #59: the List Desk has its one scene of its own, a list written onto a clipboard.
             new Subject("list-desk", WareworksBlocks.LIST_DESK, 1),
             // Issue #65: the Crane Beacon is an item and has its one scene of its own, the crane's lamps and beacon.
-            new Subject("crane-beacon", WareworksItems.CRANE_BEACON, 1));
+            new Subject("crane-beacon", WareworksItems.CRANE_BEACON, 1),
+            // Issue #70: the Crane Fluid Tank is an item and has its one scene of its own, a fluid carried in the tank.
+            new Subject("crane-fluid-tank", WareworksItems.CRANE_FLUID_TANK, 1));
 
     @Override
     public String name() {

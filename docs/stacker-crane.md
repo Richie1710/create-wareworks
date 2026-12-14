@@ -486,6 +486,34 @@ int fill(TransferContext target, ItemKey from, ItemKey to, int amount);   // con
 In the job it is the same `CraneEvent.Exchanged`, with an onward stop (`CraneEvent.filled`), and `CraneEffect.
 ReportExchanged` names the bay as the stop. A fill plays the bucket sound of the exchange.
 
+### 6.4 The pour (issue #70, ADR-093)
+
+A crane with a **Crane Fluid Tank** in its upgrade slot carries fluid without a container. The tank is the dock's
+own state beside the head (`CraneTank`: 4000 mB, one fluid, forgets it when empty, saved under `CraneTank`), and the
+job type is `POUR`: source a fluid bay, target a production station, amounts in **millibuckets**
+(`JobType#carriesFluid`). The head is never used for it: `CraneExecution#performPick` and `#performDrop` hand a pour
+to `performPump` and `performPour`, and any item that appears on the head of a pour is a stray.
+
+* **Pump (`PICK`).** The bay's ungated `drain` must offer exactly the job's amount of the line's fluid and the tank
+  must have room for it; then the bay is drained for real and the tank gains the amount (synced). Anything else is a
+  zero pick. A tank holding another fluid never pumps (the planner never asks for it).
+* **Pour (`DROP`).** Simulated, then real, into the station's compartment of that fluid (`pourIntoTank`), or into a bay
+  after a reroute. What does not fit stays in the tank and the existing rule waits in `WAITING_FOR_TARGET` until the
+  player's machine has pumped the compartment down; the order's deadline does not run meanwhile.
+* **The job follows the tank.** After the pick the held amount is `min(tank amount of the job's fluid, job held)`; a
+  loss is logged once with fluid and mB. A pour on a crane whose tank was taken out is aborted before the pick and
+  reconciled to zero after it.
+* **Reroute.** A cancelled order or a broken station sends the pour back to a bay of its fluid (or an empty bay that
+  takes it) with room for all of it (`JobPlanner#planPourReroute`); never through the item ladder. With no such bay the
+  crane holds the fluid, and after 100 ticks the stuck clock turns its lamp red (§7.2).
+* **Wrench and aisle.** A wrench does not take the tank out while the crane has a `POUR` job ("pumping or pouring"),
+  and the aisle cannot be turned while the tank holds fluid. A wrench or a broken dock otherwise gives the tank item
+  **with** its fluid (`wareworks:crane_tank_content`); fitting it again puts the fluid back.
+* **Sounds.** The pump plays the vanilla bucket fill at the grabber, the pour the exchange cue of §6.2.
+
+Goggles on the dock show `Tank: <fluid> <mB> / 4000 mB` (or `Tank: empty`) and the pour job as `Pouring <fluid> <mB>`;
+a Display Link's crane status line uses the same words.
+
 ## 7. Rendering
 
 A Create `SafeBlockEntityRenderer` on the dock block entity. No Flywheel visualizer is registered, so the BER renders with and without a Flywheel backend.
@@ -494,7 +522,7 @@ A Create `SafeBlockEntityRenderer` on the dock block entity. No Flywheel visuali
 |---|---|---|
 | dock | normal block model (casing + rail start) | static |
 | base + wheels | `wareworks:block/stacker_crane/base` | translate `f · posX` |
-| cog | Create `SHAFTLESS_COGWHEEL` partial | on base, rotated by kinetic angle |
+| cog | Create `SHAFTLESS_COGWHEEL` partial | on base, rotated by kinetic angle; not on a tank crane (§7.3, `CraneModelLayout#drawsDriveCog`) |
 | mast | `wareworks:block/stacker_crane/mast` × H segments + `mast_top` | translate `f · posX`, `up · i` |
 | lift carriage | `wareworks:block/stacker_crane/carriage` | translate `f · posX + up · posY` |
 | telescopic arm | `arm_outer`, `arm_inner` | outer: `side · armExtension · 0.5`; inner: `side · armExtension` |
@@ -600,6 +628,23 @@ by cell up to its 3 blocks (`BeamReach`, a pure grid traversal) and stretches th
 `BlockState#isSolidRender` stands, so its fade ends at the wall. Stone stops it; glass, water, leaves, slabs, chests
 and the crane door's own parts do not; a wall in the dome's own cell leaves that half undrawn. Dev hook:
 `StackerCraneBlockEntity#recordDrawn` (it records the beam's world yaw and both clipped lengths).
+
+### 7.3 The Crane Fluid Tank (issue #70, ADR-093)
+
+A fitted tank is drawn at the **front of the chassis base** (placement A, the owner's choice): a flat framed
+tank (`tank_shell`, x 4..12, y 3.25..9.25, z 0.3..3 px, facing the aisle) with a window in which the fluid is drawn in
+its own colour (`FluidRenderer`, cavity x 5..11, y 4..8.5 px); it takes the drive cog's place, so a tank crane draws no cog
+(`CraneModelLayout#drawsDriveCog`). Under the window the
+body is only about 1.2 px deep because of the front wheel; the owner accepted this "plate look". The fill level is
+`TankFillAnimation#shownMb`: it rises evenly over the `PICK` phase at the bay and falls evenly over the `DROP` phase at
+the station, from the amount the server synced when the phase began (`pourPreviewMb`), and otherwise shows the saved
+amount. A gas hangs at the top of the window. A **hose** runs from the tank to the mast, is laid against the mast up
+to the carriage (stretched per block like the hoist belt, `CraneModelLayout#tankHoseLength`), with clips at its ends,
+and along the arm stages to a **nozzle** at the grabber (`tank_hose_*`, `tank_nozzle`). Everything stays inside the
+9 px turn sweep; carriage height, arm strokes and crane doors are unchanged; the status lamp moved aside so it stays
+visible beside the tank; the dock's item model has no tank. `CraneModelLayoutTest` checks bounds, overlaps, the hose
+against the mast and the lamp's glow against the tank. Only existing `create:` textures. Dev hook:
+`StackerCraneBlockEntity#lastDrawnTank`, which the `cranetank` scenario compares with the synced state every frame.
 
 ## 8. Sounds
 

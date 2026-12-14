@@ -399,7 +399,7 @@ final class SelectorStations {
                 });
         if (!order.endedWithLostIngredients())
             return;
-        SelectorHold hold = SelectorHold.lostIngredients(order.result(), order.id(), now, order.deliveredIngredients());
+        SelectorHold hold = SelectorHold.lostIngredients(order.result(), order.id(), now, order.lostIngredients());
         if (station.isPresent()) {
             station.get().armSelectorHold(hold);
         } else if (controller.kindAt(order.station()).orElse(null) == LocationKind.PRODUCTION
@@ -408,7 +408,7 @@ final class SelectorStations {
         }
         Wareworks.LOGGER.info("Recipe Selector station at {} holds: the order for {} ended {} with {} ingredient items "
                 + "in the line", order.station(), order.result(), order.state().name().toLowerCase(java.util.Locale.ROOT),
-                order.deliveredIngredients());
+                order.lostIngredients());
     }
 
     /** What was last seen of each selector station, for the save and the remap (re-review fix). */
@@ -656,7 +656,8 @@ final class SelectorStations {
     /** The empty forms of the filled containers {@code order} has brought to its station ({@link #viewOf}). */
     private void addDeliveredContainers(ProductionOrder<ItemKey, RackPosition> order, Set<ItemKey> containers) {
         for (SupplyLine<ItemKey> line : order.lines()) {
-            if (line.isFluid() && line.delivered() > 0)
+            // A tank line (issue #70) poured fluid, not containers: no empty bucket comes back from it.
+            if (line.isFluid() && !line.isTank() && line.delivered() > 0)
                 controller.emptyContainerOf(line.key()).ifPresent(containers::add);
         }
     }

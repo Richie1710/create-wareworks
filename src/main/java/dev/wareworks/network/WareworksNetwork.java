@@ -269,8 +269,13 @@ public final class WareworksNetwork {
      * <b>{@code "34"} is the Crane Beacon</b> (crane lights): a new item ({@code wareworks:crane_beacon}) that an older
      * client does not know, and the dock's client packet may carry the {@code Upgrades} list and the {@code Stuck}
      * flag.
+     * <p>
+     * <b>{@code "35"} is the Crane Fluid Tank</b> (issue #70, ADR-093): a new item ({@code wareworks:crane_fluid_tank})
+     * with a new data component ({@code wareworks:crane_tank_content}) that an older client does not know, the dock's
+     * {@code Upgrades} list may hold a tank beside the beacon, and its client packet may carry the tank's fluid
+     * ({@code CraneTank}).
      */
-    public static final String VERSION = "34";
+    public static final String VERSION = "35";
 
     private WareworksNetwork() {
     }

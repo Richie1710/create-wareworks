@@ -8295,6 +8295,39 @@ buckets**, exactly as the terminal's fluid orders do (§3.9), and the player's o
   machine, item and fluid census exact on every tick, a rejoin mid order, the Recipe Selector on the Basin); the
   robustness phase "fluid supply in flight".
 
+#### 3.13.1 The tank route: a crane with a Crane Fluid Tank ([issue #70](https://github.com/Richie1710/create-wareworks/issues/70), ADR-093)
+
+With a **Crane Fluid Tank** fitted to a crane (`stacker-crane.md` §6.4), a fluid ingredient travels without a bucket:
+the crane pumps exactly the millibuckets needed at a Fluid Bay into its own tank (4000 mB) and pours them into the
+**production station's tank**. The player's machine is then a pump and a pipe from the station to the Basin; no
+funnel, no Item Drain, no way back for an empty bucket.
+
+* **The station's tank.** Two compartments of 2000 mB, one fluid each, bound while not empty. Drain-only: every side
+  but the aisle (and the `null` side) answers `Capabilities.FluidHandler.BLOCK`, nothing fills it from outside, and the
+  crane never pumps it back. With one compartment in use every face drains it; with two, compartment 1 leaves at the
+  back and bottom, compartment 2 at the left, right and top (seen from the aisle). Goggles: `Tank 1: Water 1,000 /
+  2,000 mB, pumped out on every side but the aisle`, `Tank 2: empty`, and a "left over" line under a compartment that
+  holds fluid while no order is open. Breaking the station loses its fluid (one log line).
+* **Which route.** Decided when the order's fluid line is created: **tank** iff a crane with a tank of this warehouse
+  reaches the station and a bay holding the fluid, otherwise **bucket** (everything above unchanged). The route is
+  saved with the line and never changes: a tank line without a tank crane waits ("no crane with a fluid tank can serve
+  this fluid line") and runs on once a tank is fitted again. Only cranes with a tank are given `POUR` trips.
+* **Amounts.** A tank line asks for exactly `runs × mB` per cell, no rounding to buckets, takes no empty bucket and no
+  buffer slot. A trip is the smallest of 4000 mB, the compartment's free room minus pours already on their way, the
+  line's rest minus what is in flight, and the bay's fluid minus reservations. Two fluid cells are two lines and
+  separate trips. Against one click's `maxIngredientItems` a tank line counts the buckets the same fluid would have
+  taken (`ceil(mB / 1000)`).
+* **Claims and waits.** A compartment is taken for a fluid when it is bound to another fluid or another fluid is on its
+  way to it; when none is left the line waits ("both station tank compartments hold other fluids; pump one empty").
+  A full compartment makes the crane wait at the station (`WAITING_FOR_TARGET`). None of these waits, nor a tank crane
+  without rotation, overstressed or busy, lets the order time out: its deadline stands still and starts afresh when
+  the wait ends.
+* **Leftovers.** Fluid left in a compartment is used first by the next order of that fluid at that station, and the
+  terminal's makeable count counts it. A pour whose order is cancelled (also when the station's patterns stop naming
+  the fluid for 100 ticks) or whose station breaks goes back into a bay of its fluid.
+* **Unchanged.** Terminal fluid orders (§3.9.6), the Ender Recipe Selector (`FLUID_FAR`) and the Stock Keeper (fluid
+  patterns are still not restocked automatically) work as before; a tank crane never refills a bay.
+
 ### 3.14 List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59), M40, ADR-091)
 
 A block of its own (`content.listdesk.ListDeskBlock`, `ListDeskBlockEntity`) that writes a list of items and amounts

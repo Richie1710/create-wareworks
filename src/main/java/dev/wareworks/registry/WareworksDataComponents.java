@@ -1,6 +1,7 @@
 package dev.wareworks.registry;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.content.crane.CraneTankContent;
 import dev.wareworks.content.handtruck.HandTruckLoad;
 import dev.wareworks.content.handtruck.HandTruckPallet;
 import dev.wareworks.content.remote.RemoteLink;
@@ -14,10 +15,11 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 /**
  * The mod's item data component types.
  * <p>
- * Four of them: the container a loaded hand truck carries ({@link HandTruckLoad}, issue #37, ADR-070), the pallet
+ * Five of them: the container a loaded hand truck carries ({@link HandTruckLoad}, issue #37, ADR-070), the pallet
  * it carries instead ({@link HandTruckPallet}, ADR-084), the terminal a Warehouse Remote is linked to
- * ({@link RemoteLink}, issue #44, ADR-077) and what a Recipe Selector item is linked to ({@link SelectorLink},
- * ADR-085). All are persistent (saved with the stack) and synced to clients <b>in
+ * ({@link RemoteLink}, issue #44, ADR-077), what a Recipe Selector item is linked to ({@link SelectorLink},
+ * ADR-085) and the fluid a Crane Fluid Tank taken out of a dock keeps ({@link CraneTankContent}, issue #70,
+ * ADR-093). All are persistent (saved with the stack) and synced to clients <b>in
  * full</b>, because a creative client sends whole stacks back to the server and a client copy without the data would
  * empty the truck or break the link. Registered on the mod bus from the
  * {@code Wareworks} constructor, before the items that use them.
@@ -45,6 +47,14 @@ public final class WareworksDataComponents {
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<SelectorLink>> SELECTOR_LINK =
             COMPONENTS.registerComponentType("selector_link", builder -> builder
                     .persistent(SelectorLink.CODEC).networkSynchronized(SelectorLink.STREAM_CODEC));
+
+    /**
+     * The fluid a Crane Fluid Tank item keeps: the fluid's id with its {@code DataComponentPatch} (so a named or
+     * otherwise changed fluid stays the same fluid key) and its millibuckets; only a dock fills or empties it.
+     */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<CraneTankContent>> CRANE_TANK_CONTENT =
+            COMPONENTS.registerComponentType("crane_tank_content", builder -> builder
+                    .persistent(CraneTankContent.CODEC).networkSynchronized(CraneTankContent.STREAM_CODEC));
 
     private WareworksDataComponents() {
     }

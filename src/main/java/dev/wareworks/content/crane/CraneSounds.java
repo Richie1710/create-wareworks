@@ -110,6 +110,8 @@ final class CraneSounds {
      * event here ({@link #voiceOf}), which is what keeps the decision of <i>when</i> a crane makes a sound in pure Java.
      */
     private static final Voice EXCHANGE = Voice.vanilla(Anchor.GRABBER, SoundEvents.BUCKET_EMPTY, 0.6F, 0.85F, 0.1F);
+    /** A tank crane pumping at a fluid bay (issue #70): the bucket-fill twin of {@link #EXCHANGE}, pitched alike. */
+    private static final Voice PUMP = Voice.vanilla(Anchor.GRABBER, SoundEvents.BUCKET_FILL, 0.6F, 0.85F, 0.1F);
 
     private final CraneSoundCues cues = new CraneSoundCues();
 
@@ -143,14 +145,34 @@ final class CraneSounds {
         CraneSoundCues.exchanged(amount).ifPresent(sound -> play(level, crane, crane.craneState().pose(), sound));
     }
 
+    /**
+     * A tank crane pumped {@code millibuckets} out of a fluid bay (issue #70): the vanilla bucket-fill sample at the
+     * grabber, which is what the gesture is by hand. No cue of its own: the sound reuses an existing event and the
+     * pure cue list ({@link CraneSoundCues}) stays as it is. A pump of nothing is silent.
+     */
+    void onPumped(Level level, StackerCraneBlockEntity crane, int millibuckets) {
+        if (millibuckets > 0)
+            playVoice(level, crane, crane.craneState().pose(), PUMP, 1.0);
+    }
+
+    /** A tank crane poured {@code millibuckets} into a station or a bay (issue #70): the exchange's bucket-empty cue. */
+    void onPoured(Level level, StackerCraneBlockEntity crane, int millibuckets) {
+        CraneSoundCues.exchanged(millibuckets).ifPresent(sound -> play(level, crane, crane.craneState().pose(), sound));
+    }
+
     private static void play(Level level, StackerCraneBlockEntity crane, CranePose pose, CraneSoundCues.Sound sound) {
+        playVoice(level, crane, pose, voiceOf(sound.cue()), sound.volume());
+    }
+
+    /** One voice at {@code volumeFactor} times its base volume, server side only. */
+    private static void playVoice(Level level, StackerCraneBlockEntity crane, CranePose pose, Voice voice,
+            double volumeFactor) {
         Objects.requireNonNull(level, "level");
         if (level.isClientSide)
             return;
-        Voice voice = voiceOf(sound.cue());
         float pitch = voice.pitch() + level.random.nextFloat() * voice.pitchSpread();
         Vec3 at = position(crane, pose, voice.anchor());
-        voice.emitter().play(level, at, (float) (voice.volume() * sound.volume()), pitch);
+        voice.emitter().play(level, at, (float) (voice.volume() * volumeFactor), pitch);
     }
 
     private static Voice voiceOf(CraneSoundCues.Cue cue) {

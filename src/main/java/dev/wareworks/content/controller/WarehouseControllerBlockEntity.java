@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -60,6 +61,7 @@ import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.content.station.WarehouseStationBlockEntity;
 import dev.wareworks.content.station.WarehouseStockKeeperBlockEntity;
 import dev.wareworks.content.station.WarehouseTerminalBlockEntity;
+import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.AisleGeometry;
 import dev.wareworks.core.address.BranchGeometry;
 import dev.wareworks.core.address.Heading;
@@ -68,6 +70,7 @@ import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.StorageAddress;
 import dev.wareworks.core.crafting.CraftFetchQuestion;
 import dev.wareworks.core.crane.AbortReason;
+import dev.wareworks.core.crane.CranePhase;
 import dev.wareworks.core.crane.CranePose;
 import dev.wareworks.core.crane.HomeReturn;
 import dev.wareworks.core.inventory.InventorySnapshot;
@@ -88,6 +91,7 @@ import dev.wareworks.core.job.RerouteTarget;
 import dev.wareworks.core.job.Reservation;
 import dev.wareworks.core.job.ReservationView;
 import dev.wareworks.core.job.RetrievalRequest;
+import dev.wareworks.core.job.TankTrip;
 import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.optimizer.OptimizerOrder;
 import dev.wareworks.core.optimizer.OptimizerOrders;
@@ -169,6 +173,7 @@ import dev.wareworks.util.Headings;
 import dev.wareworks.util.LogThrottle;
 import dev.wareworks.util.SyncThrottle;
 import dev.wareworks.util.WareworksLang;
+import net.createmod.catnip.lang.LangBuilder;
 import net.createmod.catnip.math.BlockFace;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -417,6 +422,19 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /** Production orders of this aisle ({@code docs/warehouse-system.md} §3.5, ADR-024). Saved. */
     private final ProductionOrders<ItemKey, RackPosition> productionOrders =
             new ProductionOrders<>(configuredMaxProductionOrders());
+    /**
+     * Ticks a production station's patterns may go without the fluid of an open order's unfinished tank line before the
+     * order is cancelled (issue #70, ADR-093): a player who clears a fluid cell and sets it again sends two packets, and
+     * the order must survive the moment between them.
+     */
+    public static final int PATTERN_FLUID_GRACE_TICKS = 100;
+    /**
+     * Production stations whose patterns stopped naming the fluid of an open order's unfinished tank line, by the game
+     * time that began ({@link #onProductionPatternsEdited}); decided by {@link #settleFluidPatternMarks} once the grace
+     * has passed. Only marked stations are looked at, never the world. Not saved: a mark lost to a restart leaves the
+     * order to its ordinary timeout.
+     */
+    private final Map<RackPosition, Long> fluidPatternMarks = new HashMap<>();
     /** The Recipe Selector stations of this aisle (ADR-085): which select, their gate, arm pass and holds. Not saved. */
     private final SelectorStations selectors = new SelectorStations(this, productionOrders);
     /** Job planning and reservations; derived from the crane's job, not saved. */
@@ -1143,6 +1161,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /** Why the last planning run created no job; empty after a planned job or before the first run. */
     public Optional<NoJobReason> lastPlanReason() {
         return dispatch.lastReason();
+    }
+
+    /**
+     * Every reason of the last planning run that found nothing ({@link #lastPlanReason()} is the first of them): a tank
+     * line's wait (issue #70) shows here beside the {@code NOT_IN_STOCK} of the request waiting for the product.
+     */
+    public Set<NoJobReason> lastPlanReasons() {
+        return dispatch.lastReasons();
     }
 
     /**
@@ -1907,7 +1933,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         for (AislePattern candidate : patterns) {
             if (candidate.pattern().produces(key))
                 best = Math.max(best, ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices,
-                        fluids));
+                        fluids, fluidRoutesAt(fluids, candidate.station())));
         }
         return best;
     }
@@ -1986,7 +2012,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         FluidSupply<ItemKey> fluids = full ? FluidSupply.none() : fluidSupplyFor(patterns, StockAccess.PLAYER);
         for (AislePattern candidate : patterns) {
             long amount = full ? 0L
-                    : ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids);
+                    : ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids,
+                            fluidRoutesAt(fluids, candidate.station()));
             // Two patterns for one item do not add up: the best single one is what is certainly reachable (§3.5.2).
             amounts.merge(candidate.pattern().result().key(), amount, Math::max);
         }
@@ -2091,8 +2118,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                         : SelectorStations.remainingUnderCap(order, line, admission);
                 if (remaining < 1)
                     continue;
+                // A tank line (issue #70, ADR-093) asks in millibuckets for a pour trip; its route was saved with it.
                 PlannerInput.SupplyNeed<ItemKey, RackPosition> need = new PlannerInput.SupplyNeed<>(line.id(),
-                        line.key(), remaining, order.station(), line.isFluid());
+                        line.key(), remaining, order.station(), line.isFluid(), line.route());
                 if (line.isFluid())
                     needs.add(need);
                 else
@@ -2169,6 +2197,68 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         rackAt(station).ifPresent(this::cancelProductionOrdersAt);
     }
 
+    /**
+     * A player edited the patterns of the production station at {@code station} (issue #70, ADR-093): an open order
+     * there whose tank line still waits for a fluid that no complete pattern of the station <b>with the order's result</b>
+     * names any more can never be made as it was planned. The edit does not end it at once: the station is marked, and
+     * only when its patterns have not named that fluid for {@link #PATTERN_FLUID_GRACE_TICKS}
+     * ({@link #settleFluidPatternMarks}) is the order cancelled like any other order. A pour crane carrying for it then
+     * pumps what it holds back into a bay ({@code CraneDispatch#onOwnersCancelled}), and nothing more is pumped for it.
+     * So a fluid cell cleared and set again (one packet each) keeps the order, while another pattern of the station
+     * using the same fluid for another result does not. An edit that names the fluid again clears the mark. Bucket lines
+     * and item lines keep the rule they always had: an edited pattern does not end their order.
+     *
+     * @param fluidsByResult the fluid ids the station's complete patterns name after the edit, by the pattern's result
+     */
+    public void onProductionPatternsEdited(BlockPos station, Map<ItemKey, Set<String>> fluidsByResult) {
+        Objects.requireNonNull(station, "station");
+        Objects.requireNonNull(fluidsByResult, "fluidsByResult");
+        if (level == null || level.isClientSide || layout == null)
+            return;
+        Optional<RackPosition> rack = rackAt(station);
+        if (rack.isEmpty())
+            return;
+        if (ordersWithoutTheirFluid(rack.get(), fluidsByResult).isEmpty())
+            fluidPatternMarks.remove(rack.get());
+        else
+            fluidPatternMarks.putIfAbsent(rack.get(), level.getGameTime());
+    }
+
+    /**
+     * The open orders at {@code rack} with an unfinished tank line whose fluid no complete pattern with the order's
+     * result names in {@code fluidsByResult}.
+     */
+    private List<UUID> ordersWithoutTheirFluid(RackPosition rack, Map<ItemKey, Set<String>> fluidsByResult) {
+        List<UUID> orphaned = new ArrayList<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.ordersFor(rack)) {
+            Set<String> fluidsInUse = fluidsByResult.getOrDefault(order.result(), Set.of());
+            if (order.isOpen() && order.lines().stream().anyMatch(line -> line.isTank() && !line.isComplete()
+                    && line.fluid().filter(fluid -> !fluidsInUse.contains(fluid)).isPresent()))
+                orphaned.add(order.id());
+        }
+        return orphaned;
+    }
+
+    /**
+     * Server tick, only while a station is marked ({@link #onProductionPatternsEdited}): a mark whose grace has passed is
+     * decided against the station's patterns <b>now</b>, and the orders still without their fluid are cancelled. A
+     * station that is not loaded any more drops its mark (breaking it cancels its orders anyway).
+     */
+    private void settleFluidPatternMarks(long now) {
+        List<UUID> cancel = new ArrayList<>();
+        Iterator<Map.Entry<RackPosition, Long>> marks = fluidPatternMarks.entrySet().iterator();
+        while (marks.hasNext()) {
+            Map.Entry<RackPosition, Long> mark = marks.next();
+            if (now - mark.getValue() < PATTERN_FLUID_GRACE_TICKS)
+                continue;
+            marks.remove();
+            productionStationAt(mark.getKey()).ifPresent(station -> cancel.addAll(
+                    ordersWithoutTheirFluid(mark.getKey(), station.fluidsByResult())));
+        }
+        for (UUID order : cancel)
+            cancelProductionOrder(order);
+    }
+
     private void cancelProductionOrdersAt(RackPosition rack) {
         long now = level == null ? 0L : level.getGameTime();
         // The station is gone, so no hold is armed for it (ADR-085): a hold belongs to a station a player can release.
@@ -2226,9 +2316,25 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // productionRoomFor answers Long.MAX_VALUE for an item no rule caps, which is exactly ProductionPlanInput's
         // "as much room as anyone could ask for", so an aisle without stock keepers pays nothing for the question.
         // The keys that may pay a filter cell are measured with the same availability as everything else (ADR-082).
-        return new ProductionPlanInput<>(stationPatterns, PlanBudget.of(ingredients), limits, freeSlots, slots,
-                stockPauses::containsKey, this::productionRoomFor, ingredientChoices(patterns, ingredients),
-                fluidSupplyFor(patterns, access));
+        FluidSupply<ItemKey> fluids = fluidSupplyFor(patterns, access);
+        ProductionPlanInput<ItemKey, RackPosition> input = new ProductionPlanInput<>(stationPatterns,
+                PlanBudget.of(ingredients), limits, freeSlots, slots, stockPauses::containsKey, this::productionRoomFor,
+                ingredientChoices(patterns, ingredients), fluids);
+        // The route of each new fluid line and the residue a tank line may use first (issue #70, ADR-093) come from the
+        // same supply, so an aisle without a fluid pattern pays nothing for them.
+        if (fluids instanceof ControllerFluidSupply supply)
+            input = input.withFluidRouting(supply).withStationResidue(supply);
+        return input;
+    }
+
+    /**
+     * How the fluid cells of a pattern at {@code station} reach it (issue #70): the routes and residue of the same
+     * {@link ControllerFluidSupply} the planner is given, so a makeable count agrees with what an order is accepted for;
+     * by bucket when the aisle has no fluid pattern.
+     */
+    private static ProduciblePlanner.FluidRoutes fluidRoutesAt(FluidSupply<ItemKey> fluids, RackPosition station) {
+        return fluids instanceof ControllerFluidSupply supply ? ProduciblePlanner.FluidRoutes.at(station, supply, supply)
+                : ProduciblePlanner.FluidRoutes.buckets();
     }
 
     /**
@@ -2406,6 +2512,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         long timeout = productionTimeoutTicks();
         int promised = (int) Math.min(Integer.MAX_VALUE, plan.rootPromise());
         Map<Integer, ProductionOrder<ItemKey, RackPosition>> byNode = new HashMap<>();
+        // Fluid already standing in a station's compartment, credited to the plan's tank lines once (issue #70).
+        Map<RackPosition, Map<FluidKey, Long>> residueCredited = new HashMap<>();
         // Root first, because a step can only name a line of an order that already exists.
         for (int index = plan.steps() - 1; index >= 0; index--) {
             PlanNode<ItemKey, RackPosition> node = plan.node(index);
@@ -2431,6 +2539,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 order = ProductionOrder.step(UUID.randomUUID(), node.station(), node.pattern(), node.runs(),
                         node.lines(), UUID::randomUUID, now, timeout, line.get());
             }
+            order = withTankResidue(order, residueCredited.computeIfAbsent(node.station(), rack -> new HashMap<>()),
+                    now, timeout);
             byNode.put(index, selectorBound(order, node.runs()));
         }
         List<ProductionOrder<ItemKey, RackPosition>> batch = new ArrayList<>(plan.steps());
@@ -3026,7 +3136,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         for (AislePattern candidate : patterns) {
             if (!candidate.pattern().produces(key))
                 continue;
-            long amount = ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids);
+            long amount = ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids,
+                    fluidRoutesAt(fluids, candidate.station()));
             if (amount > bestAmount) {
                 best = candidate;
                 bestAmount = amount;
@@ -3060,13 +3171,29 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (selecting)
             changed |= selectors.run(now);
         for (ProductionOrder<ItemKey, RackPosition> timedOut
-                : productionOrders.timeOut(now, timeout, selecting ? selectors.paused() : Set.of())) {
+                : productionOrders.timeOut(now, timeout, plannedWaits(selecting))) {
             onProductionOrderEnded(timedOut);
             changed = true;
         }
         changed |= pruneProductionOrders(now);
         if (changed)
             setChanged();
+    }
+
+    /**
+     * The orders whose deadline does not run this pass for a reason the warehouse planned: the Recipe Selector stations'
+     * queued and held orders (ADR-085, design §9) and the tank lines' planned waits ({@link #tankWaits()}, issue #70).
+     */
+    private Set<UUID> plannedWaits(boolean selecting) {
+        Set<UUID> tanks = tankWaits();
+        if (!selecting)
+            return tanks;
+        Set<UUID> paused = selectors.paused();
+        if (tanks.isEmpty())
+            return paused;
+        Set<UUID> union = new HashSet<>(paused);
+        union.addAll(tanks);
+        return union;
     }
 
     /**
@@ -3332,7 +3459,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (order.endedWithLostIngredients())
             pauseProduction(order.result(),
                     StockRulePause.Cause.of(order.isRestock(), order.state() == ProductionOrderState.CANCELLED),
-                    order.deliveredIngredients());
+                    order.lostIngredients());
         // Only what production promised this request, never the whole run: a pattern makes whole runs, so the surplus
         // of an order was promised to nobody, and taking it off the request would strip that request of items the
         // aisle really holds — or delete it outright when the shortfall reaches its remaining amount (§3.5.3).
@@ -4340,7 +4467,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         Optional<ProductionOrder<ItemKey, RackPosition>> order = productionOrders.byLine(lineId)
                 .filter(ProductionOrder::isOpen);
         Optional<SupplyLine<ItemKey>> line = order.flatMap(found -> found.line(lineId))
-                .filter(found -> found.isFluid() && !found.isComplete());
+                .filter(found -> found.isFluid() && !found.isTank() && !found.isComplete());
         if (line.isEmpty() || membership.kindAt(order.get().station()).orElse(null) != LocationKind.PRODUCTION)
             return Optional.empty();
         Optional<FillLedger.Recipe<ItemKey, FluidKey>> recipe = fillRecipes.of(line.get().key());
@@ -4364,7 +4491,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (!order.isOpen())
                 continue;
             for (SupplyLine<ItemKey> line : order.lines()) {
-                if (line.isFluid())
+                if (line.isFluid() && !line.isTank()) // a tank line puts no container into the buffer (issue #70)
                     keys.add(line.key());
             }
         }
@@ -4382,7 +4509,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (!order.isOpen())
                 continue;
             for (SupplyLine<ItemKey> line : order.lines()) {
-                if (line.isFluid() && !line.isComplete())
+                if (line.isFluid() && !line.isTank() && !line.isComplete())
                     ids.add(line.id());
             }
         }
@@ -4412,7 +4539,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (layout != null && level != null && !level.isClientSide && productionOrders.hasOpenFluidLine()) {
             List<RetrievalRequest<ItemKey, BlockPos>> all = new ArrayList<>(fills);
             for (PlannerInput.SupplyNeed<ItemKey, RackPosition> need : supplyNeeds()) {
-                if (need.fluid())
+                // A tank line owes no container: its fluid is the pour ledger's (issue #70, ADR-093).
+                if (need.fluid() && !need.poured())
                     all.add(new RetrievalRequest<>(need.id(), need.key(), need.remaining(), need.remaining(),
                             layout.rackPos(need.station()), RequestKind.FILL));
             }
@@ -4429,7 +4557,258 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     public long availableFluid(FluidKey fluid) {
         Objects.requireNonNull(fluid, "fluid");
-        return Math.max(0L, fluidStock.count(fluid) - fillLedger().owedFluid(fluid));
+        // The open tank lines owe their fluid as well (issue #70, ADR-093): less what the cranes' tanks already hold.
+        return Math.max(0L, fluidStock.count(fluid) - fillLedger().owedFluid(fluid) - pourLedger().owedFluid(fluid));
+    }
+
+    // --- crane tanks (issue #70, ADR-093) ----------------------------------------------------------------------------
+
+    /**
+     * What the open <b>tank lines</b> and the pour trips have promised right now (issue #70, ADR-093): millibuckets held
+     * at a bay for a trip that has not pumped, inbound to a station and still owed by the bays. Rebuilt per question
+     * from the open orders and the jobs the dispatch tracks, never saved; an aisle without an open tank line answers an
+     * empty ledger after one pass over its orders.
+     */
+    public PourLedger<ItemKey, FluidKey, RackPosition> pourLedger() {
+        if (layout == null || level == null || level.isClientSide || !productionOrders.hasOpenTankLine())
+            return PourLedger.of(List.of(), List.of());
+        List<PourLedger.Line<ItemKey, FluidKey, RackPosition>> lines = new ArrayList<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+            for (SupplyLine<ItemKey> line : order.lines()) {
+                if (!line.isTank() || line.isComplete())
+                    continue;
+                tankFluidOf(line).ifPresent(fluid -> lines.add(new PourLedger.Line<>(line.id(), line.key(), fluid,
+                        order.station(), line.remaining())));
+            }
+        }
+        return PourLedger.of(lines, dispatch.trackedJobs());
+    }
+
+    /**
+     * The bays a pour's leftover {@code fluid} may be pumped back into (issue #70, ADR-093): every loaded fluid bay of this
+     * warehouse that holds the fluid, or is empty and accepts it by its filter, each with the room it takes of it now (the
+     * bay's own fill, simulated). In storage order; a walk over the storage locations, asked only by a pour reroute.
+     */
+    List<PlannerInput.TankBay<RackPosition>> tankReturnBays(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || level.isClientSide || layout == null)
+            return List.of();
+        List<PlannerInput.TankBay<RackPosition>> bays = new ArrayList<>();
+        for (LocationRecord record : storageLocations()) {
+            RackPosition rack = record.position();
+            if (isStorageAlias(rack) || !takesFluidContainers(rack))
+                continue;
+            BlockPos pos = layout.rackPos(rack);
+            if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof FluidBayBlockEntity bay)
+                    || bay.isRemoved())
+                continue;
+            int room = bay.fill(fluid.toStack((int) Math.min(Integer.MAX_VALUE, bay.capacity())), true);
+            if (room > 0)
+                bays.add(new PlannerInput.TankBay<>(rack, room));
+        }
+        return bays;
+    }
+
+    /** The fluid of tank line {@code line}, or empty when its id is no fluid of this game (its mod was removed). */
+    private static Optional<FluidKey> tankFluidOf(SupplyLine<ItemKey> line) {
+        return line.fluid().flatMap(PatternFluids::resolve).map(FluidKey::of);
+    }
+
+    /** Server: whether a loaded crane of this warehouse has a Crane Fluid Tank fitted, powered or not, busy or not. */
+    public boolean hasTankCrane() {
+        if (level == null || level.isClientSide || layout == null)
+            return false;
+        for (StackerCraneBlockEntity crane : cranes()) {
+            if (crane.hasTank())
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * Server: whether a new fluid line of {@code fluid} to production station {@code station} goes by tank (issue #70,
+     * ADR-093): a crane with a tank of this warehouse reaches the station and a bay holding the fluid. Whether that crane
+     * is turning, overloaded or busy decides when the line is served, never which route it takes.
+     */
+    public boolean tankCraneServes(RackPosition station, FluidKey fluid) {
+        Objects.requireNonNull(station, "station");
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || level.isClientSide || layout == null || !hasTankCrane())
+            return false;
+        List<RackPosition> bays = new ArrayList<>();
+        for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
+            bays.add(entry.location());
+        return !bays.isEmpty() && dispatch.tankCraneReaches(level, layout, station, bays);
+    }
+
+    /**
+     * The room a pour of {@code fluid} has at production station {@code station} (issue #70, ADR-093): exactly −1 when no
+     * compartment is left for it — both bound to other fluids, or an empty one claimed by a pour of another fluid already
+     * on its way ({@code pours}' {@link PourLedger#inboundFluids}) — otherwise the compartment's free room less the pours
+     * of this fluid on their way to it, at least 0. 0 for a station that is not loaded.
+     */
+    public long tankStationRoom(RackPosition station, FluidKey fluid, PourLedger<ItemKey, FluidKey, RackPosition> pours) {
+        Objects.requireNonNull(station, "station");
+        Objects.requireNonNull(fluid, "fluid");
+        Objects.requireNonNull(pours, "pours");
+        Optional<WarehouseProductionBlockEntity> found = productionStationAt(station);
+        if (found.isEmpty())
+            return 0L;
+        Set<FluidKey> others = new HashSet<>(pours.inboundFluids(station));
+        others.remove(fluid);
+        long room = found.get().tankRoomFor(fluid, others);
+        return room < 0L ? -1L : Math.max(0L, room - pours.inboundAt(station, fluid));
+    }
+
+    /**
+     * Millibuckets of {@code fluid} in a tank compartment of production station {@code station} that a new tank line may
+     * count as delivered (issue #70, ADR-093): what the compartment holds beyond what the open tank lines of that fluid
+     * there were delivered. 0 for a station that is not loaded.
+     */
+    long tankResidue(FluidKey fluid, RackPosition station) {
+        Optional<WarehouseProductionBlockEntity> found = productionStationAt(station);
+        if (found.isEmpty())
+            return 0L;
+        long held = found.get().tank().amountOf(fluid);
+        return held <= 0L ? 0L : Math.max(0L, held - tankDeliveredAt(station, fluid));
+    }
+
+    /** Millibuckets the open tank lines of {@code fluid} at {@code station} were delivered and may still use. */
+    private long tankDeliveredAt(RackPosition station, FluidKey fluid) {
+        long delivered = 0L;
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.ordersFor(station)) {
+            if (!order.isOpen())
+                continue;
+            for (SupplyLine<ItemKey> line : order.lines()) {
+                if (line.isTank() && line.delivered() > 0 && tankFluidOf(line).filter(fluid::equals).isPresent())
+                    delivered += line.delivered();
+            }
+        }
+        return delivered;
+    }
+
+    /**
+     * {@code order} with its tank lines credited with the fluid already standing in its station's compartments (issue
+     * #70, ADR-093): {@link TankTrip#residueCredit} of what the compartment holds beyond what the open tank lines of that
+     * fluid there were delivered, and beyond what earlier orders of the same plan were credited ({@code credited}, which
+     * this call adds to).
+     */
+    private ProductionOrder<ItemKey, RackPosition> withTankResidue(ProductionOrder<ItemKey, RackPosition> order,
+            Map<FluidKey, Long> credited, long now, long timeout) {
+        Optional<WarehouseProductionBlockEntity> station = Optional.empty();
+        ProductionOrder<ItemKey, RackPosition> result = order;
+        for (SupplyLine<ItemKey> line : order.lines()) {
+            if (!line.isTank())
+                continue;
+            Optional<FluidKey> fluid = tankFluidOf(line);
+            if (fluid.isEmpty())
+                continue;
+            if (station.isEmpty())
+                station = productionStationAt(order.station());
+            if (station.isEmpty())
+                return result;
+            long compartment = station.get().tank().amountOf(fluid.get());
+            if (compartment <= 0L)
+                continue;
+            long counted = tankDeliveredAt(order.station(), fluid.get()) + credited.getOrDefault(fluid.get(), 0L);
+            int credit = TankTrip.residueCredit(compartment, counted, line.required());
+            if (credit <= 0)
+                continue;
+            credited.merge(fluid.get(), (long) credit, Long::sum);
+            result = result.withDelivered(line.id(), credit, now, timeout);
+        }
+        return result;
+    }
+
+    /**
+     * Server: the open orders whose tank line waits for a reason that is planned, not a fault (issue #70, ADR-093): no
+     * crane with a tank ({@code NO_TANK_CRANE}), no tank crane that could take this line's pour now (not turning,
+     * overloaded or busy, its tank holding another fluid, or out of reach of the station or of every bay with the fluid)
+     * while a pour of the line could otherwise be planned (fluid left in a bay after every reservation and room at
+     * the station), both compartments of the station bound to or claimed by other fluids ({@code STATION_TANK_BOUND}), or a
+     * pour crane waiting at the station's full compartment. Their deadline does not run
+     * ({@link ProductionOrders#timeOut(long, long, Set)}), as a paused selector order's does not.
+     */
+    public Set<UUID> tankWaits() {
+        if (level == null || level.isClientSide || layout == null || !productionOrders.hasOpenTankLine())
+            return Set.of();
+        List<StackerCraneBlockEntity> cranes = cranes();
+        boolean anyTank = false;
+        Set<UUID> waitingAtStation = new HashSet<>();
+        for (StackerCraneBlockEntity crane : cranes) {
+            if (crane.hasTank())
+                anyTank = true;
+            if (crane.craneState().phase() == CranePhase.WAITING_FOR_TARGET)
+                crane.currentJob().filter(job -> job.type() == JobType.POUR).flatMap(TransportJob::requestId)
+                        .ifPresent(waitingAtStation::add);
+        }
+        PourLedger<ItemKey, FluidKey, RackPosition> ledger = null;
+        FillLedger<ItemKey, FluidKey, RackPosition> fills = null;
+        // Per station and fluid: whether a tank crane could take a pour of it there now (final review fix): one that
+        // holds another fluid, or cannot reach the station while the one that can is busy, serves nothing.
+        Map<RackPosition, Map<FluidKey, Boolean>> freeTank = new HashMap<>();
+        Set<UUID> waits = new HashSet<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+            if (order.state() != ProductionOrderState.WAITING_FOR_INGREDIENTS)
+                continue;
+            for (SupplyLine<ItemKey> line : order.lines()) {
+                if (!line.isTank() || line.isComplete())
+                    continue;
+                boolean blocked = !anyTank || waitingAtStation.contains(line.id());
+                if (!blocked) {
+                    Optional<FluidKey> fluid = tankFluidOf(line);
+                    if (fluid.isPresent()) {
+                        if (ledger == null)
+                            ledger = pourLedger();
+                        long room = tankStationRoom(order.station(), fluid.get(), ledger);
+                        // No tank crane free now is a planned wait only while a pour of this line is on its way
+                        // or could otherwise be planned: fluid left in a bay after every reservation and a
+                        // compartment for it. A line whose fluid is gone is a fault, and its deadline runs however
+                        // busy the tank cranes are (review fix).
+                        if (room < 0L) {
+                            blocked = true;
+                        } else if (!freeTank.computeIfAbsent(order.station(), station -> new HashMap<>())
+                                .computeIfAbsent(fluid.get(), key -> freeTankCraneServes(order.station(), key))) {
+                            if (fills == null)
+                                fills = fillLedger();
+                            blocked = ledger.inFlight(line.id()) > 0L || netBayFluid(fluid.get(), fills, ledger) > 0L;
+                        }
+                    }
+                }
+                if (blocked) {
+                    waits.add(order.id());
+                    break;
+                }
+            }
+        }
+        return waits;
+    }
+
+    /** {@link CraneDispatch#freeTankCraneServes} over the bays that hold {@code fluid}. */
+    private boolean freeTankCraneServes(RackPosition station, FluidKey fluid) {
+        List<RackPosition> bays = new ArrayList<>();
+        for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
+            bays.add(entry.location());
+        return dispatch.freeTankCraneServes(layout, station, fluid, bays);
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the bays hold beyond every reservation on them (bucket fills of
+     * {@link FillLedger#reservedAtBay} and pours of {@link PourLedger#reservedAtBay}): what a new pour could still take,
+     * as {@code CraneDispatch}'s tank supply offers it to the planner. Server; GameTests read it too.
+     */
+    public long tankBayFluid(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        return netBayFluid(fluid, fillLedger(), pourLedger());
+    }
+
+    private long netBayFluid(FluidKey fluid, FillLedger<ItemKey, FluidKey, RackPosition> fills,
+            PourLedger<ItemKey, FluidKey, RackPosition> pours) {
+        long net = 0L;
+        for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
+            net += Math.max(0L, entry.count() - fills.reservedAtBay(entry.location())
+                    - pours.reservedAtBay(entry.location()));
+        return net;
     }
 
     /**
@@ -6762,7 +7141,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
         }
         // A supply job carries the ingredient line of a production order instead of a request (§3.5, ADR-024): this is
-        // the moment an ingredient really arrived at the machine, so only a real drop counts here too.
+        // the moment an ingredient really arrived at the machine, so only a real drop counts here too. A pour trip
+        // carries its tank line the same way, and what it delivered is the millibuckets poured into the station's
+        // compartment, which is the unit of that line (issue #70, ADR-093): a partial pour credits what went in.
         if (requestId.isPresent() && job.targetKind() == LocationKind.PRODUCTION && delivered > 0
                 && productionOrders.deliver(requestId.get(), delivered, level.getGameTime(), productionTimeoutTicks())
                         .isPresent()) {
@@ -6800,8 +7181,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // (ADR-089 amendment), is nobody's product: its rise of the stock level completes no production order. Without
         // this the bucket kept off the bay because an order awaits it would complete that very order. It can still
         // serve a waiting request from the shelf.
-        if (!job.type().bringsItemsIn() && job.type() != JobType.RELOCATE && job.targetKind() == LocationKind.STORAGE
-                && delivered > 0 && FluidContainers.carriesFluid(job.key()))
+        // A pour trip's fluid pumped back into a bay is millibuckets, not buckets on a shelf (issue #70): no stock rise.
+        if (!job.type().bringsItemsIn() && job.type() != JobType.RELOCATE && !job.type().carriesFluid()
+                && job.targetKind() == LocationKind.STORAGE && delivered > 0 && FluidContainers.carriesFluid(job.key()))
             discountStockRise(job.key(), delivered);
         // The mirror image: items the warehouse handed over through an accepting port instead of storing them (M17).
         // onResultStored above is deliberately not reached by them — a product diverted out was never stored, so no
@@ -6905,7 +7287,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * A new target for {@code amount} items left in the crane's head ({@code planReroute}, §8); empty to hold them.
-     * {@code failedTarget} (the target that just failed) is excluded; {@code null} for a hold retry.
+     * {@code failedTarget} (the target that just failed) is excluded; {@code null} for a hold retry. For a pour trip
+     * (issue #70, ADR-093) {@code amount} is the millibuckets left in the crane's tank, and the only target is a bay that
+     * takes all of them back ({@code JobPlanner#planPourReroute}); never the item ladder.
      */
     public Optional<RerouteTarget<RackPosition>> planReroute(StackerCraneBlockEntity crane,
             TransportJob<ItemKey, RackPosition> job, @Nullable RackPosition failedTarget, int amount) {
@@ -6955,6 +7339,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 tickProductionOrders(now);
             }
         }
+        if (!fluidPatternMarks.isEmpty())
+            settleFluidPatternMarks(now);
         if (productionOrders.isEmpty() && !storedCredits.isEmpty()) {
             // Nothing is waiting for a result any more, so an arrival credit that was never consumed is stale: keeping
             // it would suppress the first level gain of the next order for that item (M15 part 2).
@@ -8378,7 +8764,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 // method runs in exactly two places, neither of them a tick: an observation (throttled to one packet a
                 // second) and a naming click.
                 linkedDockEntity().map(dock -> dock.goggleInfo().withThroughput(dock.throughput())),
-                dispatch.lastReason(), craneRoster());
+                dispatch.lastReason(), ControllerGoggleSummary.tankWaitOf(dispatch.lastReasons(), dispatch.lastReason()),
+                craneRoster());
     }
 
     /**
@@ -8551,13 +8938,24 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             // is what it can afford, and not showing the held items keeps it to two.
             crane.addGoggleLines(tooltip, 2, false);
         });
-        shown.lastPlanReason().ifPresent(reason -> WareworksLang.lastPlan(reason).forGoggles(tooltip, 1));
+        // A fluid line's planned wait gets its own line when the request waiting for its product answers first
+        // (issue #70): "Last planning: no crane with a fluid tank can serve this fluid line".
+        for (LangBuilder line : planLines(shown))
+            line.forGoggles(tooltip, 1);
         // What a player has to do to see a name here at all (M25, issue #15, ADR-038). It is the last line of the
         // tooltip and dark grey, so it never pushes a number anybody asked for out of the way.
         if (showsNamingHint(shown))
             WareworksLang.translate(WareworksLang.GOGGLES_AISLE_NAME_HINT).style(ChatFormatting.DARK_GRAY)
                     .forGoggles(tooltip, 1);
         return true;
+    }
+
+    /**
+     * The goggles' planning lines of {@code shown}, one per {@link ControllerGoggleSummary#planReasons()}. Public and
+     * static so a GameTest can check on a server what the client draws.
+     */
+    public static List<LangBuilder> planLines(ControllerGoggleSummary shown) {
+        return shown.planReasons().stream().map(WareworksLang::lastPlan).toList();
     }
 
     /**
@@ -8581,15 +8979,15 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /** One crane's line: "1: Storing to A-03-07R, about 12 s", "2: waiting for crane 1", "3: idle". */
-    private static net.createmod.catnip.lang.LangBuilder rosterLine(CraneRoster.Entry entry,
+    private static LangBuilder rosterLine(CraneRoster.Entry entry,
             ControllerGoggleSummary shown) {
-        net.createmod.catnip.lang.LangBuilder number = WareworksLang.number(entry.number()).style(ChatFormatting.GOLD);
+        LangBuilder number = WareworksLang.number(entry.number()).style(ChatFormatting.GOLD);
         if (entry.activity().isJob() && entry.target().isPresent()) {
             String target = shown.crane().map(crane -> crane.address(entry.target().get()))
                     .orElseGet(() -> CraneGoggleInfo.NONE.address(entry.target().get()));
-            net.createmod.catnip.lang.LangBuilder activity = WareworksLang.translate(displayKeyOf(entry.activity()))
+            LangBuilder activity = WareworksLang.translate(displayKeyOf(entry.activity()))
                     .style(ChatFormatting.WHITE);
-            net.createmod.catnip.lang.LangBuilder where = WareworksLang.text(target).style(ChatFormatting.GOLD);
+            LangBuilder where = WareworksLang.text(target).style(ChatFormatting.GOLD);
             if (entry.hasSeconds())
                 return WareworksLang.translate(CraneTrafficLang.GOGGLES_ROSTER_JOB, number, activity, where,
                         WareworksLang.number(entry.seconds()).style(ChatFormatting.GOLD)).style(ChatFormatting.GRAY);
@@ -8614,6 +9012,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             case COLLECTING -> WareworksLang.DISPLAY_CRANE_COLLECTING;
             case HANDING_OVER -> WareworksLang.DISPLAY_CRANE_HANDING_OVER;
             case FILLING -> WareworksLang.DISPLAY_CRANE_FILLING;
+            case POURING -> WareworksLang.DISPLAY_CRANE_POURING;
             case RELOCATING -> WareworksLang.DISPLAY_CRANE_RELOCATING;
             case IDLE, WAITING, MOVING_ASIDE, UNLOADED, STRANDED -> WareworksLang.DISPLAY_CRANE_IDLE;
             case PAUSED -> WareworksLang.DISPLAY_CRANE_PAUSED;
@@ -8649,7 +9048,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * The goggle line for the chunk hold: what is held and why, or what stops the aisle from holding. The two refusals
      * that are about a number name both numbers, because "needs 12 of 8 chunks" is the only form a player can act on.
      */
-    private static net.createmod.catnip.lang.LangBuilder chunkKeepLine(ControllerGoggleSummary shown) {
+    private static LangBuilder chunkKeepLine(ControllerGoggleSummary shown) {
         ChunkKeepReason reason = shown.chunkKeepReason();
         if (reason.isHolding())
             return WareworksLang.chunkLoading(shown.chunkKeepChunks(), reason);

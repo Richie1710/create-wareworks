@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import dev.wareworks.compat.computercraft.ComputerCraftCompat;
+import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
@@ -54,6 +55,16 @@ import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
  * <b>draw off</b> is one server config key, {@code storage.fluidBayPipeExtraction}; the bay's own operations go
  * through its ungated handler, which is Create's own {@code forceFill} pattern.
  * <p>
+ * <b>The production station also registers a sided fluid handler</b> (issue #70, ADR-093), beside its item view: its
+ * two-compartment tank ({@code content.station.StationTank}) on every face but the aisle and for a {@code null} query,
+ * <b>drain-only</b> ({@code fill} is always 0), because only a crane's pour fills it. Which compartment a face drains
+ * follows {@code core.production.StationTankFaces}, seen from the aisle; the station invalidates its capabilities when
+ * it is rotated, since its views are per face.
+ * <p>
+ * <b>The stacker crane dock registers a read-only fluid handler for a {@code null} query only</b> (issue #70,
+ * ADR-093), while a Crane Fluid Tank is fitted: a fluid census sees the crane's tank through it, and no pipe ever does,
+ * because a pipe asks with a real face. It fills nothing and drains nothing; only the crane moves its fluid.
+ * <p>
  * <b>The pallet is the one entry that is not a block at all</b> (M28, §3.8): the load of a broken rack bay, carried by
  * {@code PalletEntity}. It registers the <i>entity</i> item capabilities — {@code ItemHandler.ENTITY} and
  * {@code ENTITY_AUTOMATION} — over one slot that is <b>extract-only</b>, because the only way goods may get <i>into</i>
@@ -73,6 +84,7 @@ public final class WareworksCapabilities {
             WarehouseProductionBlockEntity::registerCapabilities,
             RackBayBlockEntity::registerCapabilities,
             FluidBayBlockEntity::registerCapabilities,
+            StackerCraneBlockEntity::registerCapabilities,
             PalletEntity::registerCapabilities,
             ComputerCraftCompat::registerCapabilities);
 

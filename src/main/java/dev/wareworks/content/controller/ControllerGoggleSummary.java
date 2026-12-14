@@ -1,6 +1,9 @@
 package dev.wareworks.content.controller;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import dev.wareworks.content.crane.CraneGoggleInfo;
 import dev.wareworks.core.job.NoJobReason;
@@ -79,9 +82,14 @@ import net.minecraft.nbt.Tag;
  *                          M25 (issue #16, ADR-039) — what the machine got done in the rolling minute behind it, which
  *                          {@code WarehouseControllerBlockEntity#createSummary} merges in fresh. It rides inside
  *                          {@link CraneGoggleInfo} and is deliberately <b>not</b> a field of its own here: this record
- *                          already carries the crane, so the measurement cost no new component in a 25-component
+ *                          already carries the crane, so the measurement cost no new component in a 30-component
  *                          record whose own note below explains why that matters
  * @param lastPlanReason    why the last planning run created no job (empty if it created one or never ran)
+ * @param tankWait          a fluid line's planned wait of that run ({@link NoJobReason#NO_TANK_CRANE} or
+ *                          {@link NoJobReason#STATION_TANK_BOUND}, issue #70) when it is not {@code lastPlanReason}
+ *                          itself: the request waiting for the product answers {@code NOT_IN_STOCK} first, and the
+ *                          player still has to learn why its fluid does not come. Empty, and absent from the synced
+ *                          tag, otherwise
  * @param cranes            the cranes of a warehouse with several (issue #14, ADR-075 §15.1): how many there are, what
  *                          they do and one line per crane, bounded by {@link CraneRoster#MAX_LISTED}. Empty — and absent
  *                          from the synced tag — for a warehouse of one crane, which is every warehouse built up to
@@ -99,6 +107,7 @@ public record ControllerGoggleSummary(ControllerStatus status, int aisleLength, 
                                       Optional<NetworkGoggleInfo> network,
                                       Optional<CraneGoggleInfo> crane,
                                       Optional<NoJobReason> lastPlanReason,
+                                      Optional<NoJobReason> tankWait,
                                       Optional<CraneRoster> cranes) {
     public static final ControllerGoggleSummary NONE =
             counts(ControllerStatus.NO_DOCK, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0, 0, 0, 0, 0, 0);
@@ -131,6 +140,8 @@ public record ControllerGoggleSummary(ControllerStatus status, int aisleLength, 
     private static final String NETWORK = "Network";
     private static final String CRANE = "Crane";
     private static final String LAST_PLAN = "LastPlan";
+    /** Key of {@link #tankWait}; written only while a fluid line waits for another reason than the first one. */
+    private static final String TANK_WAIT = "TankWait";
     /** Key of the crane list, as {@link CraneRoster#pack()}; written only for a warehouse with several cranes. */
     private static final String CRANES = "Cranes";
 
@@ -171,6 +182,9 @@ public record ControllerGoggleSummary(ControllerStatus status, int aisleLength, 
             crane = Optional.empty();
         if (lastPlanReason == null)
             lastPlanReason = Optional.empty();
+        tankWait = tankWait == null ? Optional.empty() : tankWait.filter(ControllerGoggleSummary::isTankWait);
+        if (tankWait.equals(lastPlanReason))
+            tankWait = Optional.empty();
         // A list of one crane says nothing the crane line does not, so it never exists (issue #14).
         cranes = cranes == null ? Optional.empty() : cranes.filter(roster -> roster.counts().several());
     }
@@ -201,7 +215,7 @@ public record ControllerGoggleSummary(ControllerStatus status, int aisleLength, 
                 itemTypes,
                 totalItems, 0, 0L, openRequests, productionOrders, stockRules, rulesBelowMinimum,
                 rulesAtMaximum, rulesPaused, ChunkKeepReason.NONE, 0, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-                Optional.empty());
+                Optional.empty(), Optional.empty());
     }
 
     /**
@@ -214,7 +228,7 @@ public record ControllerGoggleSummary(ControllerStatus status, int aisleLength, 
                 prioritisedLocations, inputs, outputs, acceptingPorts, collectingPorts, productionStations, misaligned,
                 itemTypes, totalItems, types, millibuckets, openRequests, productionOrders, stockRules,
                 rulesBelowMinimum, rulesAtMaximum, rulesPaused, chunkKeepReason, chunkKeepChunks, aisleName, network,
-                crane, lastPlanReason, cranes);
+                crane, lastPlanReason, tankWait, cranes);
     }
 
     /**
@@ -229,7 +243,7 @@ public record ControllerGoggleSummary(ControllerStatus status, int aisleLength, 
                 prioritisedLocations, inputs, outputs, acceptingPorts, collectingPorts, productionStations, misaligned,
                 itemTypes, totalItems, fluidTypes, fluidMillibuckets, openRequests, productionOrders, stockRules,
                 rulesBelowMinimum, rulesAtMaximum, rulesPaused, chunkKeepReason, chunkKeepChunks, aisleName, network, Optional.empty(), Optional.empty(),
-                Optional.empty());
+                Optional.empty(), Optional.empty());
     }
 
     /** Writes this summary into {@code tag}. Never throws. */
@@ -303,6 +317,7 @@ public record ControllerGoggleSummary(ControllerStatus status, int aisleLength, 
             tag.put(CRANE, craneTag);
         });
         lastPlanReason.ifPresent(reason -> tag.putString(LAST_PLAN, reason.name()));
+        tankWait.ifPresent(reason -> tag.putString(TANK_WAIT, reason.name()));
         // Left out for a warehouse of one crane, which is every warehouse built up to 0.17.1 (issue #14).
         cranes.ifPresent(roster -> tag.putIntArray(CRANES, roster.pack()));
     }
@@ -324,9 +339,36 @@ public record ControllerGoggleSummary(ControllerStatus status, int aisleLength, 
                 tag.getInt(STOCK_RULES), tag.getInt(RULES_BELOW_MINIMUM), tag.getInt(RULES_AT_MAXIMUM),
                 tag.getInt(RULES_PAUSED), ChunkKeepReason.byName(tag.getString(CHUNK_KEEP)),
                 tag.getInt(CHUNK_KEEP_CHUNKS), Optional.of(tag.getString(AISLE_NAME)), network, crane,
-                reasonByName(tag.getString(LAST_PLAN)),
+                reasonByName(tag.getString(LAST_PLAN)), reasonByName(tag.getString(TANK_WAIT)),
                 tag.contains(CRANES, Tag.TAG_INT_ARRAY) ? CraneRoster.unpack(tag.getIntArray(CRANES))
                         : Optional.empty());
+    }
+
+    /**
+     * The planning results the goggles show, one line each: why the last run created no job, then a fluid line's
+     * planned wait when that is another reason (issue #70).
+     */
+    public List<NoJobReason> planReasons() {
+        List<NoJobReason> reasons = new ArrayList<>(2);
+        lastPlanReason.ifPresent(reasons::add);
+        tankWait.ifPresent(reasons::add);
+        return reasons;
+    }
+
+    /**
+     * The fluid line's planned wait among {@code reasons} of one planning run that {@code first} does not already
+     * say: {@link NoJobReason#NO_TANK_CRANE} before {@link NoJobReason#STATION_TANK_BOUND}.
+     */
+    public static Optional<NoJobReason> tankWaitOf(Set<NoJobReason> reasons, Optional<NoJobReason> first) {
+        for (NoJobReason reason : List.of(NoJobReason.NO_TANK_CRANE, NoJobReason.STATION_TANK_BOUND)) {
+            if (reasons.contains(reason) && !first.equals(Optional.of(reason)))
+                return Optional.of(reason);
+        }
+        return Optional.empty();
+    }
+
+    private static boolean isTankWait(NoJobReason reason) {
+        return reason == NoJobReason.NO_TANK_CRANE || reason == NoJobReason.STATION_TANK_BOUND;
     }
 
     private static Optional<NoJobReason> reasonByName(String name) {

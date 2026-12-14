@@ -65,10 +65,12 @@ class ItemTooltipLengthTest {
     private static final int KINETIC_STATS_LINES = 3;
     /**
      * Items that add status lines of their own under the description, unlinked at the least: the Recipe Selector says
-     * which station it is linked to, the Ender Recipe Selector also which machine (ADR-085). Each takes a line from the
-     * description's budget (the {@code tooltips} scenario found the Ender one two lines too tall).
+     * which station it is linked to, the Ender Recipe Selector also which machine (ADR-085), and a Crane Fluid Tank
+     * taken out with fluid what it holds (issue #70). Each takes a line from the description's budget (the
+     * {@code tooltips} scenario found the Ender one two lines too tall).
      */
-    private static final Map<String, Integer> STATUS_LINES = Map.of("recipe_selector", 1, "ender_recipe_selector", 2);
+    private static final Map<String, Integer> STATUS_LINES = Map.of("recipe_selector", 1, "ender_recipe_selector", 2,
+            "crane_fluid_tank", 1);
 
     private static final Pattern ENTRY = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"\\s*:\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|-?\\d+)");
     private static final Pattern SUMMARY_KEY = Pattern.compile("((?:block|item)\\.wareworks\\.([a-z0-9_]+)\\.tooltip)\\.summary");

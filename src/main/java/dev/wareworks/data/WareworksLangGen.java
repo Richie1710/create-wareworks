@@ -89,6 +89,8 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_NO_CONTROLLER), "No controller");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CONTROLLER_LINKED), "Controller linked");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_BEACON), "Beacon: %1$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_TANK), "Tank: %1$s %2$s / %3$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_TANK_EMPTY), "Tank: empty");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_MAST_HEIGHT), "Mast Height");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_ROTATION_LOCKED),
                 "The stacker crane is busy: it can only be turned without a job and with an empty grabber");
@@ -306,6 +308,16 @@ public final class WareworksLangGen {
                 "Patterns with a fluid: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_HELD),
                 "Filled containers left in the buffer: %1$s (take them out)");
+        // The station's own tank (issue #70, ADR-093): one row per compartment, with the faces it is pumped out at.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK),
+                "Tank %1$s: %2$s %3$s / %4$s mB, pumped out %5$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_EMPTY), "Tank %1$s: empty");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_LEFTOVER),
+                "left over: the next order of this fluid uses it first");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_FACES_ALL), "on every side but the aisle");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_FACES_BACK_BOTTOM), "at the back and bottom");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_FACES_SIDES_TOP),
+                "at the left, right and top");
         // Patterns with ingredients but no result (issue #62).
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_NO_RESULT), "Pattern %1$s has no result");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_NO_RESULTS), "Patterns without a result: %1$s");
@@ -764,6 +776,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_COLLECT), "Collecting %1$s x%2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_FILL), "Filling %1$s x%2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_RELOCATE), "Relocating %1$s x%2$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_POUR), "Pouring %1$s %2$s mB");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_ROUTE), "From %1$s to %2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_HOLDING), "Holding:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_HEAD_EMPTY), "Grabber empty");
@@ -793,6 +806,8 @@ public final class WareworksLangGen {
                 case PRODUCTION_FULL -> "a production station cannot take more ingredients";
                 case NOT_IN_STOCK -> "a requested item is not in stock";
                 case NO_EMPTY_CONTAINERS -> "no empty containers in stock";
+                case NO_TANK_CRANE -> "no crane with a fluid tank can serve this fluid line";
+                case STATION_TANK_BOUND -> "both station tank compartments hold other fluids; pump one empty";
                 case LOCATION_UNAVAILABLE -> "an output station is not loaded or no longer there";
                 case UNREACHABLE -> "the crane cannot drive to the aisle these items belong on";
                 case BUDGET_EXHAUSTED -> "still searching";
@@ -1436,6 +1451,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_COLLECTING), "Collecting");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_FILLING), "Filling");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_RELOCATING), "Relocating");
+        lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_POURING), "Pouring");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_PAUSED), "Paused");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_LINE_JOB), "%1$s x%2$s");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_LINE_TARGET), "To %1$s");
@@ -1539,6 +1555,21 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.CRANE_BEACON_ALREADY_FITTED),
                 "This crane already has a beacon: take it out with a wrench first");
         lang.accept(WareworksLang.key(WareworksLang.CRANE_BEACON_NOT_ALLOWED), "You may not change this crane dock here");
+
+        // Issue #70: the Crane Fluid Tank, the slot's second upgrade. Its name comes from the item builder.
+        tooltip(lang, "item.wareworks.crane_fluid_tank",
+                "A _4000 mB tank_ for a _stacker crane_: it pumps fluid from a _Fluid Bay_ straight into a "
+                        + "_production station_.",
+                "When used on a crane dock",
+                "_Fits_ it beside a beacon. One tank per crane.",
+                "When wrenched",
+                "Takes the tank _out_ again _with its fluid_, not while the crane pours.",
+                "With a tank",
+                "Fluid ingredients travel _in the tank_ instead of in buckets. Only a dock fills or empties it.");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_TANK_HOLDS), "Holds: %1$s %2$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_TANK_ALREADY_FITTED), "This crane already has a fluid tank");
+        lang.accept(WareworksLang.key(WareworksLang.CRANE_TANK_BUSY),
+                "The crane is pumping or pouring; wait until its trip ends");
 
         // ADR-085: the one way out of a Recipe Selector station's quarantine, which nothing else on the block shows.
         tooltip(lang, "block.wareworks.warehouse_input",
@@ -2049,6 +2080,7 @@ public final class WareworksLangGen {
                 case COLLECTING -> "%1$s: collecting";
                 case HANDING_OVER -> "%1$s: handing over";
                 case FILLING -> "%1$s: filling";
+                case POURING -> "%1$s: pouring";
                 case RELOCATING -> "%1$s: relocating";
                 case WAITING -> "%1$s: waiting for crane %2$s";
                 case MOVING_ASIDE -> "%1$s: moving aside for crane %2$s";

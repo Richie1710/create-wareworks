@@ -30,6 +30,7 @@ import dev.wareworks.content.controller.CraneMember;
 import dev.wareworks.content.controller.WarehouseControllerBlock;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseLayout;
+import dev.wareworks.content.crane.CraneFluidTankItem;
 import dev.wareworks.content.crane.CraneMembership;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.WarehouseRailBlock;
@@ -58,6 +59,7 @@ import dev.wareworks.core.production.CrafterPatternCheck;
 import dev.wareworks.core.production.FeederStatus;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
+import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.content.station.WarehouseTerminalBlock;
 import dev.wareworks.content.station.WarehouseTerminalBlockEntity;
 import dev.wareworks.content.station.WarehouseTerminalMenu;
@@ -91,6 +93,7 @@ import dev.wareworks.core.terminal.TerminalSort;
 import dev.wareworks.network.TerminalCraftOrderPayload;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -118,7 +121,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.FluidType;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
 
@@ -307,9 +312,14 @@ public final class RobustnessVisualScenario implements VisualScenario {
         return List.of(new ItemStack(Items.GOLD_INGOT, STACK), new ItemStack(Items.REDSTONE, STACK));
     }
 
-    /** The fill of the chunk-hold phase (M19): its own item type, like every other phase's. */
+    /**
+     * The fill of the chunk-hold phase (M19): its own item type, like every other phase's. Four stacks, so the crane is
+     * still working {@link #UNLOADED_TICKS} after the camera left; one stack finished in about 30 ticks, and a hold that
+     * ends before an unheld aisle would have unloaded proves nothing.
+     */
     private static List<ItemStack> chunkHoldFill() {
-        return List.of(new ItemStack(Items.EMERALD, STACK));
+        return List.of(new ItemStack(Items.EMERALD, STACK), new ItemStack(Items.EMERALD, STACK),
+                new ItemStack(Items.EMERALD, STACK), new ItemStack(Items.EMERALD, STACK));
     }
 
     /** The fill of the broken-bay phase: the bay's own item, so the crane consolidates into the bay it is about to lose. */
@@ -469,6 +479,8 @@ public final class RobustnessVisualScenario implements VisualScenario {
         // Last of the controller phases, after package mode: a finished order with a container leaves that mode's drain
         // rule an allowance for the empty bucket that came back while the mode was off, so no phase after it may read it.
         fluidSupplyInFlight(script);
+        // Right after it, on the same rack position: the tank route of the same lava pattern (issue #70, ADR-093).
+        tankInFlight(script);
         brokenBlocks(script);
 
         script.client("robustness: every step passed",
@@ -968,14 +980,13 @@ public final class RobustnessVisualScenario implements VisualScenario {
                         SCENE_READY_TIMEOUT_TICKS)
                 .server("robustness: remember the dock block entity and move the camera far away", (server, context) -> {
                     dockBeforeUnload = crane(server, context);
+                    holdAwaySince = server.overworld().getGameTime();
+                    holdJobDone = false;
+                    holdOutlastedUnload = false;
                     moveAway(server, context);
                 })
-                .waitTicks(UNLOADED_TICKS)
-                .serverUntil("robustness: wait until the job finished with nobody near the aisle",
-                        this::craneIdleAndInputEmpty, JOB_TIMEOUT_TICKS)
-                .server("robustness: check that the dock was never unloaded", this::assertDockStayedLoaded)
-                .server("robustness: census after a job that ran with nobody nearby",
-                        (server, context) -> census(server, "a job that finished while nobody was near the aisle"))
+                .serverUntil("robustness: wait until the job finished with nobody near the aisle, the dock checked on "
+                        + "every tick", this::holdWatch, UNLOADED_TICKS + JOB_TIMEOUT_TICKS)
                 .serverUntil("robustness: wait until the idle aisle lets its chunks go", this::aisleReleasedChunks,
                         HOLD_RELEASE_TIMEOUT_TICKS)
                 .serverUntil("robustness: wait until the dock really unloads after the release", this::dockUnloaded,
@@ -1223,6 +1234,211 @@ public final class RobustnessVisualScenario implements VisualScenario {
         if (station == null)
             throw new VisualTestException("the production station of the fluid phase at " + pos + " is gone");
         return station;
+    }
+
+    // --- tank in flight (issue #70, ADR-093) -------------------------------------------------------------------------
+
+    /** The lava the tank phase's pattern asks for, in millibuckets. */
+    private static final int TANK_PHASE_MB = FluidType.BUCKET_VOLUME;
+
+    /** The production order of the tank phase. */
+    private volatile UUID tankOrder;
+    /** The pour job the crane carried when the motor stopped; the interruptions must give back exactly this one. */
+    private volatile UUID tankJob;
+
+    private static ItemKey tankItemKey() {
+        return ItemKey.of(WareworksItems.CRANE_FLUID_TANK.get());
+    }
+
+    /**
+     * <b>Lava in the crane's own tank on its way to a production station survives a chunk round trip and a save, quit
+     * and rejoin</b> (issue #70, ADR-093). Crane 1 gets a Crane Fluid Tank, a station on the fluid phase's rack position
+     * gets the same pattern (1000 mB of lava, result obsidian), and the terminal orders the product: with a tank crane
+     * the controller plans a tank line, the crane pumps the lava at the bay into its tank and carries it to the station.
+     * Once the tank holds all of it the motor stops; the aisle is unloaded and loaded again, then the world is saved,
+     * left and joined again: each time the crane must still carry the same millibuckets on the same pour job, and both
+     * censuses must hold (the fluid census reads the crane's tank). With the motor on again the crane pours into the
+     * station's compartment; the player's machine drains it through a real face (the back) and returns the product
+     * through the input, the order completes, the station is broken again and the tank taken out empty.
+     */
+    private void tankInFlight(VisualScript script) {
+        script.server("robustness: fit a Crane Fluid Tank to the crane", (server, context) -> {
+                    census(server, "before the tank phase");
+                    StackerCraneBlockEntity crane = crane(server, context);
+                    if (crane.hasTank())
+                        throw new VisualTestException("the crane already has a tank before the tank phase");
+                    crane.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    if (!crane.hasTank() || !crane.tank().isEmpty())
+                        throw new VisualTestException("the tank was not fitted empty: " + crane.tank().millibuckets());
+                    expected = SceneItemCensus.plus(expected, tankItemKey(), 1);
+                    extraStations = 1;
+                    BranchLayout layout = layout(context.origin());
+                    server.overworld().setBlockAndUpdate(layout.rackPos(FLUID_STATION),
+                            WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState().setValue(
+                                    WarehouseProductionBlock.FACING,
+                                    layout.sideDirection(FLUID_STATION.side()).getOpposite()));
+                })
+                .serverUntil("robustness: wait until the controller knows the station of the tank phase",
+                        (server, context) -> controller(server, context).productionStations().size() == 2
+                                && !controller(server, context).isMembershipDirty()
+                                && controller(server, context).status() == ControllerStatus.READY, JOB_TIMEOUT_TICKS)
+                .server("robustness: give the bay lava for the tank", (server, context) -> {
+                    FluidBayBlockEntity bay = fluidBay(server, context);
+                    if (bay.fill(BAY_FLUID.toStack(TANK_PHASE_MB), false) != TANK_PHASE_MB)
+                        throw new VisualTestException("the fluid bay refused the lava of the tank phase");
+                    expectedFluid = SceneFluidCensus.plus(expectedFluid, BAY_FLUID, TANK_PHASE_MB);
+                    census(server, "the tank is fitted and the bay has the lava");
+                })
+                .server("robustness: write the fluid pattern and order its product by tank", this::startTankOrder)
+                .serverUntil("robustness: wait until the crane's tank holds the lava, then stop the motor",
+                        this::stopWhenTankCarries, JOB_TIMEOUT_TICKS)
+                .server("robustness: the crane pumped the lava; move the camera far away", (server, context) -> {
+                    census(server, "the crane pumped the lava into its tank");
+                    dockBeforeUnload = crane(server, context);
+                    moveAway(server, context);
+                })
+                .serverUntil("robustness: wait until the aisle chunks with the tank trip really unload",
+                        this::dockUnloaded, UNLOAD_TIMEOUT_TICKS)
+                .waitTicks(UNLOADED_TICKS)
+                .server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle is loaded again", this::sceneLoaded, CHUNK_TIMEOUT_TICKS)
+                .server("robustness: check that the tank trip was read from the save again", (server, context) -> {
+                    assertDockWasReloaded(server, context);
+                    requireTankTrip(server, context, "after the chunk round trip");
+                })
+                .server("robustness: census after the chunk round trip during the tank trip",
+                        (server, context) -> census(server, "chunk unload and reload while lava in the crane's tank "
+                                + "was on its way to a station"))
+                .server("robustness: save the world while the lava is in the crane's tank", (server, context) -> {
+                    requireTankTrip(server, context, "before the save");
+                    server.saveEverything(true, true, true);
+                });
+        VisualWorld.reload(script, worldProfile());
+        script.server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle is loaded after the reload", this::sceneLoaded,
+                        CHUNK_TIMEOUT_TICKS)
+                .server("robustness: check that the tank trip came back after the rejoin",
+                        (server, context) -> requireTankTrip(server, context, "after save, quit and rejoin"))
+                .server("robustness: census after save, quit and rejoin during the tank trip",
+                        (server, context) -> census(server, "save, quit and rejoin while lava in the crane's tank was "
+                                + "on its way to a station"))
+                .server("robustness: start the motor again", this::powerOn)
+                .serverUntil("robustness: wait until the lava is in the station's tank",
+                        (server, context) -> fluidStation(server, context).tank().amountOf(BAY_FLUID) == TANK_PHASE_MB
+                                && crane(server, context).tank().isEmpty() && craneIdleAndEmpty(server, context),
+                        JOB_TIMEOUT_TICKS)
+                .server("robustness: census with the lava in the station", (server, context) -> {
+                    census(server, "the crane poured the lava into the station's tank");
+                    LOGGER.info(PREFIX + "robustness: PASS the crane's tank poured {} mB of lava into the station after "
+                            + "a chunk round trip and a rejoin, census {}, fluid {} mB", TANK_PHASE_MB,
+                            SceneItemCensus.describe(expected), SceneFluidCensus.describe(expectedFluid));
+                })
+                .server("robustness: the player's machine drains the station and returns the product",
+                        this::machineDrainsTheStation)
+                .serverUntil("robustness: wait until the tank order is complete and the product is in the terminal",
+                        (server, context) -> controller(server, context).productionOrders().stream().anyMatch(
+                                order -> order.id().equals(tankOrder) && order.state() == ProductionOrderState.COMPLETE)
+                                && terminal(server, context).bufferedItems().count(FLUID_PRODUCT) == 1
+                                && craneIdleAndInputEmpty(server, context), JOB_TIMEOUT_TICKS)
+                .server("robustness: the player takes the product out and the pattern goes",
+                        this::takeFluidProductAndClear)
+                .server("robustness: break the station of the tank phase", (server, context) -> {
+                    extraStations = 0;
+                    server.overworld().setBlockAndUpdate(layout(context.origin()).rackPos(FLUID_STATION),
+                            Blocks.AIR.defaultBlockState());
+                })
+                .serverUntil("robustness: wait until the controller forgot the station of the tank phase",
+                        (server, context) -> controller(server, context).productionStations().size() == 1
+                                && !controller(server, context).isMembershipDirty()
+                                && controller(server, context).status() == ControllerStatus.READY, JOB_TIMEOUT_TICKS)
+                .server("robustness: take the tank out of the crane empty", (server, context) -> {
+                    StackerCraneBlockEntity crane = crane(server, context);
+                    ItemStack taken = crane.fluidTankItemWithContent();
+                    if (taken.isEmpty() || !crane.tank().isEmpty() || CraneFluidTankItem.content(taken).isPresent())
+                        throw new VisualTestException("the crane's tank is not empty at the end of the tank phase: "
+                                + crane.tank().millibuckets() + " mB of " + crane.tank().fluid());
+                    crane.setFluidTankItem(ItemStack.EMPTY);
+                    expected = SceneItemCensus.plus(expected, tankItemKey(), -1);
+                    census(server, "the tank phase ended, its station and the empty tank are gone");
+                });
+    }
+
+    private void startTankOrder(MinecraftServer server, VisualContext context) {
+        WarehouseProductionBlockEntity station = fluidStation(server, context);
+        if (station.editFluidCell(FLUID_PATTERN_SLOT, 0, "minecraft:lava", TANK_PHASE_MB)
+                != WarehouseProductionBlockEntity.EditOutcome.CHANGED
+                || !station.setPatternEntry(FLUID_PATTERN_SLOT, ProductionPatterns.RESULT_ENTRY, FLUID_PRODUCT, 1))
+            throw new VisualTestException("the fluid pattern of the tank phase could not be written into the station");
+        RequestResult result = controller(server, context).request(terminal(server, context).getBlockPos(),
+                FLUID_PRODUCT, 1);
+        if (!result.isAccepted() || result.producing() != 1)
+            throw new VisualTestException("the tank order was not produced in full: " + result);
+        ProductionOrder<ItemKey, ?> order = controller(server, context).productionOrders().stream()
+                .filter(open -> open.isOpen() && open.result().equals(FLUID_PRODUCT)).findFirst()
+                .orElseThrow(() -> new VisualTestException("no production order for the tank phase's product"));
+        List<SupplyLine<ItemKey>> fluidLines = order.lines().stream().filter(SupplyLine::isFluid).toList();
+        if (fluidLines.size() != 1 || !fluidLines.getFirst().isTank())
+            throw new VisualTestException("the tank phase's order does not have one tank line: " + order.lines());
+        tankOrder = order.id();
+        LOGGER.info(PREFIX + "robustness: ordered one {} through a tank line of {} mB of lava (order {})",
+                FLUID_PRODUCT, TANK_PHASE_MB, tankOrder);
+    }
+
+    /** Whether the crane carries the whole lava of the tank line in its tank, on a picked pour job. */
+    private boolean tankCarries(MinecraftServer server, VisualContext context) {
+        StackerCraneBlockEntity crane = crane(server, context);
+        return crane.currentJob().filter(job -> job.type() == JobType.POUR && job.picked()).isPresent()
+                && crane.tank().millibuckets() == TANK_PHASE_MB
+                && crane.tank().fluid().equals(Optional.of(BAY_FLUID)) && crane.heldItems().isEmpty();
+    }
+
+    /** {@link #tankCarries}, and when it holds, the motor stops in the same tick (see {@link #stopWhenCarryingForFill}). */
+    private boolean stopWhenTankCarries(MinecraftServer server, VisualContext context) {
+        if (!tankCarries(server, context))
+            return false;
+        motor(server.overworld(), context.origin()).generatedSpeed.setValue(0);
+        StackerCraneBlockEntity crane = crane(server, context);
+        tankJob = crane.currentJob().orElseThrow().id();
+        LOGGER.info(PREFIX + "robustness: the crane's tank holds {} mB of lava on pour job {} ({}); the motor stops",
+                crane.tank().millibuckets(), tankJob, crane.craneState().phase());
+        return true;
+    }
+
+    /** The crane carries the same millibuckets on the same pour job, and the tank order is still open. */
+    private void requireTankTrip(MinecraftServer server, VisualContext context, String when) {
+        StackerCraneBlockEntity crane = crane(server, context);
+        if (!tankCarries(server, context)
+                || !crane.currentJob().map(job -> job.id().equals(tankJob)).orElse(false))
+            throw new VisualTestException(when + " the crane does not carry " + TANK_PHASE_MB + " mB of lava on pour "
+                    + "job " + tankJob + ": " + crane.tank().millibuckets() + " mB of " + crane.tank().fluid()
+                    + ", job " + crane.currentJob());
+        if (controller(server, context).productionOrders().stream().noneMatch(
+                order -> order.id().equals(tankOrder) && order.isOpen()))
+            throw new VisualTestException(when + " the tank order is gone: "
+                    + controller(server, context).productionOrders());
+        LOGGER.info(PREFIX + "robustness: PASS {} the crane carries {} mB of lava on pour job {}", when,
+                TANK_PHASE_MB, tankJob);
+    }
+
+    /**
+     * The player's machine: a pipe at the station's back drains the compartment through the station's real fluid
+     * capability (the lava leaves the census), and the product comes back through the warehouse input, which completes
+     * the order. No bucket is involved on this route.
+     */
+    private void machineDrainsTheStation(MinecraftServer server, VisualContext context) {
+        WarehouseProductionBlockEntity station = fluidStation(server, context);
+        Direction back = station.facing().getOpposite();
+        IFluidHandler face = server.overworld().getCapability(Capabilities.FluidHandler.BLOCK,
+                station.getBlockPos(), back);
+        if (face == null)
+            throw new VisualTestException("the station offers no fluid handler at its back (" + back + ")");
+        FluidStack drained = face.drain(TANK_PHASE_MB, IFluidHandler.FluidAction.EXECUTE);
+        if (drained.getAmount() != TANK_PHASE_MB || !BAY_FLUID.matches(drained) || !station.tank().isEmpty())
+            throw new VisualTestException("the station's back gave " + drained.getAmount() + " mB of "
+                    + drained.getFluid() + ", tank empty " + station.tank().isEmpty());
+        expectedFluid = SceneFluidCensus.plus(expectedFluid, BAY_FLUID, -TANK_PHASE_MB);
+        census(server, "the player's machine drained the lava out of the station's back");
+        refill(server, context, List.of(FLUID_PRODUCT.toStack(1)));
     }
 
     // --- merge mode (issue #57, ADR-088) -----------------------------------------------------------------------------
@@ -2420,6 +2636,49 @@ public final class RobustnessVisualScenario implements VisualScenario {
             throw new VisualTestException("the dock block entity was never unloaded and read again");
         LOGGER.info(PREFIX + "robustness: the dock was unloaded and read from the save again (phase {}, holding {})",
                 now.craneState().phase(), now.heldItems().totalCount());
+    }
+
+    /** Game time at which the camera left in the chunk hold phase. */
+    private volatile long holdAwaySince;
+    /** Whether the chunk hold phase saw its job finish with the dock still the same block entity. */
+    private volatile boolean holdJobDone;
+    /** Whether the chunk hold phase saw the job still running {@link #UNLOADED_TICKS} after the camera left. */
+    private volatile boolean holdOutlastedUnload;
+
+    /**
+     * The chunk hold phase's watch, on every tick from the moment the camera left: while the job runs the dock must stay
+     * the same block entity, and in the first tick the crane is idle with the input empty the dock is checked once more
+     * and the census taken, <b>in that tick</b>, before the idle aisle can release its chunks. It ends once that happened. A
+     * fixed wait followed by the check raced the release on a slow server: a job of one stack can finish and the idle
+     * aisle let go of its chunks before the wait was over.
+     * <p>
+     * The hold only counts as proved if the job was <b>still running</b> {@link #UNLOADED_TICKS} after the camera left
+     * (an unheld aisle unloads within a few ticks, see the round-trip phases): a job that finishes earlier would have
+     * kept the same dock without any hold, so the run fails instead of passing a vacuous phase.
+     */
+    private boolean holdWatch(MinecraftServer server, VisualContext context) {
+        long away = server.overworld().getGameTime() - holdAwaySince;
+        if (!holdJobDone) {
+            if (dockBeforeUnload.isRemoved())
+                throw new VisualTestException("the aisle did not hold its chunks: the dock block entity was unloaded "
+                        + "while its job ran with nobody near it");
+            if (!holdOutlastedUnload && away >= UNLOADED_TICKS) {
+                holdOutlastedUnload = true;
+                LOGGER.info(PREFIX + "robustness: the crane still works {} ticks after the camera left (game time {}); "
+                        + "the dock is the same block entity, so the aisle holds its chunks", away,
+                        server.overworld().getGameTime());
+            }
+            if (craneIdleAndInputEmpty(server, context)) {
+                if (!holdOutlastedUnload)
+                    throw new VisualTestException("the chunk hold phase proves nothing: the job finished " + away
+                            + " ticks after the camera left, before an unheld aisle would have unloaded ("
+                            + UNLOADED_TICKS + " ticks); give chunkHoldFill() more items");
+                assertDockStayedLoaded(server, context);
+                census(server, "a job that finished while nobody was near the aisle");
+                holdJobDone = true;
+            }
+        }
+        return holdJobDone;
     }
 
     /**

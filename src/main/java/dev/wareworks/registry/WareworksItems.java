@@ -5,6 +5,7 @@ import com.tterrag.registrate.util.entry.ItemEntry;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.content.crane.CraneBeaconItem;
+import dev.wareworks.content.crane.CraneFluidTankItem;
 import dev.wareworks.content.storage.BayUpgradeKitItem;
 import dev.wareworks.content.handtruck.HandTruckItem;
 import dev.wareworks.content.remote.WarehouseRemoteItem;
@@ -56,6 +57,21 @@ public final class WareworksItems {
             .tag(ItemTags.DYEABLE)
             .model((context, provider) -> provider.withExistingParent(context.getName(),
                     provider.modLoc("item/crane_beacon/item")))
+            .register();
+
+    /**
+     * The Crane Fluid Tank (issue #70, ADR-093): right-clicked on a stacker crane dock, it is fitted into the dock's
+     * upgrade slot beside a Crane Beacon, and the crane carries fluid in millibuckets from a Fluid Bay to a production
+     * station's tank. A wrench takes it out again with the fluid it holds, which the item keeps in
+     * {@link WareworksDataComponents#CRANE_TANK_CONTENT}; only a dock fills or empties it. It never stacks. Its look is
+     * the hand-made {@code models/item/crane_fluid_tank/item.json}.
+     */
+    public static final ItemEntry<CraneFluidTankItem> CRANE_FLUID_TANK = REGISTRATE
+            .item("crane_fluid_tank", CraneFluidTankItem::new)
+            .properties(p -> p.stacksTo(1))
+            .lang("Crane Fluid Tank")
+            .model((context, provider) -> provider.withExistingParent(context.getName(),
+                    provider.modLoc("item/crane_fluid_tank/item")))
             .register();
 
     /**

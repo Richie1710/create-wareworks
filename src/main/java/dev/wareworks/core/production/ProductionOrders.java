@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * The production orders of one warehouse controller ({@code docs/warehouse-system.md} §3.5, ADR-024).
@@ -604,7 +605,7 @@ public final class ProductionOrders<K, L> {
         for (ProductionOrder<K, L> member : plan) {
             ProductionOrder<K, L> current = orders.get(member.id());
             if (current != null && current.endedWithLostIngredients())
-                total += current.deliveredIngredients();
+                total += current.lostIngredients();
         }
         return total;
     }
@@ -1153,14 +1154,27 @@ public final class ProductionOrders<K, L> {
     /**
      * Whether any <b>open</b> order still has a <b>fluid line</b> that needs containers (issue #55, ADR-089). One pass
      * over the orders, which is what lets the fill ledger and the availability of every key stay as cheap as before in an
-     * aisle without a fluid pattern.
+     * aisle without a fluid pattern. A tank line (issue #70) needs no container and does not count: an order whose fluid
+     * goes by tank alone opens no fill ledger.
      */
     public boolean hasOpenFluidLine() {
+        return hasOpenLine(line -> line.isFluid() && !line.isTank());
+    }
+
+    /**
+     * Whether any <b>open</b> order still has a <b>tank line</b> that needs fluid (issue #70, ADR-093): what gates the
+     * pour ledger, so an aisle without one pays a single pass over its orders.
+     */
+    public boolean hasOpenTankLine() {
+        return hasOpenLine(SupplyLine::isTank);
+    }
+
+    private boolean hasOpenLine(Predicate<SupplyLine<K>> kind) {
         for (ProductionOrder<K, L> order : orders.values()) {
             if (!order.isOpen())
                 continue;
             for (SupplyLine<K> line : order.lines()) {
-                if (line.isFluid() && !line.isComplete())
+                if (kind.test(line) && !line.isComplete())
                     return true;
             }
         }

@@ -8,14 +8,14 @@
 	"elements": [
 		{
 			"name": "lens",
-			"from": [11.5, 8, 1.5],
-			"to": [13.5, 9.5, 2.75],
+			"from": [12, 8, 1.5],
+			"to": [14, 9.5, 2.5],
 			"faces": {
 				"north": {"uv": [3, 3, 5, 4.5], "texture": "#lens"},
-				"east": {"uv": [3, 3, 4.25, 4.5], "texture": "#lens"},
+				"east": {"uv": [3, 3, 4, 4.5], "texture": "#lens"},
 				"south": {"uv": [3, 3, 5, 4.5], "texture": "#lens"},
-				"west": {"uv": [3, 3, 4.25, 4.5], "texture": "#lens"},
-				"up": {"uv": [3, 3, 5, 4.25], "texture": "#lens"}
+				"west": {"uv": [3, 3, 4, 4.5], "texture": "#lens"},
+				"up": {"uv": [3, 3, 5, 4], "texture": "#lens"}
 			}
 		}
 	]

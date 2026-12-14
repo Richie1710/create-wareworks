@@ -7,6 +7,7 @@ import com.tterrag.registrate.util.entry.RegistryEntry;
 import dev.wareworks.client.ponder.scenes.CraneDoorScenes;
 import dev.wareworks.client.ponder.scenes.CraneLightScenes;
 import dev.wareworks.client.ponder.scenes.CraneScenes;
+import dev.wareworks.client.ponder.scenes.CraneTankScenes;
 import dev.wareworks.client.ponder.scenes.CrafterFeederScenes;
 import dev.wareworks.client.ponder.scenes.FluidBayScenes;
 import dev.wareworks.client.ponder.scenes.FluidPatternScenes;
@@ -294,5 +295,12 @@ public final class WareworksPonderScenes {
         // the beacon's scene is where both lights are explained.
         scenes.forComponents(WareworksItems.CRANE_BEACON)
                 .addStoryBoard("crane_beacon/lights", CraneLightScenes::lights, WareworksPonderTags.WAREHOUSE);
+
+        // The Crane Fluid Tank (issue #70, ADR-093), registered last so no scene of any other block moves (ADR-016). It
+        // belongs to the tank alone, like the beacon's scene: the production station's fluid scene names the tank's
+        // short layout first and needs no second scene, and the crane's own scenes stay as they were.
+        scenes.forComponents(WareworksItems.CRANE_FLUID_TANK)
+                .addStoryBoard("crane_fluid_tank/tank", CraneTankScenes::tank,
+                        WareworksPonderTags.WAREHOUSE, AllCreatePonderTags.FLUIDS);
     }
 }

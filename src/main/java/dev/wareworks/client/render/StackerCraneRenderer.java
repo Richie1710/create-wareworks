@@ -1,8 +1,10 @@
 package dev.wareworks.client.render;
 
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -19,13 +21,22 @@ import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseLayout;
 import dev.wareworks.content.crane.ClientDockIndex;
 import dev.wareworks.content.crane.CraneBeaconItem;
+import dev.wareworks.content.crane.CraneJobSummary;
+import dev.wareworks.content.crane.CraneTank;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.StackerCraneBlockEntity.DrawnLamps;
+import dev.wareworks.content.crane.StackerCraneBlockEntity.DrawnTank;
+import dev.wareworks.content.fluid.FluidContainers;
+import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.crane.CraneLampState;
+import dev.wareworks.core.crane.CranePhase;
 import dev.wareworks.core.crane.CranePose;
+import dev.wareworks.core.crane.TankFillAnimation;
 import dev.wareworks.core.inventory.KeyCount;
 import net.createmod.catnip.animation.AnimationTickHolder;
+import net.createmod.catnip.platform.NeoForgeCatnipServices;
 import net.createmod.catnip.render.CachedBuffers;
 import net.createmod.catnip.render.SuperByteBuffer;
 import net.minecraft.client.Minecraft;
@@ -45,6 +56,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.fluids.FluidStack;
 
 /**
  * Renders the moving stacker crane of a dock ({@code docs/stacker-crane.md} §7, ADR-007/ADR-013).
@@ -80,6 +92,13 @@ import net.minecraft.world.phys.Vec3;
  * {@code cranelights} scenario). Each half of the beam ends at the first block that stops light ({@link BeamReach}), so
  * it does not shine through a wall; glass and water let it pass. No light level of the world changes. The client
  * config {@code showCraneLights} turns all of it off ({@link WareworksClientConfig}).
+ * <p>
+ * Crane Fluid Tank (issue #70, design §5.6): a fitted tank fills the chassis front up to the carriage with its window
+ * to the aisle direction, and hides the drive cog behind it; one hose runs from it behind the status lamp and along
+ * the chassis's east face to the mast, up the mast's front east corner to the carriage in pieces like the hoist
+ * belt, over the carriage to the arm's side (its own model per side, since the arm is turned for the left and the
+ * mast is not) and along both arm stages to a nozzle at the grabber. The fluid in the window is Create's fluid box,
+ * drawn after the held items like the glows, at the level {@link TankFillAnimation} gives.
  */
 public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBlockEntity> {
     /** Vanilla's block entity view distance, measured from the dock. */
@@ -87,7 +106,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
     private static final float HALF_TURN_DEGREES = 180.0F;
     private static final float QUARTER_TURN_DEGREES = 90.0F;
     private static final float QUARTER_TURN_RADIANS = (float) (Math.PI / 2.0);
-    /** Hoist belt pieces shorter than this (blocks) are not drawn. */
+    /** Hoist belt and tank hose pieces shorter than this (blocks) are not drawn. */
     private static final double MIN_BELT_PIECE = 1.0E-3;
     /** Offset from a part's lower bound to the point whose block gives its light. */
     private static final double BLOCK_HALF = 0.5;
@@ -117,6 +136,11 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
     private final BeamCells beamCells = new BeamCells();
     /** One display stack per held item type; the synced held data has item types only. Render thread only. */
     private final Map<Item, ItemStack> displayStacks = new IdentityHashMap<>();
+    /**
+     * One display stack per fluid a tank shows, handed only to Create's fluid renderer, which never writes it (the
+     * {@link FluidBayRenderer}'s rule). Render thread only; bounded by the fluids a world has.
+     */
+    private final Map<FluidKey, FluidStack> tankDisplayStacks = new HashMap<>();
 
     public StackerCraneRenderer(BlockEntityRendererProvider.Context context) {
         itemRenderer = context.getItemRenderer();
@@ -148,8 +172,9 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         // rides this transform, so the tower swings as one body.
         TransformStack.of(ms).center().rotateYDegrees(-(float) (pose.yaw() * QUARTER_TURN_DEGREES)).uncenter();
 
+        boolean tank = crane.hasTank();
         renderBase(crane, state, pose, lights, ms, geometry);
-        renderMast(state, pose, mastHeight, lights, ms, geometry);
+        renderMast(state, pose, mastHeight, tank, lights, ms, geometry);
         // Ponder's clock in a Ponder scene (it stands still while the game is paused), the client's otherwise.
         int blinkTicks = AnimationTickHolder.getTicks(level);
         Lamps lamps = WareworksClientConfig.showCraneLights() ? Lamps.of(crane, level, blinkTicks) : null;
@@ -187,6 +212,11 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         ms.translate(0.0, pose.y(), 0.0);
         int carriageLight = lights.carriage();
         part(WareworksPartialModels.CRANE_CARRIAGE, state).light(carriageLight).renderInto(ms, geometry);
+        // The carriage carries the hose from the mast run to the arm's side, before the arm is turned for the left.
+        if (tank)
+            part(pose.side() == Side.LEFT ? WareworksPartialModels.CRANE_TANK_HOSE_CARRIAGE_LEFT
+                    : WareworksPartialModels.CRANE_TANK_HOSE_CARRIAGE_RIGHT, state).light(carriageLight)
+                    .renderInto(ms, geometry);
         if (pose.side() == Side.LEFT)
             TransformStack.of(ms).center().rotateYDegrees(HALF_TURN_DEGREES).uncenter();
         float outer = (float) CraneModelLayout.outerStageOffset(pose.arm());
@@ -198,9 +228,25 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
                 .renderInto(ms, geometry);
         part(WareworksPartialModels.CRANE_GRABBER, state).translate(inner, 0.0F, 0.0F).light(headLight)
                 .renderInto(ms, geometry);
+        if (tank) {
+            // One hose segment on each stage, the inner one against the inner stage's side, and the nozzle at the
+            // grabber (issue #70, design §5.6).
+            part(WareworksPartialModels.CRANE_TANK_HOSE_OUTER, state).translate(outer, 0.0F, 0.0F)
+                    .light(lights.head(outer, carriageLight)).renderInto(ms, geometry);
+            part(WareworksPartialModels.CRANE_TANK_HOSE_INNER, state).translate(inner, 0.0F, 0.0F).light(headLight)
+                    .renderInto(ms, geometry);
+            part(WareworksPartialModels.CRANE_TANK_NOZZLE, state).translate(inner, 0.0F, 0.0F).light(headLight)
+                    .renderInto(ms, geometry);
+        }
         // Last: item rendering ends the shared cutout batch.
         renderHeldItems(level, crane.goggleInfo().held(), inner, headLight, ms, buffer);
         ms.popPose();
+
+        // After the items too: the fluid is drawn in Create's fluid render type.
+        if (tank)
+            renderTankFluid(crane, level, partialTicks, lights.base(), ms, buffer);
+        else if (crane.isRecordingDrawn())
+            crane.recordDrawnTank(new DrawnTank(false, null, 0, level.getGameTime()));
 
         // After the items as well: the additive layer is another render type of the buffer source.
         if (glows)
@@ -245,7 +291,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
             PoseStack ms, VertexConsumer additive) {
         if (lamps.status() != 0) {
             ms.pushPose();
-            ms.translate(pixels(CraneModelLayout.STATUS_LAMP_X_PX), pixels(CraneModelLayout.STATUS_LAMP_Y_PX),
+            ms.translate(pixels(CraneModelLayout.STATUS_LAMP_GLOW_X_PX), pixels(CraneModelLayout.STATUS_LAMP_Y_PX),
                     pixels(CraneModelLayout.STATUS_LAMP_Z_PX));
             // Create's 1 px glow cube, centred on its origin, scaled in pixels (NixieTubeRenderer#drawTube).
             part(AllPartialModels.SIGNAL_COMPUTER_WHITE_GLOW, state)
@@ -341,7 +387,10 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         }
     }
 
-    /** Chassis, both wheels (turned by the travelled distance) and the drive cog (turned with the kinetic network). */
+    /**
+     * Chassis, both wheels (turned by the travelled distance) and the drive cog (turned with the kinetic network); with
+     * a Crane Fluid Tank fitted the tank and its hose to the mast foot instead of the cog, which the tank hides.
+     */
     private static void renderBase(StackerCraneBlockEntity crane, BlockState state, CranePose pose, CraneLight lights,
             PoseStack ms, VertexConsumer geometry) {
         int baseLight = lights.base();
@@ -355,6 +404,14 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
                             pixels(wheelZ - CraneModelLayout.BLOCK_CENTER_PX))
                     .rotateCentered(wheelAngle, Direction.EAST).light(baseLight).renderInto(ms, geometry);
         }
+        boolean tank = crane.hasTank();
+        if (tank) {
+            part(WareworksPartialModels.CRANE_TANK_SHELL, state).light(baseLight).renderInto(ms, geometry);
+            part(WareworksPartialModels.CRANE_TANK_HOSE_BASE, state).light(baseLight).renderInto(ms, geometry);
+        }
+        // A fitted tank takes the chassis front the cog stands on, and behind it is the chassis: the cog is hidden.
+        if (!CraneModelLayout.drawsDriveCog(tank))
+            return;
         // Create's cog turns about Y: scale it about its centre, stand it up facing the aisle direction, move it in front
         // of the chassis; the kinetic spin is applied to the model first.
         SuperByteBuffer cog = part(AllPartialModels.SHAFTLESS_COGWHEEL, state)
@@ -367,9 +424,12 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
                 .renderInto(ms, geometry);
     }
 
-    /** Mast segments on the chassis, the cap on top and the hoist belt from the carriage up to the cap. */
-    private static void renderMast(BlockState state, CranePose pose, int mastHeight, CraneLight lights, PoseStack ms,
-            VertexConsumer geometry) {
+    /**
+     * Mast segments on the chassis, the cap on top and the hoist belt from the carriage up to the cap; with a tank the
+     * hose from the chassis top up to the carriage, in pieces of a block like the belt.
+     */
+    private static void renderMast(BlockState state, CranePose pose, int mastHeight, boolean tank, CraneLight lights,
+            PoseStack ms, VertexConsumer geometry) {
         float mastBase = pixels(CraneModelLayout.MAST_BASE_Y_PX);
         for (int segment = 0; segment < mastHeight; segment++) {
             part(WareworksPartialModels.CRANE_MAST_SEGMENT, state).translate(0.0F, mastBase + segment, 0.0F)
@@ -380,18 +440,75 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
                 .light(lights.span(mastTop, mastTop + pixels(CraneModelLayout.MAST_TOP_HEIGHT_PX)))
                 .renderInto(ms, geometry);
 
-        double beltBottom = CraneModelLayout.hoistBeltBottomY(pose.y());
-        double beltLength = CraneModelLayout.hoistBeltLength(pose.y(), mastHeight);
-        int wholePieces = (int) Math.floor(beltLength);
+        renderPieces(WareworksPartialModels.CRANE_HOIST_BELT, state, CraneModelLayout.hoistBeltBottomY(pose.y()),
+                CraneModelLayout.hoistBeltLength(pose.y(), mastHeight), lights, ms, geometry);
+        if (tank)
+            renderPieces(WareworksPartialModels.CRANE_TANK_HOSE, state, pixels(CraneModelLayout.TANK_HOSE_BASE_Y_PX),
+                    CraneModelLayout.tankHoseLength(pose.y()), lights, ms, geometry);
+    }
+
+    /** One-block pieces of {@code partial} from {@code bottom} up, {@code length} blocks in all, the last one scaled. */
+    private static void renderPieces(PartialModel partial, BlockState state, double bottom, double length,
+            CraneLight lights, PoseStack ms, VertexConsumer geometry) {
+        int wholePieces = (int) Math.floor(length);
         for (int piece = 0; piece <= wholePieces; piece++) {
-            double pieceLength = Math.min(1.0, beltLength - piece);
+            double pieceLength = Math.min(1.0, length - piece);
             if (pieceLength < MIN_BELT_PIECE)
                 break;
-            double pieceBottom = beltBottom + piece;
-            part(WareworksPartialModels.CRANE_HOIST_BELT, state).translate(0.0F, (float) pieceBottom, 0.0F)
-                    .scale(1.0F, (float) pieceLength, 1.0F).light(lights.span(pieceBottom, pieceBottom + pieceLength))
-                    .renderInto(ms, geometry);
+            double pieceBottom = bottom + piece;
+            part(partial, state).translate(0.0F, (float) pieceBottom, 0.0F).scale(1.0F, (float) pieceLength, 1.0F)
+                    .light(lights.span(pieceBottom, pieceBottom + pieceLength)).renderInto(ms, geometry);
         }
+    }
+
+    /**
+     * The fluid in the tank's window (issue #70, design §5.6): Create's fluid box in the window's cavity, its top at the
+     * share of {@link CraneTank#CAPACITY_MB} the tank shows ({@link TankFillAnimation}): rising evenly while the crane
+     * pumps at a fluid bay, falling while it pours into a station by what the station really takes (the server's
+     * {@link StackerCraneBlockEntity#clientPourPreviewMb() pour preview}, synced with the phase), else what was synced.
+     * Recorded for a watcher ({@link DrawnTank}).
+     */
+    private void renderTankFluid(StackerCraneBlockEntity crane, Level level, float partialTicks, int light,
+            PoseStack ms, MultiBufferSource buffer) {
+        CraneTank tank = crane.tank();
+        Optional<FluidKey> fluid = tank.fluid();
+        int saved = tank.millibuckets();
+        Optional<CraneJobSummary> job = crane.goggleInfo().job().filter(summary -> summary.type().carriesFluid());
+        CranePhase phase = crane.craneState().phase();
+        boolean pumping = job.isPresent() && phase == CranePhase.PICK && job.get().pumpsAtPick();
+        boolean pouring = job.isPresent() && phase == CranePhase.DROP && fluid.isPresent();
+        int jobMb = 0;
+        if (pumping)
+            jobMb = job.get().amount();
+        else if (pouring)
+            jobMb = TankFillAnimation.pouredMb(saved, crane.clientPourPreviewMb());
+        // A paused or stopped crane's phase clock stands, and so does the level: no share of a tick that will not come.
+        float phasePartial = crane.clientPhaseClockRuns() ? partialTicks : 0.0F;
+        int shown = TankFillAnimation.shownMb(saved, jobMb, pumping, pouring, crane.clientPhaseTicks(),
+                crane.clientTransferStartTicks(), WareworksConfig.transferTicks(), phasePartial);
+        // A pump into an empty tank shows the bay's fluid, which the job's key (its filled bucket) names.
+        Optional<FluidKey> shownFluid = fluid.isPresent() || !pumping ? fluid
+                : FluidContainers.contents(ItemKey.of(job.get().item())).map(FluidContainers.Contents::fluid);
+        if (crane.isRecordingDrawn())
+            crane.recordDrawnTank(new DrawnTank(true, shownFluid.orElse(null), shown, level.getGameTime()));
+        if (shown <= 0 || shownFluid.isEmpty())
+            return;
+        FluidStack display = tankDisplayStacks.computeIfAbsent(shownFluid.get(), key -> key.toStack(1));
+        if (display.isEmpty())
+            return;
+        float top = CraneModelLayout.tankFluidTopPx(shown, CraneTank.CAPACITY_MB);
+        float bottom = CraneModelLayout.TANK_FLUID_MIN_Y_PX;
+        // A gas fills the window from the top down: renderFluidBox's invertGasses turns the box about its own centre
+        // and leaves it where it is, so the box itself hangs from the window's top (as in FluidBayRenderer).
+        if (display.getFluid().getFluidType().isLighterThanAir()) {
+            float height = top - bottom;
+            top = CraneModelLayout.TANK_FLUID_MAX_Y_PX;
+            bottom = top - height;
+        }
+        NeoForgeCatnipServices.FLUID_RENDERER.renderFluidBox(display,
+                pixels(CraneModelLayout.TANK_FLUID_MIN_X_PX), pixels(bottom),
+                pixels(CraneModelLayout.TANK_FLUID_MIN_Z_PX), pixels(CraneModelLayout.TANK_FLUID_MAX_X_PX), pixels(top),
+                pixels(CraneModelLayout.TANK_FLUID_MAX_Z_PX), buffer, ms, light, false, true);
     }
 
     /**

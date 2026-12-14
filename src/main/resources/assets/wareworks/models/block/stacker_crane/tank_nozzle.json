@@ -1,0 +1,35 @@
+{
+	"credit": "Made with Blockbench",
+	"parent": "block/block",
+	"textures": {
+		"copper": "create:block/copper_casing",
+		"spout": "create:block/fluid_tank_top",
+		"particle": "create:block/copper_casing"
+	},
+	"elements": [
+		{
+			"name": "pipe",
+			"from": [12.5, 10.5, 10],
+			"to": [14.25, 11, 10.5],
+			"faces": {
+				"north": {"uv": [12.5, 5, 14.25, 5.5], "texture": "#copper"},
+				"east": {"uv": [10, 5, 10.5, 5.5], "texture": "#copper"},
+				"south": {"uv": [12.5, 5, 14.25, 5.5], "texture": "#copper"},
+				"up": {"uv": [12.5, 10, 14.25, 10.5], "texture": "#copper"},
+				"down": {"uv": [12.5, 10, 14.25, 10.5], "texture": "#copper"}
+			}
+		},
+		{
+			"name": "tip",
+			"from": [13.75, 9.75, 10],
+			"to": [14.25, 10.5, 10.5],
+			"faces": {
+				"north": {"uv": [13.75, 5.5, 14.25, 6.25], "texture": "#copper"},
+				"east": {"uv": [10, 5.5, 10.5, 6.25], "texture": "#copper"},
+				"south": {"uv": [13.75, 5.5, 14.25, 6.25], "texture": "#copper"},
+				"west": {"uv": [10, 5.5, 10.5, 6.25], "texture": "#copper"},
+				"down": {"uv": [13.75, 10, 14.25, 10.5], "texture": "#spout"}
+			}
+		}
+	]
+}

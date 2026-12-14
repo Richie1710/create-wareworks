@@ -11,8 +11,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToLongFunction;
 
 import org.junit.jupiter.api.Test;
+
+import dev.wareworks.core.warehouse.FluidRoute;
 
 /**
  * Fluid ingredients in the chain planner (issue #55, ADR-089, slice 2): a pattern with fluid cells is planned as item
@@ -32,6 +35,8 @@ class ProductionPlannerFluidTest {
     private static final String WATER = "minecraft:water";
     private static final String LAVA = "minecraft:lava";
     private static final String MIXER = "mixer";
+    private static final String PRESS = "press";
+    private static final String GRAVEL = "gravel";
 
     private final Map<String, Long> stock = new LinkedHashMap<>();
     private final Map<String, Long> fluidMb = new LinkedHashMap<>();
@@ -383,5 +388,234 @@ class ProductionPlannerFluidTest {
         ProductionPattern<String> plain = ProductionPattern.of(IRON, 2, PLATE, 1);
         assertEquals(5, ProduciblePlanner.runsPossible(plain, key -> 10L, IngredientChoices.none(), supply()));
         assertEquals(5, ProduciblePlanner.runsPossible(plain, key -> 10L));
+    }
+
+    // --- the tank route (issue #70, ADR-093) -------------------------------------------------------------------------
+
+    private static ProductionPlanInput.FluidRouting<String> tankAt(String station) {
+        return (fluid, at) -> at.equals(station) ? FluidRoute.TANK : FluidRoute.BUCKET;
+    }
+
+    private static ProductionPlanInput.FluidRouting<String> allTank() {
+        return (fluid, at) -> FluidRoute.TANK;
+    }
+
+    private static ProductionPlanInput.StationResidue<String> residue(String station, String fluid, long mb) {
+        return (asked, at) -> at.equals(station) && asked.equals(fluid) ? mb : 0L;
+    }
+
+    /** {@code gravel x1 + water -> dirt x makes}: the child step of the residue chains. */
+    private static ProductionPattern<String> dirt(int makes, int waterMb) {
+        return new ProductionPattern<>(List.of(new ProductionEntry<>(GRAVEL, 1)), new ProductionEntry<>(DIRT, makes),
+                Set.of(), List.of(new FluidCell(WATER, waterMb)));
+    }
+
+    /**
+     * The terminal's makeable count follows the route the planner takes (issue #70): a tank cell needs no empty
+     * container, counts its millibuckets against the bays plus the station's residue, and agrees with what
+     * {@link ProductionPlanner} accepts.
+     */
+    @Test
+    void producibleFollowsTheTankRoute() {
+        stock.put(DIRT, 100L);
+        fluidMb.put(WATER, 1000L);
+        ProductionPattern<String> pattern = mud(1, 250);
+        ToLongFunction<String> available = key -> stock.getOrDefault(key, 0L);
+        assertEquals(0, ProduciblePlanner.runsPossible(pattern, available, IngredientChoices.none(), supply()),
+                "by bucket, no empty bucket is no mud");
+        ProduciblePlanner.FluidRoutes tank = ProduciblePlanner.FluidRoutes.at(MIXER, allTank(),
+                residue(MIXER, WATER, 500L));
+        assertEquals(6, ProduciblePlanner.runsPossible(pattern, available, IngredientChoices.none(), supply(), tank),
+                "by tank: 1000 mB in the bays and 500 mB standing in the station, 250 mB a run");
+        assertEquals(6L, ProduciblePlanner.producibleAmount(pattern, available, IngredientChoices.none(), supply(),
+                tank));
+        assertEquals(6, planned(ProductionPlanner.plan(input(aisle(pattern)).withFluidRouting(allTank())
+                .withStationResidue(residue(MIXER, WATER, 500L)), MUD, 6)).root().runs(),
+                "the planner accepts exactly as many");
+        ProductionPlan<String, String> more = planned(ProductionPlanner.plan(input(aisle(pattern))
+                .withFluidRouting(allTank()).withStationResidue(residue(MIXER, WATER, 500L)), MUD, 7));
+        assertEquals(6, more.root().runs(), "and clamps a seventh run away");
+        assertTrue(more.isClamped());
+        assertEquals(0, ProduciblePlanner.runsPossible(pattern, available, IngredientChoices.none(), supply(),
+                ProduciblePlanner.FluidRoutes.at(PRESS, tankAt(MIXER), residue(MIXER, WATER, 500L))),
+                "another station goes by bucket again");
+    }
+
+    @Test
+    void tankRouteCountsMillibucketsNotBuckets() {
+        stock.put(DIRT, 10L);
+        stock.put(BUCKET, 5L);
+        fluidMb.put(WATER, 8000L);
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 250))).withFluidRouting(allTank()), MUD, 3));
+        NodeLine<String> water = fluidLine(plan.root());
+        assertEquals(750L, water.amount(), "3 runs x 250 mB, no rounding to buckets");
+        assertEquals(FluidRoute.TANK, water.route());
+        assertEquals(WATER_BUCKET, water.key(), "the filled container stays the line's identity");
+        assertEquals(Optional.of(WATER), water.fluid());
+    }
+
+    /**
+     * A tank line counts {@code ceil(mB / 1000)} against one click's ingredient items (ADR-093): the buckets the same
+     * fluid would have taken, so a click's bound does not depend on the route.
+     */
+    @Test
+    void aTankLineCountsItsBucketEquivalentAsIngredientItems() {
+        stock.put(DIRT, 10L);
+        fluidMb.put(WATER, 100_000L);
+        ProductionPlan<String, String> quarter = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 250))).withFluidRouting(allTank()), MUD, 3));
+        assertEquals(3L + 1L, quarter.ingredientItems(), "3 dirt and 750 mB, which is one bucket's worth");
+        ProductionPlan<String, String> more = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 500))).withFluidRouting(allTank()), MUD, 5));
+        assertEquals(5L + 3L, more.ingredientItems(), "5 dirt and 2500 mB, rounded up to three buckets");
+        ProductionPlan<String, String> exact = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 1000))).withFluidRouting(allTank()), MUD, 2));
+        assertEquals(2L + 2L, exact.ingredientItems(), "2 dirt and exactly two buckets' worth");
+
+        ProductionPlanInput<String, String> capped = ProductionPlanInput.of(aisle(mud(1, 250)), PlanBudget.ofMap(stock),
+                new PlanLimits(PlanLimits.MAX_STEPS, 4L), 16).withFluids(supply()).withFluidRouting(allTank());
+        assertEquals(3, planned(ProductionPlanner.plan(capped, MUD, 3)).root().runs(), "4 items fit a cap of 4");
+        ProductionPlanInput<String, String> tight = ProductionPlanInput.of(aisle(mud(1, 250)), PlanBudget.ofMap(stock),
+                new PlanLimits(PlanLimits.MAX_STEPS, 3L), 16).withFluids(supply()).withFluidRouting(allTank());
+        ProductionPlanResult<String, String> refused = ProductionPlanner.plan(tight, MUD, 3);
+        assertFalse(refused.accepted() && refused.orElseThrow().root().runs() == 3,
+                "3 dirt and one bucket's worth do not fit a cap of 3");
+    }
+
+    @Test
+    void tankRouteTakesNoEmptyBuckets() {
+        stock.put(DIRT, 10L);
+        fluidMb.put(WATER, 8000L);
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 250))).withFluidRouting(allTank()), MUD, 3));
+        assertEquals(3, plan.root().runs());
+        assertFalse(plan.leafDemand().containsKey(BUCKET), "no empty bucket leaves a rack");
+    }
+
+    @Test
+    void tankRouteNeedsNoBufferSlot() {
+        stock.put(DIRT, 10L);
+        stock.put(BUCKET, 10L);
+        fluidMb.put(WATER, 8000L);
+        slots = 1; // exactly the one stack of dirt
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 250))).withFluidRouting(allTank()), MUD, 3));
+        assertEquals(3, plan.root().runs());
+        ProductionPlanResult<String, String> bucket = ProductionPlanner.plan(input(aisle(mud(1, 250))), MUD, 3);
+        assertFalse(bucket.accepted());
+        assertEquals(Optional.of(PlanRefusal.BUFFER_TOO_SMALL), bucket.refusal());
+    }
+
+    @Test
+    void tankRouteStillClaimsTheFluid() {
+        stock.put(DIRT, 10L);
+        fluidMb.put(WATER, 500L);
+        ProductionPlanResult<String, String> result = ProductionPlanner.plan(
+                input(aisle(mud(1, 750))).withFluidRouting(allTank()), MUD, 1);
+        assertFalse(result.accepted());
+        assertEquals(Optional.of(PlanRefusal.FLUID_MISSING), result.refusal());
+        assertEquals(Optional.of(WATER_BUCKET), result.about());
+    }
+
+    @Test
+    void residueMakesUpAShortBay() {
+        stock.put(DIRT, 10L);
+        fluidMb.put(WATER, 250L);
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(input(aisle(mud(1, 750)))
+                .withFluidRouting(allTank()).withStationResidue(residue(MIXER, WATER, 500L)), MUD, 1));
+        assertEquals(750L, fluidLine(plan.root()).amount(), "the line asks for the whole amount; the residue is "
+                + "credited when the order starts");
+        ProductionPlanResult<String, String> elsewhere = ProductionPlanner.plan(input(aisle(mud(1, 750)))
+                .withFluidRouting(allTank()).withStationResidue(residue(PRESS, WATER, 500L)), MUD, 1);
+        assertFalse(elsewhere.accepted(), "residue at another station does not help");
+        assertEquals(Optional.of(PlanRefusal.FLUID_MISSING), elsewhere.refusal());
+        ProductionPlanResult<String, String> otherFluid = ProductionPlanner.plan(input(aisle(mud(1, 750)))
+                .withFluidRouting(allTank()).withStationResidue(residue(MIXER, LAVA, 500L)), MUD, 1);
+        assertFalse(otherFluid.accepted(), "residue of another fluid does not help");
+    }
+
+    /** Only the part of the need the residue does not cover is claimed from the bays: the rest is left for others. */
+    @Test
+    void residueLeavesTheBayForTheNextStep() {
+        // mud at the mixer: 750 mB, 500 of them in the mixer's compartment; its dirt is made at the press with 250 mB.
+        List<StationPattern<String, String>> aisle = List.of(StationPattern.of(MIXER, mud(1, 750)),
+                StationPattern.of(PRESS, dirt(1, 250)));
+        stock.put(GRAVEL, 10L);
+        fluidMb.put(WATER, 500L);
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(input(aisle).withFluidRouting(allTank())
+                .withStationResidue(residue(MIXER, WATER, 500L)), MUD, 1));
+        assertEquals(2, plan.steps(), "250 from the bay for the mud, 250 for the dirt");
+        fluidMb.put(WATER, 499L);
+        ProductionPlanResult<String, String> result = ProductionPlanner.plan(input(aisle)
+                .withFluidRouting(allTank()).withStationResidue(residue(MIXER, WATER, 500L)), MUD, 1);
+        assertFalse(result.accepted());
+        assertEquals(Optional.of(PlanRefusal.FLUID_MISSING), result.refusal());
+    }
+
+    @Test
+    void residueIsNotSpentTwice() {
+        // Both steps at the mixer, each 500 mB; the mixer holds 500 mB of residue.
+        List<StationPattern<String, String>> aisle = List.of(StationPattern.of(MIXER, mud(1, 500)),
+                StationPattern.of(MIXER, dirt(1, 500)));
+        stock.put(GRAVEL, 10L);
+        fluidMb.put(WATER, 500L);
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(input(aisle).withFluidRouting(allTank())
+                .withStationResidue(residue(MIXER, WATER, 500L)), MUD, 1));
+        assertEquals(2, plan.steps());
+        fluidMb.put(WATER, 400L);
+        ProductionPlanResult<String, String> result = ProductionPlanner.plan(input(aisle)
+                .withFluidRouting(allTank()).withStationResidue(residue(MIXER, WATER, 500L)), MUD, 1);
+        assertFalse(result.accepted(), "the residue pays one step, the bay must pay the other");
+        assertEquals(Optional.of(PlanRefusal.FLUID_MISSING), result.refusal());
+    }
+
+    @Test
+    void twoFluidCellsMakeTwoTankLines() {
+        stock.put(IRON, 100L);
+        fluidMb.put(WATER, 5000L);
+        fluidMb.put(LAVA, 5000L);
+        ProductionPattern<String> two = new ProductionPattern<>(List.of(new ProductionEntry<>(IRON, 1)),
+                new ProductionEntry<>(PLATE, 1), Set.of(), List.of(new FluidCell(WATER, 500), new FluidCell(LAVA, 250)));
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(
+                input(aisle(two)).withFluidRouting(allTank()), PLATE, 3));
+        List<NodeLine<String>> fluids = plan.root().lines().stream().filter(NodeLine::isFluid).toList();
+        assertEquals(2, fluids.size());
+        assertEquals(1500L, fluids.get(0).amount());
+        assertEquals(Optional.of(WATER), fluids.get(0).fluid());
+        assertEquals(750L, fluids.get(1).amount());
+        assertEquals(Optional.of(LAVA), fluids.get(1).fluid());
+        assertTrue(fluids.stream().allMatch(line -> line.route() == FluidRoute.TANK));
+        assertFalse(plan.leafDemand().containsKey(BUCKET));
+    }
+
+    @Test
+    void routeIsAskedPerStation() {
+        stock.put(DIRT, 10L);
+        stock.put(BUCKET, 10L);
+        fluidMb.put(WATER, 5000L);
+        ProductionPattern<String> plate = new ProductionPattern<>(List.of(new ProductionEntry<>(MUD, 2)),
+                new ProductionEntry<>(PLATE, 1), Set.of(), List.of(new FluidCell(WATER, 1000)));
+        List<StationPattern<String, String>> aisle = List.of(StationPattern.of(MIXER, mud(1, 250)),
+                StationPattern.of(PRESS, plate));
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(
+                input(aisle).withFluidRouting(tankAt(MIXER)), PLATE, 1));
+        assertEquals(2, plan.steps());
+        PlanNode<String, String> press = plan.root();
+        PlanNode<String, String> mixer = plan.nodes().stream().filter(node -> node != press).findFirst()
+                .orElseThrow();
+        assertEquals(MIXER, mixer.station());
+        assertEquals(FluidRoute.TANK, fluidLine(mixer).route());
+        assertEquals(500L, fluidLine(mixer).amount(), "2 runs x 250 mB");
+        assertEquals(FluidRoute.BUCKET, fluidLine(press).route());
+        assertEquals(1L, fluidLine(press).amount(), "one bucket of 1000 mB");
+        assertEquals(1L, plan.leafDemand().get(BUCKET), "only the bucket line takes an empty");
+    }
+
+    @Test
+    void theDefaultsGoByBucketWithoutResidue() {
+        ProductionPlanInput<String, String> plain = input(aisle(mud(1, 250)));
+        assertEquals(FluidRoute.BUCKET, plain.fluidRouting().route(WATER, MIXER));
+        assertEquals(0L, plain.stationResidue().usableMb(WATER, MIXER));
     }
 }

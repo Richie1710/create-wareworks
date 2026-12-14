@@ -17,6 +17,7 @@ import org.jetbrains.annotations.Nullable;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.inventory.InventorySnapshot;
 import dev.wareworks.core.inventory.StockView;
+import dev.wareworks.core.warehouse.FluidRoute;
 
 /**
  * Everything {@link JobPlanner#plan} and {@link JobPlanner#planReroute} read: the crane, the aisle's locations, the
@@ -150,6 +151,12 @@ import dev.wareworks.core.inventory.StockView;
  *                             filled key, the bays holding that fluid and their live fill. Consulted only for a
  *                             {@link RequestKind#FILL} request; the default {@link FillSupply#none()} makes an input
  *                             built without it <b>literally</b> the input the planner received before M31
+ * @param tankSupply           what pour trips can be made of (issue #70, ADR-093): whether a crane with a fluid tank
+ *                             serves this plan, the bays holding a fluid in millibuckets, the room of a station's tank
+ *                             compartment and the fluid in flight per line. Consulted only for a fluid line on the
+ *                             {@link FluidRoute#TANK} route and for a pour reroute; the default {@link TankSupply#none()}
+ *                             makes an input built without it <b>literally</b> the input the planner received before
+ *                             issue #70
  * @param relocations          what the warehouse's optimizers asked to move to a better storage location (issue #46,
  *                             ADR-079), oldest order first, at most one need per key. Planned by the <b>last</b> stage of
  *                             {@link JobPlanner#plan}, only when no request, supply or arrival produced a job, so a
@@ -217,7 +224,7 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
         Predicate<? super L> roomBound, ToIntFunction<? super K> stackSize,
         BiFunction<? super L, ? super K, FilterMatch> storeFilter, ToIntFunction<? super L> storePriority,
         ToIntFunction<? super L> portRank, ToLongFunction<? super K> storeHeadroom, FillSupply<K, L> fillSupply,
-        List<RelocateNeed<K>> relocations, BiPredicate<? super L, ? super K> relocateTarget,
+        TankSupply<K, L> tankSupply, List<RelocateNeed<K>> relocations, BiPredicate<? super L, ? super K> relocateTarget,
         BiPredicate<? super L, ? super K> storeHeld, BiPredicate<? super L, ? super K> storeExcluded,
         ToLongBiFunction<? super L, ? super K> heldAsContents, BiPredicate<? super L, ? super K> keptAsItem,
         int liveSimulationBudget) {
@@ -312,6 +319,7 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
         Objects.requireNonNull(portRank, "portRank");
         Objects.requireNonNull(storeHeadroom, "storeHeadroom");
         Objects.requireNonNull(fillSupply, "fillSupply");
+        Objects.requireNonNull(tankSupply, "tankSupply");
         relocations = List.copyOf(relocations);
         Objects.requireNonNull(relocateTarget, "relocateTarget");
         Objects.requireNonNull(storeHeld, "storeHeld");
@@ -453,6 +461,101 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
     }
 
     /**
+     * What pour trips can be made of (issue #70, ADR-093): the content layer answers from the crane roster, the fluid
+     * index, the pour ledger and the stations' tank compartments; the planner only ranks and sizes. Every amount is in
+     * millibuckets.
+     * <p>
+     * {@link #none()} is the builder's default and answers "no crane can pour": it is only consulted for a fluid line on
+     * the {@link FluidRoute#TANK} route and for a pour reroute, so an input built without it is <b>literally</b> the
+     * input the planner received before issue #70.
+     *
+     * @param <K> item key type (a fluid line's key, the fluid's filled bucket)
+     * @param <L> location type
+     */
+    public interface TankSupply<K, L> {
+        /** Whether a crane with a fluid tank serves this plan at all; false makes a tank line wait. */
+        boolean canPour();
+
+        /**
+         * The most millibuckets of the fluid of {@code key} that one tank of the cranes serving this plan takes now: a
+         * tank holding another fluid takes none of it, one holding some of the same fluid takes the rest (spec §5.5).
+         * Below 1 the line waits for a tank that can take it, so no crane is ever planned a pump it must refuse. The
+         * default is a whole tank whenever {@link #canPour()}.
+         */
+        default long tankRoom(K key) {
+            return canPour() ? TankTrip.CRANE_TANK_MB : 0L;
+        }
+
+        /**
+         * The bays that hold the fluid of {@code key}, each with its fluid net of every reservation (bucket fills and
+         * pours), in index order; empty when the fluid is not in the warehouse or all of it is promised.
+         */
+        List<TankBay<L>> bays(K key);
+
+        /**
+         * The room for the fluid of {@code key} in a tank compartment of production station {@code station}: exactly
+         * {@code -1} when no compartment is left for it (both bound to or claimed by other fluids), otherwise the free
+         * room net of the pours already on their way to it, at least 0.
+         */
+        long stationRoom(L station, K key);
+
+        /** The millibuckets on their way to the station for fluid line {@code line}: planned or in a crane's tank. */
+        long inFlight(UUID line);
+
+        /**
+         * The bays a pour's leftover fluid of {@code key} may be pumped back into, each with its free room for it, in
+         * index order.
+         */
+        List<TankBay<L>> returnBays(K key);
+
+        /** No crane can pour: the answer of a warehouse without crane tanks, and every input before issue #70. */
+        static <K, L> TankSupply<K, L> none() {
+            return new TankSupply<>() {
+                @Override
+                public boolean canPour() {
+                    return false;
+                }
+
+                @Override
+                public List<TankBay<L>> bays(K key) {
+                    return List.of();
+                }
+
+                @Override
+                public long stationRoom(L station, K key) {
+                    return -1L;
+                }
+
+                @Override
+                public long inFlight(UUID line) {
+                    return 0L;
+                }
+
+                @Override
+                public List<TankBay<L>> returnBays(K key) {
+                    return List.of();
+                }
+            };
+        }
+    }
+
+    /**
+     * A fluid bay as a pour trip sees it.
+     *
+     * @param bay          the bay
+     * @param millibuckets its fluid net of every reservation ({@link TankSupply#bays}), or its free room
+     *                     ({@link TankSupply#returnBays}); never negative
+     * @param <L>          location type
+     */
+    public record TankBay<L>(L bay, long millibuckets) {
+        public TankBay {
+            Objects.requireNonNull(bay, "bay");
+            if (millibuckets < 0)
+                throw new IllegalArgumentException("millibuckets must not be negative: " + millibuckets);
+        }
+    }
+
+    /**
      * One key a Warehouse Optimizer asked to move to a better storage location (issue #46, ADR-079), as the planner sees
      * it.
      *
@@ -506,21 +609,37 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
      * @param fluid     whether this is a <b>fluid line</b> (issue #55, ADR-089): {@code key} is then a filled container
      *                  a fluid bay makes, and it is served by a fill trip ({@link JobPlanner#planFluidSupply}) instead of
      *                  a retrieval out of the racks
+     * @param route     how a fluid line reaches the station (issue #70, ADR-093): {@link FluidRoute#BUCKET} by fill
+     *                  trips, {@link FluidRoute#TANK} by pour trips, and then {@code remaining} is in millibuckets.
+     *                  Always {@code BUCKET} for an item ingredient
      * @param <K>       item key type
      * @param <L>       location type
      */
-    public record SupplyNeed<K, L>(UUID id, K key, int remaining, L station, boolean fluid) {
+    public record SupplyNeed<K, L>(UUID id, K key, int remaining, L station, boolean fluid, FluidRoute route) {
         public SupplyNeed {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(key, "key");
             Objects.requireNonNull(station, "station");
+            Objects.requireNonNull(route, "route");
             if (remaining < 1)
                 throw new IllegalArgumentException("remaining must be at least 1: " + remaining);
+            if (route == FluidRoute.TANK && !fluid)
+                throw new IllegalArgumentException("only a fluid line can take the tank route");
+        }
+
+        /** An item ingredient, or a fluid line on the bucket route: what every supply need was before issue #70. */
+        public SupplyNeed(UUID id, K key, int remaining, L station, boolean fluid) {
+            this(id, key, remaining, station, fluid, FluidRoute.BUCKET);
         }
 
         /** An item ingredient: what every supply need was before ADR-089. */
         public SupplyNeed(UUID id, K key, int remaining, L station) {
             this(id, key, remaining, station, false);
+        }
+
+        /** Whether this is a fluid line served by pour trips in millibuckets (issue #70). */
+        public boolean poured() {
+            return fluid && route == FluidRoute.TANK;
         }
     }
 
@@ -575,6 +694,7 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
         private ToIntFunction<? super L> portRank = NO_PORT_RANK;
         private ToLongFunction<? super K> storeHeadroom = UNLIMITED_HEADROOM;
         private FillSupply<K, L> fillSupply = FillSupply.none();
+        private TankSupply<K, L> tankSupply = TankSupply.none();
         private List<RelocateNeed<K>> relocations = List.of();
         private BiPredicate<? super L, ? super K> relocateTarget = (location, key) -> true;
         private BiPredicate<? super L, ? super K> storeHeld = (location, key) -> false;
@@ -794,6 +914,15 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
         }
 
         /**
+         * What pour trips can be made of ({@link PlannerInput#tankSupply()}, issue #70). Left out, it is
+         * {@link TankSupply#none()}.
+         */
+        public Builder<K, L> tankSupply(TankSupply<K, L> tankSupply) {
+            this.tankSupply = tankSupply;
+            return this;
+        }
+
+        /**
          * What the warehouse's optimizers asked to move ({@link PlannerInput#relocations()}). Left out, it is the empty
          * list — the answer of a warehouse without an optimizer order, and the input the planner received before issue
          * #46.
@@ -861,7 +990,7 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
                     inputBuffers, inputCursor, LocationAvailability.of(available),
                     insertEstimate, liveExtract, liveInsert, insertRefused, extractRefused, allOrNothing, roomBound,
                     stackSize, storeFilter, storePriority,
-                    portRank, storeHeadroom, fillSupply, relocations, relocateTarget, storeHeld, storeExcluded,
+                    portRank, storeHeadroom, fillSupply, tankSupply, relocations, relocateTarget, storeHeld, storeExcluded,
                     heldAsContents, keptAsItem, liveSimulationBudget);
         }
     }

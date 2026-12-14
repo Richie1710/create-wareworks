@@ -4,6 +4,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
+import dev.wareworks.core.warehouse.FluidRoute;
+
 /**
  * One ingredient a {@link ProductionOrder} still owes its production station ({@code docs/warehouse-system.md} §3.5):
  * deliver {@link #required()} items of {@link #key()} there, of which {@link #delivered()} have arrived.
@@ -28,26 +30,39 @@ import java.util.UUID;
  *                  crane delivers and {@code required} counts containers. Empty for every item line and every line saved
  *                  before ADR-089. It is what keeps an old "water bucket as an item cell" line from being taken for a
  *                  fluid line, and what the planner routes to a fill trip instead of a retrieval out of the racks
+ * @param route     how a fluid line reaches the station (issue #70, ADR-093), decided when the line was created and kept
+ *                  for good: {@link FluidRoute#BUCKET} counts {@code required}/{@code delivered} in filled containers,
+ *                  {@link FluidRoute#TANK} in millibuckets poured from a crane's tank. Always BUCKET for an item line
+ *                  and for every line saved before ADR-093
  * @param <K>       item key type
  */
-public record SupplyLine<K>(UUID id, K key, int required, int delivered, Optional<K> choice, Optional<String> fluid) {
+public record SupplyLine<K>(UUID id, K key, int required, int delivered, Optional<K> choice, Optional<String> fluid,
+                            FluidRoute route) {
     public SupplyLine {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(choice, "choice");
         Objects.requireNonNull(fluid, "fluid");
+        Objects.requireNonNull(route, "route");
+        if (route == FluidRoute.TANK && fluid.isEmpty())
+            throw new IllegalArgumentException("only a fluid line goes by tank");
         if (required < 1)
             throw new IllegalArgumentException("required must be at least 1: " + required);
         if (delivered < 0 || delivered > required)
             throw new IllegalArgumentException("delivered must be within 0.." + required + ": " + delivered);
     }
 
-    /** A line of an exact ingredient. */
+    /** A line that goes by bucket if it is a fluid line: what every line was before ADR-093. */
+    public SupplyLine(UUID id, K key, int required, int delivered, Optional<K> choice, Optional<String> fluid) {
+        this(id, key, required, delivered, choice, fluid, FluidRoute.BUCKET);
+    }
+
     /** A line of an item ingredient: what every line was before ADR-089. */
     public SupplyLine(UUID id, K key, int required, int delivered, Optional<K> choice) {
         this(id, key, required, delivered, choice, Optional.empty());
     }
 
+    /** A line of an exact ingredient. */
     public SupplyLine(UUID id, K key, int required, int delivered) {
         this(id, key, required, delivered, Optional.empty());
     }
@@ -55,6 +70,11 @@ public record SupplyLine<K>(UUID id, K key, int required, int delivered, Optiona
     /** Whether this is a fluid line (issue #55): filled containers fetched by a fill trip. */
     public boolean isFluid() {
         return fluid.isPresent();
+    }
+
+    /** Whether this is a fluid line poured from a crane's tank, counted in millibuckets (issue #70). */
+    public boolean isTank() {
+        return route == FluidRoute.TANK;
     }
 
     /** A line that has not been served yet. */
@@ -82,6 +102,6 @@ public record SupplyLine<K>(UUID id, K key, int required, int delivered, Optiona
         if (amount < 0)
             throw new IllegalArgumentException("amount must not be negative: " + amount);
         int counted = Math.min(amount, remaining());
-        return counted == 0 ? this : new SupplyLine<>(id, key, required, delivered + counted, choice, fluid);
+        return counted == 0 ? this : new SupplyLine<>(id, key, required, delivered + counted, choice, fluid, route);
     }
 }

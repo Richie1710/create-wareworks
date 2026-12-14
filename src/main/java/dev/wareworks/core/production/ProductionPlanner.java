@@ -12,6 +12,8 @@ import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.function.ToLongFunction;
 
+import dev.wareworks.core.warehouse.FluidRoute;
+
 /**
  * Works out the <b>whole chain</b> an order needs, at the moment of the click ({@code docs/warehouse-system.md} §3.5.6,
  * ADR-032, M20, issue #4): order a chest with logs but no planks in the racks, and this is what answers "planks from
@@ -263,7 +265,7 @@ public final class ProductionPlanner {
             long best = 0L;
             for (StationPattern<K, L> maker : patterns)
                 best = Math.max(best, ProduciblePlanner.producibleAmount(maker.pattern(), snapshot, input.choices(),
-                        input.fluids()));
+                        input.fluids(), routesAt(input, maker.station())));
             producible.put(candidate, best);
             makers.add(candidate);
         }
@@ -271,6 +273,11 @@ public final class ProductionPlanner {
         found = List.copyOf(makers);
         byChoice.put(choice, found);
         return found;
+    }
+
+    /** How the fluid cells of a pattern at {@code station} are delivered, as this plan routes them (issue #70). */
+    private static <K, L> ProduciblePlanner.FluidRoutes routesAt(ProductionPlanInput<K, L> input, L station) {
+        return ProduciblePlanner.FluidRoutes.at(station, input.fluidRouting(), input.stationResidue());
     }
 
     private static <K, L> List<StationPattern<K, L>> rank(ProductionPlanInput<K, L> input, K key) {
@@ -282,7 +289,8 @@ public final class ProductionPlanner {
                 continue;
             candidates.add(candidate);
             producible.put(candidate,
-                    ProduciblePlanner.producibleAmount(candidate.pattern(), snapshot, input.choices(), input.fluids()));
+                    ProduciblePlanner.producibleAmount(candidate.pattern(), snapshot, input.choices(), input.fluids(),
+                            routesAt(input, candidate.station())));
         }
         if (candidates.size() > 1) {
             // A stable sort, so the head is "the best, ties by aisle order" and the tail keeps aisle order too.
@@ -367,8 +375,20 @@ public final class ProductionPlanner {
      * leaves no trace of it: the steps created so far, the ingredient items committed, what the plan means to make of
      * every item, and the budget's ledger.
      */
-    private record Mark<K>(int created, long ingredientItems, Map<K, Long> plannedOutput, Map<K, Long> spent,
-                           Map<String, Long> fluidSpent) {
+    private record Mark<K, L>(int created, long ingredientItems, Map<K, Long> plannedOutput, Map<K, Long> spent,
+                              Map<String, Long> fluidSpent, Map<Residue<L>, Long> residueSpent) {
+    }
+
+    /** One fluid at one station: the key of the residue a walk has already spent (issue #70). */
+    private record Residue<L>(String fluid, L station) {
+    }
+
+    /**
+     * Item-equivalents a tank line counts against {@link PlanLimits#maxIngredientItems()} (issue #70): the buckets the
+     * same fluid would have taken, so a click's bound does not depend on the route.
+     */
+    private static long tankLineCost(long millibuckets) {
+        return (millibuckets + FluidCell.BUCKET_MB - 1L) / FluidCell.BUCKET_MB;
     }
 
     /**
@@ -393,6 +413,11 @@ public final class ProductionPlanner {
          * fluid's counterpart of the item budget's ledger, so two steps of one plan never promise the same water twice.
          */
         private final Map<String, Long> fluidSpent = new LinkedHashMap<>();
+        /**
+         * Millibuckets of each station's residue (issue #70, {@link ProductionPlanInput.StationResidue}) the plan has
+         * already counted on, so two tank lines of one fluid at one station never use the same residue twice.
+         */
+        private final Map<Residue<L>, Long> residueSpent = new LinkedHashMap<>();
         private long ingredientItems;
         /**
          * Attempts at an alternative pattern this walk may still spend
@@ -460,7 +485,7 @@ public final class ProductionPlanner {
                 // The preferred pattern is always tried; a fallback costs one of the walk's bounded extra attempts.
                 if (candidate > 0 && extraAttempts-- <= 0)
                     break;
-                Mark<K> mark = candidates.size() > 1 ? mark() : null;
+                Mark<K, L> mark = candidates.size() > 1 ? mark() : null;
                 Draft<K, L> node = tryPattern(key, needed, parent, depth, candidates.get(candidate));
                 if (node != null)
                     return node;
@@ -494,14 +519,14 @@ public final class ProductionPlanner {
                 return refuse(PlanRefusal.NO_ROOM, key);
             // The fluid lines are decided before any item line (issue #55, ADR-089): the crane must never carry iron to
             // a station that cannot get its water. They are filled containers, so the whole of them is known here.
-            List<NodeLine<K>> fluidLines = payFluids(pattern, key, runs);
+            List<NodeLine<K>> fluidLines = payFluids(pattern, key, runs, station.station());
             if (fluidLines == null)
                 return null;
             if (created.size() >= stepLimit)
                 return refuse(input.slotsBind() ? PlanRefusal.ORDERS_BUSY : PlanRefusal.TOO_MANY_STEPS, key);
             long cost = (long) pattern.ingredientItems() * runs;
             for (NodeLine<K> line : fluidLines)
-                cost += line.amount();
+                cost += line.isTank() ? tankLineCost(line.amount()) : line.amount();
             if (ingredientItems + cost > input.limits().maxIngredientItems())
                 return refuse(PlanRefusal.TOO_MANY_INGREDIENT_ITEMS, key);
             Draft<K, L> node = new Draft<>(station, runs, needed, depth, parent);
@@ -565,14 +590,20 @@ public final class ProductionPlanner {
          * {@link PlanRefusal#FLUID_MISSING};</li>
          * <li>the empty containers, paid from the item budget like any item: {@link PlanRefusal#NO_EMPTY_CONTAINER}.</li>
          * </ol>
+         * A cell the input routes to {@code station} by <b>tank</b> ({@link ProductionPlanInput#fluidRouting()}, issue
+         * #70, ADR-093) is a line of exactly {@link FluidCell#totalFor} millibuckets instead: it takes no empty container
+         * and no buffer slot, and the station's still unspent residue ({@link ProductionPlanInput#stationResidue()}) is
+         * counted before the bays are, so only the rest is claimed from them. The line's amount stays the whole need;
+         * the residue is credited as delivered when the order starts.
          *
          * @return the fluid lines, or {@code null} with {@link #refusal} set
          */
-        private List<NodeLine<K>> payFluids(ProductionPattern<K> pattern, K made, int runs) {
+        private List<NodeLine<K>> payFluids(ProductionPattern<K> pattern, K made, int runs, L station) {
             if (!pattern.hasFluids())
                 return List.of();
             FluidSupply<K> supply = input.fluids();
             List<FluidSupply.Delivery<K>> deliveries = new ArrayList<>(pattern.fluids().size());
+            List<FluidRoute> routes = new ArrayList<>(pattern.fluids().size());
             long containersAtOnce = 0L;
             for (FluidCell cell : pattern.fluids()) {
                 FluidSupply.Delivery<K> delivery = supply.delivery(cell.fluid()).orElse(null);
@@ -580,8 +611,11 @@ public final class ProductionPlanner {
                     refuse(PlanRefusal.FLUID_MISSING, made);
                     return null;
                 }
+                FluidRoute route = Objects.requireNonNull(input.fluidRouting().route(cell.fluid(), station), "route");
                 deliveries.add(delivery);
-                containersAtOnce += cell.containersFor(runs, delivery.containerMb());
+                routes.add(route);
+                if (route == FluidRoute.BUCKET)
+                    containersAtOnce += cell.containersFor(runs, delivery.containerMb());
             }
             if (!fitsBuffer(pattern, supply, runs, containersAtOnce)) {
                 refuse(PlanRefusal.BUFFER_TOO_SMALL, made);
@@ -591,6 +625,11 @@ public final class ProductionPlanner {
             for (int index = 0; index < deliveries.size(); index++) {
                 FluidCell cell = pattern.fluids().get(index);
                 FluidSupply.Delivery<K> delivery = deliveries.get(index);
+                if (routes.get(index) == FluidRoute.TANK) {
+                    if (!payTank(cell, delivery, runs, station, lines))
+                        return null;
+                    continue;
+                }
                 long containers = cell.containersFor(runs, delivery.containerMb());
                 long claimed = fluidSpent.getOrDefault(cell.fluid(), 0L) + containers * delivery.containerMb();
                 if (claimed > delivery.fluidMb()) {
@@ -608,8 +647,31 @@ public final class ProductionPlanner {
         }
 
         /**
+         * Pays one fluid cell by tank (issue #70): the station's unspent residue first, the bays for the rest. Adds the
+         * line and returns {@code true}, or refuses with {@link PlanRefusal#FLUID_MISSING}.
+         */
+        private boolean payTank(FluidCell cell, FluidSupply.Delivery<K> delivery, int runs, L station,
+                List<NodeLine<K>> lines) {
+            long need = cell.totalFor(runs);
+            Residue<L> at = new Residue<>(cell.fluid(), station);
+            long spentHere = residueSpent.getOrDefault(at, 0L);
+            long usable = Math.max(0L, input.stationResidue().usableMb(cell.fluid(), station) - spentHere);
+            long fromResidue = Math.min(usable, need);
+            long claimed = fluidSpent.getOrDefault(cell.fluid(), 0L) + (need - fromResidue);
+            if (claimed > delivery.fluidMb()) {
+                refuse(PlanRefusal.FLUID_MISSING, delivery.container());
+                return false;
+            }
+            fluidSpent.put(cell.fluid(), claimed);
+            if (fromResidue > 0L)
+                residueSpent.put(at, spentHere + fromResidue);
+            lines.add(NodeLine.fluid(delivery.container(), need, cell.fluid(), FluidRoute.TANK));
+            return true;
+        }
+
+        /**
          * Whether the item stacks of {@code runs} runs and the containers of the fluid cells that may be in the buffer at
-         * once fit into its slots. A choice ingredient counts 64 to a stack, which is an estimate: the keys that pay it
+         * once fit into its slots; tank lines take no slot and are not in {@code containersAtOnce}. A choice ingredient counts 64 to a stack, which is an estimate: the keys that pay it
          * are only chosen after this.
          */
         private boolean fitsBuffer(ProductionPattern<K> pattern, FluidSupply<K> supply, int runs,
@@ -671,7 +733,7 @@ public final class ProductionPlanner {
                     if (tried && extraAttempts-- <= 0)
                         break;
                     tried = true;
-                    Mark<K> mark = mark();
+                    Mark<K, L> mark = mark();
                     child = expand(candidate, rest, node, depth + 1, null);
                     if (child != null) {
                         made = candidate;
@@ -723,13 +785,13 @@ public final class ProductionPlanner {
         }
 
         /** Everything a pattern attempt may change, so that giving up on it leaves no trace. */
-        private Mark<K> mark() {
+        private Mark<K, L> mark() {
             return new Mark<>(created.size(), ingredientItems, new LinkedHashMap<>(plannedOutput),
-                    budget.spentByKey(), new LinkedHashMap<>(fluidSpent));
+                    budget.spentByKey(), new LinkedHashMap<>(fluidSpent), new LinkedHashMap<>(residueSpent));
         }
 
         /** Puts this walk back to what {@link #mark()} recorded, after a pattern attempt led nowhere. */
-        private void restore(Mark<K> mark) {
+        private void restore(Mark<K, L> mark) {
             while (created.size() > mark.created())
                 created.remove(created.size() - 1);
             ingredientItems = mark.ingredientItems();
@@ -738,6 +800,8 @@ public final class ProductionPlanner {
             budget.resetTo(mark.spent());
             fluidSpent.clear();
             fluidSpent.putAll(mark.fluidSpent());
+            residueSpent.clear();
+            residueSpent.putAll(mark.residueSpent());
         }
 
         /** The drafts as nodes in dependency order: children before parents, the root last. */

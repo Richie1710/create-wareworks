@@ -9,6 +9,7 @@ import java.util.OptionalLong;
 import org.jetbrains.annotations.Nullable;
 
 import dev.wareworks.content.crane.head.HeldItems;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemTypeSummaries;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.StorageAddress;
@@ -273,6 +274,20 @@ public record CraneGoggleInfo(CranePhase phase, CranePauseReason pauseReason, Op
             name = Component.literal(String.format(Locale.ROOT, "#%06X", color));
         return WareworksLang.translate(WareworksLang.GOGGLES_CRANE_BEACON,
                 name.copy().withStyle(style -> style.withColor(color))).style(ChatFormatting.GRAY);
+    }
+
+    /**
+     * The dock's goggle line for a fitted Crane Fluid Tank (issue #70): {@code "Tank: Lava 750 / 4000 mB"}, or
+     * {@code "Tank: empty"}.
+     */
+    public static LangBuilder tankLine(CraneTank tank) {
+        Optional<FluidKey> fluid = tank.fluid();
+        if (fluid.isEmpty())
+            return WareworksLang.translate(WareworksLang.GOGGLES_CRANE_TANK_EMPTY).style(ChatFormatting.DARK_GRAY);
+        return WareworksLang.translate(WareworksLang.GOGGLES_CRANE_TANK,
+                WareworksLang.builder().add(fluid.get().hoverName().copy()).style(ChatFormatting.WHITE),
+                WareworksLang.number(tank.millibuckets()).style(ChatFormatting.GOLD),
+                WareworksLang.number(CraneTank.CAPACITY_MB)).style(ChatFormatting.GRAY);
     }
 
     private void addHeldLines(List<Component> tooltip, int indent) {

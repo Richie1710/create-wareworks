@@ -93,6 +93,19 @@ public enum NoJobReason {
      * because one request lacks a bucket — which is exactly the request a bucket arriving at an input would cure.
      */
     NO_EMPTY_CONTAINERS,
+    /**
+     * A fluid line on the tank route waits because <b>no crane with a fluid tank</b> can serve it (issue #70, ADR-093):
+     * the line was given the tank route when it was created and never falls back to buckets. The cure is a crane tank
+     * fitted again, or a tank crane that reaches the station and a bay. Like {@link #NO_EMPTY_CONTAINERS} it must not
+     * arm the back-off: it is answered by one question before any candidate or live call.
+     */
+    NO_TANK_CRANE,
+    /**
+     * A fluid line on the tank route waits because <b>both tank compartments</b> of its production station hold, or
+     * expect, other fluids (issue #70, ADR-093): a crane must never arrive with a third fluid. The cure is the player's
+     * machine pumping one compartment empty. Like {@link #NO_EMPTY_CONTAINERS} it must not arm the back-off.
+     */
+    STATION_TANK_BOUND,
     /** An open request's output station is unavailable (not loaded or gone). */
     LOCATION_UNAVAILABLE,
     /**

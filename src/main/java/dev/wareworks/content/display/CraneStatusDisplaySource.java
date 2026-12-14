@@ -16,6 +16,7 @@ import dev.wareworks.content.crane.CranePauseReason;
 import dev.wareworks.content.crane.CraneTrafficInfo;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.core.inventory.KeyCount;
+import dev.wareworks.core.job.JobType;
 import dev.wareworks.util.CraneTrafficLang;
 import dev.wareworks.util.WareworksLang;
 import net.minecraft.network.chat.MutableComponent;
@@ -55,13 +56,24 @@ public class CraneStatusDisplaySource extends DisplaySource {
         List<MutableComponent> lines = new ArrayList<>(4);
         lines.add(activityLine(info));
         info.job().ifPresent(job -> {
-            lines.add(WareworksLang.translateDirect(WareworksLang.DISPLAY_CRANE_LINE_JOB, job.item().getDescription(),
-                    WareworksLang.number(job.amount())));
+            lines.add(jobLine(job));
             // Without a linked controller the address has no aisle letter; CraneGoggleInfo already falls back to 03-07R.
             lines.add(WareworksLang.translateDirect(WareworksLang.DISPLAY_CRANE_LINE_TARGET, info.address(job.target())));
         });
         lines.add(heldLine(info));
         return WarehouseDisplays.limit(lines, stats);
+    }
+
+    /**
+     * The job row: "Water Bucket x2", or for a pour trip the fluid and its millibuckets, "Pouring Water 750 mB", with
+     * the dock goggles' own words ({@link WareworksLang#craneJob}, issue #70).
+     */
+    public static MutableComponent jobLine(CraneJobSummary job) {
+        if (job.type() == JobType.POUR)
+            return WareworksLang.translateDirect(WareworksLang.GOGGLES_CRANE_JOB_POUR,
+                    WareworksLang.craneJobName(job.type(), job.item()), WareworksLang.number(job.amount()));
+        return WareworksLang.translateDirect(WareworksLang.DISPLAY_CRANE_LINE_JOB, job.item().getDescription(),
+                WareworksLang.number(job.amount()));
     }
 
     /**
@@ -101,6 +113,7 @@ public class CraneStatusDisplaySource extends DisplaySource {
             case COLLECTING -> WareworksLang.DISPLAY_CRANE_COLLECTING;
             case HANDING_OVER -> WareworksLang.DISPLAY_CRANE_HANDING_OVER;
             case FILLING -> WareworksLang.DISPLAY_CRANE_FILLING;
+            case POURING -> WareworksLang.DISPLAY_CRANE_POURING;
             case RELOCATING -> WareworksLang.DISPLAY_CRANE_RELOCATING;
             case PAUSED -> WareworksLang.DISPLAY_CRANE_PAUSED;
             case UNLOADED -> CraneTrafficLang.DISPLAY_CRANE_UNLOADED;
@@ -152,6 +165,8 @@ public class CraneStatusDisplaySource extends DisplaySource {
             case COLLECT -> WareworksLang.DISPLAY_CRANE_COLLECTING;
             // A fluid request on its way (M31, issue #21): neither storing nor retrieving, so it says what it does.
             case FILL -> WareworksLang.DISPLAY_CRANE_FILLING;
+            // Fluid in the crane's tank on its way to a production station (issue #70).
+            case POUR -> WareworksLang.DISPLAY_CRANE_POURING;
             // Stock a Warehouse Optimizer moves up to a better place (issue #46): it stays in the warehouse.
             case RELOCATE -> WareworksLang.DISPLAY_CRANE_RELOCATING;
         };

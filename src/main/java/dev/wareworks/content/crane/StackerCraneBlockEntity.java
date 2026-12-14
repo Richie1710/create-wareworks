@@ -28,6 +28,7 @@ import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.crane.head.HandlingHead;
 import dev.wareworks.content.crane.head.HeldItems;
 import dev.wareworks.content.crane.head.InventoryGrabber;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.kinetics.StaleOverstressCheck;
 import dev.wareworks.core.address.AisleGeometry;
@@ -45,6 +46,7 @@ import dev.wareworks.core.crane.CraneResync;
 import dev.wareworks.core.crane.CraneState;
 import dev.wareworks.core.crane.CraneThroughput;
 import dev.wareworks.core.crane.RemainingTrip;
+import dev.wareworks.core.crane.TankFillAnimation;
 import dev.wareworks.core.job.CraneKinematics;
 import dev.wareworks.core.job.CraneSpeeds;
 import dev.wareworks.core.job.TransportJob;
@@ -54,6 +56,7 @@ import dev.wareworks.core.warehouse.CraneRoute;
 import dev.wareworks.core.warehouse.NetworkStop;
 import dev.wareworks.core.warehouse.RailGraph;
 import dev.wareworks.core.warehouse.RailNetwork;
+import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.util.CraneTrafficLang;
 import dev.wareworks.util.GoggleObservers;
 import dev.wareworks.util.Headings;
@@ -80,6 +83,8 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 
 /**
  * Block entity of the stacker crane dock ({@code docs/stacker-crane.md} §2-6).
@@ -165,15 +170,24 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * true and never saved: the flag is derived on the server ({@code CraneStuckClock}).
      */
     private static final String STUCK_TAG = "Stuck";
+    /** Client packets only: what the pour under way moves ({@code CraneExecution#pourPreviewMb}), issue #70. */
+    private static final String POUR_PREVIEW_TAG = "PourMb";
     /** Key inside the client packet's {@link #GOGGLE_TAG}: why the dock is no crane of the warehouse it faces. */
     private static final String JOIN_TAG = "Join";
     /**
-     * Key of the dock's upgrade slot (crane lights): a list of item stacks, today at most one, the fitted
-     * {@link CraneBeaconItem}. Written only while something is fitted, in saves, client packets and schematics alike.
-     * A save or client packet without it has nothing fitted; a schematic without it leaves a standing dock's beacon
-     * alone, as a schematic leaves everything it does not describe.
+     * Key of the dock's upgrade slot (crane lights, issue #70): a list of item stacks in fit order, the last fitted last,
+     * with at most one {@link CraneBeaconItem} and one {@link CraneFluidTankItem} (always without its fluid, which is
+     * {@link #CRANE_TANK_TAG}'s). A list written before the tank holds one beacon and loads as it did. Written only while
+     * something is fitted, in saves, client packets and schematics alike. A save or client packet without it has
+     * nothing fitted; a schematic without it leaves a standing dock's upgrades alone, as a schematic leaves everything
+     * it does not describe.
      */
     public static final String UPGRADES_TAG = "Upgrades";
+    /**
+     * Key of the fluid in the dock's fitted Crane Fluid Tank ({@link CraneTank#saveTo}, issue #70): written only while
+     * the tank holds something, in saves and client packets, never in a schematic (a printed tank is always empty).
+     */
+    public static final String CRANE_TANK_TAG = "CraneTank";
 
     /**
      * "Mast Height" value box. Assigned in {@link #addBehaviours}, which {@code SmartBlockEntity} calls from its
@@ -306,12 +320,38 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private boolean clientStuck;
     /** The fitted Crane Beacon (count 1, with its colour), or {@link ItemStack#EMPTY}; saved and synced. */
     private ItemStack beacon = ItemStack.EMPTY;
+    /**
+     * The fitted Crane Fluid Tank (count 1, never with a {@code crane_tank_content}: the fluid is in {@link #tank}), or
+     * {@link ItemStack#EMPTY}; saved and synced (issue #70, ADR-093).
+     */
+    private ItemStack fluidTankItem = ItemStack.EMPTY;
+    /** Whether the tank was fitted after the beacon: the upgrade slot's fit order, which a wrench undoes last first. */
+    private boolean tankFittedLast;
+    /** The fluid in the fitted tank; empty without a tank. Saved and synced under {@link #CRANE_TANK_TAG}. */
+    private final CraneTank tank = new CraneTank();
     /** Whether a dev watcher asked for lamp draw records ({@link #resetDrawn()}); nothing is kept before that. */
     private boolean recordingDrawn;
     /** Created by the first {@link #resetDrawn()}, dropped by {@link #stopDrawn()}: no list on a normal dock. */
     @Nullable
     private List<DrawnLamps> drawn;
     private int drawnCount;
+    /** The last frame's tank draw record, kept while {@link #recordingDrawn} (dev hook, issue #70). */
+    @Nullable
+    private DrawnTank lastDrawnTank;
+    /**
+     * Client: how many ticks the synced phase has run, so the tank's fill animation knows how far a pump or pour has
+     * run. Counted like the server's phase clock: started from the server's phase ticks with the packet that brings a
+     * new phase (or the first packet after a load), then one per client tick in which the crane is neither paused nor
+     * stopped, exactly the ticks in which {@code CraneStateMachine} advances a transfer. Never saved.
+     */
+    private int clientPhaseClock;
+    /** Client: the synced {@code CraneExecution#pourPreviewMb}, or {@link TankFillAnimation#UNKNOWN_ROOM}. */
+    private int clientPourPreviewMb = TankFillAnimation.UNKNOWN_ROOM;
+    /**
+     * Client: the phase's ticks when the drawn transfer began, 0 unless a pour's preview came after its phase
+     * ({@link TankFillAnimation#startsPourLate}). Reset with the phase clock. Never saved.
+     */
+    private int clientTransferStartTicks;
     /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
      * visual — never saved, never synced — and the only thing that can turn the wheels correctly now that
@@ -348,6 +388,17 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     public StackerCraneBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
+    }
+
+    /**
+     * The dock's one capability (issue #70, ADR-093): while a Crane Fluid Tank is fitted, a <b>read-only</b> fluid
+     * handler for a {@code null} query only, so a fluid census sees the crane's fluid. It neither fills nor drains,
+     * and a pipe or pump, which always asks with the face it touches, gets no handler: only the crane moves its
+     * fluid. The dock invalidates its capabilities when a tank is fitted or taken out.
+     */
+    public static void registerCapabilities(RegisterCapabilitiesEvent event) {
+        event.registerBlockEntity(Capabilities.FluidHandler.BLOCK, WareworksBlockEntityTypes.STACKER_CRANE.get(),
+                (be, side) -> side == null && be.hasTank() ? be.tank().readOnlyView() : null);
     }
 
     @Override
@@ -1590,6 +1641,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private void tickClientMotion() {
         CraneState<ItemKey, RackPosition> state = craneState;
         CraneSpeeds speeds = currentSpeeds();
+        // The phase clock stands while the server's would: a paused or stopped crane neither pumps nor pours (issue #70).
+        if (!state.paused() && !speeds.isStopped() && clientPhaseClock < Integer.MAX_VALUE)
+            clientPhaseClock++;
         // A crane the traffic ledger holds stands still on the server, so the client must not animate it on and snap
         // it back with the next packet (issue #14).
         if (state.paused() || speeds.isStopped() || trafficHold) {
@@ -1685,11 +1739,12 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     /**
      * Whether the aisle direction may change (wrench): only while the crane has no job and holds nothing, because the
-     * aisle would otherwise turn under a running job. Clients decide from the synced phase and held items.
+     * aisle would otherwise turn under a running job. Clients decide from the synced phase and held items. Fluid in
+     * the crane's tank counts as held (issue #70): a tank holding fluid keeps the aisle where it is.
      */
     public boolean canChangeAisleDirection() {
         return craneState.phase() == CranePhase.IDLE && craneState.job().isEmpty() && head.isEmpty()
-                && goggleInfo.held().isEmpty();
+                && goggleInfo.held().isEmpty() && tank.isEmpty();
     }
 
     /**
@@ -1701,8 +1756,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public void clearContent() {
         endJobWithoutItems();
         head.clear();
-        // The fitted beacon was copied or is deleted with the rest, so it must not drop either.
+        // The fitted beacon and tank (with its fluid) were copied or are deleted with the rest, so they must not drop
+        // either.
+        boolean hadTank = hasTank();
         beacon = ItemStack.EMPTY;
+        fluidTankItem = ItemStack.EMPTY;
+        tank.clear();
+        // Like fitting or taking out a tank: a cached fluid handler must ask the dock again.
+        if (hadTank && level != null && !level.isClientSide)
+            level.invalidateCapabilities(worldPosition);
         setChanged();
     }
 
@@ -1722,6 +1784,13 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         if (!beacon.isEmpty()) {
             ItemStack dropped = beacon;
             beacon = ItemStack.EMPTY;
+            Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), dropped);
+        }
+        // The fitted tank drops as one item that keeps the fluid in it (issue #70): nothing is lost with the dock.
+        if (!fluidTankItem.isEmpty()) {
+            ItemStack dropped = fluidTankItemWithContent();
+            fluidTankItem = ItemStack.EMPTY;
+            tank.clear();
             Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), dropped);
         }
     }
@@ -1880,31 +1949,231 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      */
     public void setBeacon(ItemStack stack) {
         beacon = stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1);
+        if (!beacon.isEmpty())
+            tankFittedLast = false;
         notifyUpdate();
     }
 
-    private void writeUpgrades(CompoundTag tag, HolderLookup.Provider registries) {
-        if (beacon.isEmpty())
-            return;
-        ListTag upgrades = new ListTag();
-        upgrades.add(beacon.save(registries));
-        tag.put(UPGRADES_TAG, upgrades);
+    /**
+     * The fitted Crane Fluid Tank (count 1, without its fluid, which is {@link #tank()}), or {@link ItemStack#EMPTY}.
+     * On clients it is the synced one. The stack belongs to the dock: read it, never change it.
+     */
+    public ItemStack fluidTankItem() {
+        return fluidTankItem;
     }
 
-    /** The beacon in an {@link #UPGRADES_TAG} list; empty for an empty or unreadable list. */
-    private static ItemStack readBeacon(CompoundTag tag, HolderLookup.Provider registries) {
-        ListTag upgrades = tag.getList(UPGRADES_TAG, Tag.TAG_COMPOUND);
-        for (int i = 0; i < upgrades.size(); i++) {
-            ItemStack stack = ItemStack.parseOptional(registries, upgrades.getCompound(i));
-            if (stack.getItem() instanceof CraneBeaconItem)
-                return stack.copyWithCount(1);
-        }
-        return ItemStack.EMPTY;
+    /** Whether a Crane Fluid Tank is fitted. */
+    public boolean hasTank() {
+        return !fluidTankItem.isEmpty();
+    }
+
+    /** The fluid in the fitted tank (empty without one). On clients the synced contents. Change it only on the server. */
+    public CraneTank tank() {
+        return tank;
     }
 
     /**
-     * Schematics: Create's safe tag (settings only) plus the upgrade slot, only while a beacon is fitted, so a dock
-     * without one adds nothing to a schematic.
+     * Server: fits {@code stack} (one item of it, a copy) and moves the fluid it keeps into the dock's tank, or, with an
+     * empty stack, takes the tank out with its fluid without giving it to anybody; syncs the change. Callers move the
+     * item themselves ({@link CraneUpgrades}, {@link #fluidTankItemWithContent()}).
+     */
+    public void setFluidTankItem(ItemStack stack) {
+        boolean had = hasTank();
+        if (stack.isEmpty()) {
+            fluidTankItem = ItemStack.EMPTY;
+            tank.clear();
+        } else {
+            Optional<CraneTankContent> content = CraneFluidTankItem.content(stack);
+            Optional<FluidKey> fluid = content.flatMap(CraneTankContent::fluidKey);
+            if (content.isPresent() && fluid.isEmpty())
+                Wareworks.LOGGER.warn("A Crane Fluid Tank fitted at {} kept {} mB of the unknown fluid {}; it is emptied",
+                        worldPosition, content.get().millibuckets(), content.get().fluid());
+            fluidTankItem = CraneFluidTankItem.setContent(stack.copyWithCount(1), Optional.empty(), 0);
+            tank.set(fluid, content.map(CraneTankContent::millibuckets).orElse(0));
+            tankFittedLast = true;
+        }
+        if (had != hasTank() && level != null && !level.isClientSide)
+            level.invalidateCapabilities(worldPosition);
+        notifyUpdate();
+    }
+
+    /**
+     * The fitted tank as an item carrying the fluid it holds now: what a wrench gives back and a break drops. A copy;
+     * {@link ItemStack#EMPTY} without a tank.
+     */
+    public ItemStack fluidTankItemWithContent() {
+        if (fluidTankItem.isEmpty())
+            return ItemStack.EMPTY;
+        return CraneFluidTankItem.setContent(fluidTankItem.copy(), tank.fluid(), tank.millibuckets());
+    }
+
+    /**
+     * Server: sets the tank's contents ({@code millibuckets} of {@code fluid}, clamped to the capacity; no fluid or 0 is
+     * empty) and syncs. Only the crane's own pump and pour, commands and tests. Without a fitted tank nothing changes.
+     */
+    public void setTankContent(Optional<FluidKey> fluid, int millibuckets) {
+        if (!hasTank())
+            return;
+        tank.set(fluid, millibuckets);
+        setChanged();
+        notifyUpdate();
+    }
+
+    /**
+     * Client levels only, a {@code PonderLevel} included: shows {@code tankItem} fitted with {@code millibuckets} of
+     * {@code fluid} without a server or a packet, like {@link #showClientPose(CranePose, CranePhase, List)}. An empty
+     * {@code tankItem} shows no tank. Ponder scenes and the {@code poses} scenario use it.
+     *
+     * @return whether the level was a client level
+     */
+    public boolean showClientTank(ItemStack tankItem, Optional<FluidKey> fluid, int millibuckets) {
+        if (level == null || !level.isClientSide)
+            return false;
+        fluidTankItem = tankItem.isEmpty() ? ItemStack.EMPTY
+                : CraneFluidTankItem.setContent(tankItem.copyWithCount(1), Optional.empty(), 0);
+        tank.set(fluidTankItem.isEmpty() ? Optional.empty() : fluid, millibuckets);
+        return true;
+    }
+
+    /**
+     * Client: what the pour of the synced {@code DROP} phase moves, as the server worked it out when the phase started
+     * ({@link #pourPreviewMb()}), or {@link TankFillAnimation#UNKNOWN_ROOM} when the packet carried none.
+     */
+    public int clientPourPreviewMb() {
+        return clientPourPreviewMb;
+    }
+
+    /**
+     * Server: what the pour of the current {@code DROP} phase moves, as worked out when the phase started, or
+     * {@link TankFillAnimation#UNKNOWN_ROOM} outside a pour (issue #70). What clients get as
+     * {@link #clientPourPreviewMb()}.
+     */
+    public int pourPreviewMb() {
+        return execution.pourPreviewMb();
+    }
+
+    /**
+     * Client: how many ticks the synced phase has run, counted from the packet that brought it (0 on a server, and for
+     * a pose shown without one). The tank's fill animation reads it ({@code TankFillAnimation}).
+     */
+    public int clientPhaseTicks() {
+        if (level == null || !level.isClientSide)
+            return 0;
+        return clientPhaseClock;
+    }
+
+    /**
+     * Client: whether the phase clock runs, i.e. the crane is neither paused nor stopped. A frame of a crane whose clock
+     * stands draws the tick it stands on, with no share of the next one.
+     */
+    public boolean clientPhaseClockRuns() {
+        return !craneState.paused() && !currentSpeeds().isStopped();
+    }
+
+    /**
+     * Client: the phase's ticks when the drawn transfer began (0, or later for a pour whose preview came late), for
+     * {@code TankFillAnimation#shownMb}.
+     */
+    public int clientTransferStartTicks() {
+        return clientTransferStartTicks;
+    }
+
+    /** Whether the tank, rather than the beacon, comes out first: it is fitted and was fitted last (or alone). */
+    boolean tankComesOutFirst() {
+        return hasTank() && (tankFittedLast || beacon.isEmpty());
+    }
+
+    /**
+     * The upgrade slot in fit order, last fitted last: at most one beacon and one tank (the tank always without its
+     * fluid, which is {@link #CRANE_TANK_TAG}'s). Nothing is written while nothing is fitted.
+     */
+    private void writeUpgrades(CompoundTag tag, HolderLookup.Provider registries) {
+        if (beacon.isEmpty() && fluidTankItem.isEmpty())
+            return;
+        ListTag upgrades = new ListTag();
+        boolean tankLast = tankComesOutFirst();
+        if (!fluidTankItem.isEmpty() && !tankLast)
+            upgrades.add(fluidTankItem.save(registries));
+        if (!beacon.isEmpty())
+            upgrades.add(beacon.save(registries));
+        if (!fluidTankItem.isEmpty() && tankLast)
+            upgrades.add(fluidTankItem.save(registries));
+        tag.put(UPGRADES_TAG, upgrades);
+    }
+
+    /**
+     * What an {@link #UPGRADES_TAG} list holds: the first beacon and the first tank in it (a tank without any fluid a
+     * component may claim: the dock's fluid is never in the item), and whether the tank stands after the beacon.
+     * Unreadable entries are skipped.
+     */
+    private record FittedUpgrades(ItemStack beacon, ItemStack tank, boolean tankLast) {
+        static FittedUpgrades read(CompoundTag tag, HolderLookup.Provider registries) {
+            ListTag upgrades = tag.getList(UPGRADES_TAG, Tag.TAG_COMPOUND);
+            ItemStack beacon = ItemStack.EMPTY;
+            ItemStack tank = ItemStack.EMPTY;
+            boolean tankLast = false;
+            for (int i = 0; i < upgrades.size(); i++) {
+                ItemStack stack = ItemStack.parseOptional(registries, upgrades.getCompound(i));
+                if (beacon.isEmpty() && stack.getItem() instanceof CraneBeaconItem) {
+                    beacon = stack.copyWithCount(1);
+                } else if (tank.isEmpty() && stack.getItem() instanceof CraneFluidTankItem) {
+                    tank = CraneFluidTankItem.setContent(stack.copyWithCount(1), Optional.empty(), 0);
+                    // The tank stands after the beacon when the beacon came first.
+                    tankLast = !beacon.isEmpty();
+                }
+            }
+            return new FittedUpgrades(beacon, tank, tankLast);
+        }
+    }
+
+    /**
+     * Reads the upgrade slot and the tank's fluid ({@link #read}). A save or client packet describes the whole slot: a
+     * missing {@link #UPGRADES_TAG} has nothing fitted, a missing {@link #CRANE_TANK_TAG} an empty tank. A schematic
+     * print describes only what its list carries: each kind in the list replaces the standing dock's one, which drops
+     * (a tank with its fluid) instead of vanishing, and a kind the list does not carry is left alone, as a schematic
+     * leaves everything it does not describe. A printed tank is always empty, whatever the tag says.
+     */
+    private void readUpgrades(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket,
+            boolean schematic) {
+        boolean hadTank = hasTank();
+        FittedUpgrades fitted = tag.contains(UPGRADES_TAG, Tag.TAG_LIST) ? FittedUpgrades.read(tag, registries)
+                : new FittedUpgrades(ItemStack.EMPTY, ItemStack.EMPTY, false);
+        if (!schematic) {
+            beacon = fitted.beacon();
+            fluidTankItem = fitted.tank();
+            tankFittedLast = fitted.tankLast();
+            CraneTank loaded = CraneTank.loadFrom(tag, CRANE_TANK_TAG, registries);
+            tank.set(fluidTankItem.isEmpty() ? Optional.empty() : loaded.fluid(), loaded.millibuckets());
+        } else {
+            boolean server = level != null && !level.isClientSide;
+            if (!fitted.beacon().isEmpty()) {
+                if (server && !beacon.isEmpty())
+                    Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(),
+                            beacon);
+                beacon = fitted.beacon();
+            }
+            if (!fitted.tank().isEmpty()) {
+                if (server && !fluidTankItem.isEmpty())
+                    Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(),
+                            fluidTankItemWithContent());
+                fluidTankItem = fitted.tank();
+                tank.clear();
+            }
+            if (!fitted.beacon().isEmpty() && !fitted.tank().isEmpty())
+                tankFittedLast = fitted.tankLast();
+            else if (!fitted.beacon().isEmpty() || !fitted.tank().isEmpty())
+                tankFittedLast = !fitted.tank().isEmpty();
+        }
+        if (!hasTank())
+            tank.clear();
+        if (hadTank != hasTank() && !clientPacket && level != null && !level.isClientSide)
+            level.invalidateCapabilities(worldPosition);
+    }
+
+    /**
+     * Schematics: Create's safe tag (settings only) plus the upgrade slot, only while something is fitted, so a dock
+     * without an upgrade adds nothing to a schematic. A fitted tank goes in empty: a schematic never carries its fluid
+     * ({@link #CRANE_TANK_TAG} is not written), so a print always gets an empty tank.
      */
     @Override
     public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
@@ -1914,15 +2183,19 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     /**
      * Schematicannon: a fitted beacon costs one beacon of exactly its colour
-     * ({@link ItemRequirement.StrictNbtStackRequirement}, as Create asks for a banner).
+     * ({@link ItemRequirement.StrictNbtStackRequirement}, as Create asks for a banner), a fitted tank one
+     * <b>empty</b> tank (the fitted item never carries fluid, and a tank holding some does not match).
      */
     @Override
     public ItemRequirement getRequiredItems(BlockState state) {
         ItemRequirement required = super.getRequiredItems(state);
-        if (beacon.isEmpty())
-            return required;
-        return required.union(new ItemRequirement(
-                new ItemRequirement.StrictNbtStackRequirement(beacon.copy(), ItemRequirement.ItemUseType.CONSUME)));
+        if (!beacon.isEmpty())
+            required = required.union(new ItemRequirement(
+                    new ItemRequirement.StrictNbtStackRequirement(beacon.copy(), ItemRequirement.ItemUseType.CONSUME)));
+        if (!fluidTankItem.isEmpty())
+            required = required.union(new ItemRequirement(new ItemRequirement.StrictNbtStackRequirement(
+                    fluidTankItem.copy(), ItemRequirement.ItemUseType.CONSUME)));
+        return required;
     }
 
     // --- persistence, sync, rendering bounds, goggles -------------------------------------------------------------
@@ -1951,10 +2224,14 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             tag.put(CraneMembership.TAG, traffic);
         }
         writeUpgrades(tag, registries);
+        if (!fluidTankItem.isEmpty())
+            tank.saveTo(tag, CRANE_TANK_TAG, registries);
         if (clientPacket) {
             tag.putBoolean(CONTROLLER_LINKED_TAG, controllerLinked);
             if (execution.isStuck())
                 tag.putBoolean(STUCK_TAG, true);
+            if (execution.pourPreviewMb() >= 0)
+                tag.putInt(POUR_PREVIEW_TAG, execution.pourPreviewMb());
             tag.put(CranePersistence.SYNC_TAG, CranePersistence.writeSync(craneState, restingYaw()));
             CompoundTag goggles = new CompoundTag();
             // The throughput is merged in here and nowhere else, so every client packet carries the same numbers
@@ -2012,20 +2289,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             mastHeight.value = Mth.clamp(DEFAULT_MAST_HEIGHT, MIN_MAST_HEIGHT, maxMastHeight());
         else if (mastHeight.getValue() > AisleGeometry.MAX_HEIGHT)
             mastHeight.value = AisleGeometry.MAX_HEIGHT;
-        // The upgrade slot before the schematic return below: a schematic that carries a beacon fits it, one without
-        // the key leaves a standing dock's beacon alone; a save or client packet without the key has none fitted.
+        // The upgrade slot before the schematic return below: a schematic that carries a beacon or a tank fits it, one
+        // without the key leaves a standing dock's upgrades alone; a save or client packet without the key has none.
         boolean schematic = !clientPacket && !tag.contains(CranePersistence.STATE_TAG)
                 && !tag.contains(CranePersistence.HEAD_TAG);
-        if (tag.contains(UPGRADES_TAG, Tag.TAG_LIST)) {
-            ItemStack fitted = beacon;
-            beacon = readBeacon(tag, registries);
-            // A schematic print brings its own beacon (the Schematicannon was paid one) onto a standing dock that
-            // already had one: that one drops instead of vanishing.
-            if (schematic && !fitted.isEmpty() && level != null && !level.isClientSide)
-                Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(),
-                        fitted);
-        } else if (!schematic)
-            beacon = ItemStack.EMPTY;
+        readUpgrades(tag, registries, clientPacket, schematic);
         if (!clientPacket) {
             // A tag carrying neither the crane nor its head is no save of this dock: it is a schematic print landing on
             // a dock that is already standing (BlockHelper.placeSchematicBlock loads the printer's settings-only tag
@@ -2042,7 +2310,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         }
         controllerLinked = tag.getBoolean(CONTROLLER_LINKED_TAG);
         clientStuck = tag.getBoolean(STUCK_TAG);
+        int previousPourPreview = clientPourPreviewMb;
+        clientPourPreviewMb = tag.contains(POUR_PREVIEW_TAG, Tag.TAG_INT)
+                ? Math.max(0, tag.getInt(POUR_PREVIEW_TAG)) : TankFillAnimation.UNKNOWN_ROOM;
         readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG));
+        // A pour's preview that comes after its phase started runs the pour from where the level stands over the ticks
+        // the phase has left, so the level ends where the server's pour at the phase's end leaves it.
+        if (TankFillAnimation.startsPourLate(craneState.phase() == CranePhase.DROP, previousPourPreview,
+                clientPourPreviewMb))
+            clientTransferStartTicks = clientPhaseTicks();
         goggleInfo = CraneGoggleInfo.read(tag.getCompound(GOGGLE_TAG));
         observedJoin = DockJoinStatus.read(tag.getCompound(GOGGLE_TAG).getCompound(JOIN_TAG)).orElse(null);
         if (!geometry().equals(before) || !Objects.equals(networkBefore, warehouseNetwork)
@@ -2057,6 +2333,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      */
     private void readClientCrane(CompoundTag syncTag) {
         CraneState<ItemKey, RackPosition> synced = CranePersistence.readSync(syncTag, restingYaw());
+        if (!clientSynced || synced.phase() != craneState.phase()) {
+            // The server's own phase ticks: 0 at a phase change, the ticks already run after a load mid-phase.
+            clientPhaseClock = synced.phaseTicks();
+            clientTransferStartTicks = 0;
+        }
         CranePose own = craneState.pose();
         if (!clientSynced || CraneResync.diverges(own, synced.pose(), currentSpeeds())) {
             craneState = synced;
@@ -2130,6 +2411,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
                     .forGoggles(tooltip, 1);
         if (!beacon.isEmpty())
             CraneGoggleInfo.beaconLine(beacon).forGoggles(tooltip, 1);
+        if (hasTank())
+            CraneGoggleInfo.tankLine(tank).forGoggles(tooltip, 1);
         // Several cranes on one warehouse (issue #14): which one this is, and — for a dock that faces into a
         // warehouse's rails without being one of its cranes — why not. Neither line exists for one crane.
         goggleInfo.traffic().ifPresent(info -> CraneTrafficLang.craneNumber(info.number(), info.craneCount())
@@ -2206,13 +2489,14 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         return drawnCount;
     }
 
-    /** Forgets the recorded frames and starts recording. */
+    /** Forgets the recorded frames and starts recording, the lamps' frames and the tank's last one. */
     public void resetDrawn() {
         recordingDrawn = true;
         if (drawn == null)
             drawn = new ArrayList<>();
         drawn.clear();
         drawnCount = 0;
+        lastDrawnTank = null;
     }
 
     /** Stops recording and drops what was kept, so nothing is built per frame any more. */
@@ -2220,5 +2504,29 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         recordingDrawn = false;
         drawn = null;
         drawnCount = 0;
+        lastDrawnTank = null;
+    }
+
+    /**
+     * What the renderer drew of the Crane Fluid Tank in one frame (dev hook, issue #70): whether a tank was drawn at all,
+     * the fluid in its window (none for an empty tank), the millibuckets the fill level was drawn for (the animated
+     * amount while pumping or pouring, {@code TankFillAnimation#shownMb}) and the level's game time of the frame.
+     */
+    public record DrawnTank(boolean drawn, @Nullable FluidKey fluid, int shownMb, long gameTime) {
+    }
+
+    /**
+     * Render thread only: the renderer drew {@code tank} in one frame; kept, as the last frame, once a watcher has
+     * called {@link #resetDrawn()}, never before.
+     */
+    public void recordDrawnTank(DrawnTank tank) {
+        if (recordingDrawn)
+            lastDrawnTank = tank;
+    }
+
+    /** The tank of the last frame drawn since {@link #resetDrawn()}, or {@code null} before the first. */
+    @Nullable
+    public DrawnTank lastDrawnTank() {
+        return lastDrawnTank;
     }
 }

@@ -96,6 +96,9 @@ OUT_DIR = REPO_ROOT / "src/main/resources/assets/wareworks/ponder"
 #   x = 5 up to y = 4, with the sill and two door parts in it (dev.wareworks.client.ponder.scenes.CraneDoorScenes).
 # The crane lights scene (issue #65) uses the small aisle (PonderAisle.SMALL, as warehouse/interface): a crane with the
 #   Crane Beacon on its mast head and a storage location on each side (dev.wareworks.client.ponder.scenes.CraneLightScenes).
+# The Crane Fluid Tank scene (issue #70) uses the wide aisle (PonderAisle.WIDE): a Fluid Bay on one side, a production
+#   station with a pump, a pipe, a Basin and a Mixer behind it on the other
+#   (dev.wareworks.client.ponder.scenes.CraneTankScenes).
 TEMPLATES = {
     "stacker_crane/overview": (9, 7, 9),
     "warehouse/corner": (9, 7, 9),
@@ -131,6 +134,7 @@ TEMPLATES = {
     "crane_door/overview": (9, 7, 5),
     "list_desk/overview": (7, 5, 7),
     "crane_beacon/lights": (7, 6, 7),
+    "crane_fluid_tank/tank": (9, 7, 9),
 }
 
 TAG_END, TAG_INT, TAG_STRING, TAG_LIST, TAG_COMPOUND = 0, 3, 8, 9, 10

@@ -64,6 +64,14 @@ final class LogCapture implements AutoCloseable {
         return new LogCapture(Level.WARN);
     }
 
+    /**
+     * Starts recording every {@code INFO} and worse until {@link #close()}: for the one loss told at info level, a
+     * production station broken with fluid in its tank (issue #70, ADR-093).
+     */
+    static LogCapture ofInfo() {
+        return new LogCapture(Level.INFO);
+    }
+
     /** The formatted messages recorded so far, oldest first. */
     List<String> messages() {
         synchronized (messages) {
