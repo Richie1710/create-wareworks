@@ -48,7 +48,10 @@ public final class WareworksDataComponents {
             COMPONENTS.registerComponentType("selector_link", builder -> builder
                     .persistent(SelectorLink.CODEC).networkSynchronized(SelectorLink.STREAM_CODEC));
 
-    /** The fluid a Crane Fluid Tank item keeps: a fluid id and its millibuckets, only a dock fills or empties it. */
+    /**
+     * The fluid a Crane Fluid Tank item keeps: the fluid's id with its {@code DataComponentPatch} (so a named or
+     * otherwise changed fluid stays the same fluid key) and its millibuckets; only a dock fills or empties it.
+     */
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<CraneTankContent>> CRANE_TANK_CONTENT =
             COMPONENTS.registerComponentType("crane_tank_content", builder -> builder
                     .persistent(CraneTankContent.CODEC).networkSynchronized(CraneTankContent.STREAM_CODEC));

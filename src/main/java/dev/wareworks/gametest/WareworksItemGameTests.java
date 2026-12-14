@@ -19,6 +19,10 @@ import com.tterrag.registrate.util.entry.ItemProviderEntry;
 import com.tterrag.registrate.util.entry.RegistryEntry;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.content.crane.CraneJobSummary;
+import dev.wareworks.content.display.CraneStatusDisplaySource;
+import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.address.Side;
 import dev.wareworks.core.job.JobType;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlocks;
@@ -168,10 +172,6 @@ public final class WareworksItemGameTests {
     }
 
     /**
-     * Every Wareworks item has exactly the recipe it should have — type, result count, ingredients — and no other
-     * Wareworks recipe exists.
-     */
-    /**
      * A pour trip's goggle row (issue #70, ADR-093) is the pour key with the <b>fluid's</b> name and the millibuckets,
      * not the filling key with the bucket's name: "Pouring Water 750 mB" ({@code LangConsistencyTest} checks the
      * English text; a dedicated server only resolves the vanilla fluid name).
@@ -193,6 +193,16 @@ public final class WareworksItemGameTests {
                 .component();
         helper.assertValueEqual(argumentText(((TranslatableContents) fill.getContents()).getArgs()[0]),
                 "Water Bucket", "a fill trip still names the bucket");
+
+        // The Crane Status display's job row says the same: the fluid and its millibuckets, not "Water Bucket x750".
+        RackPosition bay = RackPosition.of(3, 0, Side.RIGHT);
+        RackPosition station = RackPosition.of(0, 0, Side.LEFT);
+        Component display = CraneStatusDisplaySource.jobLine(new CraneJobSummary(JobType.POUR, Items.WATER_BUCKET, 750,
+                bay, station, LocationKind.PRODUCTION));
+        helper.assertValueEqual(display.getString(), "Pouring Water 750 mB", "the display's pour row");
+        Component item = CraneStatusDisplaySource.jobLine(new CraneJobSummary(JobType.RETRIEVE, Items.WATER_BUCKET, 2,
+                bay, station, LocationKind.PRODUCTION));
+        helper.assertValueEqual(item.getString(), "Water Bucket x2", "an item trip's display row is unchanged");
         helper.succeed();
     }
 
@@ -200,6 +210,10 @@ public final class WareworksItemGameTests {
         return argument instanceof Component component ? component.getString() : String.valueOf(argument);
     }
 
+    /**
+     * Every Wareworks item has exactly the recipe it should have — type, result count, ingredients — and no other
+     * Wareworks recipe exists.
+     */
     @GameTest(template = EMPTY_7X5X7)
     public static void recipesLoaded(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();

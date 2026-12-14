@@ -97,11 +97,12 @@ public final class PourLedger<K, F, L> {
             long carried = job.picked() ? job.heldAmount() : job.plannedAmount();
             if (!job.picked())
                 ledger.reservedAtBay.merge(job.source(), (long) job.plannedAmount(), Long::sum);
-            else if (job.heldAmount() > 0)
-                held.merge(line.id(), (long) job.heldAmount(), Long::sum);
-            // A pour rerouted back into a bay goes to no station any more.
+            // A pour rerouted back into a bay goes to no station any more: what it holds is no part of the line, so it
+            // neither lowers what the line owes the bays nor counts as on its way.
             if (carried <= 0 || !job.target().equals(line.station()))
                 continue;
+            if (job.picked())
+                held.merge(line.id(), carried, Long::sum);
             ledger.inFlight.merge(line.id(), carried, Long::sum);
             ledger.inbound.merge(new Inbound<>(line.station(), line.fluid()), carried, Long::sum);
             ledger.inboundFluids.computeIfAbsent(line.station(), station -> new HashSet<>()).add(line.fluid());

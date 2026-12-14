@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -420,6 +421,19 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /** Production orders of this aisle ({@code docs/warehouse-system.md} §3.5, ADR-024). Saved. */
     private final ProductionOrders<ItemKey, RackPosition> productionOrders =
             new ProductionOrders<>(configuredMaxProductionOrders());
+    /**
+     * Ticks a production station's patterns may go without the fluid of an open order's unfinished tank line before the
+     * order is cancelled (issue #70, ADR-093): a player who clears a fluid cell and sets it again sends two packets, and
+     * the order must survive the moment between them.
+     */
+    public static final int PATTERN_FLUID_GRACE_TICKS = 100;
+    /**
+     * Production stations whose patterns stopped naming the fluid of an open order's unfinished tank line, by the game
+     * time that began ({@link #onProductionPatternsEdited}); decided by {@link #settleFluidPatternMarks} once the grace
+     * has passed. Only marked stations are looked at, never the world. Not saved: a mark lost to a restart leaves the
+     * order to its ordinary timeout.
+     */
+    private final Map<RackPosition, Long> fluidPatternMarks = new HashMap<>();
     /** The Recipe Selector stations of this aisle (ADR-085): which select, their gate, arm pass and holds. Not saved. */
     private final SelectorStations selectors = new SelectorStations(this, productionOrders);
     /** Job planning and reservations; derived from the crane's job, not saved. */
@@ -1918,7 +1932,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         for (AislePattern candidate : patterns) {
             if (candidate.pattern().produces(key))
                 best = Math.max(best, ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices,
-                        fluids));
+                        fluids, fluidRoutesAt(fluids, candidate.station())));
         }
         return best;
     }
@@ -1997,7 +2011,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         FluidSupply<ItemKey> fluids = full ? FluidSupply.none() : fluidSupplyFor(patterns, StockAccess.PLAYER);
         for (AislePattern candidate : patterns) {
             long amount = full ? 0L
-                    : ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids);
+                    : ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids,
+                            fluidRoutesAt(fluids, candidate.station()));
             // Two patterns for one item do not add up: the best single one is what is certainly reachable (§3.5.2).
             amounts.merge(candidate.pattern().result().key(), amount, Math::max);
         }
@@ -2184,12 +2199,13 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * A player edited the patterns of the production station at {@code station} (issue #70, ADR-093): an open order
      * there whose tank line still waits for a fluid that no complete pattern of the station <b>with the order's result</b>
-     * names any more can never be made as it was planned, so it is cancelled like any other order. A pour crane carrying
-     * for it then pumps what it holds back into a bay ({@code CraneDispatch#onOwnersCancelled}), and nothing more is
-     * pumped for it. The rule is per edit: another pattern of the station using the same fluid for another result does
-     * not keep the order, and an edit that leaves the order's pattern without its fluid for a moment (a fluid cell
-     * cleared before it is set again, one packet each) ends the order at once. Bucket lines and item lines keep the rule
-     * they always had: an edited pattern does not end their order.
+     * names any more can never be made as it was planned. The edit does not end it at once: the station is marked, and
+     * only when its patterns have not named that fluid for {@link #PATTERN_FLUID_GRACE_TICKS}
+     * ({@link #settleFluidPatternMarks}) is the order cancelled like any other order. A pour crane carrying for it then
+     * pumps what it holds back into a bay ({@code CraneDispatch#onOwnersCancelled}), and nothing more is pumped for it.
+     * So a fluid cell cleared and set again (one packet each) keeps the order, while another pattern of the station
+     * using the same fluid for another result does not. An edit that names the fluid again clears the mark. Bucket lines
+     * and item lines keep the rule they always had: an edited pattern does not end their order.
      *
      * @param fluidsByResult the fluid ids the station's complete patterns name after the edit, by the pattern's result
      */
@@ -2201,13 +2217,45 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         Optional<RackPosition> rack = rackAt(station);
         if (rack.isEmpty())
             return;
-        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.ordersFor(rack.get())) {
+        if (ordersWithoutTheirFluid(rack.get(), fluidsByResult).isEmpty())
+            fluidPatternMarks.remove(rack.get());
+        else
+            fluidPatternMarks.putIfAbsent(rack.get(), level.getGameTime());
+    }
+
+    /**
+     * The open orders at {@code rack} with an unfinished tank line whose fluid no complete pattern with the order's
+     * result names in {@code fluidsByResult}.
+     */
+    private List<UUID> ordersWithoutTheirFluid(RackPosition rack, Map<ItemKey, Set<String>> fluidsByResult) {
+        List<UUID> orphaned = new ArrayList<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.ordersFor(rack)) {
             Set<String> fluidsInUse = fluidsByResult.getOrDefault(order.result(), Set.of());
-            boolean orphaned = order.isOpen() && order.lines().stream().anyMatch(line -> line.isTank()
-                    && !line.isComplete() && line.fluid().filter(fluid -> !fluidsInUse.contains(fluid)).isPresent());
-            if (orphaned)
-                cancelProductionOrder(order.id());
+            if (order.isOpen() && order.lines().stream().anyMatch(line -> line.isTank() && !line.isComplete()
+                    && line.fluid().filter(fluid -> !fluidsInUse.contains(fluid)).isPresent()))
+                orphaned.add(order.id());
         }
+        return orphaned;
+    }
+
+    /**
+     * Server tick, only while a station is marked ({@link #onProductionPatternsEdited}): a mark whose grace has passed is
+     * decided against the station's patterns <b>now</b>, and the orders still without their fluid are cancelled. A
+     * station that is not loaded any more drops its mark (breaking it cancels its orders anyway).
+     */
+    private void settleFluidPatternMarks(long now) {
+        List<UUID> cancel = new ArrayList<>();
+        Iterator<Map.Entry<RackPosition, Long>> marks = fluidPatternMarks.entrySet().iterator();
+        while (marks.hasNext()) {
+            Map.Entry<RackPosition, Long> mark = marks.next();
+            if (now - mark.getValue() < PATTERN_FLUID_GRACE_TICKS)
+                continue;
+            marks.remove();
+            productionStationAt(mark.getKey()).ifPresent(station -> cancel.addAll(
+                    ordersWithoutTheirFluid(mark.getKey(), station.fluidsByResult())));
+        }
+        for (UUID order : cancel)
+            cancelProductionOrder(order);
     }
 
     private void cancelProductionOrdersAt(RackPosition rack) {
@@ -2276,6 +2324,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (fluids instanceof ControllerFluidSupply supply)
             input = input.withFluidRouting(supply).withStationResidue(supply);
         return input;
+    }
+
+    /**
+     * How the fluid cells of a pattern at {@code station} reach it (issue #70): the routes and residue of the same
+     * {@link ControllerFluidSupply} the planner is given, so a makeable count agrees with what an order is accepted for;
+     * by bucket when the aisle has no fluid pattern.
+     */
+    private static ProduciblePlanner.FluidRoutes fluidRoutesAt(FluidSupply<ItemKey> fluids, RackPosition station) {
+        return fluids instanceof ControllerFluidSupply supply ? ProduciblePlanner.FluidRoutes.at(station, supply, supply)
+                : ProduciblePlanner.FluidRoutes.buckets();
     }
 
     /**
@@ -3077,7 +3135,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         for (AislePattern candidate : patterns) {
             if (!candidate.pattern().produces(key))
                 continue;
-            long amount = ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids);
+            long amount = ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids,
+                    fluidRoutesAt(fluids, candidate.station()));
             if (amount > bestAmount) {
                 best = candidate;
                 bestAmount = amount;
@@ -7269,6 +7328,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 tickProductionOrders(now);
             }
         }
+        if (!fluidPatternMarks.isEmpty())
+            settleFluidPatternMarks(now);
         if (productionOrders.isEmpty() && !storedCredits.isEmpty()) {
             // Nothing is waiting for a result any more, so an arrival credit that was never consumed is stale: keeping
             // it would suppress the first level gain of the next order for that item (M15 part 2).

@@ -564,14 +564,19 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
 
     /**
      * {@link #patternsChanged()} for a player's edit (never for a load): the warehouse is told which fluids the
-     * complete patterns still name for each result, so an order whose tank line waits for a fluid no pattern with its
-     * result uses any more ends, and a pour crane
-     * carrying for it pumps the fluid back into a bay (issue #70, ADR-093).
+     * complete patterns still name for each result, so it can mark this station when an order's tank line waits for a
+     * fluid no pattern with its result uses any more; the order ends only if that stays so for a grace period, and a
+     * pour crane carrying for it then pumps the fluid back into a bay (issue #70, ADR-093).
      */
     private void patternsEdited() {
         patternsChanged();
         if (!(level instanceof ServerLevel))
             return;
+        controller().ifPresent(found -> found.onProductionPatternsEdited(worldPosition, fluidsByResult()));
+    }
+
+    /** The fluid ids the complete patterns of this station name, by the pattern's result (issue #70); unmodifiable. */
+    public Map<ItemKey, Set<String>> fluidsByResult() {
         Map<ItemKey, Set<String>> fluids = new HashMap<>();
         for (int slot = 0; slot < patterns.size(); slot++) {
             Optional<ProductionPattern<ItemKey>> pattern = patterns.patternAt(slot);
@@ -581,7 +586,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             for (FluidCell cell : patterns.fluidCells(slot))
                 named.add(cell.fluid());
         }
-        controller().ifPresent(found -> found.onProductionPatternsEdited(worldPosition, Map.copyOf(fluids)));
+        return Map.copyOf(fluids);
     }
 
     /**

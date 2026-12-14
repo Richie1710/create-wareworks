@@ -202,7 +202,7 @@ public final class StationTank {
         @Override
         public FluidStack getFluidInTank(int tank) {
             OptionalInt index = compartmentAt(face);
-            return tank == 0 && index.isPresent() ? stacks[index.getAsInt()] : FluidStack.EMPTY;
+            return tank == 0 && index.isPresent() ? stacks[index.getAsInt()].copy() : FluidStack.EMPTY;
         }
 
         @Override
@@ -245,7 +245,7 @@ public final class StationTank {
 
         @Override
         public FluidStack getFluidInTank(int tank) {
-            return tank >= 0 && tank < COMPARTMENTS ? stacks[tank] : FluidStack.EMPTY;
+            return tank >= 0 && tank < COMPARTMENTS ? stacks[tank].copy() : FluidStack.EMPTY;
         }
 
         @Override

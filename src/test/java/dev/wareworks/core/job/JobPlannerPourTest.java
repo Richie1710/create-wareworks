@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -224,6 +225,16 @@ class JobPlannerPourTest {
 
         inFlight.put(id(1), 3000L);
         assertFalse(plan(tankLine(1, 3000)).job().isPresent(), "everything the line needs is already on its way");
+    }
+
+    @Test
+    void aFullyInFlightLineAloneIsNoWork() {
+        bays.add(new PlannerInput.TankBay<>(BAY, 8000));
+        inFlight.put(id(1), 3000L);
+        PlanResult<String, RackPosition> result = plan(tankLine(1, 3000));
+        assertFalse(result.job().isPresent());
+        assertEquals(Set.of(NoJobReason.NO_WORK), result.reasons(),
+                "a line whose whole remainder is on its way is no work, not work without a reason");
     }
 
     @Test

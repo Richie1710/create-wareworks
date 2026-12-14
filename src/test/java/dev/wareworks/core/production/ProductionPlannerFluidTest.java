@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToLongFunction;
 
 import org.junit.jupiter.api.Test;
 
@@ -407,6 +408,37 @@ class ProductionPlannerFluidTest {
     private static ProductionPattern<String> dirt(int makes, int waterMb) {
         return new ProductionPattern<>(List.of(new ProductionEntry<>(GRAVEL, 1)), new ProductionEntry<>(DIRT, makes),
                 Set.of(), List.of(new FluidCell(WATER, waterMb)));
+    }
+
+    /**
+     * The terminal's makeable count follows the route the planner takes (issue #70): a tank cell needs no empty
+     * container, counts its millibuckets against the bays plus the station's residue, and agrees with what
+     * {@link ProductionPlanner} accepts.
+     */
+    @Test
+    void producibleFollowsTheTankRoute() {
+        stock.put(DIRT, 100L);
+        fluidMb.put(WATER, 1000L);
+        ProductionPattern<String> pattern = mud(1, 250);
+        ToLongFunction<String> available = key -> stock.getOrDefault(key, 0L);
+        assertEquals(0, ProduciblePlanner.runsPossible(pattern, available, IngredientChoices.none(), supply()),
+                "by bucket, no empty bucket is no mud");
+        ProduciblePlanner.FluidRoutes tank = ProduciblePlanner.FluidRoutes.at(MIXER, allTank(),
+                residue(MIXER, WATER, 500L));
+        assertEquals(6, ProduciblePlanner.runsPossible(pattern, available, IngredientChoices.none(), supply(), tank),
+                "by tank: 1000 mB in the bays and 500 mB standing in the station, 250 mB a run");
+        assertEquals(6L, ProduciblePlanner.producibleAmount(pattern, available, IngredientChoices.none(), supply(),
+                tank));
+        assertEquals(6, planned(ProductionPlanner.plan(input(aisle(pattern)).withFluidRouting(allTank())
+                .withStationResidue(residue(MIXER, WATER, 500L)), MUD, 6)).root().runs(),
+                "the planner accepts exactly as many");
+        ProductionPlan<String, String> more = planned(ProductionPlanner.plan(input(aisle(pattern))
+                .withFluidRouting(allTank()).withStationResidue(residue(MIXER, WATER, 500L)), MUD, 7));
+        assertEquals(6, more.root().runs(), "and clamps a seventh run away");
+        assertTrue(more.isClamped());
+        assertEquals(0, ProduciblePlanner.runsPossible(pattern, available, IngredientChoices.none(), supply(),
+                ProduciblePlanner.FluidRoutes.at(PRESS, tankAt(MIXER), residue(MIXER, WATER, 500L))),
+                "another station goes by bucket again");
     }
 
     @Test

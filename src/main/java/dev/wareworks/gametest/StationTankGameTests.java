@@ -219,6 +219,25 @@ public final class StationTankGameTests {
     // --- draining through Create ------------------------------------------------------------------------------------
 
     /**
+     * What a face view and the {@code null} view show is a copy: a caller that changes the stack it was given changes
+     * nothing in the compartment.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void handlersShowACopyOfTheFluid(GameTestHelper helper) {
+        WarehouseProductionBlockEntity station = placeStation(helper, STATION, Direction.NORTH);
+        station.pourIntoTank(WATER, 1000, false);
+        for (Direction side : new Direction[] { null, Direction.UP, Direction.SOUTH }) {
+            FluidStack shown = handlerAt(helper, STATION, side).getFluidInTank(0);
+            helper.assertTrue(shown.is(Fluids.WATER) && shown.getAmount() == 1000,
+                    "the view of " + side + " shows the water: " + shown.getAmount());
+            shown.setAmount(1);
+            assertCompartment(helper, station, 0, Fluids.WATER, 1000);
+        }
+        removeStation(helper, STATION);
+        helper.succeed();
+    }
+
+    /**
      * A real Create Mechanical Pump at the back, a pipe and a Create Fluid Tank: the pump drains the station's bucket
      * of water through the back face into the tank. Both fluid censuses hold the same 1000 mB.
      */
@@ -318,12 +337,18 @@ public final class StationTankGameTests {
         // A fluid this game does not know loads empty, with one warning naming it.
         CompoundTag unknown = saved.copy();
         compartmentTag(unknown, 0).getCompound("Fluid").putString("id", "wareworks:no_such_fluid");
+        // The capture is closed before any assertion, so a failing one never leaves its appender on the root logger.
         LogCapture log = LogCapture.ofWarnings();
-        loaded.loadWithComponents(unknown, registries);
-        helper.assertTrue(loaded.tank().compartment(0).isEmpty(), "the unknown fluid's compartment loads empty");
-        assertCompartment(helper, loaded, 1, Fluids.LAVA, 700);
+        try {
+            loaded.loadWithComponents(unknown, registries);
+        } catch (RuntimeException | Error thrown) {
+            log.closeAndTake();
+            throw thrown;
+        }
         helper.runAfterDelay(LOG_TICKS, () -> {
             List<String> recorded = log.closeAndTake();
+            helper.assertTrue(loaded.tank().compartment(0).isEmpty(), "the unknown fluid's compartment loads empty");
+            assertCompartment(helper, loaded, 1, Fluids.LAVA, 700);
             long naming = recorded.stream().filter(line -> line.contains("wareworks:no_such_fluid")).count();
             helper.assertValueEqual(naming, 1L, "warning lines naming the unknown fluid: " + recorded);
             removeStation(helper, STATION);
@@ -339,10 +364,18 @@ public final class StationTankGameTests {
         Map<FluidKey, Long> expected = FluidCensus.of(WATER, 1500, LAVA, 700);
         FluidCensus.assertEquals(helper, expected, "before the break");
         ServerLevel level = helper.getLevel();
+        // The capture is closed before any assertion, so a failing one never leaves its appender on the root logger.
         LogCapture log = LogCapture.ofInfo();
-        helper.assertTrue(level.destroyBlock(helper.absolutePos(STATION), true), "the station is broken");
+        boolean broken;
+        try {
+            broken = level.destroyBlock(helper.absolutePos(STATION), true);
+        } catch (RuntimeException | Error thrown) {
+            log.closeAndTake();
+            throw thrown;
+        }
         helper.runAfterDelay(LOG_TICKS, () -> {
             List<String> recorded = log.closeAndTake();
+            helper.assertTrue(broken, "the station is broken");
             helper.assertTrue(LogCapture.firstContaining(recorded, "minecraft:water", "1500") != null,
                     "a log line names the water and its millibuckets: " + recorded);
             helper.assertTrue(LogCapture.firstContaining(recorded, "minecraft:lava", "700") != null,

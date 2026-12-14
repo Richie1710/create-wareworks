@@ -10,6 +10,8 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.ToLongFunction;
 
+import dev.wareworks.core.warehouse.FluidRoute;
+
 /**
  * What an aisle could produce right now, from the patterns of its production stations
  * ({@code docs/warehouse-system.md} §3.5, ADR-024).
@@ -81,14 +83,27 @@ public final class ProduciblePlanner {
      */
     public static <K> int runsPossible(ProductionPattern<K> pattern, ToLongFunction<? super K> available,
             IngredientChoices<K> choices, FluidSupply<K> fluids) {
+        return runsPossible(pattern, available, choices, fluids, FluidRoutes.buckets());
+    }
+
+    /**
+     * {@link #runsPossible(ProductionPattern, ToLongFunction, IngredientChoices, FluidSupply)} with the route each fluid
+     * cell takes to the pattern's station (issue #70, ADR-093), the same answer {@link ProductionPlanner} gets: a cell
+     * on the {@link FluidRoute#TANK} route needs no empty container, and its millibuckets are counted against the
+     * station's residue first and the bays for the rest, so a terminal's makeable count agrees with what an order of it
+     * is accepted for.
+     */
+    public static <K> int runsPossible(ProductionPattern<K> pattern, ToLongFunction<? super K> available,
+            IngredientChoices<K> choices, FluidSupply<K> fluids, FluidRoutes routes) {
         Objects.requireNonNull(pattern, "pattern");
         Objects.requireNonNull(available, "available");
         Objects.requireNonNull(choices, "choices");
         Objects.requireNonNull(fluids, "fluids");
+        Objects.requireNonNull(routes, "routes");
         int items = itemRuns(pattern, available, choices);
         if (items == 0 || !pattern.hasFluids())
             return items;
-        return Math.min(items, fluidRuns(pattern, available, fluids));
+        return Math.min(items, fluidRuns(pattern, available, fluids, routes));
     }
 
     private static <K> int itemRuns(ProductionPattern<K> pattern, ToLongFunction<? super K> available,
@@ -114,21 +129,27 @@ public final class ProduciblePlanner {
      * upper bound is the largest the fluid alone allows.
      */
     static <K> int fluidRuns(ProductionPattern<K> pattern, ToLongFunction<? super K> available,
-            FluidSupply<K> fluids) {
+            FluidSupply<K> fluids, FluidRoutes routes) {
         List<FluidSupply.Delivery<K>> deliveries = new java.util.ArrayList<>(pattern.fluids().size());
+        List<FluidRoute> cellRoutes = new java.util.ArrayList<>(pattern.fluids().size());
         long bound = Integer.MAX_VALUE;
         for (FluidCell cell : pattern.fluids()) {
             FluidSupply.Delivery<K> delivery = fluids.delivery(cell.fluid()).orElse(null);
             if (delivery == null)
                 return 0;
+            FluidRoute route = Objects.requireNonNull(routes.route(cell.fluid()), "route");
             deliveries.add(delivery);
-            bound = Math.min(bound, delivery.fluidMb() / cell.millibuckets());
+            cellRoutes.add(route);
+            long reachable = delivery.fluidMb();
+            if (route == FluidRoute.TANK)
+                reachable = saturatedAdd(reachable, Math.max(0L, routes.residueMb(cell.fluid())));
+            bound = Math.min(bound, reachable / cell.millibuckets());
         }
         int hi = (int) Math.max(0L, Math.min(Integer.MAX_VALUE, bound));
         int lo = 0;
         while (lo < hi) {
             int mid = lo + (hi - lo + 1) / 2;
-            if (fluidFits(pattern, deliveries, available, mid))
+            if (fluidFits(pattern, deliveries, cellRoutes, routes, available, mid))
                 lo = mid;
             else
                 hi = mid - 1;
@@ -136,16 +157,36 @@ public final class ProduciblePlanner {
         return lo;
     }
 
+    /**
+     * Whether {@code runs} runs of the fluid cells can be delivered, claimed per fluid exactly as
+     * {@link ProductionPlanner}'s fluid payment does: a bucket cell takes whole containers of the bays' fluid and their
+     * empties out of stock, a tank cell takes its millibuckets, the station's residue of that fluid first (once per
+     * fluid) and the bays for the rest.
+     */
     private static <K> boolean fluidFits(ProductionPattern<K> pattern, List<FluidSupply.Delivery<K>> deliveries,
-            ToLongFunction<? super K> available, int runs) {
+            List<FluidRoute> cellRoutes, FluidRoutes routes, ToLongFunction<? super K> available, int runs) {
         java.util.Map<K, Long> empties = new java.util.HashMap<>();
+        java.util.Map<String, Long> claimed = new java.util.HashMap<>();
+        java.util.Map<String, Long> residueLeft = new java.util.HashMap<>();
         for (int index = 0; index < deliveries.size(); index++) {
             FluidCell cell = pattern.fluids().get(index);
             FluidSupply.Delivery<K> delivery = deliveries.get(index);
-            long containers = cell.containersFor(runs, delivery.containerMb());
-            if (containers * delivery.containerMb() > delivery.fluidMb())
+            long fromBays;
+            if (cellRoutes.get(index) == FluidRoute.TANK) {
+                long need = cell.totalFor(runs);
+                long residue = residueLeft.computeIfAbsent(cell.fluid(),
+                        fluid -> Math.max(0L, routes.residueMb(fluid)));
+                long fromResidue = Math.min(residue, need);
+                residueLeft.put(cell.fluid(), residue - fromResidue);
+                fromBays = need - fromResidue;
+            } else {
+                long containers = cell.containersFor(runs, delivery.containerMb());
+                fromBays = containers * delivery.containerMb();
+                empties.merge(delivery.empty(), containers, Long::sum);
+            }
+            long total = claimed.merge(cell.fluid(), fromBays, Long::sum);
+            if (total > delivery.fluidMb())
                 return false;
-            empties.merge(delivery.empty(), containers, Long::sum);
         }
         for (java.util.Map.Entry<K, Long> entry : empties.entrySet()) {
             if (Math.max(0L, available.applyAsLong(entry.getKey())) < entry.getValue())
@@ -275,8 +316,71 @@ public final class ProduciblePlanner {
     /** {@link #producibleAmount(ProductionPattern, ToLongFunction, IngredientChoices)} with fluid (issue #55). */
     public static <K> long producibleAmount(ProductionPattern<K> pattern, ToLongFunction<? super K> available,
             IngredientChoices<K> choices, FluidSupply<K> fluids) {
-        int runs = runsPossible(pattern, available, choices, fluids);
+        return producibleAmount(pattern, available, choices, fluids, FluidRoutes.buckets());
+    }
+
+    /**
+     * {@link #producibleAmount(ProductionPattern, ToLongFunction, IngredientChoices, FluidSupply)} with the route each
+     * fluid cell takes to the pattern's station (issue #70, {@link #runsPossible(ProductionPattern, ToLongFunction,
+     * IngredientChoices, FluidSupply, FluidRoutes)}).
+     */
+    public static <K> long producibleAmount(ProductionPattern<K> pattern, ToLongFunction<? super K> available,
+            IngredientChoices<K> choices, FluidSupply<K> fluids, FluidRoutes routes) {
+        int runs = runsPossible(pattern, available, choices, fluids, routes);
         return runs == 0 ? 0L : (long) runs * pattern.result().count();
+    }
+
+    private static long saturatedAdd(long a, long b) {
+        long sum = a + b;
+        return ((a ^ sum) & (b ^ sum)) < 0 ? Long.MAX_VALUE : sum;
+    }
+
+    /**
+     * How the fluid cells of one pattern reach <b>its</b> station (issue #70, ADR-093): the route of each fluid and the
+     * millibuckets already standing in the station that a new tank line may use first. {@link #at} answers with the
+     * same {@link ProductionPlanInput.FluidRouting} and {@link ProductionPlanInput.StationResidue} the
+     * {@link ProductionPlanner} is given, so the makeable count and the plan agree.
+     */
+    public interface FluidRoutes {
+        /** The route a new line of {@code fluid} (a registry id) to the station takes. */
+        FluidRoute route(String fluid);
+
+        /** Millibuckets of {@code fluid} at the station a new tank line may use; never negative. */
+        long residueMb(String fluid);
+
+        /** Every fluid goes by bucket and nothing stands in the station: the answer without crane tanks. */
+        static FluidRoutes buckets() {
+            return new FluidRoutes() {
+                @Override
+                public FluidRoute route(String fluid) {
+                    return FluidRoute.BUCKET;
+                }
+
+                @Override
+                public long residueMb(String fluid) {
+                    return 0L;
+                }
+            };
+        }
+
+        /** The routes and residue of {@code station}, asked of the planner's own routing and residue. */
+        static <L> FluidRoutes at(L station, ProductionPlanInput.FluidRouting<L> routing,
+                ProductionPlanInput.StationResidue<L> residue) {
+            Objects.requireNonNull(station, "station");
+            Objects.requireNonNull(routing, "routing");
+            Objects.requireNonNull(residue, "residue");
+            return new FluidRoutes() {
+                @Override
+                public FluidRoute route(String fluid) {
+                    return routing.route(fluid, station);
+                }
+
+                @Override
+                public long residueMb(String fluid) {
+                    return residue.usableMb(fluid, station);
+                }
+            };
+        }
     }
 
     /**

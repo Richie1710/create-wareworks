@@ -355,18 +355,16 @@ public final class CraneTankJobGameTests {
     }
 
     /**
-     * The station's pattern is replaced by one without water while the crane carries 750 mB: the order ends, and the
-     * crane pumps the water back into the bay.
+     * The station's pattern is replaced by one without water while the crane carries 750 mB: once the patterns have not
+     * named the water for the grace period the order ends, and the crane pumps the water back into the bay.
      */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
     public static void patternchangedpumpsitback(GameTestHelper helper) {
-        pumpedBack(helper, (aisle, census) -> {
-            WarehouseProductionBlockEntity station = station(aisle);
+        patternEditPumpsItBack(helper, (aisle, station) -> {
             helper.assertTrue(station.clearPattern(0), "the mud pattern is removed");
             helper.assertTrue(station.setPatternEntry(0, 0, DIRT, 1), "dirt");
             helper.assertTrue(station.setPatternEntry(0, dev.wareworks.content.station.ProductionPatterns.RESULT_ENTRY,
                     ItemKey.of(Items.COARSE_DIRT), 1), "now makes coarse dirt, with no water");
-            helper.assertFalse(CraneTankPlanGameTests.onlyOrder(helper, aisle).isOpen(), "the order has ended");
         });
     }
 
@@ -376,18 +374,63 @@ public final class CraneTankJobGameTests {
      */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
     public static void patternchangedwithwaterelsewherepumpsitback(GameTestHelper helper) {
-        pumpedBack(helper, (aisle, census) -> {
-            WarehouseProductionBlockEntity station = station(aisle);
+        patternEditPumpsItBack(helper, (aisle, station) -> {
             CraneTankPlanGameTests.pattern(helper, station, 1, ItemKey.of(Items.CLAY_BALL), WATER_ID, 250);
-            helper.assertTrue(CraneTankPlanGameTests.onlyOrder(helper, aisle).isOpen(),
-                    "a new pattern that keeps the mud's water ends nothing");
             helper.assertTrue(station.clearPattern(0), "the mud pattern is removed");
             helper.assertTrue(station.setPatternEntry(0, 0, DIRT, 1), "dirt");
             helper.assertTrue(station.setPatternEntry(0, dev.wareworks.content.station.ProductionPatterns.RESULT_ENTRY,
                     ItemKey.of(Items.COARSE_DIRT), 1), "now makes coarse dirt, with no water");
-            helper.assertFalse(CraneTankPlanGameTests.onlyOrder(helper, aisle).isOpen(),
-                    "the order has ended although the clay pattern names water");
         });
+    }
+
+    /**
+     * A player clears the mud pattern's fluid cell and sets it again a few ticks later (two edit packets) while the
+     * crane carries 750 mB: the order stays past the grace period, nothing is pumped back and the water is poured into
+     * the station as planned.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void patternclearedandsetagainkeepstheorder(GameTestHelper helper) {
+        AisleFixture aisle = CraneTankPlanGameTests.warehouse(helper, true);
+        Census census = Census.watch(helper, false);
+        long[] edited = new long[1];
+        helper.onEachTick(() -> {
+            if (aisle.controller().productionOrders().stream()
+                    .anyMatch(order -> order.state() == ProductionOrderState.CANCELLED))
+                helper.fail("the order was cancelled although its pattern names the water again");
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> fillWater(helper, aisle, census, BAY_MB))
+                .thenWaitUntil(() -> indexed(helper, aisle, BAY_MB))
+                .thenExecute(() -> {
+                    census.start();
+                    CraneTankPlanGameTests.order(helper, aisle, MUD, 3);
+                })
+                .thenWaitUntil(() -> carrying(helper, aisle, TRIP_MB))
+                .thenExecute(() -> {
+                    // The crane stands still while the player edits, so the grace runs out before it reaches the station.
+                    aisle.motor().generatedSpeed.setValue(0);
+                    helper.assertValueEqual(station(aisle).editFluidCell(0, 0, null, 250),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "the water cell is cleared");
+                    edited[0] = helper.getTick();
+                })
+                .thenIdle(10)
+                .thenExecute(() -> helper.assertValueEqual(station(aisle).editFluidCell(0, 0, WATER_ID, 250),
+                        WarehouseProductionBlockEntity.EditOutcome.CHANGED, "and set again"))
+                .thenWaitUntil(() -> helper.assertTrue(helper.getTick() - edited[0]
+                        > WarehouseControllerBlockEntity.PATTERN_FLUID_GRACE_TICKS + 20, "past the grace period"))
+                .thenExecute(() -> {
+                    helper.assertTrue(CraneTankPlanGameTests.onlyOrder(helper, aisle).isOpen(), "the order stays");
+                    helper.assertValueEqual(aisle.dock().tank().millibuckets(), TRIP_MB, "the tank still holds 750 mB");
+                    aisle.motor().generatedSpeed.setValue(CraneTankPlanGameTests.TEST_RPM);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(waterLine(helper, aisle).isComplete(), "the line is complete"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(station(aisle).residue(WATER), (long) TRIP_MB, "poured into the station");
+                    helper.assertValueEqual(bay(helper, aisle).millibuckets(), BAY_MB - TRIP_MB,
+                            "nothing was pumped back");
+                })
+                .thenSucceed();
     }
 
     /** The cranes's tank holds 100 mB of lava when a water pour reaches the bay: it pumps nothing and mixes nothing. */
@@ -872,6 +915,53 @@ public final class CraneTankJobGameTests {
                 })
                 .thenWaitUntil(() -> carrying(helper, aisle, TRIP_MB))
                 .thenExecute(() -> end.accept(aisle, census))
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(aisle.dock().tank().isEmpty(), "the tank is empty again");
+                    helper.assertFalse(aisle.dock().currentJob().filter(job -> job.type() == JobType.POUR).isPresent(),
+                            "and the pour is over");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(bay(helper, aisle).millibuckets(), BAY_MB, "the bay holds 8000 mB again");
+                    helper.assertTrue(aisle.controller().pourLedger().isEmpty(), "nothing is booked");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * What the pattern-edit tests share (issue #70): the crane carries 750 mB, its motor stops, {@code edit} changes the
+     * station's patterns so the order's pattern no longer names the water; the order stays open through the grace period
+     * ({@link WarehouseControllerBlockEntity#PATTERN_FLUID_GRACE_TICKS}) and ends after it, then the motor runs again and
+     * the crane pumps the water back into the bay.
+     */
+    private static void patternEditPumpsItBack(GameTestHelper helper,
+            java.util.function.BiConsumer<AisleFixture, WarehouseProductionBlockEntity> edit) {
+        AisleFixture aisle = CraneTankPlanGameTests.warehouse(helper, true);
+        Census census = Census.watch(helper, false);
+        long[] edited = new long[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> fillWater(helper, aisle, census, BAY_MB))
+                .thenWaitUntil(() -> indexed(helper, aisle, BAY_MB))
+                .thenExecute(() -> {
+                    census.start();
+                    CraneTankPlanGameTests.order(helper, aisle, MUD, 3);
+                })
+                .thenWaitUntil(() -> carrying(helper, aisle, TRIP_MB))
+                .thenExecute(() -> {
+                    aisle.motor().generatedSpeed.setValue(0);
+                    edit.accept(aisle, station(aisle));
+                    edited[0] = helper.getTick();
+                    helper.assertTrue(CraneTankPlanGameTests.onlyOrder(helper, aisle).isOpen(),
+                            "the edit itself ends nothing");
+                })
+                .thenWaitUntil(() -> helper.assertFalse(CraneTankPlanGameTests.onlyOrder(helper, aisle).isOpen(),
+                        "the order has ended"))
+                .thenExecute(() -> {
+                    helper.assertTrue(helper.getTick() - edited[0]
+                            >= WarehouseControllerBlockEntity.PATTERN_FLUID_GRACE_TICKS, "not before the grace period: "
+                            + (helper.getTick() - edited[0]) + " ticks");
+                    aisle.motor().generatedSpeed.setValue(CraneTankPlanGameTests.TEST_RPM);
+                })
                 .thenWaitUntil(() -> {
                     helper.assertTrue(aisle.dock().tank().isEmpty(), "the tank is empty again");
                     helper.assertFalse(aisle.dock().currentJob().filter(job -> job.type() == JobType.POUR).isPresent(),

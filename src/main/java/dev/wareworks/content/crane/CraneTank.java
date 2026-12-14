@@ -10,9 +10,11 @@ import dev.wareworks.Wareworks;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.core.job.TankTrip;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 
@@ -146,8 +148,14 @@ public final class CraneTank {
         } catch (RuntimeException ignored) {
             // told below
         }
-        String id = tag instanceof CompoundTag compound ? compound.getString("id") : tag.toString();
-        Wareworks.LOGGER.warn("A stacker crane's tank held the unknown fluid {}; it is emptied", id);
+        // The id alone tells an unknown fluid (a removed mod) from a known one whose component patch did not read.
+        String id = tag instanceof CompoundTag compound ? compound.getString("id") : "";
+        ResourceLocation location = ResourceLocation.tryParse(id);
+        if (location != null && BuiltInRegistries.FLUID.containsKey(location))
+            Wareworks.LOGGER.warn("Could not read the crane tank fluid {}; the tank is emptied", tag);
+        else
+            Wareworks.LOGGER.warn("A stacker crane's tank held the unknown fluid {}; it is emptied",
+                    id.isEmpty() ? tag : id);
         return Optional.empty();
     }
 

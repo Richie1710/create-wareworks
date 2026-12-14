@@ -170,6 +170,8 @@ final class SceneItemCensus {
                 // its fluid is in the dock's tank, which SceneFluidCensus reads through the dock's null view. Taken
                 // out, the item carries the fluid in a component and is another key.
                 add(counts, crane.fluidTankItem());
+                // A fitted Crane Beacon is an item in the dock too (issue #65), as gametest.ItemCensus counts it.
+                add(counts, crane.beacon());
             } else if (be instanceof ArmBlockEntity arm) {
                 add(counts, armClaw(arm, level.registryAccess()));
             } else if (be instanceof ItemDrainBlockEntity drain) {

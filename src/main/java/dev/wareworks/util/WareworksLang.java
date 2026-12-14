@@ -2504,11 +2504,17 @@ public final class WareworksLang {
             case POUR -> GOGGLES_CRANE_JOB_POUR;
             case RELOCATE -> GOGGLES_CRANE_JOB_RELOCATE;
         };
-        // A pour's key is its line's filled bucket, but the tank holds the fluid itself (issue #70): name that.
-        Component name = type == JobType.POUR && item instanceof BucketItem bucket
-                ? bucket.content.getFluidType().getDescription() : item.getDescription();
-        return translate(key, name, number(amount).style(ChatFormatting.GOLD))
+        return translate(key, craneJobName(type, item), number(amount).style(ChatFormatting.GOLD))
                 .style(ChatFormatting.GRAY);
+    }
+
+    /**
+     * What a crane job carries, by name: the item's generic name, but for a pour trip the fluid's (issue #70): a pour's
+     * key is its line's filled bucket, while the tank holds the fluid itself.
+     */
+    public static Component craneJobName(JobType type, Item item) {
+        return type == JobType.POUR && item instanceof BucketItem bucket
+                ? bucket.content.getFluidType().getDescription() : item.getDescription();
     }
 
     /**

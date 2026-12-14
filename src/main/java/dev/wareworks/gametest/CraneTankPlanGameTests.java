@@ -88,7 +88,7 @@ public final class CraneTankPlanGameTests {
 
     private static final int AISLE_Z = 3;
     private static final int RAILS = 6;
-    private static final int TEST_RPM = 128;
+    static final int TEST_RPM = 128;
     private static final int TIMEOUT_TICKS = 2400;
     /** How soon a pour is planned once nothing stands in its way any more. */
     private static final int POUR_WITHIN = 100;

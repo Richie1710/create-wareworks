@@ -371,6 +371,27 @@ public final class CraneTankGameTests {
                     helper.assertTrue(player.toldKeys().contains(WareworksLang.key(WareworksLang.CRANE_TANK_BUSY)),
                             "the player is told why: " + player.toldKeys());
                     helper.assertValueEqual(helper.getBlockState(aisle.dockPos()), before, "the aisle did not turn");
+
+                    // A player the protection keeps away from this dock hears nothing about the tank's job.
+                    player.told.clear();
+                    BlockPos absolute = helper.absolutePos(aisle.dockPos());
+                    Consumer<BlockEvent.EntityPlaceEvent> claim = event -> {
+                        if (event.getPos().equals(absolute))
+                            event.setCanceled(true);
+                    };
+                    NeoForge.EVENT_BUS.addListener(BlockEvent.EntityPlaceEvent.class, claim);
+                    try {
+                        refused = click(helper, player, topHit(helper, aisle.dockPos()));
+                    } finally {
+                        NeoForge.EVENT_BUS.unregister(claim);
+                    }
+                    helper.assertTrue(refused == InteractionResult.FAIL, "a protected dock refuses: " + refused);
+                    helper.assertTrue(dock.hasTank(), "the tank stays");
+                    helper.assertTrue(player.toldKeys().contains(
+                            WareworksLang.key(WareworksLang.CRANE_BEACON_NOT_ALLOWED)), "told it is not allowed: "
+                            + player.toldKeys());
+                    helper.assertFalse(player.toldKeys().contains(WareworksLang.key(WareworksLang.CRANE_TANK_BUSY)),
+                            "and nothing about the busy tank: " + player.toldKeys());
                     dock.cancelJob(pour.id());
                 })
                 .thenSucceed();
@@ -544,14 +565,31 @@ public final class CraneTankGameTests {
         CompoundTag unknown = saved.copy();
         unknown.getCompound(StackerCraneBlockEntity.CRANE_TANK_TAG).getCompound("Fluid")
                 .putString("id", "wareworks:no_such_fluid");
+        // Water whose component patch does not read: a known fluid, told apart from an unknown one.
+        CompoundTag unreadable = saved.copy();
+        CompoundTag badComponents = new CompoundTag();
+        badComponents.putString("minecraft:max_stack_size", "not a number");
+        unreadable.getCompound(StackerCraneBlockEntity.CRANE_TANK_TAG).getCompound("Fluid")
+                .put("components", badComponents);
+        StackerCraneBlockEntity other = fresh(helper, DOCK);
         LogCapture log = LogCapture.ofWarnings();
-        loaded.loadWithComponents(unknown, registries);
-        helper.assertTrue(loaded.hasTank(), "the tank itself loads");
-        helper.assertTrue(loaded.tank().isEmpty(), "the unknown fluid loads as an empty tank");
+        try {
+            loaded.loadWithComponents(unknown, registries);
+            other.loadWithComponents(unreadable, registries);
+        } catch (RuntimeException | Error thrown) {
+            log.closeAndTake();
+            throw thrown;
+        }
         helper.runAfterDelay(LOG_TICKS, () -> {
             List<String> recorded = log.closeAndTake();
+            helper.assertTrue(loaded.hasTank(), "the tank itself loads");
+            helper.assertTrue(loaded.tank().isEmpty(), "the unknown fluid loads as an empty tank");
+            helper.assertTrue(other.hasTank() && other.tank().isEmpty(), "the unreadable fluid loads as an empty tank");
             long naming = recorded.stream().filter(line -> line.contains("wareworks:no_such_fluid")).count();
             helper.assertValueEqual(naming, 1L, "warning lines naming the unknown fluid: " + recorded);
+            long unread = recorded.stream().filter(line -> line.contains("Could not read the crane tank fluid")
+                    && line.contains("minecraft:water")).count();
+            helper.assertValueEqual(unread, 1L, "warning lines naming the unreadable water: " + recorded);
             helper.succeed();
         });
     }

@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import dev.wareworks.core.job.TransportJob;
+import dev.wareworks.core.warehouse.LocationKind;
 
 /**
  * {@link PourLedger} (issue #70, ADR-093): what the open tank lines and the pour trips of a warehouse have promised, in
@@ -84,6 +85,17 @@ class PourLedgerTest {
         // Partly poured: only what is still in the tank is on its way.
         TransportJob<String, String> partly = held.plusDelivered(150);
         assertEquals(50L, PourLedger.of(List.of(waterLine(850)), List.of(partly)).inboundAt(STATION, WATER));
+    }
+
+    /** Fluid rerouted back into a bay goes to no station: the line still owes all of it out of the bays. */
+    @Test
+    void aPourReroutedToABayLowersNothing() {
+        TransportJob<String, String> back = pour(WATER_LINE, BAY, WATER_BUCKET, 500).withPicked(500)
+                .withTarget(OTHER_BAY, LocationKind.STORAGE);
+        PourLedger<String, String, String> ledger = PourLedger.of(List.of(waterLine(750)), List.of(back));
+        assertEquals(750L, ledger.owedFluid(WATER), "the fluid on its way back is no part of the line");
+        assertEquals(0L, ledger.inFlight(WATER_LINE));
+        assertEquals(0L, ledger.inboundAt(STATION, WATER));
     }
 
     @Test

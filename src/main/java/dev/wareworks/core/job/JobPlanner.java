@@ -352,6 +352,10 @@ public final class JobPlanner<K, L> {
 
         for (PlannerInput.SupplyNeed<K, L> supply : input.supplies()) {
             long need = supply.remaining() - Math.max(0L, input.reservations().committedToRequest(supply.id()));
+            // A pour reserves nothing in the item ledger (issue #70): what its line already has in flight is counted
+            // here, so a tank line whose whole remainder is on its way is no work rather than work without a reason.
+            if (supply.poured())
+                need -= Math.max(0L, input.tankSupply().inFlight(supply.id()));
             if (need <= 0)
                 continue;
             work = true;
@@ -754,7 +758,8 @@ public final class JobPlanner<K, L> {
      * <li>No crane with a tank serves this plan ({@link PlannerInput.TankSupply#canPour()}):
      * {@link NoJobReason#NO_TANK_CRANE}. The line waits; it never turns into a bucket line. The same when no serving
      * tank takes any of the line's fluid ({@link PlannerInput.TankSupply#tankRoom}: a tank holding another fluid).</li>
-     * <li>What the line still needs net of what is in flight for it; nothing left, no job and no reason.</li>
+     * <li>{@code need} is already net of what is in flight for the line ({@link #plan}'s supply pass), so a line whose
+     * whole remainder is on its way never gets here.</li>
      * <li>The station: unavailable is {@link NoJobReason#LOCATION_UNAVAILABLE}; no compartment left for the fluid
      * (exactly {@code -1}) is {@link NoJobReason#STATION_TANK_BOUND}; no room in it is
      * {@link NoJobReason#PRODUCTION_FULL}.</li>
@@ -775,9 +780,7 @@ public final class JobPlanner<K, L> {
             reasons.add(NoJobReason.NO_TANK_CRANE);
             return Optional.empty();
         }
-        long open = need - Math.max(0L, tanks.inFlight(supply.id()));
-        if (open <= 0)
-            return Optional.empty();
+        long open = need;
         L station = supply.station();
         if (!input.available().test(station)) {
             reasons.add(NoJobReason.LOCATION_UNAVAILABLE);

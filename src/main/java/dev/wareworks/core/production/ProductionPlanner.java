@@ -265,7 +265,7 @@ public final class ProductionPlanner {
             long best = 0L;
             for (StationPattern<K, L> maker : patterns)
                 best = Math.max(best, ProduciblePlanner.producibleAmount(maker.pattern(), snapshot, input.choices(),
-                        input.fluids()));
+                        input.fluids(), routesAt(input, maker.station())));
             producible.put(candidate, best);
             makers.add(candidate);
         }
@@ -273,6 +273,11 @@ public final class ProductionPlanner {
         found = List.copyOf(makers);
         byChoice.put(choice, found);
         return found;
+    }
+
+    /** How the fluid cells of a pattern at {@code station} are delivered, as this plan routes them (issue #70). */
+    private static <K, L> ProduciblePlanner.FluidRoutes routesAt(ProductionPlanInput<K, L> input, L station) {
+        return ProduciblePlanner.FluidRoutes.at(station, input.fluidRouting(), input.stationResidue());
     }
 
     private static <K, L> List<StationPattern<K, L>> rank(ProductionPlanInput<K, L> input, K key) {
@@ -284,7 +289,8 @@ public final class ProductionPlanner {
                 continue;
             candidates.add(candidate);
             producible.put(candidate,
-                    ProduciblePlanner.producibleAmount(candidate.pattern(), snapshot, input.choices(), input.fluids()));
+                    ProduciblePlanner.producibleAmount(candidate.pattern(), snapshot, input.choices(), input.fluids(),
+                            routesAt(input, candidate.station())));
         }
         if (candidates.size() > 1) {
             // A stable sort, so the head is "the best, ties by aisle order" and the tail keeps aisle order too.
