@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.simibubi.create.AllFluids;
 
@@ -422,6 +423,68 @@ public final class CraneTankPlanGameTests {
     }
 
     /**
+     * Review fix: a tank crane that cannot take a job is a planned wait only while a pour of the line could otherwise be
+     * planned. The only tank crane stands (motor off) and the bays hold no water at all: the line's deadline runs and
+     * the order times out, however long the crane stands.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = TIMEOUT_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void tanklinewithoutfluidtimesoutwhilethetankcranestands(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.productionOrderTimeoutTicks, SHORT_ORDER_TIMEOUT);
+        AisleFixture aisle = warehouse(helper, true);
+        AtomicReference<UUID> order = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    aisle.motor().generatedSpeed.setValue(0);
+                    helper.assertValueEqual(aisle.controller().tankBayFluid(WATER), 0L, "no water in any bay");
+                })
+                .thenWaitUntil(() -> helper.assertFalse(aisle.dock().canAcceptJob(), "the tank crane stands"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> tankOnly = tankOnlyOrder(STATION_RACK, 500,
+                            helper.getLevel().getGameTime() + SHORT_ORDER_TIMEOUT);
+                    order.set(tankOnly.id());
+                    helper.assertTrue(aisle.controller().addProductionOrderForTest(tankOnly), "a tank line of 500 mB");
+                    helper.assertFalse(aisle.controller().tankWaits().contains(tankOnly.id()),
+                            "no water to pour: not a planned wait");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(onlyOrder(helper, aisle).state(),
+                        ProductionOrderState.TIMED_OUT, "the order times out"))
+                .thenExecute(() -> helper.assertValueEqual(onlyOrder(helper, aisle).id(), order.get(), "that order"))
+                .thenSucceed();
+    }
+
+    /**
+     * The control of {@link #tanklinewithoutfluidtimesoutwhilethetankcranestands}: the same standing tank crane with water
+     * in the bay is a planned wait, and the order is still waiting at twice its short deadline.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = TIMEOUT_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void tanklinewaitswhilethetankcranestands(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.productionOrderTimeoutTicks, SHORT_ORDER_TIMEOUT);
+        AisleFixture aisle = warehouse(helper, true);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    fill(helper, bayAt(helper, aisle, BAY_RACK), Fluids.WATER, 1000);
+                    aisle.motor().generatedSpeed.setValue(0);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(aisle.controller().tankBayFluid(WATER), 1000L, "the water is indexed");
+                    helper.assertFalse(aisle.dock().canAcceptJob(), "the tank crane stands");
+                })
+                .thenExecute(() -> helper.assertTrue(aisle.controller().addProductionOrderForTest(tankOnlyOrder(
+                        STATION_RACK, 500, helper.getLevel().getGameTime() + SHORT_ORDER_TIMEOUT)),
+                        "a tank line of 500 mB"))
+                .thenIdle(2 * SHORT_ORDER_TIMEOUT)
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = onlyOrder(helper, aisle);
+                    helper.assertValueEqual(order.state(), ProductionOrderState.WAITING_FOR_INGREDIENTS,
+                            "a pour could be planned once the crane turns: it waits");
+                    helper.assertTrue(aisle.controller().tankWaits().contains(order.id()), "as a tank wait");
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Water residue in compartment 1 and a lava pour on its way to compartment 2 (its crane stopped on the way): a honey
      * line made now has no compartment ({@code tankStationRoom} answers −1), waits as a tank wait, and the only fluid
      * claimed at the station is lava.
@@ -541,6 +604,92 @@ public final class CraneTankPlanGameTests {
                 .thenExecute(() -> {
                     helper.assertTrue(largestPour.get() <= 250, "never more than the 250 mB left: " + largestPour);
                     helper.assertValueEqual(largestPour.get(), 250, "and exactly that");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Two tank cranes, one bay of 750 mB in the middle and two tank lines of 500 mB at stations at either end: the first
+     * pour planned reserves its 500 at the bay ({@link PourLedger#reservedAtBay}), so the second is sized to the 250
+     * left. While both are on their way the pours total exactly 750, no fluid is left to plan for the rest, which waits,
+     * and on every tick the unpicked pours never promise more than the bay holds. Item and fluid census exact throughout.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void twotanklinesshareonebay(GameTestHelper helper) {
+        MultiCraneGameTests.Line line = new MultiCraneGameTests.Line(3, 13);
+        BlockPos bayPos = line.rack(7, Side.LEFT);
+        helper.setBlock(bayPos, WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                .setValue(FluidBayBlock.FACING, MultiCraneGameTests.Line.away(Side.LEFT)));
+        MultiCraneGameTests.build(helper, line, true);
+        BlockPos west = line.rack(2, Side.RIGHT);
+        BlockPos east = line.rack(12, Side.RIGHT);
+        for (BlockPos station : List.of(west, east))
+            helper.setBlock(station, WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState()
+                    .setValue(WarehouseProductionBlock.FACING, Direction.NORTH));
+        if (!MultiCraneGameTests.severalCranes()) {
+            MultiCraneGameTests.assertLegacy(helper, line);
+            return;
+        }
+        StackerCraneBlockEntity one = MultiCraneGameTests.crane(helper, line.dock());
+        StackerCraneBlockEntity two = MultiCraneGameTests.crane(helper, line.memberDock());
+        AtomicReference<Map<ItemKey, Long>> items = new AtomicReference<>();
+        Map<FluidKey, Long> fluid = FluidCensus.of();
+        AtomicReference<RackPosition> bayRack = new AtomicReference<>();
+        Set<Integer> pairs = new HashSet<>();
+        AtomicLong restAtPair = new AtomicLong(-1L);
+        AtomicLong owedAtPair = new AtomicLong(-1L);
+        helper.onEachTick(() -> {
+            if (items.get() == null)
+                return;
+            ItemCensus.assertEquals(helper, items.get(), "no item moves");
+            FluidCensus.assertEquals(helper, fluid, "the water is in the bay or a tank");
+            FluidBayBlockEntity bay = bayEntity(helper, bayPos);
+            List<TransportJob<ItemKey, RackPosition>> unpicked = new ArrayList<>();
+            for (StackerCraneBlockEntity crane : List.of(one, two))
+                crane.currentJob().filter(job -> job.type() == JobType.POUR && !job.picked()
+                        && job.source().equals(bayRack.get())).ifPresent(unpicked::add);
+            int promised = unpicked.stream().mapToInt(TransportJob::plannedAmount).sum();
+            helper.assertTrue(promised <= bay.millibuckets(), "the pours on their way promise no more than the bay"
+                    + " holds: " + promised + " > " + bay.millibuckets());
+            for (TransportJob<ItemKey, RackPosition> job : unpicked)
+                helper.assertTrue(job.plannedAmount() <= 500, "no pour is larger than its line: " + job);
+            if (unpicked.size() == 2 && pairs.isEmpty()) {
+                pairs.add(promised);
+                WarehouseControllerBlockEntity controller = MultiCraneGameTests.controller(helper, line);
+                restAtPair.set(controller.tankBayFluid(WATER));
+                owedAtPair.set(controller.pourLedger().owedFluid(WATER));
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> MultiCraneGameTests.assertReady(helper, line))
+                .thenExecute(() -> {
+                    one.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    two.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    for (BlockPos station : List.of(west, east))
+                        setMudPattern(helper, MultiCraneGameTests.productionAt(helper, station));
+                    fill(helper, bayEntity(helper, bayPos), Fluids.WATER, 750);
+                    FluidCensus.change(fluid, WATER, 750);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(MultiCraneGameTests.controller(helper, line)
+                        .availableFluid(WATER), 750L, "indexed"))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = MultiCraneGameTests.controller(helper, line);
+                    bayRack.set(controller.locationAt(helper.absolutePos(bayPos)).orElseThrow().position());
+                    long deadline = helper.getLevel().getGameTime() + 100_000L;
+                    for (BlockPos station : List.of(west, east)) {
+                        RackPosition rack = controller.locationAt(helper.absolutePos(station)).orElseThrow()
+                                .position();
+                        helper.assertTrue(controller.addProductionOrderForTest(tankOnlyOrder(rack, 500, deadline)),
+                                "a tank line of 500 mB at " + rack);
+                    }
+                    helper.assertValueEqual(controller.pourLedger().owedFluid(WATER), 1000L, "1000 mB owed");
+                    items.set(ItemCensus.take(helper));
+                })
+                .thenWaitUntil(() -> helper.assertFalse(pairs.isEmpty(), "both tank cranes pour at once"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(pairs, Set.of(750), "the two pours total the bay's 750 mB");
+                    helper.assertValueEqual(restAtPair.get(), 0L, "nothing is left to plan for the rest");
+                    helper.assertValueEqual(owedAtPair.get(), 1000L, "both lines still owe all of it");
                 })
                 .thenSucceed();
     }
@@ -876,6 +1025,15 @@ public final class CraneTankPlanGameTests {
                         FluidRoute.TANK));
         return new ProductionOrder<>(UUID.randomUUID(), station, MUD, dirt, lines,
                 ProductionOrderState.WAITING_FOR_INGREDIENTS, Long.MAX_VALUE / 2, 0L, 0L, Optional.empty(), 0L, false,
+                Optional.empty(), Optional.empty(), 0);
+    }
+
+    /** A mud order made by hand whose only line is a tank line of {@code mb} of water, due at {@code deadline}. */
+    private static ProductionOrder<ItemKey, RackPosition> tankOnlyOrder(RackPosition station, int mb, long deadline) {
+        List<SupplyLine<ItemKey>> lines = List.of(new SupplyLine<>(UUID.randomUUID(), WATER_BUCKET, mb, 0,
+                Optional.empty(), Optional.of(WATER_ID), FluidRoute.TANK));
+        return new ProductionOrder<>(UUID.randomUUID(), station, MUD, Math.max(1, mb / 250), lines,
+                ProductionOrderState.WAITING_FOR_INGREDIENTS, deadline, 0L, 0L, Optional.empty(), 0L, false,
                 Optional.empty(), Optional.empty(), 0);
     }
 

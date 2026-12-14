@@ -4634,7 +4634,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * Server: the open orders whose tank line waits for a reason that is planned, not a fault (issue #70, ADR-093): no
      * crane with a tank ({@code NO_TANK_CRANE}), no tank crane that can take a job now (not turning, overloaded or
-     * busy), both compartments of the station bound to or claimed by other fluids ({@code STATION_TANK_BOUND}), or a
+     * busy) while a pour of the line could otherwise be planned (fluid left in a bay after every reservation and room at
+     * the station), both compartments of the station bound to or claimed by other fluids ({@code STATION_TANK_BOUND}), or a
      * pour crane waiting at the station's full compartment. Their deadline does not run
      * ({@link ProductionOrders#timeOut(long, long, Set)}), as a paused selector order's does not.
      */
@@ -4655,6 +4656,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                         .ifPresent(waitingAtStation::add);
         }
         PourLedger<ItemKey, FluidKey, RackPosition> ledger = null;
+        FillLedger<ItemKey, FluidKey, RackPosition> fills = null;
         Set<UUID> waits = new HashSet<>();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
             if (order.state() != ProductionOrderState.WAITING_FOR_INGREDIENTS)
@@ -4662,13 +4664,24 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             for (SupplyLine<ItemKey> line : order.lines()) {
                 if (!line.isTank() || line.isComplete())
                     continue;
-                boolean blocked = !anyTank || !freeTank || waitingAtStation.contains(line.id());
+                boolean blocked = !anyTank || waitingAtStation.contains(line.id());
                 if (!blocked) {
                     Optional<FluidKey> fluid = tankFluidOf(line);
                     if (fluid.isPresent()) {
                         if (ledger == null)
                             ledger = pourLedger();
-                        blocked = tankStationRoom(order.station(), fluid.get(), ledger) < 0L;
+                        long room = tankStationRoom(order.station(), fluid.get(), ledger);
+                        // No tank crane free now is a planned wait only while a pour of this line is on its way
+                        // or could otherwise be planned: fluid left in a bay after every reservation and a
+                        // compartment for it. A line whose fluid is gone is a fault, and its deadline runs however
+                        // busy the tank cranes are (review fix).
+                        if (room < 0L) {
+                            blocked = true;
+                        } else if (!freeTank) {
+                            if (fills == null)
+                                fills = fillLedger();
+                            blocked = ledger.inFlight(line.id()) > 0L || netBayFluid(fluid.get(), fills, ledger) > 0L;
+                        }
                     }
                 }
                 if (blocked) {
@@ -4678,6 +4691,25 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
         }
         return waits;
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the bays hold beyond every reservation on them (bucket fills of
+     * {@link FillLedger#reservedAtBay} and pours of {@link PourLedger#reservedAtBay}): what a new pour could still take,
+     * as {@code CraneDispatch}'s tank supply offers it to the planner. Server; GameTests read it too.
+     */
+    public long tankBayFluid(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        return netBayFluid(fluid, fillLedger(), pourLedger());
+    }
+
+    private long netBayFluid(FluidKey fluid, FillLedger<ItemKey, FluidKey, RackPosition> fills,
+            PourLedger<ItemKey, FluidKey, RackPosition> pours) {
+        long net = 0L;
+        for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
+            net += Math.max(0L, entry.count() - fills.reservedAtBay(entry.location())
+                    - pours.reservedAtBay(entry.location()));
+        return net;
     }
 
     /**
