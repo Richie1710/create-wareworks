@@ -47,6 +47,16 @@ public final class WareworksPartialModels {
     public static final PartialModel CRANE_BEACON_GLOW = block("beacon_glow");
     /** The additive beam the turning beacon throws both ways, stretched to length by the renderer. */
     public static final PartialModel CRANE_BEACON_BEAM = block("beacon_beam");
+    /** Crane Fluid Tank (issue #70): the flat tank with its window across the chassis front. */
+    public static final PartialModel CRANE_TANK_SHELL = block("tank_shell");
+    /** The tank's hose from the tank round the chassis to the mast foot. */
+    public static final PartialModel CRANE_TANK_HOSE_BASE = block("tank_hose_base");
+    /** One block of the tank's hose up the mast to the carriage, scaled like the hoist belt. */
+    public static final PartialModel CRANE_TANK_HOSE = block("tank_hose");
+    /** The hose segment of an arm stage, drawn once on each stage. */
+    public static final PartialModel CRANE_TANK_HOSE_ARM = block("tank_hose_arm");
+    /** The nozzle at the grabber, moving with the inner stage. */
+    public static final PartialModel CRANE_TANK_NOZZLE = block("tank_nozzle");
 
     /**
      * The deck of a pallet ({@link PalletRenderer}): wooden top boards on three runners, 3 px tall and a block wide,

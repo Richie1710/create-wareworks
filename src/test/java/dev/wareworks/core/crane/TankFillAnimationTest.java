@@ -43,6 +43,28 @@ class TankFillAnimationTest {
     }
 
     @Test
+    void aPourMovesOnlyWhatTheStationTakes() {
+        assertEquals(750, TankFillAnimation.pouredMb(750, 2000), "room for all of it");
+        assertEquals(200, TankFillAnimation.pouredMb(750, 200), "a full station takes only 200 of 750");
+        assertEquals(0, TankFillAnimation.pouredMb(750, 0), "no room: nothing falls");
+        assertEquals(750, TankFillAnimation.pouredMb(750, TankFillAnimation.UNKNOWN_ROOM),
+                "a target the client cannot see: the whole held amount");
+        assertEquals(0, TankFillAnimation.pouredMb(-5, 2000), "nothing held, nothing poured");
+    }
+
+    @Test
+    void aPartialPourEndsAtWhatIsLeftInTheTank() {
+        // fullstationmakesthecranewait: 750 held, the station takes 200, 550 stay in the tank.
+        int poured = TankFillAnimation.pouredMb(750, 200);
+        int lastPourFrame = TankFillAnimation.shownMb(750, poured, false, true, TRANSFER - 1, TRANSFER, 1.0F);
+        int firstSyncedFrame = TankFillAnimation.shownMb(550, 0, false, false, 0, TRANSFER, 0.0F);
+        assertEquals(550, lastPourFrame, "the level stops where the pour stops");
+        assertEquals(lastPourFrame, firstSyncedFrame, "no jump back up once the 550 are synced");
+        assertEquals(650, TankFillAnimation.shownMb(750, poured, false, true, TRANSFER / 2, TRANSFER, 0.0F),
+                "half of the 200 at half the phase");
+    }
+
+    @Test
     void endOfPhaseMatchesTheSyncedResult() {
         // Pumping 750 onto 500: the last frame of the phase and the first idle frame with the synced 1250 agree.
         int lastPumpFrame = TankFillAnimation.shownMb(500, 750, true, false, TRANSFER - 1, TRANSFER, 1.0F);

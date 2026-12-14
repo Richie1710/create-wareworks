@@ -332,6 +332,14 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     @Nullable
     private List<DrawnLamps> drawn;
     private int drawnCount;
+    /** The last frame's tank draw record, kept while {@link #recordingDrawn} (dev hook, issue #70). */
+    @Nullable
+    private DrawnTank lastDrawnTank;
+    /**
+     * Client: the game time at which the synced phase last changed, so the tank's fill animation knows how far a pump
+     * or pour has run (the phase's ticks are not synced). Never saved.
+     */
+    private long clientPhaseSince;
     /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
      * visual — never saved, never synced — and the only thing that can turn the wheels correctly now that
@@ -2012,6 +2020,16 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         return true;
     }
 
+    /**
+     * Client: how many ticks the synced phase has run, counted from the packet that brought it (0 on a server, and for
+     * a pose shown without one). The tank's fill animation reads it ({@code TankFillAnimation}).
+     */
+    public int clientPhaseTicks() {
+        if (level == null || !level.isClientSide)
+            return 0;
+        return (int) Math.max(0L, Math.min(Integer.MAX_VALUE, level.getGameTime() - clientPhaseSince));
+    }
+
     /** Whether the tank, rather than the beacon, comes out first: it is fitted and was fitted last (or alone). */
     boolean tankComesOutFirst() {
         return hasTank() && (tankFittedLast || beacon.isEmpty());
@@ -2257,6 +2275,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      */
     private void readClientCrane(CompoundTag syncTag) {
         CraneState<ItemKey, RackPosition> synced = CranePersistence.readSync(syncTag, restingYaw());
+        if (!clientSynced || synced.phase() != craneState.phase())
+            clientPhaseSince = level == null ? 0L : level.getGameTime();
         CranePose own = craneState.pose();
         if (!clientSynced || CraneResync.diverges(own, synced.pose(), currentSpeeds())) {
             craneState = synced;
@@ -2408,13 +2428,14 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         return drawnCount;
     }
 
-    /** Forgets the recorded frames and starts recording. */
+    /** Forgets the recorded frames and starts recording, the lamps' frames and the tank's last one. */
     public void resetDrawn() {
         recordingDrawn = true;
         if (drawn == null)
             drawn = new ArrayList<>();
         drawn.clear();
         drawnCount = 0;
+        lastDrawnTank = null;
     }
 
     /** Stops recording and drops what was kept, so nothing is built per frame any more. */
@@ -2422,5 +2443,29 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         recordingDrawn = false;
         drawn = null;
         drawnCount = 0;
+        lastDrawnTank = null;
+    }
+
+    /**
+     * What the renderer drew of the Crane Fluid Tank in one frame (dev hook, issue #70): whether a tank was drawn at all,
+     * the fluid in its window (none for an empty tank), the millibuckets the fill level was drawn for (the animated
+     * amount while pumping or pouring, {@code TankFillAnimation#shownMb}) and the level's game time of the frame.
+     */
+    public record DrawnTank(boolean drawn, @Nullable FluidKey fluid, int shownMb, long gameTime) {
+    }
+
+    /**
+     * Render thread only: the renderer drew {@code tank} in one frame; kept, as the last frame, once a watcher has
+     * called {@link #resetDrawn()}, never before.
+     */
+    public void recordDrawnTank(DrawnTank tank) {
+        if (recordingDrawn)
+            lastDrawnTank = tank;
+    }
+
+    /** The tank of the last frame drawn since {@link #resetDrawn()}, or {@code null} before the first. */
+    @Nullable
+    public DrawnTank lastDrawnTank() {
+        return lastDrawnTank;
     }
 }

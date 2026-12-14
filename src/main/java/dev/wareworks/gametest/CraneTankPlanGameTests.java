@@ -18,6 +18,7 @@ import com.simibubi.create.AllFluids;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
+import dev.wareworks.content.controller.ControllerGoggleSummary;
 import dev.wareworks.content.controller.ControllerStatus;
 import dev.wareworks.content.controller.PourLedger;
 import dev.wareworks.content.controller.RequestResult;
@@ -49,6 +50,8 @@ import dev.wareworks.core.warehouse.FluidRoute;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
+import dev.wareworks.util.WareworksLang;
+import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -56,6 +59,8 @@ import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -329,6 +334,31 @@ public final class CraneTankPlanGameTests {
     // --- planned waits -------------------------------------------------------------------------------------------------
 
     /**
+     * The controller's goggles name a fluid line's planned wait (issue #70): after an observation the synced summary
+     * carries it, through a save-format round trip, and one of the planning lines is "Last planning: {@code reason}",
+     * also while the first reason of the run is the {@code NOT_IN_STOCK} of the request waiting for the product.
+     */
+    private static void assertGogglesName(GameTestHelper helper, WarehouseControllerBlockEntity controller,
+            NoJobReason reason) {
+        controller.onGoggleObserved();
+        CompoundTag synced = new CompoundTag();
+        controller.summary().write(synced);
+        ControllerGoggleSummary shown = ControllerGoggleSummary.read(synced);
+        helper.assertTrue(shown.planReasons().contains(reason),
+                "the goggles carry " + reason + ": " + shown.planReasons() + " (last " + shown.lastPlanReason() + ")");
+        String lastPlanKey = Wareworks.ID + "." + WareworksLang.GOGGLES_LAST_PLAN;
+        String reasonKey = Wareworks.ID + "." + WareworksLang.noJobReasonKey(reason);
+        boolean named = false;
+        for (LangBuilder line : WarehouseControllerBlockEntity.planLines(shown)) {
+            if (line.component().getContents() instanceof TranslatableContents outer && outer.getKey().equals(lastPlanKey)
+                    && outer.getArgs().length == 1 && outer.getArgs()[0] instanceof Component argument
+                    && argument.getContents() instanceof TranslatableContents inner && inner.getKey().equals(reasonKey))
+                named = true;
+        }
+        helper.assertTrue(named, "a goggle line reads " + lastPlanKey + " with " + reasonKey);
+    }
+
+    /**
      * The last tank is taken out right after a tank line was made: the line waits with {@code NO_TANK_CRANE}, no fill
      * trip is ever planned for it, and the order does not time out for twice the short timeout. A tank fitted again is
      * sent with a pour within {@value #POUR_WITHIN} ticks.
@@ -356,6 +386,7 @@ public final class CraneTankPlanGameTests {
                     helper.assertTrue(aisle.dock().currentJob().isEmpty(), "then nothing");
                     helper.assertTrue(aisle.controller().lastPlanReasons().contains(NoJobReason.NO_TANK_CRANE),
                             "the planner names the missing tank crane: " + aisle.controller().lastPlanReasons());
+                    assertGogglesName(helper, aisle.controller(), NoJobReason.NO_TANK_CRANE);
                 })
                 .thenIdle(2 * SHORT_ORDER_TIMEOUT)
                 .thenExecute(() -> {
@@ -403,6 +434,7 @@ public final class CraneTankPlanGameTests {
                     helper.assertTrue(aisle.dock().currentJob().isEmpty(), "then nothing");
                     helper.assertTrue(aisle.controller().lastPlanReasons().contains(NoJobReason.STATION_TANK_BOUND),
                             "the planner names the bound station: " + aisle.controller().lastPlanReasons());
+                    assertGogglesName(helper, aisle.controller(), NoJobReason.STATION_TANK_BOUND);
                 })
                 .thenIdle(2 * SHORT_ORDER_TIMEOUT)
                 .thenExecute(() -> {

@@ -13,14 +13,30 @@ import dev.wareworks.core.job.TankTrip;
  * transfer is exactly the animation's end value: no jump and nothing counted twice.
  */
 public final class TankFillAnimation {
+    /** {@link #pouredMb}'s room for a pour target the client cannot see: the whole held amount is shown poured. */
+    public static final int UNKNOWN_ROOM = -1;
+
     private TankFillAnimation() {
+    }
+
+    /**
+     * The millibuckets a pour really moves, the {@code jobMb} to pass to {@link #shownMb} while pouring: the pour puts
+     * in what fits and keeps the rest ({@code CraneExecution#performPour}), so a station with room for 200 of 750 lowers
+     * the drawn level by 200, not by 750, and the level never jumps back up when the 550 left are synced.
+     *
+     * @param heldMb what the tank holds before the pour
+     * @param roomMb what the target takes of the fluid, or {@link #UNKNOWN_ROOM} (any negative value)
+     */
+    public static int pouredMb(int heldMb, int roomMb) {
+        int held = Math.max(0, heldMb);
+        return roomMb < 0 ? held : Math.min(held, roomMb);
     }
 
     /**
      * The millibuckets to draw.
      *
      * @param savedMb       what the tank holds as last synced (before the transfer while the phase runs)
-     * @param jobMb         what the phase moves: the planned pump, or the held amount being poured
+     * @param jobMb         what the phase moves: the planned pump, or what the pour moves ({@link #pouredMb})
      * @param pumping       the crane is in the {@code PICK} phase of a pour trip
      * @param pouring       the crane is in the {@code DROP} phase of a pour trip
      * @param phaseTicks    ticks the phase has run

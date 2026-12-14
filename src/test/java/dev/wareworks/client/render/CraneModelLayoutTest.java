@@ -56,12 +56,21 @@ class CraneModelLayoutTest {
             "hoist_belt", "carriage", "arm_outer", "arm_inner", "grabber");
     /** The crane lights' solid parts (issue #65); their glows and the beam are additive overlays, not layout parts. */
     private static final List<String> LIGHT_PARTIALS = List.of("status_lamp", "beacon_mount", "beacon_dome");
+    /**
+     * The Crane Fluid Tank's parts (issue #70), drawn only while a tank is fitted: the tank, the hose from it to the
+     * mast foot, one block of hose up the mast, one hose segment per arm stage and the nozzle at the grabber.
+     */
+    private static final List<String> TANK_PARTIALS = List.of("tank_shell", "tank_hose_base", "tank_hose",
+            "tank_hose_arm", "tank_nozzle");
     /** Every partial of the crane that is a solid part of the machine. */
-    private static final List<String> PARTIALS = Stream.concat(MACHINE_PARTIALS.stream(), LIGHT_PARTIALS.stream())
-            .toList();
+    private static final List<String> PARTIALS = Stream.of(MACHINE_PARTIALS, LIGHT_PARTIALS, TANK_PARTIALS)
+            .flatMap(List::stream).toList();
     /** Parts that stand in the aisle block while the crane travels (the arm retracted). */
     private static final List<String> AISLE_PARTS = List.of("base", "mast_segment", "mast_top", "hoist_belt", "carriage",
-            "arm_outer", "arm_inner", "grabber", "status_lamp", "beacon_mount", "beacon_dome");
+            "arm_outer", "arm_inner", "grabber", "status_lamp", "beacon_mount", "beacon_dome", "tank_shell",
+            "tank_hose_base", "tank_hose", "tank_hose_arm", "tank_nozzle");
+    /** Lift heights the tank's hose up the mast is checked at, in blocks (a mast of eight). */
+    private static final double[] LIFTS = {0.0, 0.25, 0.5, 1.0, 2.75, 4.0, 7.0};
     /** The beacon's parts in the mast cap's frame: the solid ones and the additive glow around the dome. */
     private static final List<String> BEACON_PARTS = List.of("beacon_mount", "beacon_dome", "beacon_glow");
     /** The beacon's additive overlays, which declare a render type because their texels are half see-through. */
@@ -532,6 +541,7 @@ class CraneModelLayoutTest {
             case "mast_segment" -> CraneModelLayout.MAST_BASE_Y_PX;
             case "mast_top", "beacon_mount", "beacon_dome" -> (float) CraneModelLayout.mastTopY(1) * BLOCK;
             case "hoist_belt" -> CraneModelLayout.CARRIAGE_TOP_Y_PX;
+            case "tank_hose" -> CraneModelLayout.TANK_HOSE_BASE_Y_PX;
             default -> 0.0F;
         };
     }
@@ -795,6 +805,286 @@ class CraneModelLayoutTest {
         assertEquals(CraneModelLayout.STATUS_LAMP_X_PX, (min(lamp, X) + max(lamp, X)) / 2.0F, EPSILON);
         assertEquals(CraneModelLayout.STATUS_LAMP_Y_PX, (min(lamp, Y) + max(lamp, Y)) / 2.0F, EPSILON);
         assertEquals(CraneModelLayout.STATUS_LAMP_Z_PX, (min(lamp, Z) + max(lamp, Z)) / 2.0F, EPSILON);
+    }
+
+    // --- Crane Fluid Tank (issue #70, design §5.6) ---------------------------------------------------------------------
+
+    /**
+     * <b>The tank lies in front of the base, under the carriage</b> (placement A): every element from the drive cog's
+     * front to the chassis front, between the rail head and the chassis top, inside the turn sweep, clear of the wheels,
+     * the buffers, the status lamp and the drive cog in its tank position, and clear of the carriage and every arm stage
+     * resting at level 0 at every extension on both sides. The layout's numbers are the model's, and the fluid window
+     * is the hole in its front.
+     */
+    @Test
+    void theTankSitsInFrontOfTheBaseUnderTheCarriage() throws IOException {
+        List<Box> tank = boxes("tank_shell");
+        Box chassis = boxes("base").stream().filter(box -> box.name().equals("chassis")).findFirst().orElseThrow();
+        assertEquals(CraneModelLayout.TANK_MIN_X_PX, min(tank, X), EPSILON);
+        assertEquals(CraneModelLayout.TANK_MAX_X_PX, max(tank, X), EPSILON);
+        assertEquals(CraneModelLayout.TANK_MIN_Y_PX, min(tank, Y), EPSILON);
+        assertEquals(CraneModelLayout.TANK_MAX_Y_PX, max(tank, Y), EPSILON);
+        assertEquals(CraneModelLayout.TANK_MIN_Z_PX, min(tank, Z), EPSILON);
+        assertEquals(CraneModelLayout.TANK_MAX_Z_PX, max(tank, Z), EPSILON);
+        double cogFront = CraneModelLayout.DRIVE_COG_Z_PX
+                - CraneModelLayout.DRIVE_COG_MODEL_HALF_DEPTH_PX * CraneModelLayout.DRIVE_COG_SCALE;
+        for (Box box : tank) {
+            assertTrue(box.max(Z) <= chassis.min(Z) + EPSILON, box + " reaches behind the chassis front");
+            assertTrue(box.min(Z) >= cogFront - EPSILON, box + " makes the crane longer than its drive cog does");
+            assertTrue(box.max(Y) <= CraneModelLayout.CHASSIS_TOP_PX + EPSILON, box + " rises over the chassis top");
+            assertTrue(box.min(Y) >= CraneModelLayout.RAIL_TOP_PX - EPSILON, box + " hangs into the rail");
+            assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
+        }
+        List<Box> fixed = new ArrayList<>(placedWheels());
+        fixed.addAll(boxes("base"));
+        fixed.addAll(boxes("status_lamp"));
+        fixed.add(driveCogBox(true));
+        assertNoOverlap(tank, fixed);
+        assertNoOverlap(tank, carriageAndArmAtEveryExtension(0.0F));
+        assertNoSharedFacePlanes(tank, boxes("base"));
+        // The window: the fluid box lies inside the tank's outline, in the hole of its front, touching no element.
+        Box fluid = new Box("tank", "fluid", new float[] {CraneModelLayout.TANK_FLUID_MIN_X_PX,
+                CraneModelLayout.TANK_FLUID_MIN_Y_PX, CraneModelLayout.TANK_FLUID_MIN_Z_PX},
+                new float[] {CraneModelLayout.TANK_FLUID_MAX_X_PX, CraneModelLayout.TANK_FLUID_MAX_Y_PX,
+                        CraneModelLayout.TANK_FLUID_MAX_Z_PX}, false, Set.of());
+        assertNoOverlap(List.of(fluid), tank);
+        Box window = new Box("tank", "window", new float[] {fluid.min(X), fluid.min(Y), CraneModelLayout.TANK_MIN_Z_PX},
+                new float[] {fluid.max(X), fluid.max(Y), fluid.min(Z)}, false, Set.of());
+        assertNoOverlap(List.of(window), tank);
+        assertTrue(fluid.min(X) > min(tank, X) && fluid.max(X) < max(tank, X) && fluid.min(Y) > min(tank, Y)
+                && fluid.max(Y) < max(tank, Y), "the window has a frame all round");
+        assertEquals(CraneModelLayout.TANK_FLUID_MIN_Y_PX, CraneModelLayout.tankFluidTopPx(0, 4000), EPSILON);
+        assertEquals(CraneModelLayout.TANK_FLUID_MAX_Y_PX, CraneModelLayout.tankFluidTopPx(4000, 4000), EPSILON);
+        assertEquals((CraneModelLayout.TANK_FLUID_MIN_Y_PX + CraneModelLayout.TANK_FLUID_MAX_Y_PX) / 2.0F,
+                CraneModelLayout.tankFluidTopPx(2000, 4000), EPSILON, "the level is proportional to the amount");
+        // The cog on top of the tank keeps its sweep (only its height changes) and stays below the carriage's top.
+        assertEquals(CraneModelLayout.DRIVE_COG_Y_PX, CraneModelLayout.driveCogY(false), EPSILON);
+        assertTrue(driveCogBox(true).min(Y) >= max(tank, Y), "the cog stands on the tank");
+    }
+
+    /** The status lamp, moved to the side for the tank, still faces the aisle direction and nothing covers its lens. */
+    @Test
+    void theStatusLampStillFacesTheAisle() throws IOException {
+        List<Box> lamp = boxes("status_lamp");
+        Box chassis = boxes("base").stream().filter(box -> box.name().equals("chassis")).findFirst().orElseThrow();
+        assertEquals(chassis.min(Z), min(lamp, Z), EPSILON, "the lens's front face is the chassis front plane");
+        assertEquals(chassis.max(X), max(lamp, X), EPSILON, "the lamp sits at the side, flush with the chassis");
+        List<Box> tankParts = new ArrayList<>(boxes("tank_shell"));
+        tankParts.addAll(boxes("tank_hose_base"));
+        tankParts.add(driveCogBox(true));
+        assertNoOverlap(lamp, tankParts);
+        // Nothing of the tank stands in front of the lens: no tank part shares its outline seen from the front.
+        for (Box part : tankParts) {
+            boolean inFront = part.min(Z) < min(lamp, Z) - EPSILON
+                    && Math.min(part.max(X), max(lamp, X)) - Math.max(part.min(X), min(lamp, X)) > EPSILON
+                    && Math.min(part.max(Y), max(lamp, Y)) - Math.max(part.min(Y), min(lamp, Y)) > EPSILON;
+            assertFalse(inFront, part + " covers the status lamp");
+        }
+    }
+
+    /**
+     * The hose's first run starts on the tank and ends under the mast run's foot at the mast's front east corner,
+     * inside the sweep and the chassis top, clear of the wheels, the drive cog, the lamp and the carriage at level 0.
+     */
+    @Test
+    void theHoseRunsFromTheTankToTheMast() throws IOException {
+        List<Box> base = boxes("tank_hose_base");
+        Box first = base.getFirst();
+        Box last = base.getLast();
+        assertTrue(touches(first, boxes("tank_shell")), first + " starts on the tank");
+        for (int i = 1; i < base.size(); i++)
+            assertTrue(touches(base.get(i), List.of(base.get(i - 1))), base.get(i) + " follows " + base.get(i - 1));
+        Box mastRun = boxes("tank_hose").getFirst().moved(0.0F, CraneModelLayout.TANK_HOSE_BASE_Y_PX, 0.0F);
+        assertTrue(mastRun.min(X) >= last.min(X) - EPSILON && mastRun.max(X) <= last.max(X) + EPSILON
+                && mastRun.min(Z) >= last.min(Z) - EPSILON && mastRun.max(Z) <= last.max(Z) + EPSILON,
+                "the mast run rises out of " + last);
+        assertTrue(last.max(Y) <= mastRun.min(Y) + EPSILON, last + " ends under the mast run");
+        Box mast = boxes("mast_segment").stream().filter(box -> box.name().equals("column_east")).findFirst()
+                .orElseThrow();
+        assertTrue(Math.abs(mastRun.max(X) - mast.max(X)) <= 1.0F && Math.abs(mastRun.max(Z) - mast.min(Z)) <= 1.0F,
+                "the mast run stands at the mast's front east corner");
+        for (Box box : base) {
+            assertTrue(box.max(Y) < CraneModelLayout.CHASSIS_TOP_PX, box + " shares the chassis top plane");
+            assertTrue(box.min(Y) >= CraneModelLayout.RAIL_TOP_PX, box + " hangs into the rail");
+            assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
+        }
+        List<Box> fixed = new ArrayList<>(placedWheels());
+        fixed.addAll(boxes("status_lamp"));
+        fixed.add(driveCogBox(true));
+        fixed.addAll(boxes("base").stream().filter(box -> !box.name().equals("chassis")).toList());
+        assertNoOverlap(base, fixed);
+        assertNoOverlap(base, carriageAndArmAtEveryExtension(0.0F));
+        assertNoSharedFacePlanes(base, boxes("base"));
+    }
+
+    /**
+     * The hose up the mast follows the carriage like the hoist belt: its pieces start on the chassis top and end at the
+     * carriage's bottom at every lift, under the carriage's outline, clear of the mast and the carriage.
+     */
+    @Test
+    void theHoseFollowsTheCarriageAtEveryLift() throws IOException {
+        List<Box> piece = boxes("tank_hose");
+        assertEquals(0.0F, min(piece, Y), EPSILON, "a hose piece starts at its bottom");
+        assertEquals(BLOCK, max(piece, Y), EPSILON, "a hose piece is one block");
+        List<Box> carriage = boxes("carriage");
+        for (double lift : LIFTS) {
+            double length = CraneModelLayout.tankHoseLength(lift) * BLOCK;
+            float bottom = CraneModelLayout.TANK_HOSE_BASE_Y_PX;
+            float carriageBottom = min(carriage, Y) + (float) lift * BLOCK;
+            assertEquals(carriageBottom, bottom + length, EPSILON, "the hose reaches the carriage at lift " + lift);
+            List<Box> run = new ArrayList<>();
+            for (Box box : piece)
+                run.add(new Box(box.model(), box.name(), new float[] {box.min(X), bottom, box.min(Z)},
+                        new float[] {box.max(X), (float) (bottom + length), box.max(Z)}, false, box.faces()));
+            for (Box box : run) {
+                assertTrue(box.min(X) >= min(carriage, X) && box.max(X) <= max(carriage, X) && box.min(Z) >= min(carriage, Z)
+                        && box.max(Z) <= max(carriage, Z), box + " ends under the carriage");
+                assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
+            }
+            assertNoOverlap(run, moved(carriage, 0.0F, (float) lift * BLOCK, 0.0F));
+            assertNoOverlap(run, carriageAndArmAtEveryExtension((float) lift * BLOCK));
+            for (int segment = 0; segment < 8; segment++)
+                assertNoOverlap(run, moved(boxes("mast_segment"), 0.0F, CraneModelLayout.MAST_BASE_Y_PX + segment * BLOCK,
+                        0.0F));
+        }
+        assertEquals(0.0, CraneModelLayout.tankHoseLength(0.0), EPSILON, "no hose at level 0");
+        assertEquals(0.0, CraneModelLayout.tankHoseLength(-1.0), EPSILON, "never negative");
+    }
+
+    /**
+     * One hose segment rides each arm stage: the outer stage's on its top, the inner stage's against its side, which
+     * ends at the nozzle. At every extension on both sides no segment enters a stage, the grabber, the carriage, the
+     * other segment or a held item, and both stay on their stage.
+     */
+    @Test
+    void theHoseFollowsTheArmAtEveryExtension() throws IOException {
+        List<Box> segment = boxes("tank_hose_arm");
+        Box outerStage = boxes("arm_outer").stream().filter(box -> box.name().equals("stage")).findFirst().orElseThrow();
+        Box innerStage = boxes("arm_inner").getFirst();
+        for (Box box : segment) {
+            assertEquals(outerStage.max(Y), box.min(Y), EPSILON, box + " lies on the outer stage's top");
+            assertTrue(box.min(X) >= outerStage.min(X) && box.max(X) <= outerStage.max(X) && box.min(Z) >= outerStage.min(Z)
+                    && box.max(Z) <= outerStage.max(Z), box + " stays on the outer stage");
+            Box inner = innerArmHose(box);
+            assertEquals(innerStage.min(Z), inner.max(Z), EPSILON, inner + " lies against the inner stage's side");
+            assertTrue(inner.min(X) >= innerStage.min(X) && inner.max(X) <= innerStage.max(X)
+                    && inner.min(Y) >= innerStage.min(Y) && inner.max(Y) <= innerStage.max(Y),
+                    inner + " stays beside the inner stage");
+            assertEquals(min(boxes("tank_nozzle"), X), inner.max(X), EPSILON, inner + " ends at the nozzle");
+        }
+        for (double extension : EXTENSIONS) {
+            float outer = (float) CraneModelLayout.outerStageOffset(extension) * BLOCK;
+            float inner = (float) CraneModelLayout.innerStageOffset(extension) * BLOCK;
+            List<Box> outerCopy = moved(segment, outer, 0.0F, 0.0F);
+            List<Box> innerCopy = moved(segment.stream().map(CraneModelLayoutTest::innerArmHose).toList(), inner, 0.0F, 0.0F);
+            List<Box> nozzle = moved(boxes("tank_nozzle"), inner, 0.0F, 0.0F);
+            List<Box> arm = new ArrayList<>(moved(boxes("arm_outer"), outer, 0.0F, 0.0F));
+            arm.addAll(moved(boxes("arm_inner"), inner, 0.0F, 0.0F));
+            arm.addAll(moved(boxes("grabber"), inner, 0.0F, 0.0F));
+            arm.addAll(moved(heldItemBoxes(), inner, 0.0F, 0.0F));
+            for (boolean left : new boolean[] {false, true}) {
+                List<Box> hoses = new ArrayList<>(outerCopy);
+                hoses.addAll(innerCopy);
+                List<Box> stages = arm;
+                List<Box> tip = nozzle;
+                if (left) {
+                    hoses = turnedHalfTurn(hoses);
+                    stages = turnedHalfTurn(arm);
+                    tip = turnedHalfTurn(nozzle);
+                }
+                assertNoOverlap(hoses, stages);
+                assertNoOverlap(hoses, boxes("carriage"));
+                assertNoOverlap(tip, boxes("carriage"));
+                assertNoOverlap(turnedOrNot(outerCopy, left), turnedOrNot(innerCopy, left));
+            }
+            assertNoSharedFacePlanes(outerCopy, moved(boxes("arm_outer"), outer, 0.0F, 0.0F));
+            assertNoSharedFacePlanes(innerCopy, moved(boxes("arm_inner"), inner, 0.0F, 0.0F));
+            assertNoSharedFacePlanes(outerCopy, boxes("carriage"));
+        }
+        assertPortClear(memberBoxes("warehouse_interface"), true, armSweep(1.0));
+    }
+
+    /** The nozzle moves with the grabber: inside its outline at every extension, touching neither it nor the stages. */
+    @Test
+    void theNozzleMovesWithTheGrabber() throws IOException {
+        List<Box> nozzle = boxes("tank_nozzle");
+        List<Box> grabber = boxes("grabber");
+        for (double extension : EXTENSIONS) {
+            float outer = (float) CraneModelLayout.outerStageOffset(extension) * BLOCK;
+            float inner = (float) CraneModelLayout.innerStageOffset(extension) * BLOCK;
+            List<Box> tip = moved(nozzle, inner, 0.0F, 0.0F);
+            List<Box> head = moved(grabber, inner, 0.0F, 0.0F);
+            for (Box box : tip) {
+                for (int axis = X; axis <= Z; axis++)
+                    assertTrue(box.min(axis) >= min(head, axis) - EPSILON && box.max(axis) <= max(head, axis) + EPSILON,
+                            box + " leaves the grabber's outline at extension " + extension);
+            }
+            assertNoOverlap(tip, head);
+            assertNoOverlap(tip, moved(boxes("arm_inner"), inner, 0.0F, 0.0F));
+            assertNoOverlap(tip, moved(boxes("arm_outer"), outer, 0.0F, 0.0F));
+            assertNoOverlap(tip, moved(heldItemBoxes(), inner, 0.0F, 0.0F));
+            assertNoSharedFacePlanes(tip, head);
+        }
+    }
+
+    /** The arm hose model moved onto the inner stage ({@link CraneModelLayout#ARM_HOSE_INNER_SHIFT_Z_PX}). */
+    private static Box innerArmHose(Box box) {
+        Box moved = box.moved(0.0F, 0.0F, CraneModelLayout.ARM_HOSE_INNER_SHIFT_Z_PX);
+        return new Box(box.model() + " (inner)", box.name(), moved.from(), moved.to(), false, box.faces());
+    }
+
+    private static List<Box> turnedOrNot(List<Box> boxes, boolean turn) {
+        return turn ? turnedHalfTurn(boxes) : boxes;
+    }
+
+    /**
+     * The drive cog's envelope, in front of the chassis or on top of a fitted tank: Create's cogwheel stood up facing
+     * the aisle, as wide and tall as its scaled diameter and as deep as its scaled plate.
+     */
+    private static Box driveCogBox(boolean tank) {
+        float half = CraneModelLayout.DRIVE_COG_MODEL_RADIUS_PX * CraneModelLayout.DRIVE_COG_SCALE;
+        float halfDepth = CraneModelLayout.DRIVE_COG_MODEL_HALF_DEPTH_PX * CraneModelLayout.DRIVE_COG_SCALE;
+        float y = CraneModelLayout.driveCogY(tank);
+        return new Box("drive_cog", tank ? "on the tank" : "on the chassis",
+                new float[] {CraneModelLayout.BLOCK_CENTER_PX - half, y - half, CraneModelLayout.DRIVE_COG_Z_PX - halfDepth},
+                new float[] {CraneModelLayout.BLOCK_CENTER_PX + half, y + half, CraneModelLayout.DRIVE_COG_Z_PX + halfDepth},
+                false, Set.of());
+    }
+
+    /** The carriage and its arm at {@code lift} px, at every extension, on the right side and turned for the left. */
+    private static List<Box> carriageAndArmAtEveryExtension(float lift) throws IOException {
+        List<Box> result = new ArrayList<>(moved(boxes("carriage"), 0.0F, lift, 0.0F));
+        for (double extension : EXTENSIONS) {
+            float outer = (float) CraneModelLayout.outerStageOffset(extension) * BLOCK;
+            float inner = (float) CraneModelLayout.innerStageOffset(extension) * BLOCK;
+            List<Box> arm = new ArrayList<>(moved(boxes("arm_outer"), outer, lift, 0.0F));
+            arm.addAll(moved(boxes("arm_inner"), inner, lift, 0.0F));
+            arm.addAll(moved(boxes("grabber"), inner, lift, 0.0F));
+            result.addAll(arm);
+            result.addAll(turnedHalfTurn(arm));
+        }
+        return result;
+    }
+
+    /** Whether {@code box} shares a volume or a face with any of {@code others}. */
+    private static boolean touches(Box box, List<Box> others) {
+        for (Box other : others) {
+            boolean touching = true;
+            for (int axis = X; axis <= Z; axis++) {
+                if (Math.min(box.max(axis), other.max(axis)) - Math.max(box.min(axis), other.min(axis)) < -EPSILON)
+                    touching = false;
+            }
+            if (touching)
+                return true;
+        }
+        return false;
+    }
+
+    private static void assertNoOverlap(List<Box> parts, List<Box> others) {
+        for (Box part : parts) {
+            for (Box other : others)
+                assertFalse(part.overlaps(other), part + " inside " + other);
+        }
     }
 
     /** {@code box} turned about the block's vertical centre line by any angle, as the envelope it can occupy. */
@@ -1864,6 +2154,10 @@ class CraneModelLayoutTest {
         boxes("arm_outer").forEach(box -> swept.add(sweptAlongArm(box, outerReach)));
         boxes("arm_inner").forEach(box -> swept.add(sweptAlongArm(box, innerReach)));
         boxes("grabber").forEach(box -> swept.add(sweptAlongArm(box, innerReach)));
+        // A tank crane's hose on both stages and its nozzle (issue #70) ride the same stages through the same ports.
+        boxes("tank_hose_arm").forEach(box -> swept.add(sweptAlongArm(box, outerReach)));
+        boxes("tank_hose_arm").forEach(box -> swept.add(sweptAlongArm(innerArmHose(box), innerReach)));
+        boxes("tank_nozzle").forEach(box -> swept.add(sweptAlongArm(box, innerReach)));
         float flatWidth = BLOCK * CraneModelLayout.ITEM_SCALE;
         float flatHeight = CraneModelLayout.FLAT_ITEM_THICKNESS_PX * CraneModelLayout.ITEM_SCALE;
         for (float x : CraneModelLayout.ITEM_SLOT_X_PX) {

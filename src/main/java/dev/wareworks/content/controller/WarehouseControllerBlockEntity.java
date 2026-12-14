@@ -8753,7 +8753,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 // method runs in exactly two places, neither of them a tick: an observation (throttled to one packet a
                 // second) and a naming click.
                 linkedDockEntity().map(dock -> dock.goggleInfo().withThroughput(dock.throughput())),
-                dispatch.lastReason(), craneRoster());
+                dispatch.lastReason(), ControllerGoggleSummary.tankWaitOf(dispatch.lastReasons(), dispatch.lastReason()),
+                craneRoster());
     }
 
     /**
@@ -8926,13 +8927,24 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             // is what it can afford, and not showing the held items keeps it to two.
             crane.addGoggleLines(tooltip, 2, false);
         });
-        shown.lastPlanReason().ifPresent(reason -> WareworksLang.lastPlan(reason).forGoggles(tooltip, 1));
+        // A fluid line's planned wait gets its own line when the request waiting for its product answers first
+        // (issue #70): "Last planning: no crane with a fluid tank can serve this fluid line".
+        for (net.createmod.catnip.lang.LangBuilder line : planLines(shown))
+            line.forGoggles(tooltip, 1);
         // What a player has to do to see a name here at all (M25, issue #15, ADR-038). It is the last line of the
         // tooltip and dark grey, so it never pushes a number anybody asked for out of the way.
         if (showsNamingHint(shown))
             WareworksLang.translate(WareworksLang.GOGGLES_AISLE_NAME_HINT).style(ChatFormatting.DARK_GRAY)
                     .forGoggles(tooltip, 1);
         return true;
+    }
+
+    /**
+     * The goggles' planning lines of {@code shown}, one per {@link ControllerGoggleSummary#planReasons()}. Public and
+     * static so a GameTest can check on a server what the client draws.
+     */
+    public static List<net.createmod.catnip.lang.LangBuilder> planLines(ControllerGoggleSummary shown) {
+        return shown.planReasons().stream().map(WareworksLang::lastPlan).toList();
     }
 
     /**

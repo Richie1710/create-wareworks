@@ -1,0 +1,23 @@
+{
+	"credit": "Made with Blockbench",
+	"parent": "block/block",
+	"textures": {
+		"hose": "create:block/hose",
+		"particle": "create:block/hose"
+	},
+	"elements": [
+		{
+			"name": "hose",
+			"from": [2, 10.5, 10.3],
+			"to": [12.5, 11, 10.8],
+			"faces": {
+				"north": {"uv": [12, 0, 16, 10.5], "rotation": 90, "texture": "#hose"},
+				"east": {"uv": [12, 0, 16, 1], "texture": "#hose"},
+				"south": {"uv": [12, 0, 16, 10.5], "rotation": 90, "texture": "#hose"},
+				"west": {"uv": [12, 0, 16, 1], "texture": "#hose"},
+				"up": {"uv": [12, 0, 16, 10.5], "rotation": 90, "texture": "#hose"},
+				"down": {"uv": [12, 0, 16, 10.5], "rotation": 90, "texture": "#hose"}
+			}
+		}
+	]
+}

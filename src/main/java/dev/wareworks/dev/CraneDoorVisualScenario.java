@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -36,6 +37,7 @@ import dev.wareworks.content.crane.CraneDoorSillBlock;
 import dev.wareworks.content.crane.CranePauseReason;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.WarehouseRailBlock;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.WarehouseInputBlock;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
@@ -66,6 +68,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
@@ -110,6 +113,8 @@ public final class CraneDoorVisualScenario implements VisualScenario {
 
     // --- geometry, relative to dock 1 ----------------------------------------------------------------------------
     private static final BlockPos DOCK_1 = BlockPos.ZERO;
+    /** Water in crane 1's Crane Fluid Tank (issue #70). */
+    private static final int TANK_1_MB = 1000;
     private static final int RAILS_A = 12;
     private static final BlockPos DOCK_2 = new BlockPos(RAILS_A + 1, 0, 0);
     private static final BlockPos CONTROLLER_A = new BlockPos(-1, 0, 0);
@@ -278,6 +283,13 @@ public final class CraneDoorVisualScenario implements VisualScenario {
                 .server(TAG + "fit an undyed Crane Beacon to crane 1", (server, context) ->
                         dock(server.overworld(), context.origin().offset(DOCK_1))
                                 .setBeacon(WareworksItems.CRANE_BEACON.asStack()))
+                // Issue #70: a Crane Fluid Tank changes no door either (the tank lies within the drive cog's length);
+                // crane 1 carries one with 1000 mB of water through every door shot and the per-frame door check.
+                .server(TAG + "fit a Crane Fluid Tank with 1000 mB of water to crane 1", (server, context) -> {
+                    StackerCraneBlockEntity one = dock(server.overworld(), context.origin().offset(DOCK_1));
+                    one.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    one.setTankContent(Optional.of(FluidKey.of(Fluids.WATER)), TANK_1_MB);
+                })
                 .serverUntil(TAG + "wait until both warehouses are ready", this::sceneReady, SCENE_READY_TIMEOUT_TICKS)
                 .server(TAG + "lift the player into the air", this::liftPlayer)
                 .server(TAG + "the player wears Engineer's Goggles", (server, context) -> {
@@ -488,6 +500,14 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         script.client(TAG + "verdict", this::verdict);
     }
 
+    /** The client's crane 1. */
+    private static StackerCraneBlockEntity craneOne(VisualContext context) {
+        ClientLevel level = context.minecraft().level;
+        if (level != null && level.getBlockEntity(context.origin().offset(DOCK_1)) instanceof StackerCraneBlockEntity one)
+            return one;
+        throw new VisualTestException("no client crane 1");
+    }
+
     @Override
     public String status(VisualContext context) {
         ClientLevel level = context.minecraft().level;
@@ -544,10 +564,21 @@ public final class CraneDoorVisualScenario implements VisualScenario {
         script.client(TAG + "CHECK open low", context -> checkShown(context, STACK_A, 1.0, 1.0,
                 "open: crane in the door, level 0"));
         script.shot("cranedoor-open-low");
-        script.client(TAG + "crane 1 in the door, level 3", context -> rest(context, DOCK_1, DOOR_A_X, 3.0));
+        script.client(TAG + "crane 1 in the door, level 3", context -> {
+            rest(context, DOCK_1, DOOR_A_X, 3.0);
+            craneOne(context).resetDrawn();
+        });
         window(script);
         script.client(TAG + "CHECK open high", context -> checkShown(context, STACK_A, 1.0, 1.0,
                 "open: crane in the door, level 3"));
+        script.client(TAG + "CHECK crane 1 drew its tank in the door", context -> {
+            StackerCraneBlockEntity one = craneOne(context);
+            StackerCraneBlockEntity.DrawnTank drawn = one.lastDrawnTank();
+            one.stopDrawn();
+            check(drawn != null && drawn.drawn() && FluidKey.of(Fluids.WATER).equals(drawn.fluid())
+                            && drawn.shownMb() == TANK_1_MB,
+                    "open: the tank crane in the door drew its tank with 1000 mB of water", "drawn " + drawn);
+        });
         script.shot("cranedoor-open-high").camera(LIP).shot("cranedoor-open-lip");
 
         // other side: crane 2 comes from the east
