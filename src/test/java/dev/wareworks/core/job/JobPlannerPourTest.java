@@ -44,6 +44,7 @@ class JobPlannerPourTest {
     private final Map<RackPosition, Integer> priorities = new HashMap<>();
 
     private boolean canPour = true;
+    private long tankRoom = TankTrip.CRANE_TANK_MB;
     private final List<PlannerInput.TankBay<RackPosition>> bays = new ArrayList<>();
     private final List<PlannerInput.TankBay<RackPosition>> returnBays = new ArrayList<>();
     private long stationRoom = 2000;
@@ -65,6 +66,11 @@ class JobPlannerPourTest {
             @Override
             public boolean canPour() {
                 return canPour;
+            }
+
+            @Override
+            public long tankRoom(String key) {
+                return tankRoom;
             }
 
             @Override
@@ -168,6 +174,24 @@ class JobPlannerPourTest {
         PlanResult<String, RackPosition> result = plan(tankLine(1, 3000));
         assertFalse(result.job().isPresent());
         assertTrue(result.reasons().contains(NoJobReason.NO_TANK_CRANE), result.reasons().toString());
+    }
+
+    @Test
+    void aTankHoldingAnotherFluidWaits() {
+        tankRoom = 0;
+        bays.add(new PlannerInput.TankBay<>(BAY, 8000));
+        PlanResult<String, RackPosition> result = plan(tankLine(1, 3000));
+        assertFalse(result.job().isPresent(), "no pump the tank must refuse is planned");
+        assertTrue(result.reasons().contains(NoJobReason.NO_TANK_CRANE), result.reasons().toString());
+    }
+
+    @Test
+    void theTanksRoomBoundsTheTrip() {
+        tankRoom = 3900;
+        stationRoom = 4000;
+        bays.add(new PlannerInput.TankBay<>(BAY, 8000));
+        assertEquals(3900, plan(tankLine(1, 4000)).job().orElseThrow().job().plannedAmount(),
+                "a tank with 100 mB of the same fluid left takes the rest");
     }
 
     @Test

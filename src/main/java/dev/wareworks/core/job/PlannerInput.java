@@ -477,6 +477,16 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
         boolean canPour();
 
         /**
+         * The most millibuckets of the fluid of {@code key} that one tank of the cranes serving this plan takes now: a
+         * tank holding another fluid takes none of it, one holding some of the same fluid takes the rest (spec §5.5).
+         * Below 1 the line waits for a tank that can take it, so no crane is ever planned a pump it must refuse. The
+         * default is a whole tank whenever {@link #canPour()}.
+         */
+        default long tankRoom(K key) {
+            return canPour() ? TankTrip.CRANE_TANK_MB : 0L;
+        }
+
+        /**
          * The bays that hold the fluid of {@code key}, each with its fluid net of every reservation (bucket fills and
          * pours), in index order; empty when the fluid is not in the warehouse or all of it is promised.
          */

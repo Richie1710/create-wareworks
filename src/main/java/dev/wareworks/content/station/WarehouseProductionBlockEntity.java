@@ -564,18 +564,24 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
 
     /**
      * {@link #patternsChanged()} for a player's edit (never for a load): the warehouse is told which fluids the
-     * patterns still name, so an order whose tank line waits for a fluid no pattern uses any more ends, and a pour crane
+     * complete patterns still name for each result, so an order whose tank line waits for a fluid no pattern with its
+     * result uses any more ends, and a pour crane
      * carrying for it pumps the fluid back into a bay (issue #70, ADR-093).
      */
     private void patternsEdited() {
         patternsChanged();
         if (!(level instanceof ServerLevel))
             return;
-        Set<String> fluids = new HashSet<>();
-        for (int slot = 0; slot < patterns.size(); slot++)
+        Map<ItemKey, Set<String>> fluids = new HashMap<>();
+        for (int slot = 0; slot < patterns.size(); slot++) {
+            Optional<ProductionPattern<ItemKey>> pattern = patterns.patternAt(slot);
+            if (pattern.isEmpty())
+                continue;
+            Set<String> named = fluids.computeIfAbsent(pattern.get().result().key(), key -> new HashSet<>());
             for (FluidCell cell : patterns.fluidCells(slot))
-                fluids.add(cell.fluid());
-        controller().ifPresent(found -> found.onProductionPatternsEdited(worldPosition, Set.copyOf(fluids)));
+                named.add(cell.fluid());
+        }
+        controller().ifPresent(found -> found.onProductionPatternsEdited(worldPosition, Map.copyOf(fluids)));
     }
 
     /**

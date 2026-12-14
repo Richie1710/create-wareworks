@@ -2183,22 +2183,26 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * A player edited the patterns of the production station at {@code station} (issue #70, ADR-093): an open order
-     * there whose tank line still waits for a fluid that no pattern of the station uses any more can never be made as
-     * it was planned, so it is cancelled like any other order. A pour crane carrying for it then pumps what it holds
-     * back into a bay ({@code CraneDispatch#onOwnersCancelled}), and nothing more is pumped for it. Bucket lines and
-     * item lines keep the rule they always had: an edited pattern does not end their order.
+     * there whose tank line still waits for a fluid that no complete pattern of the station <b>with the order's result</b>
+     * names any more can never be made as it was planned, so it is cancelled like any other order. A pour crane carrying
+     * for it then pumps what it holds back into a bay ({@code CraneDispatch#onOwnersCancelled}), and nothing more is
+     * pumped for it. The rule is per edit: another pattern of the station using the same fluid for another result does
+     * not keep the order, and an edit that leaves the order's pattern without its fluid for a moment (a fluid cell
+     * cleared before it is set again, one packet each) ends the order at once. Bucket lines and item lines keep the rule
+     * they always had: an edited pattern does not end their order.
      *
-     * @param fluidsInUse the fluid ids the station's patterns name after the edit
+     * @param fluidsByResult the fluid ids the station's complete patterns name after the edit, by the pattern's result
      */
-    public void onProductionPatternsEdited(BlockPos station, Set<String> fluidsInUse) {
+    public void onProductionPatternsEdited(BlockPos station, Map<ItemKey, Set<String>> fluidsByResult) {
         Objects.requireNonNull(station, "station");
-        Objects.requireNonNull(fluidsInUse, "fluidsInUse");
+        Objects.requireNonNull(fluidsByResult, "fluidsByResult");
         if (level == null || level.isClientSide || layout == null)
             return;
         Optional<RackPosition> rack = rackAt(station);
         if (rack.isEmpty())
             return;
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.ordersFor(rack.get())) {
+            Set<String> fluidsInUse = fluidsByResult.getOrDefault(order.result(), Set.of());
             boolean orphaned = order.isOpen() && order.lines().stream().anyMatch(line -> line.isTank()
                     && !line.isComplete() && line.fluid().filter(fluid -> !fluidsInUse.contains(fluid)).isPresent());
             if (orphaned)

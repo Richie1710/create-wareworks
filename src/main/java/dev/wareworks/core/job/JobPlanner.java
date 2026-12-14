@@ -752,7 +752,8 @@ public final class JobPlanner<K, L> {
      * bay into the station's tank compartment, its request id the line.
      * <ol>
      * <li>No crane with a tank serves this plan ({@link PlannerInput.TankSupply#canPour()}):
-     * {@link NoJobReason#NO_TANK_CRANE}. The line waits; it never turns into a bucket line.</li>
+     * {@link NoJobReason#NO_TANK_CRANE}. The line waits; it never turns into a bucket line. The same when no serving
+     * tank takes any of the line's fluid ({@link PlannerInput.TankSupply#tankRoom}: a tank holding another fluid).</li>
      * <li>What the line still needs net of what is in flight for it; nothing left, no job and no reason.</li>
      * <li>The station: unavailable is {@link NoJobReason#LOCATION_UNAVAILABLE}; no compartment left for the fluid
      * (exactly {@code -1}) is {@link NoJobReason#STATION_TANK_BOUND}; no room in it is
@@ -760,7 +761,8 @@ public final class JobPlanner<K, L> {
      * <li>The bays with the fluid ({@link PlannerInput.TankSupply#bays}), loaded and with fluid left, ranked by storage
      * priority (lowest first, issue #47), then by crane → bay → station ({@link TravelTimeModel#add}), then by index
      * order; none is {@link NoJobReason#NOT_IN_STOCK}.</li>
-     * <li>The trip is {@link TankTrip#size} of the station's room, the line's open remainder and the best bay's fluid.</li>
+     * <li>The trip is {@link TankTrip#size} of the station's room, the line's open remainder and the best bay's fluid,
+     * and at most the serving tank's room for the fluid.</li>
      * </ol>
      * No live call is made: the content layer's answers are already net of every reservation, and the real pump at the
      * bay and the real pour at the station stay authoritative.
@@ -768,7 +770,8 @@ public final class JobPlanner<K, L> {
     private Optional<PlannedJob<K, L>> planPour(PlannerInput<K, L> input, PlannerInput.SupplyNeed<K, L> supply,
             int need, Set<NoJobReason> reasons) {
         PlannerInput.TankSupply<K, L> tanks = input.tankSupply();
-        if (!tanks.canPour()) {
+        long tankRoom = tanks.canPour() ? tanks.tankRoom(supply.key()) : 0L;
+        if (tankRoom < 1) {
             reasons.add(NoJobReason.NO_TANK_CRANE);
             return Optional.empty();
         }
@@ -812,7 +815,7 @@ public final class JobPlanner<K, L> {
                 .thenComparingLong(TankCandidate::travelTicks)
                 .thenComparingInt(TankCandidate::order));
         TankCandidate<L> best = candidates.get(0);
-        int size = TankTrip.size(room, open, best.bay().millibuckets());
+        int size = (int) Math.min(TankTrip.size(room, open, best.bay().millibuckets()), tankRoom);
         if (size < 1) {
             reasons.add(NoJobReason.NOT_IN_STOCK);
             return Optional.empty();

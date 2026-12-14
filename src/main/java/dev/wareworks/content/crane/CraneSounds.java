@@ -152,7 +152,7 @@ final class CraneSounds {
      */
     void onPumped(Level level, StackerCraneBlockEntity crane, int millibuckets) {
         if (millibuckets > 0)
-            playVoice(level, crane, crane.craneState().pose(), PUMP);
+            playVoice(level, crane, crane.craneState().pose(), PUMP, 1.0);
     }
 
     /** A tank crane poured {@code millibuckets} into a station or a bay (issue #70): the exchange's bucket-empty cue. */
@@ -160,22 +160,19 @@ final class CraneSounds {
         CraneSoundCues.exchanged(millibuckets).ifPresent(sound -> play(level, crane, crane.craneState().pose(), sound));
     }
 
-    private static void playVoice(Level level, StackerCraneBlockEntity crane, CranePose pose, Voice voice) {
-        if (level.isClientSide)
-            return;
-        float pitch = voice.pitch() + level.random.nextFloat() * voice.pitchSpread();
-        Vec3 at = position(crane, pose, voice.anchor());
-        voice.emitter().play(level, at, voice.volume(), pitch);
+    private static void play(Level level, StackerCraneBlockEntity crane, CranePose pose, CraneSoundCues.Sound sound) {
+        playVoice(level, crane, pose, voiceOf(sound.cue()), sound.volume());
     }
 
-    private static void play(Level level, StackerCraneBlockEntity crane, CranePose pose, CraneSoundCues.Sound sound) {
+    /** One voice at {@code volumeFactor} times its base volume, server side only. */
+    private static void playVoice(Level level, StackerCraneBlockEntity crane, CranePose pose, Voice voice,
+            double volumeFactor) {
         Objects.requireNonNull(level, "level");
         if (level.isClientSide)
             return;
-        Voice voice = voiceOf(sound.cue());
         float pitch = voice.pitch() + level.random.nextFloat() * voice.pitchSpread();
         Vec3 at = position(crane, pose, voice.anchor());
-        voice.emitter().play(level, at, (float) (voice.volume() * sound.volume()), pitch);
+        voice.emitter().play(level, at, (float) (voice.volume() * volumeFactor), pitch);
     }
 
     private static Voice voiceOf(CraneSoundCues.Cue cue) {

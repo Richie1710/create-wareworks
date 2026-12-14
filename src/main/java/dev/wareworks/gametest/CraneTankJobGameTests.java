@@ -370,6 +370,26 @@ public final class CraneTankJobGameTests {
         });
     }
 
+    /**
+     * As {@link #patternchangedpumpsitback}, but another pattern of the station (clay balls) uses water too: the order's
+     * own pattern lost its water, so the order still ends and the crane pumps its 750 mB back.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void patternchangedwithwaterelsewherepumpsitback(GameTestHelper helper) {
+        pumpedBack(helper, (aisle, census) -> {
+            WarehouseProductionBlockEntity station = station(aisle);
+            CraneTankPlanGameTests.pattern(helper, station, 1, ItemKey.of(Items.CLAY_BALL), WATER_ID, 250);
+            helper.assertTrue(CraneTankPlanGameTests.onlyOrder(helper, aisle).isOpen(),
+                    "a new pattern that keeps the mud's water ends nothing");
+            helper.assertTrue(station.clearPattern(0), "the mud pattern is removed");
+            helper.assertTrue(station.setPatternEntry(0, 0, DIRT, 1), "dirt");
+            helper.assertTrue(station.setPatternEntry(0, dev.wareworks.content.station.ProductionPatterns.RESULT_ENTRY,
+                    ItemKey.of(Items.COARSE_DIRT), 1), "now makes coarse dirt, with no water");
+            helper.assertFalse(CraneTankPlanGameTests.onlyOrder(helper, aisle).isOpen(),
+                    "the order has ended although the clay pattern names water");
+        });
+    }
+
     /** The cranes's tank holds 100 mB of lava when a water pour reaches the bay: it pumps nothing and mixes nothing. */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
     public static void tankwithotherfluidpicksnothing(GameTestHelper helper) {
@@ -410,6 +430,120 @@ public final class CraneTankJobGameTests {
                             "and nothing reached the station");
                     // Take the lava out, as a player would with a wrench and an empty tank, so the test ends clean.
                     aisle.dock().setTankContent(Optional.empty(), 0);
+                    census.fluid(LAVA, -100);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The only crane's tank holds 100 mB of lava when the water line is made (a tank item fitted with its fluid kept):
+     * the planner never sends it to the bay (spec §5.5), so the line waits with {@code NO_TANK_CRANE} and there is no
+     * pour to pick nothing. Once the lava is out the line is served.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void tankwithotherfluidletsthelinewait(GameTestHelper helper) {
+        AisleFixture aisle = CraneTankPlanGameTests.warehouse(helper, true);
+        Census census = Census.watch(helper, false);
+        AtomicBoolean waiting = new AtomicBoolean();
+        helper.onEachTick(() -> {
+            if (waiting.get())
+                helper.assertFalse(aisle.dock().currentJob().filter(job -> job.type() == JobType.POUR).isPresent(),
+                        "no pour is planned for a tank holding lava: " + aisle.dock().currentJob());
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> fillWater(helper, aisle, census, BAY_MB))
+                .thenWaitUntil(() -> indexed(helper, aisle, BAY_MB))
+                .thenExecute(() -> {
+                    aisle.dock().setTankContent(Optional.of(LAVA), 100);
+                    census.start();
+                    waiting.set(true);
+                    CraneTankPlanGameTests.order(helper, aisle, MUD, 3);
+                    helper.assertValueEqual(waterLine(helper, aisle).route(), FluidRoute.TANK, "a tank line");
+                })
+                .thenExecuteAfter(200, () -> {
+                    helper.assertTrue(aisle.controller().lastPlanReasons().contains(NoJobReason.NO_TANK_CRANE),
+                            "the line waits for a tank that takes water: " + aisle.controller().lastPlanReasons());
+                    helper.assertValueEqual(bay(helper, aisle).millibuckets(), BAY_MB, "the bay gave nothing");
+                    helper.assertValueEqual(waterLine(helper, aisle).delivered(), 0, "nothing delivered");
+                    helper.assertValueEqual(aisle.dock().tank().millibuckets(), 100, "the lava stays in the tank");
+                    waiting.set(false);
+                    aisle.dock().setTankContent(Optional.empty(), 0);
+                    census.fluid(LAVA, -100);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(waterLine(helper, aisle).isComplete(), "the line is served"))
+                .thenExecute(() -> helper.assertValueEqual(station(aisle).residue(WATER), (long) TRIP_MB,
+                        "750 mB in the compartment"))
+                .thenSucceed();
+    }
+
+    /**
+     * Two tank cranes on one line, the one beside the bay holding 100 mB of lava: the water line is served by the clean
+     * crane only, and the lava crane is never given a pour (no zero picks). Item and fluid census exact on every tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void cleantankcraneservesthelinebesidealavatank(GameTestHelper helper) {
+        MultiCraneGameTests.Line line = new MultiCraneGameTests.Line(3, 13);
+        BlockPos bayPos = line.rack(3, Side.LEFT);
+        helper.setBlock(bayPos, WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                .setValue(FluidBayBlock.FACING, MultiCraneGameTests.Line.away(Side.LEFT)));
+        MultiCraneGameTests.build(helper, line, true);
+        MultiCraneGameTests.storage(helper, line, 2, Side.LEFT, DIRT.toStack(64));
+        BlockPos station = line.rack(10, Side.RIGHT);
+        helper.setBlock(station, WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState()
+                .setValue(WarehouseProductionBlock.FACING, Direction.NORTH));
+        BlockPos output = line.rack(4, Side.RIGHT);
+        MultiCraneGameTests.output(helper, output, Side.RIGHT);
+        MultiCraneGameTests.input(helper, line.rack(5, Side.RIGHT), Side.RIGHT);
+        if (!MultiCraneGameTests.severalCranes()) {
+            MultiCraneGameTests.assertLegacy(helper, line);
+            return;
+        }
+        StackerCraneBlockEntity lava = MultiCraneGameTests.crane(helper, line.dock());
+        StackerCraneBlockEntity clean = MultiCraneGameTests.crane(helper, line.memberDock());
+        Census census = Census.watch(helper, false);
+        AtomicBoolean poured = new AtomicBoolean();
+        helper.onEachTick(() -> {
+            helper.assertFalse(lava.currentJob().filter(job -> job.type() == JobType.POUR).isPresent(),
+                    "the lava crane is never given a pour: " + lava.currentJob());
+            if (clean.currentJob().filter(job -> job.type() == JobType.POUR).isPresent())
+                poured.set(true);
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> MultiCraneGameTests.assertReady(helper, line))
+                .thenExecute(() -> {
+                    for (StackerCraneBlockEntity crane : List.of(lava, clean))
+                        crane.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    lava.setTankContent(Optional.of(LAVA), 100);
+                    CraneTankPlanGameTests.pattern(helper, MultiCraneGameTests.productionAt(helper, station), 0,
+                            ItemKey.of(Items.CLAY_BALL), WATER_ID, 250);
+                    CraneTankPlanGameTests.fill(helper, CraneTankPlanGameTests.bayEntity(helper, bayPos), Fluids.WATER,
+                            BAY_MB);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(MultiCraneGameTests.controller(helper, line)
+                        .availableFluid(WATER), (long) BAY_MB, "indexed"))
+                .thenExecute(() -> {
+                    census.start();
+                    WarehouseControllerBlockEntity controller = MultiCraneGameTests.controller(helper, line);
+                    helper.assertTrue(controller.request(helper.absolutePos(output), ItemKey.of(Items.CLAY_BALL), 3)
+                            .isAccepted(), "the clay order is accepted");
+                    helper.assertValueEqual(CraneTankPlanGameTests.fluidLine(helper,
+                            controller.productionOrders().getFirst()).route(), FluidRoute.TANK, "a tank line");
+                })
+                .thenWaitUntil(() -> {
+                    List<ProductionOrder<ItemKey, RackPosition>> orders = MultiCraneGameTests.controller(helper, line)
+                            .productionOrders();
+                    helper.assertValueEqual(orders.size(), 1, "the clay order is still there");
+                    helper.assertTrue(CraneTankPlanGameTests.fluidLine(helper, orders.getFirst()).isComplete(),
+                            "the tank line is served");
+                })
+                .thenExecute(() -> {
+                    helper.assertTrue(poured.get(), "the clean crane poured");
+                    helper.assertValueEqual(MultiCraneGameTests.productionAt(helper, station).residue(WATER),
+                            (long) TRIP_MB, "750 mB at the station");
+                    helper.assertValueEqual(lava.tank().millibuckets(), 100, "the lava crane still holds its lava");
+                    // Take the lava out so the test ends clean.
+                    lava.setTankContent(Optional.empty(), 0);
                     census.fluid(LAVA, -100);
                 })
                 .thenSucceed();

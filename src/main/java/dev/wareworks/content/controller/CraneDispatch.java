@@ -577,12 +577,13 @@ final class CraneDispatch {
         // Both runs start the arrival round robin at the same input, so the crane chosen for the first run's job is
         // planned the same work from its own point rather than the next input's (issue #14). The cursor moves on only
         // with the job that is really assigned.
-        // A pour may be planned when any free crane has a tank (issue #70); nearest() then gives it only to one of them.
-        boolean anyTank = false;
+        // A pour may be planned when a free crane's tank takes the line's fluid (issue #70, spec §5.5); nearest() then
+        // gives it only to a tank with room for the whole trip.
+        List<StackerCraneBlockEntity> pourers = new ArrayList<>(free.size());
         for (FreeCrane candidate : free)
-            anyTank |= candidate.crane().hasTank();
+            pourers.add(candidate.crane());
         PlanResult<ItemKey, RackPosition> result = plan(level, layout, planning, anyFree, sources, retrieveOnly,
-                anyTank, now);
+                pourers, now);
         if (result == null)
             return Planned.NOTHING;
         if (!retrieveOnly)
@@ -612,7 +613,7 @@ final class CraneDispatch {
             // The chosen crane pours only with a tank of its own: a tankless crane re-planning for a pour that no free
             // tank crane may serve answers NO_TANK_CRANE instead of taking it (issue #70).
             PlanResult<ItemKey, RackPosition> again = plan(level, layout, replanning, replanning.reach(), sources,
-                    retrieveOnly, replanning.crane().hasTank(), now);
+                    retrieveOnly, List.of(replanning.crane()), now);
             if (again == null)
                 return Planned.NOTHING;
             if (again.job().isEmpty()) {
@@ -679,7 +680,7 @@ final class CraneDispatch {
         // The goggle reason of the run this follows is decided from what that run skipped, not this one.
         boolean skipped = unreachableSkipped;
         try {
-            return planner.plan(input(level, layout, planning.crane(), List.of(), anyCrane, planning.crane().hasTank())
+            return planner.plan(input(level, layout, planning.crane(), List.of(), anyCrane, List.of(planning.crane()))
                     .requests(List.of()).supplies(List.of()).inputs(List.of()).collectSources(List.of())
                     .relocations(needs).build()).relocationReasons();
         } catch (RuntimeException e) {
@@ -693,14 +694,14 @@ final class CraneDispatch {
 
     /**
      * One planner run for {@code planning}'s point and speeds, with {@code reach} as what may be served and
-     * {@code canPour} as whether a pour trip may be planned at all (issue #70).
+     * {@code pourers} as the cranes whose tanks a pour trip may be planned for (issue #70).
      */
     @Nullable
     private PlanResult<ItemKey, RackPosition> plan(Level level, WarehouseLayout layout, FreeCrane planning,
-            Predicate<RackPosition> reach, List<RackPosition> collectSources, boolean retrieveOnly, boolean canPour,
-            long now) {
+            Predicate<RackPosition> reach, List<RackPosition> collectSources, boolean retrieveOnly,
+            Collection<StackerCraneBlockEntity> pourers, long now) {
         PlannerInput.Builder<ItemKey, RackPosition> builder = input(level, layout, planning.crane(), collectSources,
-                reach, canPour).inputCursor(arrivalCursor).relocations(controller.relocationNeeds());
+                reach, pourers).inputCursor(arrivalCursor).relocations(controller.relocationNeeds());
         if (retrieveOnly)
             builder.inputs(List.of()).collectSources(List.of());
         try {
@@ -715,8 +716,8 @@ final class CraneDispatch {
     /**
      * The free crane that takes {@code job}: of those that may serve both its source and its target, the one that gets
      * to the source soonest at its own speeds, then in fewer blocks, then the lower crane number ({@link CraneChoice}).
-     * A pour trip is eligible only for a crane with a tank (issue #70, ADR-093). {@code null} when no single free crane
-     * may serve it.
+     * A pour trip is eligible only for a crane whose tank takes all of it now: a tank holding another fluid never is
+     * (issue #70, ADR-093, spec §5.5). {@code null} when no single free crane may serve it.
      */
     @Nullable
     private FreeCrane nearest(WarehouseLayout layout, List<FreeCrane> free, TransportJob<ItemKey, RackPosition> job) {
@@ -725,7 +726,7 @@ final class CraneDispatch {
         List<CraneChoice.Offer> offers = new ArrayList<>(free.size());
         for (FreeCrane candidate : free) {
             boolean eligible = candidate.reach().test(job.source()) && candidate.reach().test(job.target())
-                    && (job.type() != JobType.POUR || candidate.crane().hasTank());
+                    && (job.type() != JobType.POUR || tankRoom(candidate.crane(), job.key()) >= job.plannedAmount());
             CranePose pose = candidate.pose();
             RackPosition source = job.source();
             long ticks = travelCost(routes, candidate.speeds()).travelTicks(pose.branch(), pose.x(), pose.y(),
@@ -956,16 +957,16 @@ final class CraneDispatch {
 
     private PlannerInput.Builder<ItemKey, RackPosition> input(Level level, WarehouseLayout layout,
             StackerCraneBlockEntity dock, List<RackPosition> collectSources) {
-        return input(level, layout, dock, collectSources, reachOf(layout, dock), dock.hasTank());
+        return input(level, layout, dock, collectSources, reachOf(layout, dock), List.of(dock));
     }
 
     /**
      * The planner input for {@code dock}'s point and speeds, with {@code reach} deciding which racks may be served
-     * besides being loaded and {@code canPour} whether a crane with a tank serves this run (issue #70).
+     * besides being loaded and {@code pourers} the cranes whose tanks may serve a pour of this run (issue #70).
      */
     private PlannerInput.Builder<ItemKey, RackPosition> input(Level level, WarehouseLayout layout,
             StackerCraneBlockEntity dock, List<RackPosition> collectSources, Predicate<RackPosition> reach,
-            boolean canPour) {
+            Collection<StackerCraneBlockEntity> pourers) {
         CranePose pose = dock.craneState().pose();
         long now = level.getGameTime();
         int craneBranch = pose.branch();
@@ -1080,16 +1081,21 @@ final class CraneDispatch {
                 .fillSupply(fillSupply(level, layout))
                 // What pour trips can be made of (issue #70, ADR-093): only ever asked for a tank line or a pour reroute,
                 // so a warehouse without one builds no pour ledger here.
-                .tankSupply(tankSupply(canPour));
+                .tankSupply(tankSupply(pourers));
     }
 
     /**
-     * The tank side of a planner input (issue #70, ADR-093): whether a crane with a tank serves this run, the bays
+     * The tank side of a planner input (issue #70, ADR-093): whether a crane with a tank serves this run, the most a
+     * tank of {@code pourers} takes of a line's fluid now (none for a tank holding another fluid, spec §5.5), the bays
      * holding a line's fluid net of every reservation (bucket fills of {@link FillLedger#reservedAtBay} and pours of
      * {@link PourLedger#reservedAtBay}), a station compartment's room net of the pours already on their way to it, and
      * the bays a leftover may be pumped back into. Both ledgers are built once, the first time they are asked.
      */
-    private PlannerInput.TankSupply<ItemKey, RackPosition> tankSupply(boolean canPour) {
+    private PlannerInput.TankSupply<ItemKey, RackPosition> tankSupply(Collection<StackerCraneBlockEntity> pourers) {
+        boolean canPour = false;
+        for (StackerCraneBlockEntity crane : pourers)
+            canPour |= crane.hasTank();
+        boolean anyTank = canPour;
         return new PlannerInput.TankSupply<>() {
             @Nullable
             private FillLedger<ItemKey, FluidKey, RackPosition> fills;
@@ -1104,7 +1110,15 @@ final class CraneDispatch {
 
             @Override
             public boolean canPour() {
-                return canPour;
+                return anyTank;
+            }
+
+            @Override
+            public long tankRoom(ItemKey key) {
+                long most = 0L;
+                for (StackerCraneBlockEntity crane : pourers)
+                    most = Math.max(most, CraneDispatch.this.tankRoom(crane, key));
+                return most;
             }
 
             @Override
@@ -1144,6 +1158,16 @@ final class CraneDispatch {
                 return controller.fillRecipe(key).map(FillLedger.Recipe::fluid);
             }
         };
+    }
+
+    /**
+     * How many millibuckets of the fluid of fluid line key {@code key} {@code crane}'s tank takes now (issue #70, spec
+     * §5.5): 0 without a tank, for a key that is no fluid line's, or while the tank holds another fluid.
+     */
+    private long tankRoom(StackerCraneBlockEntity crane, ItemKey key) {
+        if (!crane.hasTank())
+            return 0L;
+        return controller.fillRecipe(key).map(recipe -> (long) crane.tank().room(recipe.fluid())).orElse(0L);
     }
 
     /**
