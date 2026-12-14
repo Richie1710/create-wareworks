@@ -531,6 +531,9 @@ public final class JobPlanner<K, L> {
      */
     public Optional<RerouteTarget<L>> planReroute(PlannerInput<K, L> input, K key, int amount, JobType type,
             @Nullable L failedTarget) {
+        // A pour's fluid is never an item to put down somewhere (issue #70): planPourReroute is its only reroute.
+        if (type == JobType.POUR)
+            return Optional.empty();
         Optional<RerouteTarget<L>> keeping = planRerouteKeepingItem(input, key, amount, type, failedTarget);
         if (keeping.isPresent() || type == JobType.RELOCATE)
             return keeping;
@@ -638,6 +641,8 @@ public final class JobPlanner<K, L> {
                     .or(() -> selectStation(input, inputsByRule(input, key, false), LocationKind.INPUT, key,
                             amount, failedTarget,
                             new Budget(input.liveSimulationBudget()), true).map(Selection::target));
+            // Fluid in a crane's tank is no item (issue #70): it goes back into a bay through planPourReroute only.
+            case POUR -> Optional.empty();
         };
     }
 
@@ -667,7 +672,7 @@ public final class JobPlanner<K, L> {
                     input.craneY(), budget, true).map(Selection::target);
             case RETRIEVE, FILL -> selectStation(input, withoutPorts(input, input.outputs()), LocationKind.OUTPUT, key,
                     amount, failedTarget, budget, true).map(Selection::target);
-            case SUPPLY, COLLECT, RELOCATE -> Optional.empty();
+            case SUPPLY, COLLECT, RELOCATE, POUR -> Optional.empty();
         };
     }
 
@@ -701,6 +706,9 @@ public final class JobPlanner<K, L> {
     /** One ingredient of a production order, planned exactly like a retrieve but towards its production station. */
     private Optional<PlannedJob<K, L>> planSupply(PlannerInput<K, L> input, PlannerInput.SupplyNeed<K, L> supply,
             int need, Budget budget, Set<NoJobReason> reasons) {
+        // A tank line is poured in millibuckets (issue #70, ADR-093) and never falls back to buckets.
+        if (supply.poured())
+            return planPour(input, supply, need, reasons);
         if (supply.fluid())
             return planFluidSupply(input, supply, need, budget, reasons);
         return planOutOfStorage(input, supply.key(), supply.station(), supply.id(), JobType.SUPPLY, need,
@@ -737,6 +745,118 @@ public final class JobPlanner<K, L> {
         int wanted = (int) Math.min(need, room);
         return planFill(input, new PlannerInput.OpenRequest<>(supply.id(), supply.key(), wanted, supply.station(),
                 RequestKind.FILL), wanted, budget, reasons, NoJobReason.PRODUCTION_FULL);
+    }
+
+    /**
+     * One <b>fluid line on the tank route</b> (issue #70, ADR-093): one {@code POUR} trip in millibuckets from a fluid
+     * bay into the station's tank compartment, its request id the line.
+     * <ol>
+     * <li>No crane with a tank serves this plan ({@link PlannerInput.TankSupply#canPour()}):
+     * {@link NoJobReason#NO_TANK_CRANE}. The line waits; it never turns into a bucket line.</li>
+     * <li>What the line still needs net of what is in flight for it; nothing left, no job and no reason.</li>
+     * <li>The station: unavailable is {@link NoJobReason#LOCATION_UNAVAILABLE}; no compartment left for the fluid
+     * (exactly {@code -1}) is {@link NoJobReason#STATION_TANK_BOUND}; no room in it is
+     * {@link NoJobReason#PRODUCTION_FULL}.</li>
+     * <li>The bays with the fluid ({@link PlannerInput.TankSupply#bays}), loaded and with fluid left, ranked by storage
+     * priority (lowest first, issue #47), then by crane → bay → station ({@link TravelTimeModel#add}), then by index
+     * order; none is {@link NoJobReason#NOT_IN_STOCK}.</li>
+     * <li>The trip is {@link TankTrip#size} of the station's room, the line's open remainder and the best bay's fluid.</li>
+     * </ol>
+     * No live call is made: the content layer's answers are already net of every reservation, and the real pump at the
+     * bay and the real pour at the station stay authoritative.
+     */
+    private Optional<PlannedJob<K, L>> planPour(PlannerInput<K, L> input, PlannerInput.SupplyNeed<K, L> supply,
+            int need, Set<NoJobReason> reasons) {
+        PlannerInput.TankSupply<K, L> tanks = input.tankSupply();
+        if (!tanks.canPour()) {
+            reasons.add(NoJobReason.NO_TANK_CRANE);
+            return Optional.empty();
+        }
+        long open = need - Math.max(0L, tanks.inFlight(supply.id()));
+        if (open <= 0)
+            return Optional.empty();
+        L station = supply.station();
+        if (!input.available().test(station)) {
+            reasons.add(NoJobReason.LOCATION_UNAVAILABLE);
+            return Optional.empty();
+        }
+        long room = tanks.stationRoom(station, supply.key());
+        if (room < 0) {
+            reasons.add(NoJobReason.STATION_TANK_BOUND);
+            return Optional.empty();
+        }
+        if (room == 0) {
+            reasons.add(NoJobReason.PRODUCTION_FULL);
+            return Optional.empty();
+        }
+        RackPosition stationPos = position(station);
+        List<TankCandidate<L>> candidates = new ArrayList<>();
+        int order = 0;
+        for (PlannerInput.TankBay<L> bay : tanks.bays(supply.key())) {
+            int rank = order++;
+            if (bay.millibuckets() <= 0 || !input.available().test(bay.bay()))
+                continue;
+            RackPosition bayPos = position(bay.bay());
+            long travel = TravelTimeModel.add(
+                    input.travel().travelTicks(input.craneBranch(), input.craneX(), input.craneY(), bayPos.branch(),
+                            bayPos.x(), bayPos.y()),
+                    input.travel().travelTicks(bayPos.branch(), bayPos.x(), bayPos.y(), stationPos.branch(),
+                            stationPos.x(), stationPos.y()));
+            candidates.add(new TankCandidate<>(bay, input.storePriority().applyAsInt(bay.bay()), travel, rank));
+        }
+        if (candidates.isEmpty()) {
+            reasons.add(NoJobReason.NOT_IN_STOCK);
+            return Optional.empty();
+        }
+        candidates.sort(Comparator.comparingInt((TankCandidate<L> candidate) -> candidate.priority())
+                .thenComparingLong(TankCandidate::travelTicks)
+                .thenComparingInt(TankCandidate::order));
+        TankCandidate<L> best = candidates.get(0);
+        int size = TankTrip.size(room, open, best.bay().millibuckets());
+        if (size < 1) {
+            reasons.add(NoJobReason.NOT_IN_STOCK);
+            return Optional.empty();
+        }
+        TransportJob<K, L> job = TransportJob.pour(newId(), best.bay().bay(), station, supply.key(), size,
+                supply.id());
+        return Optional.of(new PlannedJob<>(job, tripTicks(input, job)));
+    }
+
+    /**
+     * Where a pour's leftover fluid goes (issue #70, ADR-093): the nearest bay of
+     * {@link PlannerInput.TankSupply#returnBays} that is loaded and has room for all {@code millibuckets},
+     * {@code failedTarget} excluded, ties broken by index order. A pour is never rerouted through the item ladder of
+     * {@link #planReroute}: fluid goes back into a bay or the crane holds it.
+     *
+     * @return the bay as a {@link LocationKind#STORAGE} target, or empty (hold the fluid)
+     * @throws IllegalArgumentException if {@code job} is no pour or {@code millibuckets < 1}
+     */
+    public Optional<RerouteTarget<L>> planPourReroute(PlannerInput<K, L> input, TransportJob<K, L> job,
+            @Nullable L failedTarget, int millibuckets) {
+        Objects.requireNonNull(input, "input");
+        Objects.requireNonNull(job, "job");
+        if (job.type() != JobType.POUR)
+            throw new IllegalArgumentException("job " + job.id() + " is a " + job.type() + " job, not a pour");
+        if (millibuckets < 1)
+            throw new IllegalArgumentException("millibuckets must be at least 1: " + millibuckets);
+        RerouteTarget<L> best = null;
+        for (PlannerInput.TankBay<L> bay : input.tankSupply().returnBays(job.key())) {
+            if (bay.millibuckets() < millibuckets || bay.bay().equals(failedTarget)
+                    || !input.available().test(bay.bay()))
+                continue;
+            RackPosition pos = position(bay.bay());
+            long travel = input.travel().travelTicks(input.craneBranch(), input.craneX(), input.craneY(),
+                    pos.branch(), pos.x(), pos.y());
+            if (!TravelTimeModel.isAvailable(travel))
+                continue;
+            if (best == null || travel < best.travelTicks())
+                best = new RerouteTarget<>(bay.bay(), LocationKind.STORAGE, millibuckets, travel);
+        }
+        return Optional.ofNullable(best);
+    }
+
+    /** One bay a pour trip may pump at, ranked by its storage priority, then travel, then index order (issue #70). */
+    private record TankCandidate<L>(PlannerInput.TankBay<L> bay, int priority, long travelTicks, int order) {
     }
 
     /**

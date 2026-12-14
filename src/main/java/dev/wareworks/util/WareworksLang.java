@@ -25,6 +25,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.Item;
 
 /**
@@ -1183,6 +1184,11 @@ public final class WareworksLang {
      * storage location (issue #46, ADR-079).
      */
     public static final String GOGGLES_CRANE_JOB_RELOCATE = "gui.goggles.crane_job.relocate";
+    /**
+     * {@code "Pouring %1$s %2$s mB"}: a pour trip, i.e. fluid in the crane's tank on its way from a fluid bay to a
+     * production station (issue #70, ADR-093). The first argument is the fluid's name, not its bucket's.
+     */
+    public static final String GOGGLES_CRANE_JOB_POUR = "gui.goggles.crane_job.pour";
     /** {@code "From %1$s to %2$s"}: source and target address of a job. */
     public static final String GOGGLES_CRANE_ROUTE = "gui.goggles.crane_route";
     /** {@code "Holding:"}: header of the handling head listing. */
@@ -2068,6 +2074,8 @@ public final class WareworksLang {
      * location (issue #46). Neither storing nor retrieving: the items stay in the warehouse.
      */
     public static final String DISPLAY_CRANE_RELOCATING = "display_source.crane.relocating";
+    /** Crane activity on a display: a {@code POUR} job, fluid in the crane's tank on its way (issue #70). */
+    public static final String DISPLAY_CRANE_POURING = "display_source.crane.pouring";
     /** Crane activity on a display: paused, whatever the reason. */
     public static final String DISPLAY_CRANE_PAUSED = "display_source.crane.paused";
     /** {@code "%1$s x%2$s"}: the item and amount of the crane's job. */
@@ -2448,7 +2456,8 @@ public final class WareworksLang {
 
     /**
      * "Storing item x N" / "Retrieving item x N" / "Handing over item x N" / "Collecting item x N" / "Filling item x N" /
-     * "Relocating item x N", using the item's generic name.
+     * "Relocating item x N", using the item's generic name, or "Pouring fluid N mB" for a pour trip (issue #70), using
+     * the fluid's name rather than its bucket's.
      * <p>
      * The third case is a store job into an accepting warehouse port (M17, issue #12): the type alone would call it
      * "Storing" although the items are leaving the warehouse, so the target's kind decides. The fourth is a collect job
@@ -2460,9 +2469,13 @@ public final class WareworksLang {
             case STORE -> targetKind == LocationKind.OUTPUT ? GOGGLES_CRANE_JOB_HAND_OVER : GOGGLES_CRANE_JOB_STORE;
             case RETRIEVE, SUPPLY -> GOGGLES_CRANE_JOB_RETRIEVE;
             case FILL -> GOGGLES_CRANE_JOB_FILL;
+            case POUR -> GOGGLES_CRANE_JOB_POUR;
             case RELOCATE -> GOGGLES_CRANE_JOB_RELOCATE;
         };
-        return translate(key, item.getDescription(), number(amount).style(ChatFormatting.GOLD))
+        // A pour's key is its line's filled bucket, but the tank holds the fluid itself (issue #70): name that.
+        Component name = type == JobType.POUR && item instanceof BucketItem bucket
+                ? bucket.content.getFluidType().getDescription() : item.getDescription();
+        return translate(key, name, number(amount).style(ChatFormatting.GOLD))
                 .style(ChatFormatting.GRAY);
     }
 

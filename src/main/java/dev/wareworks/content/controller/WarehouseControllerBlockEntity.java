@@ -8614,6 +8614,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             case COLLECTING -> WareworksLang.DISPLAY_CRANE_COLLECTING;
             case HANDING_OVER -> WareworksLang.DISPLAY_CRANE_HANDING_OVER;
             case FILLING -> WareworksLang.DISPLAY_CRANE_FILLING;
+            case POURING -> WareworksLang.DISPLAY_CRANE_POURING;
             case RELOCATING -> WareworksLang.DISPLAY_CRANE_RELOCATING;
             case IDLE, WAITING, MOVING_ASIDE, UNLOADED, STRANDED -> WareworksLang.DISPLAY_CRANE_IDLE;
             case PAUSED -> WareworksLang.DISPLAY_CRANE_PAUSED;

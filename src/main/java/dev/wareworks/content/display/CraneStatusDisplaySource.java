@@ -101,6 +101,7 @@ public class CraneStatusDisplaySource extends DisplaySource {
             case COLLECTING -> WareworksLang.DISPLAY_CRANE_COLLECTING;
             case HANDING_OVER -> WareworksLang.DISPLAY_CRANE_HANDING_OVER;
             case FILLING -> WareworksLang.DISPLAY_CRANE_FILLING;
+            case POURING -> WareworksLang.DISPLAY_CRANE_POURING;
             case RELOCATING -> WareworksLang.DISPLAY_CRANE_RELOCATING;
             case PAUSED -> WareworksLang.DISPLAY_CRANE_PAUSED;
             case UNLOADED -> CraneTrafficLang.DISPLAY_CRANE_UNLOADED;
@@ -152,6 +153,8 @@ public class CraneStatusDisplaySource extends DisplaySource {
             case COLLECT -> WareworksLang.DISPLAY_CRANE_COLLECTING;
             // A fluid request on its way (M31, issue #21): neither storing nor retrieving, so it says what it does.
             case FILL -> WareworksLang.DISPLAY_CRANE_FILLING;
+            // Fluid in the crane's tank on its way to a production station (issue #70).
+            case POUR -> WareworksLang.DISPLAY_CRANE_POURING;
             // Stock a Warehouse Optimizer moves up to a better place (issue #46): it stays in the warehouse.
             case RELOCATE -> WareworksLang.DISPLAY_CRANE_RELOCATING;
         };

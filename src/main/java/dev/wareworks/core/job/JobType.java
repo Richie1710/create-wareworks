@@ -74,6 +74,19 @@ public enum JobType {
     FILL(LocationKind.STORAGE, LocationKind.STORAGE, LocationKind.STORAGE,
             Set.of(LocationKind.STORAGE, LocationKind.OUTPUT, LocationKind.PRODUCTION)),
     /**
+     * Fluid bay → production station in the crane's <b>fluid tank</b> (issue #70, ADR-093): one <b>pour trip</b>. The
+     * crane pumps the fluid out of the bay into its tank at the pick and pours it into the station's tank compartment
+     * at the drop. Its amounts are <b>millibuckets</b>, not items, and its key is the fluid line's key (the fluid's
+     * filled bucket), which names the fluid and the line it serves.
+     * <p>
+     * Added as a type rather than folded into {@link #FILL} (ADR-093): the handling head holds nothing on a pour, so the
+     * rule "held amount = what the head holds" stays true for every item job. A pour reserves no items at all
+     * ({@code ReservationLedger#reservationsFor}); its fluid is booked by the pour ledger. Its leftovers go back into a
+     * fluid bay ({@link LocationKind#STORAGE}), never to an output.
+     */
+    POUR(LocationKind.STORAGE, LocationKind.PRODUCTION, LocationKind.STORAGE,
+            Set.of(LocationKind.PRODUCTION, LocationKind.STORAGE)),
+    /**
      * Storage location → a <b>better</b> storage location (issue #46, ADR-079): stock a Warehouse Optimizer asked to
      * move from a low storage priority up to a higher one, one trip at a time and only while the crane has nothing else
      * to do ({@code JobPlanner}'s last stage).
@@ -128,14 +141,15 @@ public enum JobType {
     /**
      * Whether a job of this type may name who is waiting for its items ({@code TransportJob#requestId()}): a
      * {@link #RETRIEVE} names the retrieval request it serves, a {@link #SUPPLY} the ingredient line of the production
-     * order it serves, a {@link #FILL} the fill request it serves (M31). A {@link #STORE} and a {@link #COLLECT} job never have one — nothing asked for those items, they
+     * order it serves, a {@link #FILL} the fill request it serves (M31), a {@link #POUR} the fluid line it serves
+     * (issue #70). A {@link #STORE} and a {@link #COLLECT} job never have one — nothing asked for those items, they
      * simply arrived or were fetched.
      * <p>
      * Written as the two types that <b>do</b> carry one rather than as "not a store" (M18): the list of types that serve
      * somebody is the shorter and the more stable one, and adding a type must not silently make it a request carrier.
      */
     public boolean mayCarryRequestId() {
-        return this == RETRIEVE || this == SUPPLY || this == FILL;
+        return this == RETRIEVE || this == SUPPLY || this == FILL || this == POUR;
     }
 
     /**
@@ -155,11 +169,20 @@ public enum JobType {
      * dropping what it can and rerouting the rest ({@code CraneExecution}, {@code ReservationLedger}).
      * <p>
      * True exactly for the types that deliver on somebody's behalf, {@link #RETRIEVE}, {@link #SUPPLY} and {@link #FILL}
-     * (a filled container is waited with like a retrieve, M31): waiting is right when somebody is waiting for the items. A {@link #STORE} into an accepting port must not park the crane in
+     * (a filled container is waited with like a retrieve, M31), and {@link #POUR}
+     * (a station compartment that is full now is waited at, issue #70): waiting is right when somebody is waiting for the items. A {@link #STORE} into an accepting port must not park the crane in
      * front of a full overflow (M17), and a {@link #COLLECT} never has a delivery target at all.
      */
     public boolean waitsAtAFullTarget() {
-        return this == RETRIEVE || this == SUPPLY || this == FILL;
+        return this == RETRIEVE || this == SUPPLY || this == FILL || this == POUR;
+    }
+
+    /**
+     * Whether a job of this type carries <b>fluid in the crane's tank</b> rather than items in the handling head, so its
+     * amounts are millibuckets (issue #70, ADR-093). True only for {@link #POUR}.
+     */
+    public boolean carriesFluid() {
+        return this == POUR;
     }
 
     /**

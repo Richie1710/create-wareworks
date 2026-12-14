@@ -137,6 +137,17 @@ public record TransportJob<K, L>(UUID id, JobType type, L source, L target, Loca
     }
 
     /**
+     * A new <b>pour trip</b> (issue #70, ADR-093): pump {@code millibuckets} of the fluid of fluid line {@code line} out
+     * of the fluid bay at {@code bay} into the crane's tank and pour it into the tank compartment of production station
+     * {@code station}. Its amounts are millibuckets ({@link JobType#carriesFluid()}) and its key is the line's key.
+     */
+    public static <K, L> TransportJob<K, L> pour(UUID id, L bay, L station, K key, int millibuckets, UUID line) {
+        Objects.requireNonNull(line, "line");
+        return new TransportJob<>(id, JobType.POUR, bay, station, LocationKind.PRODUCTION, key, millibuckets,
+                Optional.of(line), false, 0, 0);
+    }
+
+    /**
      * A new <b>relocation</b> from one storage location to a better one (issue #46, ADR-079): stock a Warehouse
      * Optimizer asked to move up to a higher storage priority.
      * <p>

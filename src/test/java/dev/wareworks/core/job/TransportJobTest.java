@@ -366,4 +366,28 @@ class TransportJobTest {
         assertThrows(IllegalStateException.class,
                 () -> retrieve.filledFor("lava_bucket", "terminal", LocationKind.OUTPUT), "only a fill trip fills");
     }
+
+    /**
+     * A pour trip (issue #70, ADR-093): from a fluid bay to a production station, serving one fluid line in
+     * millibuckets. Its leftovers go back into a bay, never to an output.
+     */
+    @Test
+    void pourCarriesALineAndDropsAtAStationOrABay() {
+        TransportJob<String, String> pour = TransportJob.pour(JOB, "bay", "station", "water_bucket", 750, REQUEST);
+        assertEquals(JobType.POUR, pour.type());
+        assertEquals(LocationKind.STORAGE, pour.sourceKind());
+        assertEquals(LocationKind.PRODUCTION, pour.targetKind());
+        assertEquals(750, pour.plannedAmount());
+        assertEquals(REQUEST, pour.requestIdOrNull());
+        assertTrue(pour.type().carriesFluid());
+        assertTrue(pour.type().mayCarryRequestId());
+        assertTrue(pour.type().waitsAtAFullTarget());
+        assertEquals(LocationKind.STORAGE, pour.withPicked(750).withTarget("bay-b", LocationKind.STORAGE).targetKind());
+        assertThrows(IllegalArgumentException.class, () -> pour.withTarget("out", LocationKind.OUTPUT));
+        assertThrows(IllegalArgumentException.class, () -> pour.withTarget("in", LocationKind.INPUT));
+        assertThrows(NullPointerException.class, () -> TransportJob.pour(JOB, "bay", "station", "water_bucket", 750,
+                null));
+        for (JobType type : JobType.values())
+            assertEquals(type == JobType.POUR, type.carriesFluid(), type + " carries fluid");
+    }
 }

@@ -72,6 +72,20 @@ class LangConsistencyTest {
     private static final int NAMES_MORE_CHARS = 6;
     private static final int NAME_CHARS = 16;
 
+    /**
+     * A pour trip's goggle row names the fluid and its millibuckets, not a bucket count (issue #70): "Pouring Water
+     * 750 mB", never "Filling". The GameTest {@code craneJobPourNamesTheFluid} checks that the row passes the fluid's
+     * name and the amount.
+     */
+    @Test
+    void craneJobPourReadsAsPouringFluidMillibuckets() throws IOException {
+        Map<String, String> english = readFlatJson(GENERATED_EN_US);
+        assertEquals("Pouring Water 750 mB",
+                String.format(english.get("wareworks.gui.goggles.crane_job.pour"), "Water", "750"));
+        assertEquals("Pouring", english.get("wareworks.display_source.crane.pouring"));
+        assertEquals("%1$s: pouring", english.get("wareworks.gui.goggles.crane_roster.pouring"));
+    }
+
     @Test
     void englishComesOnlyFromDatagen() {
         assertFalse(Files.exists(HAND_WRITTEN_EN_US),

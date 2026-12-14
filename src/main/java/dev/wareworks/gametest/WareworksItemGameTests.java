@@ -19,9 +19,12 @@ import com.tterrag.registrate.util.entry.ItemProviderEntry;
 import com.tterrag.registrate.util.entry.RegistryEntry;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.core.job.JobType;
+import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksCreativeTabs;
 import dev.wareworks.registry.WareworksItems;
+import dev.wareworks.util.WareworksLang;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -30,6 +33,8 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.ServerAdvancementManager;
 import net.minecraft.server.level.ServerLevel;
@@ -38,6 +43,7 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
@@ -162,6 +168,35 @@ public final class WareworksItemGameTests {
      * Every Wareworks item has exactly the recipe it should have — type, result count, ingredients — and no other
      * Wareworks recipe exists.
      */
+    /**
+     * A pour trip's goggle row (issue #70, ADR-093) is the pour key with the <b>fluid's</b> name and the millibuckets,
+     * not the filling key with the bucket's name: "Pouring Water 750 mB" ({@code LangConsistencyTest} checks the
+     * English text; a dedicated server only resolves the vanilla fluid name).
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void craneJobPourNamesTheFluid(GameTestHelper helper) {
+        Component row = WareworksLang.craneJob(JobType.POUR, LocationKind.PRODUCTION, Items.WATER_BUCKET, 750)
+                .component();
+        if (!(row.getContents() instanceof TranslatableContents translatable)) {
+            helper.fail("the pour row is not a translatable component: " + row.getString());
+            return;
+        }
+        helper.assertValueEqual(translatable.getKey(), WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_POUR),
+                "the pour row's lang key");
+        helper.assertValueEqual(translatable.getArgs().length, 2, "the pour row's argument count");
+        helper.assertValueEqual(argumentText(translatable.getArgs()[0]), "Water", "the pour row names the fluid");
+        helper.assertValueEqual(argumentText(translatable.getArgs()[1]), "750", "the pour row's millibuckets");
+        Component fill = WareworksLang.craneJob(JobType.FILL, LocationKind.PRODUCTION, Items.WATER_BUCKET, 1)
+                .component();
+        helper.assertValueEqual(argumentText(((TranslatableContents) fill.getContents()).getArgs()[0]),
+                "Water Bucket", "a fill trip still names the bucket");
+        helper.succeed();
+    }
+
+    private static String argumentText(Object argument) {
+        return argument instanceof Component component ? component.getString() : String.valueOf(argument);
+    }
+
     @GameTest(template = EMPTY_7X5X7)
     public static void recipesLoaded(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();

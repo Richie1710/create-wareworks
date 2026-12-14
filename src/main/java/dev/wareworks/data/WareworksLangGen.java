@@ -764,6 +764,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_COLLECT), "Collecting %1$s x%2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_FILL), "Filling %1$s x%2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_RELOCATE), "Relocating %1$s x%2$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_POUR), "Pouring %1$s %2$s mB");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_ROUTE), "From %1$s to %2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_HOLDING), "Holding:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_HEAD_EMPTY), "Grabber empty");
@@ -793,6 +794,8 @@ public final class WareworksLangGen {
                 case PRODUCTION_FULL -> "a production station cannot take more ingredients";
                 case NOT_IN_STOCK -> "a requested item is not in stock";
                 case NO_EMPTY_CONTAINERS -> "no empty containers in stock";
+                case NO_TANK_CRANE -> "no crane with a fluid tank can serve this fluid line";
+                case STATION_TANK_BOUND -> "both station tank compartments hold other fluids; pump one empty";
                 case LOCATION_UNAVAILABLE -> "an output station is not loaded or no longer there";
                 case UNREACHABLE -> "the crane cannot drive to the aisle these items belong on";
                 case BUDGET_EXHAUSTED -> "still searching";
@@ -1436,6 +1439,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_COLLECTING), "Collecting");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_FILLING), "Filling");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_RELOCATING), "Relocating");
+        lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_POURING), "Pouring");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_PAUSED), "Paused");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_LINE_JOB), "%1$s x%2$s");
         lang.accept(WareworksLang.key(WareworksLang.DISPLAY_CRANE_LINE_TARGET), "To %1$s");
@@ -2049,6 +2053,7 @@ public final class WareworksLangGen {
                 case COLLECTING -> "%1$s: collecting";
                 case HANDING_OVER -> "%1$s: handing over";
                 case FILLING -> "%1$s: filling";
+                case POURING -> "%1$s: pouring";
                 case RELOCATING -> "%1$s: relocating";
                 case WAITING -> "%1$s: waiting for crane %2$s";
                 case MOVING_ASIDE -> "%1$s: moving aside for crane %2$s";

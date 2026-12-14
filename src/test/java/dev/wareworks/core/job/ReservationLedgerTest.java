@@ -521,6 +521,24 @@ class ReservationLedgerTest {
         assertEquals(0, ledger.committedToRequest(REQ2), "a detached FILLING entry counts towards nothing");
     }
 
+    /**
+     * A pour trip reserves no items at all (issue #70): its amounts are millibuckets, which the pour ledger books, so
+     * neither before nor after the pick does it change an item's stock, transit or a location's room.
+     */
+    @Test
+    void pourReservesNoItems() {
+        TransportJob<String, String> planned = TransportJob.pour(JOB1, "bay", "station", "water_bucket", 2000, REQ1);
+        assertEquals(List.of(), ReservationLedger.reservationsFor(planned));
+        TransportJob<String, String> picked = planned.withPicked(2000);
+        assertEquals(List.of(), ReservationLedger.reservationsFor(picked));
+        assertEquals(List.of(), ReservationLedger.reservationsFor(picked.withTarget("bay-b", LocationKind.STORAGE)
+                .withoutRequest()));
+        ledger.track(planned);
+        ledger.track(picked);
+        assertTrue(ledger.isEmpty());
+        assertEquals(0, ledger.committedToRequest(REQ1));
+    }
+
     // --- several cranes (issue #14, ADR-075 section 9) ---------------------------------------------------------------
 
     /**
