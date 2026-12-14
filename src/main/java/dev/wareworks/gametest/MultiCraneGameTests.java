@@ -1846,7 +1846,7 @@ public final class MultiCraneGameTests {
      * One straight warehouse along +X at {@code z}: controller at x = 0, its dock at x = 1, rails at x = 2..(1 +
      * rails), and a member dock at x = rails + 2 facing back.
      */
-    private record Line(int z, int rails) {
+    record Line(int z, int rails) {
         BlockPos controller() {
             return new BlockPos(0, BASE_Y, z);
         }
@@ -1887,7 +1887,7 @@ public final class MultiCraneGameTests {
         }
     }
 
-    private static void build(GameTestHelper helper, Line line, boolean member) {
+    static void build(GameTestHelper helper, Line line, boolean member) {
         placeMotor(helper, line.motor(line.dock()));
         helper.setBlock(line.dock(), dockState(Direction.EAST));
         for (int x = 1; x <= line.rails(); x++)
@@ -1920,7 +1920,7 @@ public final class MultiCraneGameTests {
     }
 
     /** A chest with {@code contents} behind an interface at {@code (x, side)} of {@code line}; the chest position. */
-    private static BlockPos storage(GameTestHelper helper, Line line, int x, Side side, ItemStack... contents) {
+    static BlockPos storage(GameTestHelper helper, Line line, int x, Side side, ItemStack... contents) {
         BlockPos chest = line.behind(x, side);
         placeStorageAt(helper, line.rack(x, side), Line.away(side), contents);
         return chest;
@@ -1936,11 +1936,11 @@ public final class MultiCraneGameTests {
                 .setValue(WarehouseInterfaceBlock.FACING, away));
     }
 
-    private static void output(GameTestHelper helper, BlockPos rack, Side side) {
+    static void output(GameTestHelper helper, BlockPos rack, Side side) {
         helper.setBlock(rack, outputState(Line.away(side).getOpposite()));
     }
 
-    private static void input(GameTestHelper helper, BlockPos rack, Side side) {
+    static void input(GameTestHelper helper, BlockPos rack, Side side) {
         helper.setBlock(rack, WareworksBlocks.WAREHOUSE_INPUT.getDefaultState()
                 .setValue(WarehouseInputBlock.FACING, Line.away(side).getOpposite()));
     }
@@ -1961,7 +1961,7 @@ public final class MultiCraneGameTests {
         helper.assertTrue(rest.isEmpty(), "the inventory at " + pos + " rejected " + rest);
     }
 
-    private static void request(GameTestHelper helper, Line line, BlockPos output, ItemKey key, int amount) {
+    static void request(GameTestHelper helper, Line line, BlockPos output, ItemKey key, int amount) {
         accepted(helper, controller(helper, line).request(helper.absolutePos(output), key, amount), key.toString());
     }
 
@@ -1970,7 +1970,7 @@ public final class MultiCraneGameTests {
     }
 
     /** Uses a wrench on the top face of a test-relative position, like a player who is not sneaking. */
-    private static void wrench(GameTestHelper helper, BlockPos pos) {
+    static void wrench(GameTestHelper helper, BlockPos pos) {
         Player player = helper.makeMockPlayer(GameType.SURVIVAL);
         player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.WRENCH.asStack());
         BlockPos absolute = helper.absolutePos(pos);
@@ -1981,7 +1981,7 @@ public final class MultiCraneGameTests {
     // --- assertions --------------------------------------------------------------------------------------------------
 
     /** Whether the server lets a warehouse have several cranes at all; {@code 1} is the off switch. */
-    private static boolean severalCranes() {
+    static boolean severalCranes() {
         return WareworksConfig.maxCranesPerNetwork() > 1;
     }
 
@@ -1989,7 +1989,7 @@ public final class MultiCraneGameTests {
      * The off switch: the second dock is no crane of the warehouse, the discovery stops at it as at any other dock, and
      * neither the dock nor the controller writes anything of several cranes.
      */
-    private static void assertLegacy(GameTestHelper helper, Line line) {
+    static void assertLegacy(GameTestHelper helper, Line line) {
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertValueEqual(controller(helper, line).status(), ControllerStatus.READY,
                         "the warehouse is ready"))
@@ -2021,7 +2021,7 @@ public final class MultiCraneGameTests {
     }
 
     /** The warehouse is ready to plan: members recorded and read, and — with several cranes allowed — both joined. */
-    private static void assertReady(GameTestHelper helper, Line line) {
+    static void assertReady(GameTestHelper helper, Line line) {
         WarehouseControllerBlockEntity controller = controller(helper, line);
         helper.assertValueEqual(controller.status(), ControllerStatus.READY, "controller ready");
         helper.assertFalse(controller.isMembershipDirty(), "membership processed");
@@ -2100,7 +2100,7 @@ public final class MultiCraneGameTests {
 
     // --- reading -----------------------------------------------------------------------------------------------------
 
-    private static WarehouseControllerBlockEntity controller(GameTestHelper helper, Line line) {
+    static WarehouseControllerBlockEntity controller(GameTestHelper helper, Line line) {
         return controllerAt(helper, line.controller());
     }
 
@@ -2114,7 +2114,7 @@ public final class MultiCraneGameTests {
         return be;
     }
 
-    private static StackerCraneBlockEntity crane(GameTestHelper helper, BlockPos pos) {
+    static StackerCraneBlockEntity crane(GameTestHelper helper, BlockPos pos) {
         StackerCraneBlockEntity be = WareworksBlockEntityTypes.STACKER_CRANE
                 .getNullable(helper.getLevel(), helper.absolutePos(pos));
         if (be == null) {
@@ -2124,7 +2124,7 @@ public final class MultiCraneGameTests {
         return be;
     }
 
-    private static CreativeMotorBlockEntity motor(GameTestHelper helper, BlockPos pos) {
+    static CreativeMotorBlockEntity motor(GameTestHelper helper, BlockPos pos) {
         CreativeMotorBlockEntity be = com.simibubi.create.AllBlockEntityTypes.MOTOR
                 .getNullable(helper.getLevel(), helper.absolutePos(pos));
         if (be == null) {
@@ -2148,7 +2148,7 @@ public final class MultiCraneGameTests {
         throw new AssertionError("unreachable");
     }
 
-    private static WarehouseProductionBlockEntity productionAt(GameTestHelper helper, BlockPos pos) {
+    static WarehouseProductionBlockEntity productionAt(GameTestHelper helper, BlockPos pos) {
         WarehouseProductionBlockEntity be = WareworksBlockEntityTypes.WAREHOUSE_PRODUCTION
                 .getNullable(helper.getLevel(), helper.absolutePos(pos));
         if (be == null) {

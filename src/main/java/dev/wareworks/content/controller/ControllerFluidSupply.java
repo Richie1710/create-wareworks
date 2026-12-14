@@ -9,8 +9,11 @@ import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.PatternFluids;
+import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.production.FluidSupply;
+import dev.wareworks.core.production.ProductionPlanInput;
 import dev.wareworks.core.stock.StockAccess;
+import dev.wareworks.core.warehouse.FluidRoute;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.material.Fluid;
@@ -30,12 +33,25 @@ import net.minecraft.world.level.material.Fluid;
  * fluid keeper rule's reserve for the taker's {@code access}. Answers are remembered per fluid for this one plan, so the
  * planner's repeated walks see one consistent world and the ledger is built once per fluid.
  * <p>
+ * <b>The route of a new fluid line</b> (issue #70, ADR-093) is answered here too ({@link #route}): by tank when a crane
+ * with a tank of this warehouse reaches the station and a bay holding the fluid
+ * ({@link WarehouseControllerBlockEntity#tankCraneServes}), by bucket otherwise; and so is the fluid already standing in
+ * a station's compartment that a tank line may count on first ({@link #usableMb}). Both are remembered per question for
+ * this one plan as well.
+ * <p>
  * Server thread only.
  */
-final class ControllerFluidSupply implements FluidSupply<ItemKey> {
+final class ControllerFluidSupply implements FluidSupply<ItemKey>, ProductionPlanInput.FluidRouting<RackPosition>,
+        ProductionPlanInput.StationResidue<RackPosition> {
     private final WarehouseControllerBlockEntity controller;
     private final StockAccess access;
     private final Map<String, Optional<Delivery<ItemKey>>> known = new HashMap<>();
+    private final Map<StationFluid, FluidRoute> routes = new HashMap<>();
+    private final Map<StationFluid, Long> residues = new HashMap<>();
+
+    /** One fluid at one station: the key of the remembered route and residue answers. */
+    private record StationFluid(String fluid, RackPosition station) {
+    }
 
     ControllerFluidSupply(WarehouseControllerBlockEntity controller, StockAccess access) {
         this.controller = Objects.requireNonNull(controller, "controller");
@@ -45,6 +61,23 @@ final class ControllerFluidSupply implements FluidSupply<ItemKey> {
     @Override
     public Optional<Delivery<ItemKey>> delivery(String fluidId) {
         return known.computeIfAbsent(Objects.requireNonNull(fluidId, "fluidId"), this::measure);
+    }
+
+    @Override
+    public FluidRoute route(String fluidId, RackPosition station) {
+        Objects.requireNonNull(fluidId, "fluidId");
+        Objects.requireNonNull(station, "station");
+        return routes.computeIfAbsent(new StationFluid(fluidId, station), key -> PatternFluids.resolve(fluidId)
+                .filter(fluid -> controller.tankCraneServes(station, FluidKey.of(fluid)))
+                .map(fluid -> FluidRoute.TANK).orElse(FluidRoute.BUCKET));
+    }
+
+    @Override
+    public long usableMb(String fluidId, RackPosition station) {
+        Objects.requireNonNull(fluidId, "fluidId");
+        Objects.requireNonNull(station, "station");
+        return residues.computeIfAbsent(new StationFluid(fluidId, station), key -> PatternFluids.resolve(fluidId)
+                .map(fluid -> controller.tankResidue(FluidKey.of(fluid), station)).orElse(0L));
     }
 
     @Override

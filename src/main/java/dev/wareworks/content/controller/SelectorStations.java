@@ -656,7 +656,8 @@ final class SelectorStations {
     /** The empty forms of the filled containers {@code order} has brought to its station ({@link #viewOf}). */
     private void addDeliveredContainers(ProductionOrder<ItemKey, RackPosition> order, Set<ItemKey> containers) {
         for (SupplyLine<ItemKey> line : order.lines()) {
-            if (line.isFluid() && line.delivered() > 0)
+            // A tank line (issue #70) poured fluid, not containers: no empty bucket comes back from it.
+            if (line.isFluid() && !line.isTank() && line.delivered() > 0)
                 controller.emptyContainerOf(line.key()).ifPresent(containers::add);
         }
     }

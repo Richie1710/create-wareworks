@@ -40,6 +40,7 @@ import dev.wareworks.core.stock.StockRulePause;
 import dev.wareworks.core.stock.StockRules;
 import dev.wareworks.core.warehouse.AisleMembership;
 import dev.wareworks.core.warehouse.AisleNames;
+import dev.wareworks.core.warehouse.FluidRoute;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.core.warehouse.LocationRecord;
 import net.minecraft.core.BlockPos;
@@ -184,6 +185,8 @@ final class ControllerPersistence {
     /** The filter a supply line pays (ADR-082); absent on every exact line. */
     private static final String CHOICE = "Choice";
     private static final String FLUID = "Fluid";
+    /** How a fluid line reaches its station (issue #70, ADR-093): {@code "TANK"} on a tank line only; absent is bucket. */
+    private static final String ROUTE = "Route";
     private static final String REQUEST = "Request";
     /** Marks an order the warehouse started by itself to refill a stock rule (M15 part 2). */
     private static final String RESTOCK = "Restock";
@@ -670,6 +673,10 @@ final class ControllerPersistence {
                     // Only on a fluid line (issue #55, ADR-089), so every other line saves what it always did. An older
                     // build ignores it and reads the line as an item line of the filled container (documented).
                     line.fluid().ifPresent(fluid -> lineTag.putString(FLUID, fluid));
+                    // Only on a tank line (issue #70, ADR-093): every bucket line and every older save reads back as
+                    // BUCKET, so a line never changes its route after it was created.
+                    if (line.isTank())
+                        lineTag.putString(ROUTE, FluidRoute.TANK.name());
                     lines.add(lineTag);
                 }
                 if (!complete || lines.isEmpty())
@@ -753,7 +760,10 @@ final class ControllerPersistence {
             // stays as it is: the line is never supplied and the order ends by its timeout, never by a crash.
             Optional<String> fluid = lineTag.contains(FLUID, Tag.TAG_STRING)
                     ? Optional.of(lineTag.getString(FLUID)).filter(id -> !id.isBlank()) : Optional.empty();
-            lines.add(new SupplyLine<>(lineTag.getUUID(ID), key.get(), required, delivered, choice, fluid));
+            // A route only for a fluid line; a missing or unknown one is the bucket route of every older save.
+            FluidRoute route = fluid.isPresent() && lineTag.contains(ROUTE, Tag.TAG_STRING)
+                    ? FluidRoute.byName(lineTag.getString(ROUTE)).orElse(FluidRoute.BUCKET) : FluidRoute.BUCKET;
+            lines.add(new SupplyLine<>(lineTag.getUUID(ID), key.get(), required, delivered, choice, fluid, route));
         }
         if (lines.isEmpty())
             return Optional.empty(); // an order without ingredients could never finish and promises nothing
