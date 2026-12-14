@@ -48,6 +48,15 @@ public record CraneJobSummary(JobType type, Item item, int amount, RackPosition 
     private static final String BRANCH = "B";
     private static final String TARGET_KIND = "TargetKind";
 
+    /**
+     * Whether the {@code PICK} phase of this job pumps fluid out of a bay into the crane's tank (issue #70): a pour trip
+     * to a production station. A tank return trip ({@code TransportJob#tankReturn}) takes the tank's own fluid on at its
+     * pick and pumps nothing, so the drawn level stands.
+     */
+    public boolean pumpsAtPick() {
+        return type.carriesFluid() && targetKind != LocationKind.STORAGE;
+    }
+
     public CraneJobSummary {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(item, "item");

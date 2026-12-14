@@ -2685,7 +2685,6 @@ public final class RobustnessVisualScenario implements VisualScenario {
      * The whole aisle held and released its chunks while nobody was there: the dock's block entity is the <b>same</b>
      * instance it was before the camera left, so its chunk never unloaded (M19, issue #10).
      */
-
     private void assertDockStayedLoaded(MinecraftServer server, VisualContext context) {
         StackerCraneBlockEntity now = crane(server, context);
         if (now != dockBeforeUnload || now.isRemoved())

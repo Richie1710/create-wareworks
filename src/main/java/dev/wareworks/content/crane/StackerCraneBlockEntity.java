@@ -339,10 +339,12 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     @Nullable
     private DrawnTank lastDrawnTank;
     /**
-     * Client: the game time at which the synced phase last changed, so the tank's fill animation knows how far a pump
-     * or pour has run (the phase's ticks are not synced). Never saved.
+     * Client: how many ticks the synced phase has run, so the tank's fill animation knows how far a pump or pour has
+     * run. Counted like the server's phase clock: started from the server's phase ticks with the packet that brings a
+     * new phase (or the first packet after a load), then one per client tick in which the crane is neither paused nor
+     * stopped, exactly the ticks in which {@code CraneStateMachine} advances a transfer. Never saved.
      */
-    private long clientPhaseSince;
+    private int clientPhaseClock;
     /** Client: the synced {@code CraneExecution#pourPreviewMb}, or {@link TankFillAnimation#UNKNOWN_ROOM}. */
     private int clientPourPreviewMb = TankFillAnimation.UNKNOWN_ROOM;
     /**
@@ -1639,6 +1641,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private void tickClientMotion() {
         CraneState<ItemKey, RackPosition> state = craneState;
         CraneSpeeds speeds = currentSpeeds();
+        // The phase clock stands while the server's would: a paused or stopped crane neither pumps nor pours (issue #70).
+        if (!state.paused() && !speeds.isStopped() && clientPhaseClock < Integer.MAX_VALUE)
+            clientPhaseClock++;
         // A crane the traffic ledger holds stands still on the server, so the client must not animate it on and snap
         // it back with the next packet (issue #14).
         if (state.paused() || speeds.isStopped() || trafficHold) {
@@ -2054,7 +2059,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public int clientPhaseTicks() {
         if (level == null || !level.isClientSide)
             return 0;
-        return (int) Math.max(0L, Math.min(Integer.MAX_VALUE, level.getGameTime() - clientPhaseSince));
+        return clientPhaseClock;
+    }
+
+    /**
+     * Client: whether the phase clock runs, i.e. the crane is neither paused nor stopped. A frame of a crane whose clock
+     * stands draws the tick it stands on, with no share of the next one.
+     */
+    public boolean clientPhaseClockRuns() {
+        return !craneState.paused() && !currentSpeeds().isStopped();
     }
 
     /**
@@ -2321,7 +2334,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     private void readClientCrane(CompoundTag syncTag) {
         CraneState<ItemKey, RackPosition> synced = CranePersistence.readSync(syncTag, restingYaw());
         if (!clientSynced || synced.phase() != craneState.phase()) {
-            clientPhaseSince = level == null ? 0L : level.getGameTime();
+            // The server's own phase ticks: 0 at a phase change, the ticks already run after a load mid-phase.
+            clientPhaseClock = synced.phaseTicks();
             clientTransferStartTicks = 0;
         }
         CranePose own = craneState.pose();

@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the front of the crane's base with a window, its level rising at the bay and falling at the station, and a hose runs
   up the mast to a nozzle at the grabber. A Wrench takes the tank out **with its fluid** (not while the crane pumps or
   pours), and breaking the dock drops it with its fluid; only a dock fills or empties it, so it is no fluid
-  transporter. Schematics carry an empty tank. Dock goggles show the tank's contents and a Display Link's crane status
+  transporter. A tank fitted with fluid in it pumps that fluid back into a Fluid Bay that takes it before the crane
+  takes other work. Schematics carry an empty tank. Dock goggles show the tank's contents and a Display Link's crane status
   line shows "Pouring". A crane without a tank, terminal fluid orders, the Ender Recipe Selector and the Stock Keeper
   work as before (fluid patterns are still not restocked automatically). Recipe: a Create Fluid Tank, a Mechanical Pump
   and two Fluid Pipes. A Ponder scene shows it, and the fluid pattern scene now starts with the short layout.

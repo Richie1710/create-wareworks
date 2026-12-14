@@ -850,11 +850,29 @@ final class CraneExecution {
             }
             case MISSING -> events.add(CraneEvent.sourceMissing());
             case AVAILABLE -> {
+                if (job.isTankReturn()) {
+                    // A tank return trip pumps nothing: it takes on what the tank already holds of its fluid.
+                    events.add(CraneEvent.pickResult(adoptTankFluid(job, pick.amount())));
+                    return;
+                }
                 int pumped = pump(level, source.context().orElseThrow().position(), job, pick.amount());
                 sounds.onPumped(level, crane, pumped);
                 events.add(CraneEvent.pickResult(pumped));
             }
         }
+    }
+
+    /**
+     * The pick of a tank return trip ({@code TransportJob#tankReturn}, final review fix): the millibuckets of the job's
+     * fluid the tank holds, at most {@code amount}, become the job's to pour back into the bay. Nothing moves; 0 when the
+     * tank no longer holds that fluid, which ends the trip like an empty pick.
+     */
+    private int adoptTankFluid(TransportJob<ItemKey, RackPosition> job, int amount) {
+        Optional<FluidKey> fluid = fluidOf(job);
+        CraneTank tank = crane.tank();
+        if (amount < 1 || fluid.isEmpty() || !crane.hasTank() || !tank.fluid().equals(fluid))
+            return 0;
+        return Math.min(amount, tank.millibuckets());
     }
 
     private int pump(Level level, BlockPos bayPos, TransportJob<ItemKey, RackPosition> job, int amount) {

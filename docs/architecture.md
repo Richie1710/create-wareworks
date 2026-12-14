@@ -9859,12 +9859,21 @@ head (confuses census and goggles: dropped); **a job type of its own, the crane'
   `PRODUCTION_FULL`. A crane never arrives with a third fluid.
 * **D6 Bookings in millibuckets, never saved.** `PourLedger` (the sibling of `FillLedger`) is rebuilt from the open
   tank lines and the tracked jobs per question: an unpumped pour reserves its mB at its bay, a pumped one no longer
-  owes the bays, both are inbound to the station. `availableFluid` subtracts both ledgers, so a terminal fill, a
-  bucket line and a tank line never promise the same millibucket twice.
+  owes the bays, both are inbound to the station. `availableFluid` subtracts both ledgers, and a fill trip's bays are
+  offered net of both (`fillSupply().bays`), so a terminal fill, a bucket line and a tank line never promise the same
+  millibucket twice.
 * **D7 Leftovers.** Fluid left in a compartment after an order ends is credited to the next order of that fluid at
   that station first (the planner's station residue), and the goggles say so. A pour whose order is cancelled or
   whose station breaks is rerouted only to a bay of its fluid (or an empty bay that takes it) with room for all of it
-  (`planPourReroute`); with none the crane holds the fluid and its lamp turns red by ADR-092 D3.
+  (`planPourReroute`); with none the crane holds the fluid and its lamp turns red by ADR-092 D3. A line credited with
+  residue had nothing handed over: a tank line never counts towards an order's lost ingredients
+  (`ProductionOrder#lostIngredients`), so cancelling such an order trips no safety stop, and the ingredient sums the
+  goggles and screens show count a tank line as `ceil(mB / 1000)` like D10. Fluid in a **free crane's** tank that no
+  trip owns (a tank item fitted with fluid in it) goes back first: the dispatch gives that crane a **tank return trip**
+  (`TransportJob#tankReturn`, a `POUR` to a bay that takes on the tank's fluid at its pick and pumps nothing) to the
+  nearest bay it reaches with room for all of it, else the one with the most room; with none it keeps the fluid, may
+  still pour lines of that fluid, and is asked again after 100 ticks. Without it such fluid stayed for good and kept
+  every other fluid's line from the crane.
 * **D8 Pattern edits cancel after a grace.** An open order whose incomplete tank line needs a fluid that no pattern of
   its station names any more is cancelled only after **100 ticks** (`PATTERN_FLUID_GRACE_TICKS`), counted per station
   from the first edit that orphaned it, so clearing a fluid cell and setting it again does not lose the order. The
@@ -9873,6 +9882,8 @@ head (confuses census and goggles: dropped); **a job type of its own, the crane'
 * **D9 Planned waits do not time out.** An order whose tank line waits with `NO_TANK_CRANE` or `STATION_TANK_BOUND`,
   whose tank crane is unpowered, overstressed or busy, or whose crane waits at the full station tank is treated like a
   paused Recipe Selector order (ADR-085): its deadline does not run, and it gets a whole fresh one when the wait ends.
+  "A free tank crane" is judged per line: a crane that can take a job, whose tank takes the line's fluid and which,
+  with its reach as it is now, reaches the station and a bay of the fluid (`CraneDispatch#freeTankCraneServes`).
 * **D10 The click's bound.** A tank line counts `ceil(mB / 1000)` against `maxIngredientItems`, the buckets the same
   fluid would have taken, so what one click may consume does not depend on the route (raw mB would refuse almost
   every tank plan at the default cap of 256, 0 would leave it unbounded). Pinned by

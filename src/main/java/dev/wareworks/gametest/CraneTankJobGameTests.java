@@ -569,6 +569,10 @@ public final class CraneTankJobGameTests {
                 .thenExecuteAfter(200, () -> {
                     helper.assertTrue(aisle.controller().lastPlanReasons().contains(NoJobReason.NO_TANK_CRANE),
                             "the line waits for a tank that takes water: " + aisle.controller().lastPlanReasons());
+                    // Final review fix: a free tank crane holding another fluid serves nothing, so the wait is planned
+                    // and the order's deadline does not run.
+                    helper.assertTrue(aisle.controller().tankWaits().contains(
+                            CraneTankPlanGameTests.onlyOrder(helper, aisle).id()), "the wait is a planned one");
                     helper.assertValueEqual(bay(helper, aisle).millibuckets(), BAY_MB, "the bay gave nothing");
                     helper.assertValueEqual(waterLine(helper, aisle).delivered(), 0, "nothing delivered");
                     helper.assertValueEqual(aisle.dock().tank().millibuckets(), 100, "the lava stays in the tank");
@@ -579,6 +583,47 @@ public final class CraneTankJobGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(waterLine(helper, aisle).isComplete(), "the line is served"))
                 .thenExecute(() -> helper.assertValueEqual(station(aisle).residue(WATER), (long) TRIP_MB,
                         "750 mB in the compartment"))
+                .thenSucceed();
+    }
+
+    /**
+     * Final review fix: the only crane's tank holds 750 mB of lava that no trip owns (a tank item fitted with its fluid
+     * kept) and an empty bay takes lava. The idle crane takes the lava back into that bay on a tank return trip, which
+     * pumps nothing at its pick, and then serves the water line. Item and fluid census exact on every tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void strayfluidinthetankgoesbackintoabay(GameTestHelper helper) {
+        AisleFixture aisle = CraneTankPlanGameTests.warehouse(helper, true);
+        placeBay(helper, aisle, LAVA_BAY_RACK);
+        Census census = Census.watch(helper, false);
+        AtomicBoolean returned = new AtomicBoolean();
+        helper.onEachTick(() -> {
+            Optional<TransportJob<ItemKey, RackPosition>> job = aisle.dock().currentJob();
+            if (job.filter(TransportJob::isTankReturn).isPresent()) {
+                returned.set(true);
+                helper.assertValueEqual(job.get().target(), LAVA_BAY_RACK, "the lava goes to the bay that takes it");
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> fillWater(helper, aisle, census, BAY_MB))
+                .thenWaitUntil(() -> indexed(helper, aisle, BAY_MB))
+                .thenExecute(() -> {
+                    aisle.dock().setTankContent(Optional.of(LAVA), TRIP_MB);
+                    census.start();
+                    CraneTankPlanGameTests.order(helper, aisle, MUD, 3);
+                    helper.assertValueEqual(waterLine(helper, aisle).route(), FluidRoute.TANK, "a tank line");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(waterLine(helper, aisle).isComplete(), "the line is served"))
+                .thenExecute(() -> {
+                    helper.assertTrue(returned.get(), "a tank return trip ran");
+                    FluidBayBlockEntity lava = CraneTankPlanGameTests.bayAt(helper, aisle, LAVA_BAY_RACK);
+                    helper.assertValueEqual(lava.millibuckets(), TRIP_MB, "the lava is in its bay");
+                    helper.assertValueEqual(station(aisle).residue(WATER), (long) TRIP_MB, "750 mB in the compartment");
+                    helper.assertValueEqual(station(aisle).residue(LAVA), 0L, "no lava reached the station");
+                    helper.assertValueEqual(bay(helper, aisle).millibuckets(), BAY_MB - TRIP_MB, "the water bay gave 750");
+                    helper.assertTrue(aisle.dock().tank().isEmpty(), "the crane's tank is empty");
+                })
                 .thenSucceed();
     }
 

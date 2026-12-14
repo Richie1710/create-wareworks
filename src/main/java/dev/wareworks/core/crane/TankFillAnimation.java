@@ -51,16 +51,6 @@ public final class TankFillAnimation {
     }
 
     /**
-     * The millibuckets to draw, for a transfer that runs over the whole phase.
-     *
-     * @see #shownMb(int, int, boolean, boolean, int, int, int, float)
-     */
-    public static int shownMb(int savedMb, int jobMb, boolean pumping, boolean pouring, int phaseTicks,
-            int transferTicks, float partialTick) {
-        return shownMb(savedMb, jobMb, pumping, pouring, phaseTicks, 0, transferTicks, partialTick);
-    }
-
-    /**
      * The millibuckets to draw.
      *
      * @param savedMb       what the tank holds as last synced (before the transfer while the phase runs)

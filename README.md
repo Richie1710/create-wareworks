@@ -198,7 +198,7 @@ teleported: every item you put in or take out is carried by the crane, where you
   production pattern needs out of a Fluid Bay into its tank and pours it into the **production station's own tank**, so
   your Basin gets its water through a **pump and a pipe** from the station: no buckets, no funnel, no Item Drain. You
   can watch the level rise at the bay and fall at the station. A Wrench takes the tank out **with its fluid**; only a
-  dock fills or empties it. See **A pattern can name a fluid** below.
+  dock fills or empties it, and a tank fitted with fluid in it first pumps that fluid back into a Fluid Bay. See **A pattern can name a fluid** below.
 
 **Mechanical Arms** can use the stations directly: the warehouse input only as a target to put items into, and the
 output, terminal and production station only as a source to take items from. Clicking a station again with the arm

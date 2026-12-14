@@ -421,7 +421,23 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      * bookkeeping can say which machine made them ({@code docs/warehouse-system.md} §3.6.3, ADR-026).
      */
     public boolean endedWithLostIngredients() {
-        return state.isFinished() && state != ProductionOrderState.COMPLETE && deliveredIngredients() > 0;
+        return state.isFinished() && state != ProductionOrderState.COMPLETE && lostIngredients() > 0;
+    }
+
+    /**
+     * The handed-over ingredients an order that ended badly leaves behind for good: the items the crane dropped at the
+     * production station. A <b>tank line</b> counts nothing (issue #70, ADR-093 D7): its fluid stays in the station's
+     * compartment, where the next order of that fluid is credited with it, and a line credited with such residue when
+     * it was created had nothing handed over at all. So an order with only fluid at its station never trips the safety
+     * stop, and the count it reports is items, never millibuckets.
+     */
+    public int lostIngredients() {
+        int total = 0;
+        for (SupplyLine<K> line : lines) {
+            if (!line.isTank())
+                total += line.delivered();
+        }
+        return total;
     }
 
     /** The ingredient line with {@code lineId}, if this order has it. */
@@ -451,14 +467,28 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
         return total;
     }
 
-    /** Items over all ingredients this order still has to fetch. */
+    /**
+     * Items over all ingredients this order still has to fetch; a tank line counts its millibuckets as whole buckets,
+     * rounded up ({@link #ingredientUnits}).
+     */
     public int outstandingIngredients() {
         if (!isOpen())
             return 0;
         int total = 0;
         for (SupplyLine<K> line : lines)
-            total += line.remaining();
+            total += ingredientUnits(line, line.remaining());
         return total;
+    }
+
+    /**
+     * {@code amount} of {@code line} as ingredient units: items, or for a tank line, whose amounts are millibuckets
+     * (issue #70), whole buckets rounded up, as ADR-093 D10 counts them, so a sum over the lines never adds millibuckets
+     * to items.
+     */
+    static int ingredientUnits(SupplyLine<?> line, int amount) {
+        if (!line.isTank() || amount <= 0)
+            return amount;
+        return (int) ((amount + (long) FluidCell.BUCKET_MB - 1L) / FluidCell.BUCKET_MB);
     }
 
     /**
@@ -471,7 +501,7 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
     public int deliveredIngredients() {
         int total = 0;
         for (SupplyLine<K> line : lines)
-            total += line.delivered();
+            total += ingredientUnits(line, line.delivered());
         return total;
     }
 

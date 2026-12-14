@@ -180,16 +180,21 @@ final class CranePersistence {
         tag.put(TARGET, writePose(state.target(), restingYaw));
         tag.putString(PHASE, state.phase().name());
         tag.putBoolean(PAUSED, state.paused());
+        // The phase's ticks of a transfer, so a client that loads the dock mid-pump or mid-pour animates the tank from
+        // where the server stands (issue #70). Only while they count; absent reads as 0.
+        if (state.phaseTicks() > 0 && (state.phase() == CranePhase.PICK || state.phase() == CranePhase.DROP))
+            tag.putInt(PHASE_TICKS, state.phaseTicks());
         return tag;
     }
 
-    /** A job-less state with the synced pose, target, phase and pause flag. Never throws. */
+    /** A job-less state with the synced pose, target, phase, phase ticks and pause flag. Never throws. */
     static <K, L> CraneState<K, L> readSync(CompoundTag tag, double restingYaw) {
         CranePose pose = readPose(tag.getCompound(POSE), restingYaw);
         CranePose target = tag.contains(TARGET, Tag.TAG_COMPOUND) ? readPose(tag.getCompound(TARGET), restingYaw)
                 : pose;
-        return new CraneState<>(pose, pose, target, CranePhase.byName(tag.getString(PHASE)).orElse(CranePhase.IDLE), 0, 0,
-                false, tag.getBoolean(PAUSED), Optional.empty(), Optional.empty());
+        return new CraneState<>(pose, pose, target, CranePhase.byName(tag.getString(PHASE)).orElse(CranePhase.IDLE),
+                Math.max(0, tag.getInt(PHASE_TICKS)), 0, false, tag.getBoolean(PAUSED), Optional.empty(),
+                Optional.empty());
     }
 
     // --- poses ---------------------------------------------------------------------------------------------------

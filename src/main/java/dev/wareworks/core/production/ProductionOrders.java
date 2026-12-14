@@ -605,7 +605,7 @@ public final class ProductionOrders<K, L> {
         for (ProductionOrder<K, L> member : plan) {
             ProductionOrder<K, L> current = orders.get(member.id());
             if (current != null && current.endedWithLostIngredients())
-                total += current.deliveredIngredients();
+                total += current.lostIngredients();
         }
         return total;
     }

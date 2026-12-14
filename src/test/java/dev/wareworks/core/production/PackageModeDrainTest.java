@@ -12,6 +12,8 @@ import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 
+import dev.wareworks.core.warehouse.FluidRoute;
+
 /**
  * The drain rule of package mode (issue #40, owner decision E2): which loose results a package-mode warehouse still lets
  * in for production orders that were open when the world loaded, and how many; and that the allowance shrinks with
@@ -147,6 +149,23 @@ class PackageModeDrainTest {
         assertEquals(Map.of(BUCKET, 2L), drain.allowance(orders, EMPTY_OF), "even after the order completed");
         assertEquals(0L, drain.consume(orders, BUCKET, 2, EMPTY_OF));
         assertTrue(drain.allowance(orders, EMPTY_OF).isEmpty(), "and only as many as went in full");
+    }
+
+    /**
+     * Issue #70 final review: a tank line's fluid was poured into the station's compartment, so no empty bucket comes
+     * back for it, however many millibuckets were delivered.
+     */
+    @Test
+    void aTankLineLetsNoEmptyContainerBack() {
+        SupplyLine<String> water = new SupplyLine<>(UUID.randomUUID(), WATER, 1000, 1000, Optional.empty(),
+                Optional.of("minecraft:water"), FluidRoute.TANK);
+        SupplyLine<String> powder = new SupplyLine<>(UUID.randomUUID(), "powder", 4, 4, Optional.empty());
+        var mixing = new ProductionOrder<>(UUID.randomUUID(), "station", CONCRETE, 4, List.of(water, powder),
+                ProductionOrderState.WAITING_FOR_RESULT, 1000L, 0L, 0L, Optional.empty(), 0L, false, Optional.empty());
+        List<ProductionOrder<String, String>> orders = List.of(mixing);
+        assertEquals(0L, drain.owedContainers(mixing, BUCKET, EMPTY_OF));
+        assertEquals(0L, drain.remaining(orders, BUCKET, EMPTY_OF));
+        assertEquals(Map.of(CONCRETE, 4L), drain.allowance(orders, EMPTY_OF));
     }
 
     /** Review minor 4: a forgotten order keeps its rest until it is used up. */

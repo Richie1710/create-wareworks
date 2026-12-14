@@ -675,6 +675,33 @@ class ProductionOrderTest {
     // --- fluid route (issue #70, ADR-093) ---------------------------------------------------------------------------
 
     /** A TANK line counts millibuckets; a delivery and a selector trim never turn it back into a bucket line. */
+    /**
+     * Issue #70 final review: a tank line counts whole buckets (rounded up) in the ingredient sums, never millibuckets,
+     * and counts nothing towards the lost ingredients: its fluid stays in the station's compartment, so a cancelled
+     * order with only fluid at its station is no safety stop.
+     */
+    @Test
+    void tankLinesCountBucketsAndAreNeverLost() {
+        ProductionPattern<String> mud = new ProductionPattern<>(List.of(new ProductionEntry<>(LOG, 1)),
+                new ProductionEntry<>(PLANK, 1), java.util.Set.of(), List.of(new FluidCell("minecraft:water", 250)));
+        List<NodeLine<String>> planned = List.of(NodeLine.exact(LOG, 5L),
+                NodeLine.fluid("water_bucket", 1250L, "minecraft:water", FluidRoute.TANK));
+        ProductionOrder<String, String> order = ProductionOrder.start(UUID.randomUUID(), STATION, mud, 5, planned,
+                lineIds, START, TIMEOUT, 0L, null, 0L);
+        SupplyLine<String> water = order.lines().get(1);
+        assertEquals(5 + 2, order.outstandingIngredients(), "5 logs and 1250 mB as 2 buckets");
+        ProductionOrder<String, String> credited = order.withDelivered(water.id(), 500, START, TIMEOUT);
+        assertEquals(1, credited.deliveredIngredients(), "500 mB count as one bucket");
+        assertEquals(5 + 1, credited.outstandingIngredients(), "750 mB still to pour count as one bucket");
+        assertEquals(0, credited.lostIngredients());
+        ProductionOrder<String, String> cancelled = credited.cancelled(START + 1L);
+        assertFalse(cancelled.endedWithLostIngredients(), "fluid left in the compartment is not lost");
+        ProductionOrder<String, String> withLog = credited.withDelivered(order.lines().get(0).id(), 2, START, TIMEOUT)
+                .cancelled(START + 1L);
+        assertTrue(withLog.endedWithLostIngredients());
+        assertEquals(2, withLog.lostIngredients(), "only the logs, never the millibuckets");
+    }
+
     @Test
     void linesKeepTheirRoute() {
         ProductionPattern<String> mud = new ProductionPattern<>(List.of(new ProductionEntry<>(LOG, 1)),

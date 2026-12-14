@@ -805,6 +805,39 @@ public final class CraneTankPlanGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Final review fix: residue credited to a new order is no handed-over ingredient. The order is cancelled before any
+     * crane trip: it did not lose ingredients, mud production is not paused, and the 500 mB stay in the compartment.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void cancelledorderwithresiduepausesnothing(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.productionAt(STATION_RACK).pourIntoTank(WATER, 500, false), 500,
+                            "500 mB left over in the station");
+                    fill(helper, bayAt(helper, aisle, BAY_RACK), Fluids.WATER, 8000);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().availableFluid(WATER), 8000L,
+                        "indexed"))
+                .thenExecute(() -> {
+                    // Cancelled in the tick it was made, before any crane trip.
+                    order(helper, aisle, MUD, 3);
+                    ProductionOrder<ItemKey, RackPosition> order = onlyOrder(helper, aisle);
+                    helper.assertValueEqual(fluidLine(helper, order).delivered(), 500, "credited with the residue");
+                    helper.assertValueEqual(order.lostIngredients(), 0, "nothing handed over");
+                    helper.assertTrue(aisle.controller().cancelProductionOrder(order.id()).isPresent(), "cancelled");
+                })
+                .thenExecute(() -> {
+                    helper.assertTrue(aisle.controller().stockRulePause(MUD).isEmpty(),
+                            "mud production is not paused: " + aisle.controller().stockRulePause(MUD));
+                    helper.assertValueEqual(aisle.productionAt(STATION_RACK).residue(WATER), 500L,
+                            "the residue stays for the next order");
+                })
+                .thenSucceed();
+    }
+
     /** A tank line is saved with its route, its millibuckets and what was delivered, and loads back exactly. */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
     public static void routesurvivessaveandload(GameTestHelper helper) {

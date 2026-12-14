@@ -475,15 +475,17 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         int saved = tank.millibuckets();
         Optional<CraneJobSummary> job = crane.goggleInfo().job().filter(summary -> summary.type().carriesFluid());
         CranePhase phase = crane.craneState().phase();
-        boolean pumping = job.isPresent() && phase == CranePhase.PICK;
+        boolean pumping = job.isPresent() && phase == CranePhase.PICK && job.get().pumpsAtPick();
         boolean pouring = job.isPresent() && phase == CranePhase.DROP && fluid.isPresent();
         int jobMb = 0;
         if (pumping)
             jobMb = job.get().amount();
         else if (pouring)
             jobMb = TankFillAnimation.pouredMb(saved, crane.clientPourPreviewMb());
+        // A paused or stopped crane's phase clock stands, and so does the level: no share of a tick that will not come.
+        float phasePartial = crane.clientPhaseClockRuns() ? partialTicks : 0.0F;
         int shown = TankFillAnimation.shownMb(saved, jobMb, pumping, pouring, crane.clientPhaseTicks(),
-                crane.clientTransferStartTicks(), WareworksConfig.transferTicks(), partialTicks);
+                crane.clientTransferStartTicks(), WareworksConfig.transferTicks(), phasePartial);
         // A pump into an empty tank shows the bay's fluid, which the job's key (its filled bucket) names.
         Optional<FluidKey> shownFluid = fluid.isPresent() || !pumping ? fluid
                 : FluidContainers.contents(ItemKey.of(job.get().item())).map(FluidContainers.Contents::fluid);

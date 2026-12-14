@@ -390,4 +390,20 @@ class TransportJobTest {
         for (JobType type : JobType.values())
             assertEquals(type == JobType.POUR, type.carriesFluid(), type + " carries fluid");
     }
+
+    /** Final review fix: fluid in a free crane's tank goes back into a bay on a trip that pumps nothing. */
+    @Test
+    void tankReturnTakesTheTanksFluidBackIntoOneBay() {
+        TransportJob<String, String> back = TransportJob.tankReturn(JOB, "bay", "lava_bucket", 750);
+        assertEquals(JobType.POUR, back.type());
+        assertEquals("bay", back.source());
+        assertEquals("bay", back.target());
+        assertEquals(LocationKind.STORAGE, back.targetKind());
+        assertTrue(back.requestId().isEmpty(), "it serves nobody");
+        assertTrue(back.isTankReturn());
+        assertFalse(back.withPicked(750).isTankReturn(), "after the pick it is a pour into a bay like any other");
+        assertFalse(TransportJob.pour(JOB, "bay", "station", "water_bucket", 750, REQUEST).isTankReturn());
+        assertFalse(TransportJob.pour(JOB, "bay", "station", "water_bucket", 750, REQUEST).withPicked(750)
+                .withTarget("bay-b", LocationKind.STORAGE).isTankReturn(), "a rerouted pour has pumped already");
+    }
 }

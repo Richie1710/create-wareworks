@@ -91,14 +91,17 @@ public final class PackageModeDrain<K> {
     /**
      * The empty containers of {@code container} {@code order}'s machine may still give back: one per filled container
      * of an ingredient line whose empty form ({@code emptyOf}) is {@code container} that the crane dropped there, minus
-     * what this ledger booked against it.
+     * what this ledger booked against it. A tank line hands over no container and counts nothing (issue #70).
      */
     public <L> long owedContainers(ProductionOrder<K, L> order, K container, Function<K, Optional<K>> emptyOf) {
         Objects.requireNonNull(order, "order");
         Objects.requireNonNull(container, "container");
         long delivered = 0L;
         for (SupplyLine<K> line : order.lines()) {
-            if (line.delivered() > 0 && emptyOf.apply(line.key()).filter(container::equals).isPresent())
+            // A tank line's fluid was poured into the station's compartment (issue #70): no container went to the
+            // machine, so none comes back, and its delivered amount is millibuckets besides.
+            if (!line.isTank() && line.delivered() > 0
+                    && emptyOf.apply(line.key()).filter(container::equals).isPresent())
                 delivered += line.delivered();
         }
         if (delivered <= 0L)
@@ -151,7 +154,7 @@ public final class PackageModeDrain<K> {
     private static <K, L> Set<K> containersOf(ProductionOrder<K, L> order, Function<K, Optional<K>> emptyOf) {
         Set<K> containers = new java.util.LinkedHashSet<>();
         for (SupplyLine<K> line : order.lines()) {
-            if (line.delivered() > 0)
+            if (!line.isTank() && line.delivered() > 0)
                 emptyOf.apply(line.key()).ifPresent(containers::add);
         }
         return containers;

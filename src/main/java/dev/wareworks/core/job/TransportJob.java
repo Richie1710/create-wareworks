@@ -148,6 +148,26 @@ public record TransportJob<K, L>(UUID id, JobType type, L source, L target, Loca
     }
 
     /**
+     * A new <b>tank return trip</b> (issue #70, ADR-093, final review fix): {@code millibuckets} of fluid that are in a
+     * free crane's tank and belong to no trip (a Crane Fluid Tank item fitted with fluid in it) go back into the fluid
+     * bay at {@code bay}. The job pumps nothing: at its pick ({@link #isTankReturn()}) it takes on what the tank holds of
+     * its fluid, then pours it into the same bay like a pour rerouted to a bay. It serves nobody, so it carries no
+     * request id and no pour ledger counts it.
+     */
+    public static <K, L> TransportJob<K, L> tankReturn(UUID id, L bay, K key, int millibuckets) {
+        return new TransportJob<>(id, JobType.POUR, bay, bay, LocationKind.STORAGE, key, millibuckets,
+                Optional.empty(), false, 0, 0);
+    }
+
+    /**
+     * Whether this is a {@link #tankReturn tank return trip} that has not picked yet: a pour whose target is a fluid bay
+     * before the pump. A pour to a station gets a bay target only by a reroute, which comes after its pump.
+     */
+    public boolean isTankReturn() {
+        return type == JobType.POUR && !picked && targetKind == LocationKind.STORAGE;
+    }
+
+    /**
      * A new <b>relocation</b> from one storage location to a better one (issue #46, ADR-079): stock a Warehouse
      * Optimizer asked to move up to a higher storage priority.
      * <p>

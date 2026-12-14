@@ -1243,11 +1243,22 @@ public final class CraneTankVisualScenario implements VisualScenario {
         private long pumpingDraws;
         private long pouringDraws;
         private long emptyDraws;
+        /** Frames compared with the frame before them for a level that never jumps (review fix, final wave). */
+        private long continuityChecks;
+        /** The previous checked frame of a crane with a tank, or {@code null}. */
+        @Nullable
+        private Frame previous;
+
+        /** One checked frame: what it drew, in which phase, when, and how far one tick of its transfer moves. */
+        private record Frame(int shownMb, CranePhase phase, boolean pumping, boolean pouring, long gameTime,
+                             float partial, int stepMb) {
+        }
 
         void start(VisualContext context) {
             if (!running)
                 NeoForge.EVENT_BUS.addListener(RenderLevelStageEvent.class, listener);
             running = true;
+            previous = null;
         }
 
         void stop() {
@@ -1297,7 +1308,8 @@ public final class CraneTankVisualScenario implements VisualScenario {
 
         String summary() {
             return frames + " frames, " + checkedDraws + " tank draws checked (" + pumpingDraws + " while pumping, "
-                    + pouringDraws + " while pouring, " + emptyDraws + " without a tank)";
+                    + pouringDraws + " while pouring, " + emptyDraws + " without a tank), " + continuityChecks
+                    + " compared with the frame before";
         }
 
         private void onStage(RenderLevelStageEvent event) {
@@ -1343,12 +1355,14 @@ public final class CraneTankVisualScenario implements VisualScenario {
             if (drawn.gameTime() != level.getGameTime())
                 fail("the tank was drawn at game time " + drawn.gameTime() + ", the client is at " + level.getGameTime());
             if (!crane.hasTank()) {
+                previous = null;
                 emptyDraws++;
                 if (drawn.drawn())
                     fail("a dock without a tank drew one: " + drawn);
                 return;
             }
             if (!drawn.drawn()) {
+                previous = null;
                 fail("a dock with a tank drew none (frame " + frames + ")");
                 return;
             }
@@ -1357,11 +1371,12 @@ public final class CraneTankVisualScenario implements VisualScenario {
             int saved = tank.millibuckets();
             Optional<CraneJobSummary> job = crane.goggleInfo().job().filter(summary -> summary.type().carriesFluid());
             CranePhase phase = crane.craneState().phase();
-            boolean pumping = job.isPresent() && phase == CranePhase.PICK;
+            boolean pumping = job.isPresent() && phase == CranePhase.PICK && job.get().pumpsAtPick();
             boolean pouring = job.isPresent() && phase == CranePhase.DROP && fluid.isPresent();
             int jobMb = pumping ? job.get().amount()
                     : pouring ? TankFillAnimation.pouredMb(saved, crane.clientPourPreviewMb()) : 0;
-            float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+            float partialTick = crane.clientPhaseClockRuns()
+                    ? event.getPartialTick().getGameTimeDeltaPartialTick(false) : 0.0F;
             int expected = TankFillAnimation.shownMb(saved, jobMb, pumping, pouring, crane.clientPhaseTicks(),
                     crane.clientTransferStartTicks(), WareworksConfig.transferTicks(), partialTick);
             Optional<FluidKey> expectedFluid = fluid.isPresent() || !pumping ? fluid
@@ -1374,6 +1389,39 @@ public final class CraneTankVisualScenario implements VisualScenario {
                 fail("frame " + frames + " drew " + drawn + ", the synced state gives " + expected + " mB of "
                         + expectedFluid + " (saved " + saved + " mB, phase " + phase + ", job " + job + ", phase ticks "
                         + crane.clientPhaseTicks() + ", partial " + partialTick + ")");
+            int transferTicks = Math.max(1, WareworksConfig.transferTicks());
+            Frame frame = new Frame(drawn.shownMb(), phase, pumping, pouring, level.getGameTime(), partialTick,
+                    (jobMb + transferTicks - 1) / transferTicks);
+            checkContinuity(previous, frame);
+            previous = frame;
+        }
+
+        /**
+         * The rule the comparison above cannot see, since it repeats the renderer's own sum: frame to frame the drawn
+         * level only rises while the crane pumps and only falls while it pours, and the first frame after a transfer
+         * stands where the last animated frame stood, give or take what one transfer tick moves (the synced amount is
+         * the animation's end value). Frames are compared only forwards in time (a frozen tick keeps one partial tick).
+         */
+        private void checkContinuity(@Nullable Frame before, Frame now) {
+            if (before == null)
+                return;
+            double elapsed = (now.gameTime() - before.gameTime()) + (double) (now.partial() - before.partial());
+            if (elapsed < 0.0)
+                return;
+            continuityChecks++;
+            boolean samePhase = now.phase() == before.phase();
+            if (samePhase && before.pumping() && now.pumping() && now.shownMb() < before.shownMb())
+                fail("frame " + frames + ": the level fell from " + before.shownMb() + " to " + now.shownMb()
+                        + " mB while the crane pumps");
+            else if (samePhase && before.pouring() && now.pouring() && now.shownMb() > before.shownMb())
+                fail("frame " + frames + ": the level rose from " + before.shownMb() + " to " + now.shownMb()
+                        + " mB while the crane pours");
+            else if (!samePhase && (before.pumping() || before.pouring())) {
+                long allowed = (long) Math.ceil(before.stepMb() * Math.max(1.0, elapsed)) + 1L;
+                if (Math.abs(now.shownMb() - before.shownMb()) > allowed)
+                    fail("frame " + frames + ": the level jumped from " + before.shownMb() + " to " + now.shownMb()
+                            + " mB when the " + before.phase() + " phase ended (at most " + allowed + " allowed)");
+            }
         }
 
         private void fail(String message) {

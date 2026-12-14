@@ -3459,7 +3459,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (order.endedWithLostIngredients())
             pauseProduction(order.result(),
                     StockRulePause.Cause.of(order.isRestock(), order.state() == ProductionOrderState.CANCELLED),
-                    order.deliveredIngredients());
+                    order.lostIngredients());
         // Only what production promised this request, never the whole run: a pattern makes whole runs, so the surplus
         // of an order was promised to nobody, and taking it off the request would strip that request of items the
         // aisle really holds — or delete it outright when the shortfall reaches its remaining amount (§3.5.3).
@@ -4722,8 +4722,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * Server: the open orders whose tank line waits for a reason that is planned, not a fault (issue #70, ADR-093): no
-     * crane with a tank ({@code NO_TANK_CRANE}), no tank crane that can take a job now (not turning, overloaded or
-     * busy) while a pour of the line could otherwise be planned (fluid left in a bay after every reservation and room at
+     * crane with a tank ({@code NO_TANK_CRANE}), no tank crane that could take this line's pour now (not turning,
+     * overloaded or busy, its tank holding another fluid, or out of reach of the station or of every bay with the fluid)
+     * while a pour of the line could otherwise be planned (fluid left in a bay after every reservation and room at
      * the station), both compartments of the station bound to or claimed by other fluids ({@code STATION_TANK_BOUND}), or a
      * pour crane waiting at the station's full compartment. Their deadline does not run
      * ({@link ProductionOrders#timeOut(long, long, Set)}), as a paused selector order's does not.
@@ -4733,19 +4734,19 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return Set.of();
         List<StackerCraneBlockEntity> cranes = cranes();
         boolean anyTank = false;
-        boolean freeTank = false;
         Set<UUID> waitingAtStation = new HashSet<>();
         for (StackerCraneBlockEntity crane : cranes) {
-            if (crane.hasTank()) {
+            if (crane.hasTank())
                 anyTank = true;
-                freeTank |= crane.canAcceptJob();
-            }
             if (crane.craneState().phase() == CranePhase.WAITING_FOR_TARGET)
                 crane.currentJob().filter(job -> job.type() == JobType.POUR).flatMap(TransportJob::requestId)
                         .ifPresent(waitingAtStation::add);
         }
         PourLedger<ItemKey, FluidKey, RackPosition> ledger = null;
         FillLedger<ItemKey, FluidKey, RackPosition> fills = null;
+        // Per station and fluid: whether a tank crane could take a pour of it there now (final review fix): one that
+        // holds another fluid, or cannot reach the station while the one that can is busy, serves nothing.
+        Map<RackPosition, Map<FluidKey, Boolean>> freeTank = new HashMap<>();
         Set<UUID> waits = new HashSet<>();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
             if (order.state() != ProductionOrderState.WAITING_FOR_INGREDIENTS)
@@ -4766,7 +4767,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                         // busy the tank cranes are (review fix).
                         if (room < 0L) {
                             blocked = true;
-                        } else if (!freeTank) {
+                        } else if (!freeTank.computeIfAbsent(order.station(), station -> new HashMap<>())
+                                .computeIfAbsent(fluid.get(), key -> freeTankCraneServes(order.station(), key))) {
                             if (fills == null)
                                 fills = fillLedger();
                             blocked = ledger.inFlight(line.id()) > 0L || netBayFluid(fluid.get(), fills, ledger) > 0L;
@@ -4780,6 +4782,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
         }
         return waits;
+    }
+
+    /** {@link CraneDispatch#freeTankCraneServes} over the bays that hold {@code fluid}. */
+    private boolean freeTankCraneServes(RackPosition station, FluidKey fluid) {
+        List<RackPosition> bays = new ArrayList<>();
+        for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
+            bays.add(entry.location());
+        return dispatch.freeTankCraneServes(layout, station, fluid, bays);
     }
 
     /**
