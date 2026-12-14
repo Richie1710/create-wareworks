@@ -95,13 +95,18 @@ public final class CraneModelLayout {
      * east face flush with the chassis side, in front of the carriage's lip and beside the drive cog, so it faces the
      * aisle direction and is seen from in front, from above and from the side. Moved to the side for the Crane Fluid
      * Tank (issue #70), which reaches up to it, and one pixel deep, so the tank's hose passes behind it. Its glow is
-     * drawn around this point.
+     * drawn around the lens ({@link #STATUS_LAMP_GLOW_X_PX}).
      */
     public static final float STATUS_LAMP_X_PX = 13.0F;
     public static final float STATUS_LAMP_Y_PX = 8.75F;
     public static final float STATUS_LAMP_Z_PX = 2.0F;
-    /** Size of the status lamp's additive glow: the lens plus about a pixel all round. */
-    public static final float STATUS_LAMP_GLOW_WIDTH_PX = 3.25F;
+    /**
+     * Centre and size of the status lamp's additive glow: the lens plus about half a pixel all round, except on its west
+     * side, where the glow stops an eighth of a pixel east of the tank's frame ({@link #TANK_MAX_X_PX}) so it never
+     * shines out of the tank (owner, 14.12.); its centre is therefore a little east of the lens's.
+     */
+    public static final float STATUS_LAMP_GLOW_X_PX = 13.375F;
+    public static final float STATUS_LAMP_GLOW_WIDTH_PX = 2.5F;
     public static final float STATUS_LAMP_GLOW_HEIGHT_PX = 2.75F;
     public static final float STATUS_LAMP_GLOW_DEPTH_PX = 2.25F;
     /**
@@ -152,11 +157,19 @@ public final class CraneModelLayout {
     public static final float TANK_FLUID_MAX_Y_PX = 8.5F;
     public static final float TANK_FLUID_MIN_Z_PX = 0.4F;
     public static final float TANK_FLUID_MAX_Z_PX = 0.95F;
+    /** Thickness of the tank's hose: every run of it is half a pixel square. */
+    public static final float TANK_HOSE_THICKNESS_PX = 0.5F;
     /**
-     * Bottom of the hose's mast run: the chassis top, where it rises out of the base hose at the outside of the
-     * chassis's east face, in front of the mast's east column.
+     * Bottom of the hose's mast run: on the base hose's last piece, which lies on the chassis top in the front east
+     * corner of the mast's east column (owner, 14.12.: the hose lies against the mast). That corner, in front of the
+     * carriage's east guide and east of its front guide, is where the hose passes the carriage.
      */
-    public static final float TANK_HOSE_BASE_Y_PX = CHASSIS_TOP_PX;
+    public static final float TANK_HOSE_BASE_Y_PX = CHASSIS_TOP_PX + TANK_HOSE_THICKNESS_PX;
+    /**
+     * Bottom of the carriage's hose riser in the carriage model (authored at level 0): on the base hose's last piece,
+     * so at level 0 the riser stands on it and above level 0 the mast run fills the gap between them.
+     */
+    public static final float TANK_HOSE_CARRIAGE_Y_PX = CHASSIS_TOP_PX + TANK_HOSE_THICKNESS_PX;
 
     // --- carriage and arm -----------------------------------------------------------------------------------------
 
@@ -247,12 +260,12 @@ public final class CraneModelLayout {
     }
 
     /**
-     * Length of the tank's hose up the mast, from the chassis top ({@link #TANK_HOSE_BASE_Y_PX}) to the carriage's
-     * bottom for the carriage at level {@code liftY}, in blocks; never negative. Like {@link #hoistBeltLength}, the
-     * renderer draws it in pieces of one block, the last one scaled to what is left.
+     * Length of the tank's hose up the mast, from the base hose ({@link #TANK_HOSE_BASE_Y_PX}) to the carriage's riser
+     * ({@link #TANK_HOSE_CARRIAGE_Y_PX}) for the carriage at level {@code liftY}, in blocks; never negative. Like
+     * {@link #hoistBeltLength}, the renderer draws it in pieces of one block, the last one scaled to what is left.
      */
     public static double tankHoseLength(double liftY) {
-        return Math.max(0.0, liftY + (CHASSIS_TOP_PX - TANK_HOSE_BASE_Y_PX) / PIXELS_PER_BLOCK);
+        return Math.max(0.0, liftY + (TANK_HOSE_CARRIAGE_Y_PX - TANK_HOSE_BASE_Y_PX) / PIXELS_PER_BLOCK);
     }
 
     /**

@@ -291,7 +291,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
             PoseStack ms, VertexConsumer additive) {
         if (lamps.status() != 0) {
             ms.pushPose();
-            ms.translate(pixels(CraneModelLayout.STATUS_LAMP_X_PX), pixels(CraneModelLayout.STATUS_LAMP_Y_PX),
+            ms.translate(pixels(CraneModelLayout.STATUS_LAMP_GLOW_X_PX), pixels(CraneModelLayout.STATUS_LAMP_Y_PX),
                     pixels(CraneModelLayout.STATUS_LAMP_Z_PX));
             // Create's 1 px glow cube, centred on its origin, scaled in pixels (NixieTubeRenderer#drawTube).
             part(AllPartialModels.SIGNAL_COMPUTER_WHITE_GLOW, state)

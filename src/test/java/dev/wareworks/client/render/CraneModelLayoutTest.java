@@ -73,6 +73,8 @@ class CraneModelLayoutTest {
             "tank_hose_inner", "tank_nozzle");
     /** How far apart two hose pieces may be and still count as one continuous hose (issue #70 rework). */
     private static final float HOSE_JOIN_PX = 0.05F;
+    /** Name prefix of the brass clip elements in the hose models; they are not pieces of the hose itself. */
+    private static final String CLIP = "clip";
     /** The gap the tank leaves under the carriage resting at level 0. */
     private static final float TANK_CARRIAGE_CLEARANCE_PX = 0.25F;
     /** Lift heights the tank's hose up the mast is checked at, in blocks (a mast of eight). */
@@ -923,29 +925,52 @@ class CraneModelLayoutTest {
     }
 
     /**
+     * <b>The status lamp's glow stays out of the tank</b> (owner, 14.12.): the additive box around the lens ends east of
+     * the tank's frame, and still stands proud of the lens on every side the lamp is seen from (front, east, top, bottom).
+     */
+    @Test
+    void theStatusLampGlowStaysOutOfTheTank() throws IOException {
+        List<Box> lamp = boxes("status_lamp");
+        float halfWidth = CraneModelLayout.STATUS_LAMP_GLOW_WIDTH_PX / 2.0F;
+        float halfHeight = CraneModelLayout.STATUS_LAMP_GLOW_HEIGHT_PX / 2.0F;
+        float halfDepth = CraneModelLayout.STATUS_LAMP_GLOW_DEPTH_PX / 2.0F;
+        float west = CraneModelLayout.STATUS_LAMP_GLOW_X_PX - halfWidth;
+        float east = CraneModelLayout.STATUS_LAMP_GLOW_X_PX + halfWidth;
+        assertTrue(west > CraneModelLayout.TANK_MAX_X_PX + EPSILON,
+                "the glow reaches west to " + west + " px, into the tank's frame at " + CraneModelLayout.TANK_MAX_X_PX);
+        assertTrue(east > max(lamp, X) + EPSILON, "the glow stands proud of the lens's east face");
+        assertTrue(CraneModelLayout.STATUS_LAMP_Z_PX - halfDepth < min(lamp, Z) - EPSILON,
+                "the glow stands proud of the lens's front");
+        assertTrue(CraneModelLayout.STATUS_LAMP_Y_PX + halfHeight > max(lamp, Y) + EPSILON,
+                "the glow stands proud of the lens's top");
+        assertTrue(CraneModelLayout.STATUS_LAMP_Y_PX - halfHeight < min(lamp, Y) - EPSILON,
+                "the glow stands proud of the lens's bottom");
+    }
+
+    /**
      * The hose's first run starts on the tank, passes behind the status lamp, goes over the chassis edge and runs along
-     * the outside of the chassis to the mast foot, where the mast run rises out of it at the mast's front east corner:
+     * the outside of the chassis to the mast foot, where it climbs onto the chassis top and the mast run rises out of it,
+     * both lying against the mast in its front east corner:
      * nothing of it inside the chassis or under a part where nobody sees it, inside the sweep, clear of the wheels, the
      * lamp and the carriage resting at level 0.
      */
     @Test
     void theHoseRunsFromTheTankToTheMast() throws IOException {
-        List<Box> base = boxes("tank_hose_base");
+        List<Box> base = hose("tank_hose_base");
         Box first = base.getFirst();
         Box last = base.getLast();
         assertTrue(touches(first, boxes("tank_shell")), first + " starts on the tank");
         for (int i = 1; i < base.size(); i++)
             assertTrue(meets(base.get(i - 1), base.get(i)), base.get(i) + " follows " + base.get(i - 1));
         Box mastRun = boxes("tank_hose").getFirst().moved(0.0F, CraneModelLayout.TANK_HOSE_BASE_Y_PX, 0.0F);
+        assertEquals(CraneModelLayout.CHASSIS_TOP_PX, last.min(Y), EPSILON, last + " lies on the chassis top");
         assertTrue(mastRun.min(X) >= last.min(X) - EPSILON && mastRun.max(X) <= last.max(X) + EPSILON
                 && mastRun.min(Z) >= last.min(Z) - EPSILON && mastRun.max(Z) <= last.max(Z) + EPSILON,
                 "the mast run rises out of " + last);
         assertEquals(last.max(Y), mastRun.min(Y), EPSILON, last + " ends under the mast run");
-        Box mast = boxes("mast_segment").stream().filter(box -> box.name().equals("column_east")).findFirst()
-                .orElseThrow();
-        assertTrue(Math.abs(mastRun.min(X) - mast.max(X)) <= 1.5F && Math.abs(mastRun.max(Z) - mast.min(Z)) <= 1.0F,
-                "the mast run stands at the mast's front east corner");
-        for (Box box : base) {
+        assertLiesAgainstTheMast(mastRun);
+        assertLiesAgainstTheMast(last);
+        for (Box box : boxes("tank_hose_base")) {
             assertTrue(box.min(Y) >= CraneModelLayout.RAIL_TOP_PX, box + " hangs into the rail");
             assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
         }
@@ -953,15 +978,31 @@ class CraneModelLayoutTest {
         fixed.addAll(boxes("status_lamp"));
         fixed.addAll(boxes("base"));
         fixed.addAll(boxes("tank_shell"));
-        assertNoOverlap(base, fixed);
-        assertNoOverlap(base, carriageAndArmAtEveryExtension(0.0F));
-        assertNoSharedFacePlanes(base, boxes("base"));
-        assertNoSharedFacePlanes(base, boxes("carriage"));
+        fixed.addAll(moved(boxes("mast_segment"), 0.0F, CraneModelLayout.MAST_BASE_Y_PX, 0.0F));
+        assertNoOverlap(boxes("tank_hose_base"), fixed);
+        assertNoOverlap(boxes("tank_hose_base"), carriageAndArmAtEveryExtension(0.0F));
+        assertNoSharedFacePlanes(boxes("tank_hose_base"), boxes("base"));
+        assertNoSharedFacePlanes(boxes("tank_hose_base"), boxes("carriage"));
+    }
+
+    /**
+     * Fails unless {@code hose} lies against the mast (owner, 14.12.: the hose directly at the mast) in the front east
+     * corner of its east column: its west face in the plane of the column's east face and its back face in the plane of
+     * the column's front face, each within {@value #HOSE_JOIN_PX} px, so it touches the mast with no gap and is never
+     * inside it. The corner is the one place where the hose passes the carriage: in front of the east guide and east of
+     * the front guide, below the held items' path.
+     */
+    private static void assertLiesAgainstTheMast(Box hose) throws IOException {
+        Box column = boxes("mast_segment").stream().filter(box -> box.name().equals("column_east")).findFirst()
+                .orElseThrow();
+        assertEquals(column.max(X), hose.min(X), HOSE_JOIN_PX, hose + " lies in the plane of the mast's east face");
+        assertEquals(column.min(Z), hose.max(Z), HOSE_JOIN_PX, hose + " lies against the mast's front face");
     }
 
     /**
      * The hose up the mast follows the carriage like the hoist belt: its pieces start on the base hose and end at the
-     * carriage's bottom at every lift, under the carriage's outline, outside the mast and clear of the carriage.
+     * carriage's riser at every lift, lying against the mast in its front east corner, outside it and clear of the
+     * carriage.
      */
     @Test
     void theHoseFollowsTheCarriageAtEveryLift() throws IOException {
@@ -972,12 +1013,12 @@ class CraneModelLayoutTest {
         for (double lift : LIFTS) {
             double length = CraneModelLayout.tankHoseLength(lift) * BLOCK;
             float bottom = CraneModelLayout.TANK_HOSE_BASE_Y_PX;
-            float carriageBottom = min(carriage, Y) + (float) lift * BLOCK;
-            assertEquals(carriageBottom, bottom + length, EPSILON, "the hose reaches the carriage at lift " + lift);
+            float carriageHose = CraneModelLayout.TANK_HOSE_CARRIAGE_Y_PX + (float) lift * BLOCK;
+            assertEquals(carriageHose, bottom + length, EPSILON, "the hose reaches the carriage's hose at lift " + lift);
             List<Box> run = mastRun(piece, (float) length);
             for (Box box : run) {
-                assertTrue(box.min(X) >= min(carriage, X) && box.max(X) <= max(carriage, X) && box.min(Z) >= min(carriage, Z)
-                        && box.max(Z) <= max(carriage, Z), box + " ends under the carriage");
+                assertTrue(box.min(X) >= min(carriage, X) && box.max(X) <= max(carriage, X), box + " beside the carriage");
+                assertLiesAgainstTheMast(box);
                 assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
             }
             assertNoOverlap(run, moved(carriage, 0.0F, (float) lift * BLOCK, 0.0F));
@@ -992,26 +1033,32 @@ class CraneModelLayoutTest {
 
     /**
      * The carriage carries the hose from the mast run's top to the arm: for an arm on the right side a riser in the
-     * gap between the carriage's front and east guides and a short run over the outer stage's south edge, for the left
-     * side the same riser's foot, a run along the deck's east face and over the outer stage's north edge. Each lies
+     * gap between the carriage's front and east guides, against the mast, and a short run over the outer stage's south
+     * edge, for the left side the same riser's foot, a run along the deck's east face and over the outer stage's north
+     * edge. Each lies
      * against the carriage, inside the sweep and the aisle block, and clear of the carriage, the mast and of its own
      * side's arm stages, grabber and held items at every extension.
      */
     @Test
     void theCarriageCarriesTheHoseToTheArm() throws IOException {
         List<Box> carriage = boxes("carriage");
-        Box riser = boxes("tank_hose_carriage_right").getFirst();
+        Box riser = hose("tank_hose_carriage_right").getFirst();
         Box mastRun = boxes("tank_hose").getFirst();
         assertEquals(mastRun.min(X), riser.min(X), EPSILON, "the riser continues the mast run");
+        assertEquals(mastRun.max(X), riser.max(X), EPSILON, "the riser continues the mast run");
+        assertEquals(mastRun.min(Z), riser.min(Z), EPSILON, "the riser continues the mast run");
         assertEquals(mastRun.max(Z), riser.max(Z), EPSILON, "the riser continues the mast run");
-        assertEquals(min(carriage, Y), riser.min(Y), EPSILON, "the riser starts at the carriage's bottom");
+        assertEquals(CraneModelLayout.TANK_HOSE_CARRIAGE_Y_PX, riser.min(Y), EPSILON,
+                "the riser starts where the mast run ends");
+        assertLiesAgainstTheMast(riser);
         for (boolean left : new boolean[] {false, true}) {
-            List<Box> link = boxes(left ? "tank_hose_carriage_left" : "tank_hose_carriage_right");
+            List<Box> link = hose(left ? "tank_hose_carriage_left" : "tank_hose_carriage_right");
             assertEquals(riser.min(X), link.getFirst().min(X), EPSILON, "both sides start on the mast run");
             assertEquals(riser.min(Z), link.getFirst().min(Z), EPSILON, "both sides start on the mast run");
             assertEquals(riser.min(Y), link.getFirst().min(Y), EPSILON, "both sides start on the mast run");
             for (int i = 1; i < link.size(); i++)
                 assertTrue(meets(link.get(i - 1), link.get(i)), link.get(i) + " follows " + link.get(i - 1));
+            link = boxes(left ? "tank_hose_carriage_left" : "tank_hose_carriage_right");
             for (Box box : link) {
                 assertSweepWithin(box, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
                 assertTrue(box.min(X) >= 0.0F && box.max(X) <= BLOCK && box.min(Z) >= 0.0F && box.max(Z) < BLOCK,
@@ -1124,16 +1171,77 @@ class CraneModelLayoutTest {
     }
 
     /**
+     * <b>Brass clips hold the hose</b> (owner, 14.12.): one on the base run at the chassis's east face just before it
+     * climbs to the mast, and one around the carriage's riser against the mast, for either arm side. Each is Create's brass,
+     * wraps its hose (shares a volume with it), sits on the part it holds the hose to (the chassis, the mast at every
+     * lift) and enters nothing else: not the chassis, the mast, the carriage, the wheels or the arm.
+     */
+    @Test
+    void brassClipsHoldTheHose() throws IOException {
+        for (String model : List.of("tank_hose_base", "tank_hose_carriage_right", "tank_hose_carriage_left")) {
+            List<Box> clips = clips(model);
+            assertFalse(clips.isEmpty(), model + " has a clip");
+            assertTrue(clips.size() <= 2, model + " has at most two clips");
+            Map<String, Object> json = read(MODELS.resolve(model + ".json"));
+            assertEquals("create:block/brass_block", object(json.get("textures")).get("brass"), model + " uses Create's brass");
+            for (Object element : array(json.get("elements"))) {
+                Map<String, Object> fields = object(element);
+                if (!String.valueOf(fields.get("name")).startsWith(CLIP))
+                    continue;
+                for (Object face : object(fields.get("faces")).values())
+                    assertEquals("#brass", object(face).get("texture"), model + "/" + fields.get("name") + " is brass");
+            }
+            for (Box clip : clips) {
+                assertTrue(hose(model).stream().anyMatch(clip::overlaps), clip + " wraps its hose");
+                assertSweepWithin(clip, CraneModelLayout.TURN_SWEEP_RADIUS_PX);
+            }
+        }
+        List<Box> baseClips = clips("tank_hose_base");
+        for (Box clip : baseClips)
+            assertTrue(touches(clip, boxes("base")), clip + " sits on the chassis");
+        List<Box> fixed = new ArrayList<>(placedWheels());
+        fixed.addAll(boxes("base"));
+        fixed.addAll(boxes("status_lamp"));
+        fixed.addAll(boxes("tank_shell"));
+        fixed.addAll(moved(boxes("mast_segment"), 0.0F, CraneModelLayout.MAST_BASE_Y_PX, 0.0F));
+        assertNoOverlap(baseClips, fixed);
+        assertNoOverlap(baseClips, carriageAndArmAtEveryExtension(0.0F));
+        for (String model : List.of("tank_hose_carriage_right", "tank_hose_carriage_left")) {
+            List<Box> clips = clips(model);
+            for (Box clip : clips)
+                assertLiesAgainstTheMast(clip);
+            assertNoOverlap(clips, boxes("carriage"));
+            for (int segment = 0; segment < 2; segment++)
+                assertNoOverlap(clips, moved(boxes("mast_segment"), 0.0F, segment * BLOCK - CraneModelLayout.MAST_BASE_Y_PX,
+                        0.0F));
+            for (double extension : EXTENSIONS) {
+                for (boolean left : new boolean[] {false, true})
+                    assertNoOverlap(clips, armOnSide(extension, left, true));
+            }
+        }
+    }
+
+    /** The hose's own pieces of {@code model}, in order, without its brass clips. */
+    private static List<Box> hose(String model) throws IOException {
+        return boxes(model).stream().filter(box -> !box.name().startsWith(CLIP)).toList();
+    }
+
+    /** The brass clips of {@code model}, which hold its hose to the chassis or the mast. */
+    private static List<Box> clips(String model) throws IOException {
+        return boxes(model).stream().filter(box -> box.name().startsWith(CLIP)).toList();
+    }
+
+    /**
      * The whole hose of a tank crane in order, carriage at {@code lift} px, arm at {@code extension} on the right or
      * the left side, where the renderer draws each piece: the base run, the mast run (none at level 0), the carriage's
      * run for that side, the outer and inner stage's segments and the nozzle.
      */
     private static List<Box> hoseChain(float lift, double extension, boolean left) throws IOException {
-        List<Box> chain = new ArrayList<>(boxes("tank_hose_base"));
+        List<Box> chain = new ArrayList<>(hose("tank_hose_base"));
         float length = (float) CraneModelLayout.tankHoseLength(lift / BLOCK) * BLOCK;
         if (length > EPSILON)
             chain.addAll(mastRun(boxes("tank_hose"), length));
-        chain.addAll(moved(boxes(left ? "tank_hose_carriage_left" : "tank_hose_carriage_right"), 0.0F, lift, 0.0F));
+        chain.addAll(moved(hose(left ? "tank_hose_carriage_left" : "tank_hose_carriage_right"), 0.0F, lift, 0.0F));
         float outer = (float) CraneModelLayout.outerStageOffset(extension) * BLOCK;
         float inner = (float) CraneModelLayout.innerStageOffset(extension) * BLOCK;
         List<Box> arm = new ArrayList<>(moved(boxes("tank_hose_outer"), outer, lift, 0.0F));

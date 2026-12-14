@@ -3,57 +3,58 @@
 	"parent": "block/block",
 	"textures": {
 		"hose": "create:block/hose",
+		"brass": "create:block/brass_block",
 		"particle": "create:block/hose"
 	},
 	"elements": [
 		{
 			"name": "riser",
-			"from": [14, 8, 11],
-			"to": [14.5, 8.5, 11.5],
+			"from": [13, 8.5, 11.5],
+			"to": [13.5, 9.5, 12],
 			"faces": {
-				"north": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"east": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"south": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"west": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
+				"north": {"uv": [12, 0, 16, 1], "texture": "#hose"},
+				"east": {"uv": [12, 0, 16, 1], "texture": "#hose"},
+				"south": {"uv": [12, 0, 16, 1], "texture": "#hose"},
+				"west": {"uv": [12, 0, 16, 1], "texture": "#hose"},
 				"up": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
 				"down": {"uv": [12, 0, 16, 0.5], "texture": "#hose"}
 			}
 		},
 		{
 			"name": "jog",
-			"from": [14.5, 8, 11],
-			"to": [15.5, 8.5, 11.5],
+			"from": [13.5, 9, 11.5],
+			"to": [15.5, 9.5, 12],
 			"faces": {
-				"north": {"uv": [12, 0, 16, 1], "texture": "#hose"},
+				"north": {"uv": [12, 0, 16, 2], "texture": "#hose"},
 				"east": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"south": {"uv": [12, 0, 16, 1], "texture": "#hose"},
+				"south": {"uv": [12, 0, 16, 2], "texture": "#hose"},
 				"west": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"up": {"uv": [12, 0, 16, 1], "texture": "#hose"},
-				"down": {"uv": [12, 0, 16, 1], "texture": "#hose"}
+				"up": {"uv": [12, 0, 16, 2], "texture": "#hose"},
+				"down": {"uv": [12, 0, 16, 2], "texture": "#hose"}
 			}
 		},
 		{
 			"name": "side",
-			"from": [15, 8, 5],
-			"to": [15.5, 8.5, 11],
+			"from": [15, 9, 5],
+			"to": [15.5, 9.5, 11.5],
 			"faces": {
 				"north": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"east": {"uv": [12, 0, 16, 6], "texture": "#hose"},
+				"east": {"uv": [12, 0, 16, 6.5], "texture": "#hose"},
 				"south": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"west": {"uv": [12, 0, 16, 6], "texture": "#hose"},
-				"up": {"uv": [12, 0, 16, 6], "texture": "#hose"},
-				"down": {"uv": [12, 0, 16, 6], "texture": "#hose"}
+				"west": {"uv": [12, 0, 16, 6.5], "texture": "#hose"},
+				"up": {"uv": [12, 0, 16, 6.5], "texture": "#hose"},
+				"down": {"uv": [12, 0, 16, 6.5], "texture": "#hose"}
 			}
 		},
 		{
 			"name": "rise",
-			"from": [15, 8.5, 5],
+			"from": [15, 9.5, 5],
 			"to": [15.5, 11.5, 5.5],
 			"faces": {
-				"north": {"uv": [12, 0, 16, 3], "texture": "#hose"},
-				"east": {"uv": [12, 0, 16, 3], "texture": "#hose"},
-				"south": {"uv": [12, 0, 16, 3], "texture": "#hose"},
-				"west": {"uv": [12, 0, 16, 3], "texture": "#hose"},
+				"north": {"uv": [12, 0, 16, 2], "texture": "#hose"},
+				"east": {"uv": [12, 0, 16, 2], "texture": "#hose"},
+				"south": {"uv": [12, 0, 16, 2], "texture": "#hose"},
+				"west": {"uv": [12, 0, 16, 2], "texture": "#hose"},
 				"up": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
 				"down": {"uv": [12, 0, 16, 0.5], "texture": "#hose"}
 			}
@@ -69,6 +70,17 @@
 				"west": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
 				"up": {"uv": [12, 0, 16, 9.5], "texture": "#hose"},
 				"down": {"uv": [12, 0, 16, 9.5], "texture": "#hose"}
+			}
+		},
+		{
+			"name": "clip",
+			"from": [13, 8.75, 11.25],
+			"to": [13.75, 9.25, 12],
+			"faces": {
+				"north": {"uv": [0, 0, 0.75, 0.5], "texture": "#brass"},
+				"east": {"uv": [0, 0, 0.75, 0.5], "texture": "#brass"},
+				"up": {"uv": [0, 0, 0.75, 0.75], "texture": "#brass"},
+				"down": {"uv": [0, 0, 0.75, 0.75], "texture": "#brass"}
 			}
 		}
 	]

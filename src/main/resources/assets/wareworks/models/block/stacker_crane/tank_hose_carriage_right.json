@@ -3,18 +3,32 @@
 	"parent": "block/block",
 	"textures": {
 		"hose": "create:block/hose",
+		"brass": "create:block/brass_block",
 		"particle": "create:block/hose"
 	},
 	"elements": [
 		{
 			"name": "riser",
-			"from": [14, 8, 11],
-			"to": [14.5, 11.5, 11.5],
+			"from": [13, 8.5, 11.5],
+			"to": [13.5, 11.5, 12],
 			"faces": {
-				"north": {"uv": [12, 0, 16, 3.5], "texture": "#hose"},
-				"east": {"uv": [12, 0, 16, 3.5], "texture": "#hose"},
-				"south": {"uv": [12, 0, 16, 3.5], "texture": "#hose"},
-				"west": {"uv": [12, 0, 16, 3.5], "texture": "#hose"},
+				"north": {"uv": [12, 0, 16, 3], "texture": "#hose"},
+				"east": {"uv": [12, 0, 16, 3], "texture": "#hose"},
+				"south": {"uv": [12, 0, 16, 3], "texture": "#hose"},
+				"west": {"uv": [12, 0, 16, 3], "texture": "#hose"},
+				"up": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
+				"down": {"uv": [12, 0, 16, 0.5], "texture": "#hose"}
+			}
+		},
+		{
+			"name": "bend",
+			"from": [13, 11, 11],
+			"to": [13.5, 11.5, 11.5],
+			"faces": {
+				"north": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
+				"east": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
+				"south": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
+				"west": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
 				"up": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
 				"down": {"uv": [12, 0, 16, 0.5], "texture": "#hose"}
 			}
@@ -22,14 +36,25 @@
 		{
 			"name": "leg",
 			"from": [12, 11, 10.5],
-			"to": [14.5, 11.5, 11],
+			"to": [13.5, 11.5, 11],
 			"faces": {
-				"north": {"uv": [12, 0, 16, 2.5], "texture": "#hose"},
+				"north": {"uv": [12, 0, 16, 1.5], "texture": "#hose"},
 				"east": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"south": {"uv": [12, 0, 16, 2.5], "texture": "#hose"},
+				"south": {"uv": [12, 0, 16, 1.5], "texture": "#hose"},
 				"west": {"uv": [12, 0, 16, 0.5], "texture": "#hose"},
-				"up": {"uv": [12, 0, 16, 2.5], "texture": "#hose"},
-				"down": {"uv": [12, 0, 16, 2.5], "texture": "#hose"}
+				"up": {"uv": [12, 0, 16, 1.5], "texture": "#hose"},
+				"down": {"uv": [12, 0, 16, 1.5], "texture": "#hose"}
+			}
+		},
+		{
+			"name": "clip",
+			"from": [13, 8.75, 11.25],
+			"to": [13.75, 9.25, 12],
+			"faces": {
+				"north": {"uv": [0, 0, 0.75, 0.5], "texture": "#brass"},
+				"east": {"uv": [0, 0, 0.75, 0.5], "texture": "#brass"},
+				"up": {"uv": [0, 0, 0.75, 0.75], "texture": "#brass"},
+				"down": {"uv": [0, 0, 0.75, 0.75], "texture": "#brass"}
 			}
 		}
 	]
