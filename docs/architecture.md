@@ -9789,7 +9789,8 @@ only sign** (chosen).
   watcher called `resetDrawn()` (no list otherwise) and until `stopDrawn()`; the `cranelights` scenario checks every
   frame against `CraneLampColors`. The record also carries the beam's world yaw and the clipped length of each half;
   the frame check samples the world along every drawn half on its own (no block that stops light inside it, a solid
-  block at the end of a half cut short) and the run requires beams cut short by a wall. A client-only `showClientPause` lets Ponder show the dark and the fault state.
+  block at the end of a half cut short) and the run requires beams cut short by a wall.
+  A client-only `showClientPause` lets Ponder show the dark and the fault state.
 
 *Not done in this version:* real light, a shader integration, a visible upgrade field, further upgrades, a config key
 for the 100 ticks.

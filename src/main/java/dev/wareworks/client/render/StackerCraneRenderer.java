@@ -107,6 +107,8 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
     private static final float[] WHEEL_AXLES_Z_PX = {CraneModelLayout.FRONT_WHEEL_Z_PX, CraneModelLayout.REAR_WHEEL_Z_PX};
 
     private static final float HALF_TURN_RADIANS = (float) Math.PI;
+    /** The drawn beam stops this short of the wall face it reaches, so its end face never lies in the wall's plane. */
+    private static final float BEAM_WALL_GAP = 1.0E-3F;
     /** A beam half shorter than this (blocks, a pixel) is not drawn: a wall stands at the dome. */
     private static final float MIN_BEAM_LENGTH = 1.0F / 16.0F;
 
@@ -262,8 +264,9 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         if (!lamps.beam())
             return;
         int beamColor = CraneLampColors.scaled(lamps.beacon(), BEAM_BRIGHTNESS_PERCENT);
-        renderBeamHalf(state, mastTop, lamps.beaconRadians(), beamFront, beamColor, ms, additive);
-        renderBeamHalf(state, mastTop, lamps.beaconRadians() + HALF_TURN_RADIANS, beamBack, beamColor, ms, additive);
+        renderBeamHalf(state, mastTop, lamps.beaconRadians(), beamFront - BEAM_WALL_GAP, beamColor, ms, additive);
+        renderBeamHalf(state, mastTop, lamps.beaconRadians() + HALF_TURN_RADIANS, beamBack - BEAM_WALL_GAP, beamColor, ms,
+                additive);
     }
 
     /** One half of the beam, turned by {@code radians} and {@code length} blocks long (nothing when a wall is at the dome). */

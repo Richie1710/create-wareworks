@@ -28,14 +28,14 @@ public final class BeamReach {
      * {@link Cells#stops stops} it, {@code 0} when the start's own cell does, {@code maxLength} when nothing does.
      */
     public static double reach(double x, double z, double dirX, double dirZ, double maxLength, Cells cells) {
-        if (maxLength <= 0.0)
+        if (!(maxLength > 0.0) || !Double.isFinite(x) || !Double.isFinite(z))
             return 0.0;
         int cellX = (int) Math.floor(x);
         int cellZ = (int) Math.floor(z);
         if (cells.stops(cellX, cellZ))
             return 0.0;
         double norm = Math.sqrt(dirX * dirX + dirZ * dirZ);
-        if (norm == 0.0)
+        if (!(norm > 0.0) || !Double.isFinite(norm))
             return maxLength;
         double dx = dirX / norm;
         double dz = dirZ / norm;
@@ -51,20 +51,20 @@ public final class BeamReach {
             double t;
             if (nextX < nextZ) {
                 t = nextX;
-                if (t >= maxLength)
+                if (!(t < maxLength))
                     return maxLength;
                 cellX += stepX;
                 nextX += deltaX;
             } else if (nextZ < nextX) {
                 t = nextZ;
-                if (t >= maxLength)
+                if (!(t < maxLength))
                     return maxLength;
                 cellZ += stepZ;
                 nextZ += deltaZ;
             } else {
                 // Exactly through a corner: both side cells first, then the diagonal one.
                 t = nextX;
-                if (t >= maxLength)
+                if (!(t < maxLength))
                     return maxLength;
                 if (cells.stops(cellX + stepX, cellZ) || cells.stops(cellX, cellZ + stepZ))
                     return t;
