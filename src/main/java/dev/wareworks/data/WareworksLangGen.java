@@ -306,6 +306,16 @@ public final class WareworksLangGen {
                 "Patterns with a fluid: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_HELD),
                 "Filled containers left in the buffer: %1$s (take them out)");
+        // The station's own tank (issue #70, ADR-093): one row per compartment, with the faces it is pumped out at.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK),
+                "Tank %1$s: %2$s %3$s / %4$s mB, pumped out %5$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_EMPTY), "Tank %1$s: empty");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_LEFTOVER),
+                "left over: the next order of this fluid uses it first");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_FACES_ALL), "on every side but the aisle");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_FACES_BACK_BOTTOM), "at the back and bottom");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK_FACES_SIDES_TOP),
+                "at the left, right and top");
         // Patterns with ingredients but no result (issue #62).
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_NO_RESULT), "Pattern %1$s has no result");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_NO_RESULTS), "Patterns without a result: %1$s");

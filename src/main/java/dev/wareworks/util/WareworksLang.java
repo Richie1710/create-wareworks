@@ -1820,6 +1820,22 @@ public final class WareworksLang {
     public static final String GOGGLES_PRODUCTION_FLUID_PATTERNS = "gui.goggles.production_fluid_patterns";
     /** {@code "Filled containers left in the buffer: %1$s (take them out)"}: leftovers that count against the cap of two. */
     public static final String GOGGLES_PRODUCTION_FLUID_HELD = "gui.goggles.production_fluid_held";
+    /**
+     * {@code "Tank %1$s: %2$s %3$s / %4$s mB, pumped out %5$s"}: one compartment of a production station's tank (issue
+     * #70, ADR-093): its number, the fluid, the millibuckets, the capacity and the faces it drains at
+     * ({@link #GOGGLES_STATION_TANK_FACES_ALL} and its two siblings).
+     */
+    public static final String GOGGLES_STATION_TANK = "gui.goggles.station_tank";
+    /** {@code "Tank %1$s: empty"}: an empty compartment of a production station's tank. */
+    public static final String GOGGLES_STATION_TANK_EMPTY = "gui.goggles.station_tank_empty";
+    /** {@code "left over: the next order of this fluid uses it first"}: fluid in a compartment no open order uses. */
+    public static final String GOGGLES_STATION_TANK_LEFTOVER = "gui.goggles.station_tank_leftover";
+    /** {@code "on every side but the aisle"}: where the only bound compartment is pumped out. */
+    public static final String GOGGLES_STATION_TANK_FACES_ALL = "gui.goggles.station_tank_faces_all";
+    /** {@code "at the back and bottom"}: where the first of two bound compartments is pumped out. */
+    public static final String GOGGLES_STATION_TANK_FACES_BACK_BOTTOM = "gui.goggles.station_tank_faces_back_bottom";
+    /** {@code "at the left, right and top"}: where the second of two bound compartments is pumped out. */
+    public static final String GOGGLES_STATION_TANK_FACES_SIDES_TOP = "gui.goggles.station_tank_faces_sides_top";
     /** {@code "Pattern %1$s has no result"}: the one slot with ingredients but no result, by tab number (issue #62). */
     public static final String GOGGLES_PRODUCTION_NO_RESULT = "gui.goggles.production_no_result";
     /** {@code "Patterns without a result: %1$s"}: the same while there are several. */

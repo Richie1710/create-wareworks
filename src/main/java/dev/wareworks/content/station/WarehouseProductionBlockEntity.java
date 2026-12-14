@@ -21,10 +21,12 @@ import org.jetbrains.annotations.Nullable;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.utility.IInteractionChecker;
 
+import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseRegistry;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ExtractOnlyItemHandler;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.LocalSelectorLink;
@@ -46,8 +48,10 @@ import dev.wareworks.core.production.SelectorWait;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.util.WareworksLang;
+import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -67,6 +71,7 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.items.IItemHandler;
 
 /**
@@ -115,8 +120,15 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     private static final String SELECTOR_EPOCH = "Epoch";
     private static final String SELECTOR_HOLD = "Hold";
     private static final String SELECTOR_PROBE = "Probe";
+    /** NBT key of {@link #tank}, written only while the tank holds something (issue #70, ADR-093). */
+    public static final String STATION_TANK_TAG = "StationTank";
 
     private final ProductionPatterns patterns;
+    /**
+     * The station's two-compartment tank (issue #70, ADR-093): filled only by a crane's pour, drained only by pipes and
+     * pumps through its sided views. Saved in a full save and synced to clients for the goggles.
+     */
+    private final StationTank tank = new StationTank(this::onTankDrained);
     /** Derived goggle state, never saved; synced with the shared station summary. */
     private ProductionGoggleSummary productionSummary = ProductionGoggleSummary.NONE;
     /**
@@ -186,10 +198,97 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         patterns = new ProductionPatterns(WareworksConfig.maxProductionPatterns());
     }
 
-    /** Registers the extract-only view for every side (listed in {@code WareworksCapabilities}). */
+    /**
+     * Registers the extract-only item view for every side and the drain-only tank views (issue #70, ADR-093) for every
+     * side but the aisle and for a {@code null} query (listed in {@code WareworksCapabilities}). The tank's side views
+     * are stable instances per face, and the face is always worked out from the station's facing
+     * ({@link StationTank#view}), never from an absolute direction.
+     */
     public static void registerCapabilities(RegisterCapabilitiesEvent event) {
         event.registerBlockEntity(Capabilities.ItemHandler.BLOCK, WareworksBlockEntityTypes.WAREHOUSE_PRODUCTION.get(),
                 (be, side) -> be.externalHandler());
+        event.registerBlockEntity(Capabilities.FluidHandler.BLOCK, WareworksBlockEntityTypes.WAREHOUSE_PRODUCTION.get(),
+                (be, side) -> side == be.facing() ? null : be.tank().view(side, be.facing()));
+    }
+
+    /**
+     * Rotated (wrench, structure placement): which world side is the aisle, the back or a flank changed, so a pipe's
+     * cached tank view may now be the wrong one, or one at the new aisle side.
+     */
+    @SuppressWarnings("deprecation")
+    @Override
+    public void setBlockState(BlockState state) {
+        Direction before = facing();
+        super.setBlockState(state);
+        if (facing() != before && level != null)
+            invalidateCapabilities();
+    }
+
+    // --- tank (issue #70, ADR-093) -----------------------------------------------------------------------------------
+
+    /** The station's tank (server state; on a client the synced copy for the goggles). */
+    public StationTank tank() {
+        return tank;
+    }
+
+    /** {@link StationTank#roomFor(FluidKey, Set)}: −1 when no compartment is left for {@code fluid}. */
+    public long tankRoomFor(FluidKey fluid, Set<FluidKey> otherInbound) {
+        return tank.roomFor(fluid, otherInbound);
+    }
+
+    /**
+     * A crane pours {@code millibuckets} of {@code fluid} into the tank ({@link StationTank#pour}); a real pour is saved
+     * and synced at once.
+     *
+     * @return the millibuckets the tank took (or would take, when {@code simulate})
+     */
+    public int pourIntoTank(FluidKey fluid, int millibuckets, boolean simulate) {
+        int poured = tank.pour(fluid, millibuckets, simulate);
+        if (!simulate && poured > 0) {
+            setChanged();
+            sendData();
+        }
+        return poured;
+    }
+
+    /** What the tank holds of {@code fluid}: leftovers a new order of that fluid may use first. */
+    public long residue(FluidKey fluid) {
+        return tank.amountOf(fluid);
+    }
+
+    /**
+     * A pipe or pump drained the tank: saved, and the goggles are resynced with the next observation (a pump drains
+     * every tick, so this never sends a packet itself).
+     */
+    private void onTankDrained() {
+        setChanged();
+        markSummaryDirty();
+    }
+
+    /**
+     * Block broken or replaced (server, via {@code IBE.onRemove}): the buffer drops as for every station, and the tank's
+     * fluid is lost with one log line per compartment, because a fluid has no drop form.
+     */
+    @Override
+    public void destroy() {
+        super.destroy();
+        if (level == null || level.isClientSide)
+            return;
+        for (int i = 0; i < StationTank.COMPARTMENTS; i++) {
+            FluidStack lost = tank.compartment(i);
+            if (!lost.isEmpty())
+                // No section sign: Minecraft's log layout strips formatting codes.
+                Wareworks.LOGGER.info("A production station at {} was broken holding {} mB of {} in tank {}; a fluid "
+                        + "has no drop form, so it is lost", worldPosition, lost.getAmount(), FluidKey.of(lost), i + 1);
+        }
+        tank.clear();
+    }
+
+    /** {@link net.minecraft.world.Clearable}: commands and structure placement empty the tank too, without a word. */
+    @Override
+    public void clearContent() {
+        super.clearContent();
+        tank.clear();
     }
 
     /** No behaviours: the station is operated through its screen, and like every station it has no ticker. */
@@ -1525,6 +1624,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         if (production.fluidPatterns() > 0)
             WareworksLang.countLine(WareworksLang.GOGGLES_PRODUCTION_FLUID_PATTERNS, production.fluidPatterns())
                     .forGoggles(tooltip, 1);
+        for (LangBuilder row : tankGoggleRows())
+            row.forGoggles(tooltip, 1);
         // Filled containers nobody will take any more (cancelled or timed out order): the crane cannot empty a buffer.
         if (production.fluidContainersHeld() > 0 && production.openOrders() == 0)
             WareworksLang.countLine(WareworksLang.GOGGLES_PRODUCTION_FLUID_HELD, production.fluidContainersHeld())
@@ -1578,6 +1679,40 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     }
 
     /**
+     * The tank's goggle rows (issue #70, ADR-093), readable without a client font: one row per compartment while the
+     * tank holds anything or a pattern has a fluid cell ("Tank 1: Water 1500 / 2000 mB, pumped out at the back and
+     * bottom", "Tank 2: empty"), and under a filled compartment a gold "left over" row while no order is open here, since
+     * the next order of that fluid uses it first. A station without fluid patterns and an empty tank shows nothing.
+     */
+    public List<LangBuilder> tankGoggleRows() {
+        List<LangBuilder> rows = new ArrayList<>();
+        if (tank.isEmpty() && productionSummary.fluidPatterns() == 0)
+            return rows;
+        boolean firstBound = !tank.compartment(0).isEmpty();
+        boolean secondBound = !tank.compartment(1).isEmpty();
+        for (int i = 0; i < StationTank.COMPARTMENTS; i++) {
+            FluidStack held = tank.compartment(i);
+            if (held.isEmpty()) {
+                rows.add(WareworksLang.translate(WareworksLang.GOGGLES_STATION_TANK_EMPTY, i + 1)
+                        .style(ChatFormatting.GRAY));
+                continue;
+            }
+            String faces = firstBound && secondBound
+                    ? i == 0 ? WareworksLang.GOGGLES_STATION_TANK_FACES_BACK_BOTTOM
+                            : WareworksLang.GOGGLES_STATION_TANK_FACES_SIDES_TOP
+                    : WareworksLang.GOGGLES_STATION_TANK_FACES_ALL;
+            rows.add(WareworksLang.translate(WareworksLang.GOGGLES_STATION_TANK, i + 1, held.getHoverName(),
+                    WareworksLang.number(held.getAmount()).style(ChatFormatting.GOLD),
+                    WareworksLang.number(StationTank.CAPACITY), WareworksLang.translate(faces))
+                    .style(ChatFormatting.GRAY));
+            if (productionSummary.openOrders() == 0)
+                rows.add(WareworksLang.translate(WareworksLang.GOGGLES_STATION_TANK_LEFTOVER)
+                        .style(ChatFormatting.GOLD));
+        }
+        return rows;
+    }
+
+    /**
      * The Recipe Selector's goggle lines (ADR-085, design §12): the mode, what the line makes now, a hold or a fault in
      * red, why the oldest waiting order waits and how many orders queue for their turn.
      */
@@ -1622,9 +1757,14 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             CompoundTag summary = new CompoundTag();
             productionSummary.write(summary);
             tag.put(PRODUCTION_SUMMARY_TAG, summary);
+            // Both compartments, for the goggles (two bounded stacks).
+            if (!tank.isEmpty())
+                tag.put(STATION_TANK_TAG, tank.save(registries));
             return;
         }
         tag.put(ProductionPatterns.PATTERNS_TAG, patterns.save(registries));
+        if (!tank.isEmpty())
+            tag.put(STATION_TANK_TAG, tank.save(registries));
         if (!feederLaid.isEmpty()) {
             ListTag laid = new ListTag();
             for (Map.Entry<UUID, Integer> entry : feederLaid.entrySet()) {
@@ -1643,6 +1783,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         super.read(tag, registries, clientPacket);
         if (clientPacket) {
             productionSummary = ProductionGoggleSummary.read(tag.getCompound(PRODUCTION_SUMMARY_TAG));
+            tank.load(tag.getCompound(STATION_TANK_TAG), registries);
             return;
         }
         // A tag that is no full save is a schematic print landing on a station that is already standing (isFullSave,
@@ -1661,6 +1802,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             }
             // The selector state too (design §3.1): a printed station is mode NONE and a standing one keeps its own.
             loadSelector(tag.getCompound(RECIPE_SELECTOR_TAG), registries);
+            // The tank (issue #70): written only while it holds something, so a full save without the key empties it;
+            // a schematic print never carries fluid and leaves a standing station's tank alone.
+            tank.load(tag.getCompound(STATION_TANK_TAG), registries);
         }
     }
 
