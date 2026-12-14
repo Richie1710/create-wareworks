@@ -759,7 +759,14 @@ class CraneModelLayoutTest {
                     Math.abs(beam.max(Z) - CraneModelLayout.BLOCK_CENTER_PX));
             assertTrue(near * CraneModelLayout.BEACON_BEAM_LENGTH_SCALE >= domeReach,
                     beam + " starts inside the dome once stretched");
+            // One half, drawn twice by the renderer (turned half around), so each side can end at its own wall.
+            assertTrue(beam.max(Z) <= CraneModelLayout.BLOCK_CENTER_PX, beam + " is not on the north half");
+            assertTrue(beam.min(Y) <= CraneModelLayout.BEACON_BEAM_Y_PX && beam.max(Y) >= CraneModelLayout.BEACON_BEAM_Y_PX,
+                    beam + " does not cross the height the renderer clips at");
         }
+        // The half is one block from the dome's centre, so the stretch is the beam's length in blocks.
+        assertEquals(CraneModelLayout.BLOCK_CENTER_PX - CraneModelLayout.PIXELS_PER_BLOCK,
+                min(boxes("beacon_beam"), Z), EPSILON, "the beam's half reaches one block from the centre");
     }
 
     /**

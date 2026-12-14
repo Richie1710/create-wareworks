@@ -77,8 +77,9 @@ import net.minecraft.world.phys.Vec3;
  * ({@link RenderTypes#additive()}), only within {@value #GLOW_VIEW_DISTANCE} blocks of the camera. That layer writes
  * depth, so translucent terrain behind a glow (drawn later) is missing in the glow's few pixels; a layer without depth
  * writes was tried and is worse: glass and water drawn later grey out a beam in front of them (issue #65, the
- * {@code cranelights} scenario). No light level of the world changes. The client config {@code showCraneLights} turns
- * all of it off ({@link WareworksClientConfig}).
+ * {@code cranelights} scenario). Each half of the beam ends at the first block that stops light ({@link BeamReach}), so
+ * it does not shine through a wall; glass and water let it pass. No light level of the world changes. The client
+ * config {@code showCraneLights} turns all of it off ({@link WareworksClientConfig}).
  */
 public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBlockEntity> {
     /** Vanilla's block entity view distance, measured from the dock. */
@@ -105,7 +106,13 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
     private static final float DEGREES_TO_RADIANS = (float) (Math.PI / 180.0);
     private static final float[] WHEEL_AXLES_Z_PX = {CraneModelLayout.FRONT_WHEEL_Z_PX, CraneModelLayout.REAR_WHEEL_Z_PX};
 
+    private static final float HALF_TURN_RADIANS = (float) Math.PI;
+    /** A beam half shorter than this (blocks, a pixel) is not drawn: a wall stands at the dome. */
+    private static final float MIN_BEAM_LENGTH = 1.0F / 16.0F;
+
     private final ItemRenderer itemRenderer;
+    /** The beam's wall lookup, reused every frame. Render thread only. */
+    private final BeamCells beamCells = new BeamCells();
     /** One display stack per held item type; the synced held data has item types only. Render thread only. */
     private final Map<Item, ItemStack> displayStacks = new IdentityHashMap<>();
 
@@ -147,11 +154,32 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         boolean glows = lamps != null && glowInView(level, crane.getBlockPos(), offset, partialTicks);
         if (lamps != null)
             renderLamps(lamps, state, mastHeight, lights, ms, geometry);
+        boolean beam = glows && lamps.hasBeacon() && lamps.beaconLit() && lamps.beam();
+        // The beam is drawn geometry: each half ends at the first block that stops light (ADR-092), measured in the
+        // world from the dome's centre along the half's real direction.
+        float beamYaw = 0.0F;
+        float beamFront = 0.0F;
+        float beamBack = 0.0F;
+        if (beam) {
+            beamYaw = lamps.beaconRadians() - (float) (pose.yaw() * QUARTER_TURN_RADIANS);
+            BlockPos dock = crane.getBlockPos();
+            double domeX = dock.getX() + offset.x + BLOCK_HALF;
+            double domeZ = dock.getZ() + offset.z + BLOCK_HALF;
+            int beamY = (int) Math.floor(dock.getY() + offset.y + CraneModelLayout.mastTopY(mastHeight)
+                    + pixels(CraneModelLayout.BEACON_BEAM_Y_PX));
+            double frontX = -Math.sin(beamYaw);
+            double frontZ = -Math.cos(beamYaw);
+            beamCells.at(level, beamY);
+            beamFront = (float) BeamReach.reach(domeX, domeZ, frontX, frontZ,
+                    CraneModelLayout.BEACON_BEAM_LENGTH_SCALE, beamCells);
+            beamBack = (float) BeamReach.reach(domeX, domeZ, -frontX, -frontZ,
+                    CraneModelLayout.BEACON_BEAM_LENGTH_SCALE, beamCells);
+            beamCells.release();
+        }
         if (crane.isRecordingDrawn())
             crane.recordDrawn(lamps == null ? DrawnLamps.hidden(blinkTicks, partialTicks)
                     : new DrawnLamps(true, lamps.status(), lamps.hasBeacon(), lamps.beacon(), lamps.beaconLit(),
-                            glows && lamps.hasBeacon() && lamps.beaconLit() && lamps.beam(), blinkTicks,
-                            partialTicks));
+                            beam, beamYaw, beamFront, beamBack, blinkTicks, partialTicks));
 
         ms.pushPose();
         ms.translate(0.0, pose.y(), 0.0);
@@ -174,7 +202,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
 
         // After the items as well: the additive layer is another render type of the buffer source.
         if (glows)
-            renderGlows(lamps, state, mastHeight, ms, buffer.getBuffer(RenderTypes.additive()));
+            renderGlows(lamps, state, mastHeight, beamFront, beamBack, ms, buffer.getBuffer(RenderTypes.additive()));
         ms.popPose();
     }
 
@@ -206,8 +234,13 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         dome.color(lamps.beacon()).renderInto(ms, geometry);
     }
 
-    /** The additive glows of the lit status lamp and beacon, and the turning beacon's beam. */
-    private static void renderGlows(Lamps lamps, BlockState state, int mastHeight, PoseStack ms, VertexConsumer additive) {
+    /**
+     * The additive glows of the lit status lamp and beacon, and the turning beacon's beam: one half model drawn forward
+     * and turned half around, each stretched to its own length in blocks ({@code beamFront}, {@code beamBack}), so its
+     * fade ends where a wall stops it.
+     */
+    private static void renderGlows(Lamps lamps, BlockState state, int mastHeight, float beamFront, float beamBack,
+            PoseStack ms, VertexConsumer additive) {
         if (lamps.status() != 0) {
             ms.pushPose();
             ms.translate(pixels(CraneModelLayout.STATUS_LAMP_X_PX), pixels(CraneModelLayout.STATUS_LAMP_Y_PX),
@@ -228,13 +261,49 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
                 .color(CraneLampColors.scaled(lamps.beacon(), GLOW_BRIGHTNESS_PERCENT)).renderInto(ms, additive);
         if (!lamps.beam())
             return;
+        int beamColor = CraneLampColors.scaled(lamps.beacon(), BEAM_BRIGHTNESS_PERCENT);
+        renderBeamHalf(state, mastTop, lamps.beaconRadians(), beamFront, beamColor, ms, additive);
+        renderBeamHalf(state, mastTop, lamps.beaconRadians() + HALF_TURN_RADIANS, beamBack, beamColor, ms, additive);
+    }
+
+    /** One half of the beam, turned by {@code radians} and {@code length} blocks long (nothing when a wall is at the dome). */
+    private static void renderBeamHalf(BlockState state, float mastTop, float radians, float length, int color,
+            PoseStack ms, VertexConsumer additive) {
+        if (length < MIN_BEAM_LENGTH)
+            return;
         part(WareworksPartialModels.CRANE_BEACON_BEAM, state).translate(0.0F, mastTop, 0.0F)
-                .rotateCentered(lamps.beaconRadians(), Direction.UP)
+                .rotateCentered(radians, Direction.UP)
                 .translate((float) BLOCK_HALF, 0.0F, (float) BLOCK_HALF)
-                .scale(1.0F, 1.0F, CraneModelLayout.BEACON_BEAM_LENGTH_SCALE)
+                .scale(1.0F, 1.0F, length)
                 .translate((float) -BLOCK_HALF, 0.0F, (float) -BLOCK_HALF)
                 .light(LightTexture.FULL_BRIGHT).disableDiffuse()
-                .color(CraneLampColors.scaled(lamps.beacon(), BEAM_BRIGHTNESS_PERCENT)).renderInto(ms, additive);
+                .color(color).renderInto(ms, additive);
+    }
+
+    /**
+     * Whether the beam passes a block at the beam's height ({@link BeamReach.Cells}): one per renderer, reused every
+     * frame (render thread only), and let go of its level after each crane.
+     */
+    private static final class BeamCells implements BeamReach.Cells {
+        private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        private Level level;
+        private int y;
+
+        void at(Level level, int y) {
+            this.level = level;
+            this.y = y;
+        }
+
+        void release() {
+            level = null;
+        }
+
+        /** A block whose shape is a full, light-tight cube stops the beam (stone does; glass, water and leaves not). */
+        @Override
+        public boolean stops(int x, int z) {
+            cursor.set(x, y, z);
+            return level.getBlockState(cursor).isSolidRender(level, cursor);
+        }
     }
 
     /**

@@ -28,6 +28,7 @@ import com.simibubi.create.foundation.gui.widget.ScrollInput;
 
 import dev.wareworks.client.gui.WarehouseTerminalScreen;
 import dev.wareworks.client.render.CraneLampColors;
+import dev.wareworks.client.render.CraneModelLayout;
 import dev.wareworks.config.WareworksClientConfig;
 import dev.wareworks.content.controller.ControllerStatus;
 import dev.wareworks.content.controller.WarehouseControllerBlock;
@@ -213,6 +214,12 @@ public final class CraneLightsVisualScenario implements VisualScenario {
     private static final double TANK_FROM_X = 8.6;
     private static final double TANK_TO_X = 7.6;
     private static final double BEAM_CHECK_DISTANCE = 60.0;
+    /** The frame check samples a drawn beam this often (blocks) for a block that stops light (ADR-092). */
+    private static final double BEAM_SAMPLE = 0.1;
+    /** A beam half this close to the full length counts as uncut. */
+    private static final double BEAM_EPSILON = 1.0E-3;
+    /** A cut beam's end is looked at this far around it, so an end on a cell edge or corner finds its wall. */
+    private static final double BEAM_END_SLACK = 0.03;
 
     // --- cameras (relative to dock 1's lower corner) ----------------------------------------------------------------
     private static final CameraView OVERVIEW = CameraView.of("overview", 6.5, 10.0, 14.0, 6.5, 1.5, 0.0);
@@ -1149,12 +1156,17 @@ public final class CraneLightsVisualScenario implements VisualScenario {
         return red << 16 | green << 8 | blue;
     }
 
+    private static String describeBeam(DrawnLamps frame) {
+        return String.format(Locale.ROOT, "(yaw %.1f deg, front %.2f, back %.2f)", Math.toDegrees(frame.beamYaw()),
+                frame.beamFront(), frame.beamBack());
+    }
+
     private static String describe(DrawnLamps frame) {
         if (!frame.shown())
             return "hidden";
-        return String.format(Locale.ROOT, "lamp #%06X beacon %s lit %s beam %s at %d", frame.status(),
+        return String.format(Locale.ROOT, "lamp #%06X beacon %s lit %s beam %s%s at %d", frame.status(),
                 frame.beaconDrawn() ? String.format(Locale.ROOT, "#%06X", frame.beacon()) : "-", frame.beaconLit(),
-                frame.beam(), frame.animationTicks());
+                frame.beam(), frame.beam() ? " " + describeBeam(frame) : "", frame.animationTicks());
     }
 
     // =================================================================================================================
@@ -1264,6 +1276,8 @@ public final class CraneLightsVisualScenario implements VisualScenario {
         watch.check();
         check(watch.frames() > 0, "every crane drew its lights once in every frame, as CraneLampColors says for its "
                 + "lamp state", watch.summary());
+        check(watch.cutBeamDraws() > 0, "every beam ended at the first solid block and walls cut it short (crane 2 in "
+                + "the door's wall)", watch.summary());
         watch.stop();
         synchronized (this) {
             if (!failures.isEmpty())
@@ -1299,6 +1313,7 @@ public final class CraneLightsVisualScenario implements VisualScenario {
         private long checkedDraws;
         private long hiddenDraws;
         private long litFaultDraws;
+        private long cutBeamDraws;
         private int windowFrames;
 
         void start(VisualContext context) {
@@ -1343,7 +1358,7 @@ public final class CraneLightsVisualScenario implements VisualScenario {
 
         String summary() {
             return frames + " frames, " + checkedDraws + " crane draws checked (" + hiddenDraws + " hidden by the "
-                    + "config, " + litFaultDraws + " lit red)";
+                    + "config, " + litFaultDraws + " lit red, " + cutBeamDraws + " beams cut short by a wall)";
         }
 
         private void onStage(RenderLevelStageEvent event) {
@@ -1425,6 +1440,12 @@ public final class CraneLightsVisualScenario implements VisualScenario {
                             && frame.beaconLit() == CraneLampColors.beaconLit(state)
                             && (!near || frame.beam() == CraneLampColors.beamVisible(state));
                 }
+                if (!beacon.isEmpty()) {
+                    String beamProblem = beamProblem(level, crane, pos, frame);
+                    if (beamProblem != null)
+                        fail(String.format(Locale.ROOT, "%s drew its beam %s in frame %d: %s", dock.name(),
+                                describeBeam(frame), frames, beamProblem));
+                }
                 if (frame.status() != status || !beaconOk)
                     fail(String.format(Locale.ROOT, "%s drew %s in frame %d, but its lamp state %s asks for lamp "
                             + "#%06X and beacon %s", dock.name(), describe(frame), frames, state, status,
@@ -1432,6 +1453,59 @@ public final class CraneLightsVisualScenario implements VisualScenario {
                                     CraneLampColors.beaconColor(state, CraneBeaconItem.colorOf(beacon)),
                                     CraneLampColors.beaconLit(state), CraneLampColors.beamVisible(state))));
             }
+        }
+
+        /**
+         * Whether a drawn beam ends where light would (ADR-092), checked against the world here, independently of the
+         * renderer's {@code BeamReach}: no point along either drawn half lies in a block whose shape stops light, and a
+         * half shorter than the full length ends at such a block. {@code null} when it does; counts beams cut short.
+         */
+        @Nullable
+        private String beamProblem(ClientLevel level, StackerCraneBlockEntity crane, BlockPos pos, DrawnLamps frame) {
+            if (!frame.beam())
+                return frame.beamFront() == 0.0F && frame.beamBack() == 0.0F ? null : "lengths without a beam";
+            Vec3 machine = Vec3.atBottomCenterOf(pos).add(crane.renderOffset(frame.partialTicks()));
+            double y = machine.y + CraneModelLayout.mastTopY(crane.geometry().height())
+                    + CraneModelLayout.BEACON_BEAM_Y_PX / CraneModelLayout.PIXELS_PER_BLOCK;
+            double max = CraneModelLayout.BEACON_BEAM_LENGTH_SCALE;
+            boolean cut = false;
+            for (int half = 0; half < 2; half++) {
+                double sign = half == 0 ? 1.0 : -1.0;
+                double dx = -Math.sin(frame.beamYaw()) * sign;
+                double dz = -Math.cos(frame.beamYaw()) * sign;
+                double length = half == 0 ? frame.beamFront() : frame.beamBack();
+                String name = half == 0 ? "front" : "back";
+                if (length < 0.0 || length > max + BEAM_EPSILON)
+                    return name + " length " + length + " outside 0.." + max;
+                for (double t = BEAM_SAMPLE / 2.0; t < length - BEAM_SAMPLE / 2.0; t += BEAM_SAMPLE)
+                    if (stopsLight(level, machine.x + dx * t, y, machine.z + dz * t))
+                        return name + " passes a solid block " + String.format(Locale.ROOT, "%.2f", t)
+                                + " blocks from the dome";
+                if (length < max - BEAM_EPSILON) {
+                    cut = true;
+                    double endX = machine.x + dx * length;
+                    double endZ = machine.z + dz * length;
+                    boolean stopped = false;
+                    for (int corner = 0; corner < 4 && !stopped; corner++)
+                        stopped = stopsLight(level, endX + ((corner & 1) == 0 ? -BEAM_END_SLACK : BEAM_END_SLACK), y,
+                                endZ + ((corner & 2) == 0 ? -BEAM_END_SLACK : BEAM_END_SLACK));
+                    if (!stopped)
+                        return name + " ends " + String.format(Locale.ROOT, "%.2f", length)
+                                + " blocks from the dome with no solid block there";
+                }
+            }
+            if (cut)
+                cutBeamDraws++;
+            return null;
+        }
+
+        private boolean stopsLight(ClientLevel level, double x, double y, double z) {
+            BlockPos at = BlockPos.containing(x, y, z);
+            return level.getBlockState(at).isSolidRender(level, at);
+        }
+
+        long cutBeamDraws() {
+            return cutBeamDraws;
         }
 
         private void fail(String what) {

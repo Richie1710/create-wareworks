@@ -9763,8 +9763,17 @@ only sign** (chosen).
   revolution per 20 ticks, with the beam; dark leaves it unlit.
 * **D7 It sits inside the 7 px of the mast head.** Mount in front of the cap (z below 11 px), top at most 7 px, inside
   the 9 px turning sweep. Crane doors, `CraneDoorLayoutTest#theLipClearsTheMastTop` (extended to the light parts) and
-  every door a player has built are unchanged. A beam is drawn geometry: it is hidden by solid blocks but is drawn
-  through the open slots of a door's wall, it is not stopped by the door's cells (manual check 555).
+  every door a player has built are unchanged. A beam is drawn geometry, so a wall within its length would let it
+  poke out on the other side (found by the owner before 0.30.0-beta). **Amended: the beam ends at the first solid
+  block, like real light.** Each half (one half model, drawn forward and turned half around) is measured on its own
+  from the dome's centre along its current direction, at the beam's height (`CraneModelLayout.BEACON_BEAM_Y_PX`), and
+  stretched to that length, so its fade ends at the wall; a wall in the dome's own cell leaves that half undrawn.
+  `client.render.BeamReach` is a pure grid traversal (each step crosses one cell boundary, at most a handful for three
+  blocks; a ray through a cell corner checks both side cells, so light does not slip between two blocks touching at
+  an edge); the renderer answers it with `BlockState#isSolidRender` through one reused `MutableBlockPos`, so stone
+  stops it and glass, water, leaves, slabs, chests and the crane door's own parts (`noOcclusion`) do not. Only cranes
+  whose beam is drawn (working or stuck, within 64 blocks) pay for it; a Ponder level answers the same lookup
+  (manual check 555).
 * **D8 The first client config.** `wareworks-client.toml` (`WareworksClientConfig`, registered from the
   `WareworksClient` constructor), key `rendering.showCraneLights`, default true; off draws no lamp, no glow and no
   beam, and the fitted beacon stays fitted. The getter falls back to the default while the config is not loaded.
@@ -9778,14 +9787,16 @@ only sign** (chosen).
   colour (30 % read as brown wood at night).
 * **D10 Dev hook.** `StackerCraneBlockEntity#recordDrawn` keeps what the renderer drew per frame, only after a
   watcher called `resetDrawn()` (no list otherwise) and until `stopDrawn()`; the `cranelights` scenario checks every
-  frame against `CraneLampColors`. A client-only `showClientPause` lets Ponder show the dark and the fault state.
+  frame against `CraneLampColors`. The record also carries the beam's world yaw and the clipped length of each half;
+  the frame check samples the world along every drawn half on its own (no block that stops light inside it, a solid
+  block at the end of a half cut short) and the run requires beams cut short by a wall. A client-only `showClientPause` lets Ponder show the dark and the fault state.
 
 *Not done in this version:* real light, a shader integration, a visible upgrade field, further upgrades, a config key
 for the 100 ticks.
 
 *Consequences:* a crane with no beacon still shows its status lamp, with the config on. Every crane packet carries one
 more boolean and the beacon stack (only while fitted); nothing else costs the server. *Tests:* JUnit `CraneLampTest`,
-`CraneStuckClockTest`, `CraneLampColorsTest`, `CraneModelLayoutTest`, `CraneDoorLayoutTest`, `LangConsistencyTest`;
+`CraneStuckClockTest`, `CraneLampColorsTest`, `BeamReachTest`, `CraneModelLayoutTest`, `CraneDoorLayoutTest`, `LangConsistencyTest`;
 GameTests `CraneBeaconGameTests`, `CraneLampGameTests`; visual scenarios `cranelights`, `poses`, `cranedoor`, `blocks`,
 `tooltips`, `ponder`; `runRobustnessTest` (crane persistence changed).
 

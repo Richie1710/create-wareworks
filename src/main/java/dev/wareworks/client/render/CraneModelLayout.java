@@ -113,10 +113,14 @@ public final class CraneModelLayout {
      */
     public static final float BEACON_MAX_Z_PX = 11.0F;
     /**
-     * How much the beam model ({@code beacon_beam.json}, one block from the dome to each end) is stretched along its
-     * length: about three blocks of beam on each side, within the model format's -16..32 px element bounds.
+     * How much the beam model ({@code beacon_beam.json}, one half of the beam, one block from the dome's centre to its
+     * north end) is stretched along its length at most: about three blocks of beam, drawn once on each side of the
+     * dome. Since the model's half is one block long, the stretch is the beam's length in blocks; the renderer
+     * shortens each side to where the first solid block stops it ({@link BeamReach}, ADR-092).
      */
     public static final float BEACON_BEAM_LENGTH_SCALE = 3.0F;
+    /** Height of the beam's middle above the mast cap's bottom, in the cap's frame: where {@link BeamReach} looks. */
+    public static final float BEACON_BEAM_Y_PX = 4.5F;
 
     // --- carriage and arm -----------------------------------------------------------------------------------------
 
