@@ -110,6 +110,8 @@ final class CraneSounds {
      * event here ({@link #voiceOf}), which is what keeps the decision of <i>when</i> a crane makes a sound in pure Java.
      */
     private static final Voice EXCHANGE = Voice.vanilla(Anchor.GRABBER, SoundEvents.BUCKET_EMPTY, 0.6F, 0.85F, 0.1F);
+    /** A tank crane pumping at a fluid bay (issue #70): the bucket-fill twin of {@link #EXCHANGE}, pitched alike. */
+    private static final Voice PUMP = Voice.vanilla(Anchor.GRABBER, SoundEvents.BUCKET_FILL, 0.6F, 0.85F, 0.1F);
 
     private final CraneSoundCues cues = new CraneSoundCues();
 
@@ -141,6 +143,29 @@ final class CraneSounds {
     /** A real container exchange emptied {@code amount} containers into the target (M30, issue #21). */
     void onExchanged(Level level, StackerCraneBlockEntity crane, int amount) {
         CraneSoundCues.exchanged(amount).ifPresent(sound -> play(level, crane, crane.craneState().pose(), sound));
+    }
+
+    /**
+     * A tank crane pumped {@code millibuckets} out of a fluid bay (issue #70): the vanilla bucket-fill sample at the
+     * grabber, which is what the gesture is by hand. No cue of its own: the sound reuses an existing event and the
+     * pure cue list ({@link CraneSoundCues}) stays as it is. A pump of nothing is silent.
+     */
+    void onPumped(Level level, StackerCraneBlockEntity crane, int millibuckets) {
+        if (millibuckets > 0)
+            playVoice(level, crane, crane.craneState().pose(), PUMP);
+    }
+
+    /** A tank crane poured {@code millibuckets} into a station or a bay (issue #70): the exchange's bucket-empty cue. */
+    void onPoured(Level level, StackerCraneBlockEntity crane, int millibuckets) {
+        CraneSoundCues.exchanged(millibuckets).ifPresent(sound -> play(level, crane, crane.craneState().pose(), sound));
+    }
+
+    private static void playVoice(Level level, StackerCraneBlockEntity crane, CranePose pose, Voice voice) {
+        if (level.isClientSide)
+            return;
+        float pitch = voice.pitch() + level.random.nextFloat() * voice.pitchSpread();
+        Vec3 at = position(crane, pose, voice.anchor());
+        voice.emitter().play(level, at, voice.volume(), pitch);
     }
 
     private static void play(Level level, StackerCraneBlockEntity crane, CranePose pose, CraneSoundCues.Sound sound) {

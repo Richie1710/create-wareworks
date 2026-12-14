@@ -1716,11 +1716,12 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     /**
      * Whether the aisle direction may change (wrench): only while the crane has no job and holds nothing, because the
-     * aisle would otherwise turn under a running job. Clients decide from the synced phase and held items.
+     * aisle would otherwise turn under a running job. Clients decide from the synced phase and held items. Fluid in
+     * the crane's tank counts as held (issue #70): a tank holding fluid keeps the aisle where it is.
      */
     public boolean canChangeAisleDirection() {
         return craneState.phase() == CranePhase.IDLE && craneState.job().isEmpty() && head.isEmpty()
-                && goggleInfo.held().isEmpty();
+                && goggleInfo.held().isEmpty() && tank.isEmpty();
     }
 
     /**

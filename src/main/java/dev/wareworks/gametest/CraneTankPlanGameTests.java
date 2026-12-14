@@ -93,15 +93,15 @@ public final class CraneTankPlanGameTests {
     /** How soon a pour is planned once nothing stands in its way any more. */
     private static final int POUR_WITHIN = 100;
 
-    private static final RackPosition STATION_RACK = new RackPosition(0, 0, Side.RIGHT);
-    private static final RackPosition INPUT_RACK = new RackPosition(1, 0, Side.RIGHT);
-    private static final RackPosition OUTPUT_RACK = new RackPosition(2, 0, Side.RIGHT);
-    private static final RackPosition SECOND_STATION_RACK = new RackPosition(4, 0, Side.RIGHT);
+    static final RackPosition STATION_RACK = new RackPosition(0, 0, Side.RIGHT);
+    static final RackPosition INPUT_RACK = new RackPosition(1, 0, Side.RIGHT);
+    static final RackPosition OUTPUT_RACK = new RackPosition(2, 0, Side.RIGHT);
+    static final RackPosition SECOND_STATION_RACK = new RackPosition(4, 0, Side.RIGHT);
     private static final RackPosition TERMINAL_RACK = new RackPosition(5, 0, Side.RIGHT);
-    private static final RackPosition DIRT_RACK = new RackPosition(1, 0, Side.LEFT);
-    private static final RackPosition BUCKET_RACK = new RackPosition(2, 0, Side.LEFT);
-    private static final RackPosition BAY_RACK = new RackPosition(3, 0, Side.LEFT);
-    private static final RackPosition LAVA_BAY_RACK = new RackPosition(4, 0, Side.LEFT);
+    static final RackPosition DIRT_RACK = new RackPosition(1, 0, Side.LEFT);
+    static final RackPosition BUCKET_RACK = new RackPosition(2, 0, Side.LEFT);
+    static final RackPosition BAY_RACK = new RackPosition(3, 0, Side.LEFT);
+    static final RackPosition LAVA_BAY_RACK = new RackPosition(4, 0, Side.LEFT);
     private static final RackPosition HONEY_BAY_RACK = new RackPosition(5, 0, Side.LEFT);
 
     private static final ItemKey DIRT = ItemKey.of(Items.DIRT);
@@ -897,7 +897,7 @@ public final class CraneTankPlanGameTests {
     // --- helpers -------------------------------------------------------------------------------------------------------
 
     /** Every job a crane held, recorded each tick; pour trips by id with the tick they were first seen. */
-    private static final class JobWatch {
+    static final class JobWatch {
         private final Set<JobType> seen = new HashSet<>();
         private final Map<UUID, TransportJob<ItemKey, RackPosition>> pours = new java.util.LinkedHashMap<>();
         private long firstPourTick = -1L;
@@ -932,7 +932,7 @@ public final class CraneTankPlanGameTests {
         }
     }
 
-    private static AisleFixture warehouse(GameTestHelper helper, boolean tank) {
+    static AisleFixture warehouse(GameTestHelper helper, boolean tank) {
         AisleFixture aisle = new AisleFixture(helper, AISLE_Z, RAILS);
         helper.setBlock(aisle.rackPos(BAY_RACK), WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
                 .setValue(FluidBayBlock.FACING, aisle.sideDirection(BAY_RACK)));
@@ -949,7 +949,7 @@ public final class CraneTankPlanGameTests {
         return aisle;
     }
 
-    private static void ready(GameTestHelper helper, AisleFixture aisle) {
+    static void ready(GameTestHelper helper, AisleFixture aisle) {
         WarehouseControllerBlockEntity controller = aisle.controller();
         helper.assertValueEqual(controller.status(), ControllerStatus.READY, "controller status");
         helper.assertFalse(controller.isMembershipDirty(), "membership processed");
@@ -958,7 +958,7 @@ public final class CraneTankPlanGameTests {
     }
 
     /** One dirt and 250 mB of water make one mud. */
-    private static void setMudPattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
+    static void setMudPattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
         helper.assertTrue(station.setPatternEntry(0, 0, DIRT, 1), "dirt");
         helper.assertTrue(station.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, MUD, 1), "makes mud");
         helper.assertValueEqual(station.editFluidCell(0, 0, WATER_ID, 250),
@@ -966,7 +966,7 @@ public final class CraneTankPlanGameTests {
     }
 
     /** Pattern {@code slot}: one dirt and {@code mb} of {@code fluid} make one {@code result}. */
-    private static void pattern(GameTestHelper helper, WarehouseProductionBlockEntity station, int slot, ItemKey result,
+    static void pattern(GameTestHelper helper, WarehouseProductionBlockEntity station, int slot, ItemKey result,
             String fluid, int mb) {
         helper.assertTrue(station.setPatternEntry(slot, 0, DIRT, 1), "dirt");
         helper.assertTrue(station.setPatternEntry(slot, ProductionPatterns.RESULT_ENTRY, result, 1), "makes " + result);
@@ -978,11 +978,11 @@ public final class CraneTankPlanGameTests {
         return FluidKey.of(AllFluids.HONEY.get().getSource());
     }
 
-    private static FluidBayBlockEntity bayAt(GameTestHelper helper, AisleFixture aisle, RackPosition rack) {
+    static FluidBayBlockEntity bayAt(GameTestHelper helper, AisleFixture aisle, RackPosition rack) {
         return bayEntity(helper, aisle.rackPos(rack));
     }
 
-    private static FluidBayBlockEntity bayEntity(GameTestHelper helper, BlockPos pos) {
+    static FluidBayBlockEntity bayEntity(GameTestHelper helper, BlockPos pos) {
         FluidBayBlockEntity be = WareworksBlockEntityTypes.FLUID_BAY.getNullable(helper.getLevel(),
                 helper.absolutePos(pos));
         if (be == null) {
@@ -992,23 +992,23 @@ public final class CraneTankPlanGameTests {
         return be;
     }
 
-    private static void fill(GameTestHelper helper, FluidBayBlockEntity bay, Fluid fluid, int amount) {
+    static void fill(GameTestHelper helper, FluidBayBlockEntity bay, Fluid fluid, int amount) {
         helper.assertValueEqual(bay.fill(new FluidStack(fluid, amount), false), amount, "the bay took the fluid");
     }
 
-    private static void order(GameTestHelper helper, AisleFixture aisle, ItemKey result, int amount) {
+    static void order(GameTestHelper helper, AisleFixture aisle, ItemKey result, int amount) {
         RequestResult request = aisle.controller().request(aisle.absoluteRackPos(OUTPUT_RACK), result, amount);
         helper.assertTrue(request.isAccepted(), "the order is accepted: " + request);
         helper.assertValueEqual(request.producing(), amount, "all of it is made");
     }
 
-    private static ProductionOrder<ItemKey, RackPosition> onlyOrder(GameTestHelper helper, AisleFixture aisle) {
+    static ProductionOrder<ItemKey, RackPosition> onlyOrder(GameTestHelper helper, AisleFixture aisle) {
         List<ProductionOrder<ItemKey, RackPosition>> orders = aisle.controller().productionOrders();
         helper.assertValueEqual(orders.size(), 1, "exactly one order");
         return orders.getFirst();
     }
 
-    private static SupplyLine<ItemKey> fluidLine(GameTestHelper helper, ProductionOrder<ItemKey, RackPosition> order) {
+    static SupplyLine<ItemKey> fluidLine(GameTestHelper helper, ProductionOrder<ItemKey, RackPosition> order) {
         Optional<SupplyLine<ItemKey>> line = order.lines().stream().filter(SupplyLine::isFluid).findFirst();
         if (line.isEmpty()) {
             helper.fail("the order has no fluid line: " + order.lines());

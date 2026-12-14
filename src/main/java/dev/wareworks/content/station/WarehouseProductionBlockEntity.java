@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -562,6 +563,22 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     }
 
     /**
+     * {@link #patternsChanged()} for a player's edit (never for a load): the warehouse is told which fluids the
+     * patterns still name, so an order whose tank line waits for a fluid no pattern uses any more ends, and a pour crane
+     * carrying for it pumps the fluid back into a bay (issue #70, ADR-093).
+     */
+    private void patternsEdited() {
+        patternsChanged();
+        if (!(level instanceof ServerLevel))
+            return;
+        Set<String> fluids = new HashSet<>();
+        for (int slot = 0; slot < patterns.size(); slot++)
+            for (FluidCell cell : patterns.fluidCells(slot))
+                fluids.add(cell.fluid());
+        controller().ifPresent(found -> found.onProductionPatternsEdited(worldPosition, Set.copyOf(fluids)));
+    }
+
+    /**
      * What a player's edit of one pattern entry came to (ADR-082): written, nothing to change, or refused with the
      * reason the hotbar line names.
      */
@@ -599,7 +616,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             return false;
         if (!patterns.setEntry(pattern, entry, key, count))
             return false;
-        patternsChanged();
+        patternsEdited();
         setChanged();
         return true;
     }
@@ -628,7 +645,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         }
         if (!patterns.setFluid(pattern, cell, stored, millibuckets))
             return EditOutcome.UNCHANGED;
-        patternsChanged();
+        patternsEdited();
         setChanged();
         return EditOutcome.CHANGED;
     }
@@ -671,7 +688,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         }
         made.ifPresent(stack -> patterns.setEntry(pattern, ProductionPatterns.RESULT_ENTRY, ItemKey.of(stack),
                 stack.getCount()));
-        patternsChanged();
+        patternsEdited();
         setChanged();
         return EditOutcome.CHANGED;
     }
@@ -767,7 +784,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             cells.at(cell).ifPresent(key -> patterns.setEntry(pattern, index, key, counts.get(index), filter));
         }
         patterns.setEntry(pattern, ProductionPatterns.RESULT_ENTRY, result, resultCount);
-        patternsChanged();
+        patternsEdited();
         setChanged();
     }
 
@@ -777,7 +794,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             return false;
         if (!patterns.clearPattern(pattern))
             return false;
-        patternsChanged();
+        patternsEdited();
         setChanged();
         return true;
     }
