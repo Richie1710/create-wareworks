@@ -13,6 +13,8 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 
+import dev.wareworks.core.warehouse.FluidRoute;
+
 /**
  * The production order state machine ({@code docs/warehouse-system.md} §3.5, ADR-024): collecting ingredients,
  * handing them to the machine, counting what comes back, and the two ways an order can end without producing
@@ -668,5 +670,45 @@ class ProductionOrderTest {
         assertEquals(20, trimmed.resultAmount());
         assertEquals(10, trimmed.selectorRuns());
         assertEquals(20L, trimmed.unfulfilledPromise(), "the request gets the rest back as for a cancel");
+    }
+
+    // --- fluid route (issue #70, ADR-093) ---------------------------------------------------------------------------
+
+    /** A TANK line counts millibuckets; a delivery and a selector trim never turn it back into a bucket line. */
+    @Test
+    void linesKeepTheirRoute() {
+        ProductionPattern<String> mud = new ProductionPattern<>(List.of(new ProductionEntry<>(LOG, 1)),
+                new ProductionEntry<>(PLANK, 1), java.util.Set.of(), List.of(new FluidCell("minecraft:water", 250)));
+        List<NodeLine<String>> planned = List.of(NodeLine.exact(LOG, 3L),
+                NodeLine.fluid("water_bucket", 750L, "minecraft:water", FluidRoute.TANK));
+        ProductionOrder<String, String> order = ProductionOrder.start(UUID.randomUUID(), STATION, mud, 3, planned,
+                lineIds, START, TIMEOUT, 0L, null, 0L).withSelector("return", 3);
+        SupplyLine<String> water = order.lines().get(1);
+        assertEquals(FluidRoute.TANK, water.route());
+        assertTrue(water.isTank());
+        assertEquals(750, water.required(), "counted in millibuckets");
+        assertFalse(order.lines().get(0).isTank());
+        assertEquals(FluidRoute.BUCKET, order.lines().get(0).route());
+
+        ProductionOrder<String, String> poured = order.withDelivered(water.id(), 250, START, TIMEOUT)
+                .withDelivered(order.lines().get(0).id(), 3, START, TIMEOUT);
+        SupplyLine<String> afterPour = poured.lines().get(1);
+        assertEquals(250, afterPour.delivered());
+        assertEquals(FluidRoute.TANK, afterPour.route(), "withDelivered keeps the route");
+
+        ProductionOrder<String, String> trimmed = poured.trimmedToDelivered(START + 1L, TIMEOUT);
+        SupplyLine<String> trimmedWater = trimmed.lines().get(1);
+        assertEquals(250, trimmedWater.required(), "one run of 250 mB was poured");
+        assertEquals(FluidRoute.TANK, trimmedWater.route(), "the trim keeps the route");
+        assertEquals(1, trimmed.selectorRuns());
+    }
+
+    @Test
+    void anItemSupplyLineIsNeverATankLine() {
+        assertThrows(IllegalArgumentException.class, () -> new SupplyLine<>(UUID.randomUUID(), LOG, 1, 0,
+                Optional.empty(), Optional.empty(), FluidRoute.TANK));
+        assertEquals(FluidRoute.BUCKET, SupplyLine.of(UUID.randomUUID(), LOG, 1).route());
+        assertEquals(FluidRoute.BUCKET, new SupplyLine<>(UUID.randomUUID(), "water_bucket", 1, 0, Optional.empty(),
+                Optional.of("minecraft:water")).route());
     }
 }

@@ -287,7 +287,8 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
             lines = new ArrayList<>(planned.size());
             for (NodeLine<K> line : planned)
                 lines.add(new SupplyLine<>(Objects.requireNonNull(lineIds.get(), "line id"), line.key(),
-                        (int) Math.min(Integer.MAX_VALUE, line.amount()), 0, line.choice(), line.fluid()));
+                        (int) Math.min(Integer.MAX_VALUE, line.amount()), 0, line.choice(), line.fluid(),
+                        line.route()));
         }
         return new ProductionOrder<>(id, station, pattern.result().key(), pattern.resultFor(runs), lines,
                 ProductionOrderState.WAITING_FOR_INGREDIENTS, deadline(now, timeoutTicks), 0L,
@@ -704,7 +705,7 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
             // fullRuns > 0 means every line delivered something, so required stays at least 1.
             trimmed.add(line.isComplete() ? line
                     : new SupplyLine<>(line.id(), line.key(), line.delivered(), line.delivered(), line.choice(),
-                            line.fluid()));
+                            line.fluid(), line.route()));
         }
         int runs = (int) fullRuns;
         int amount = (int) Math.max(1L, Math.min(resultAmount, (long) resultAmount * runs / selectorRuns));

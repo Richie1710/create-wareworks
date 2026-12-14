@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import dev.wareworks.core.warehouse.FluidRoute;
+
 /**
  * One concrete ingredient line of a plan step ({@link PlanNode#lines()}, ADR-082): deliver {@link #amount()} items of
  * {@link #key()} to the step's station.
@@ -20,17 +22,28 @@ import java.util.Optional;
  * @param fluid  the fluid of a <b>fluid line</b> (issue #55, ADR-089): then {@code key} is the filled container, {@code
  *               amount} counts containers and the line pays one {@link FluidCell} of the pattern; empty for every item
  *               line
+ * @param route  how a fluid line reaches the station (issue #70, ADR-093): {@link FluidRoute#BUCKET} counts {@code
+ *               amount} in filled containers, {@link FluidRoute#TANK} in millibuckets poured from a crane's tank (then
+ *               {@code key} stays the filled container only as the line's identity). Always BUCKET for an item line
  * @param <K>    item key type
  */
-public record NodeLine<K>(K key, long amount, Optional<K> choice, Optional<String> fluid) {
+public record NodeLine<K>(K key, long amount, Optional<K> choice, Optional<String> fluid, FluidRoute route) {
     public NodeLine {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(choice, "choice");
         Objects.requireNonNull(fluid, "fluid");
+        Objects.requireNonNull(route, "route");
         if (amount < 1L)
             throw new IllegalArgumentException("amount must be at least 1: " + amount);
         if (fluid.isPresent() && choice.isPresent())
             throw new IllegalArgumentException("a fluid line pays no choice");
+        if (route == FluidRoute.TANK && fluid.isEmpty())
+            throw new IllegalArgumentException("only a fluid line goes by tank");
+    }
+
+    /** A line that goes by bucket if it is a fluid line: what every line was before ADR-093. */
+    public NodeLine(K key, long amount, Optional<K> choice, Optional<String> fluid) {
+        this(key, amount, choice, fluid, FluidRoute.BUCKET);
     }
 
     /** A line of an item ingredient: what every line was before ADR-089. */
@@ -40,13 +53,26 @@ public record NodeLine<K>(K key, long amount, Optional<K> choice, Optional<Strin
 
     /** A fluid line (issue #55): {@code containers} filled containers {@code container} that deliver {@code fluid}. */
     public static <K> NodeLine<K> fluid(K container, long containers, String fluid) {
-        return new NodeLine<>(container, containers, Optional.empty(),
-                Optional.of(Objects.requireNonNull(fluid, "fluid")));
+        return fluid(container, containers, fluid, FluidRoute.BUCKET);
+    }
+
+    /**
+     * A fluid line on {@code route} (issue #70): {@code amount} filled containers for {@link FluidRoute#BUCKET}, or
+     * millibuckets for {@link FluidRoute#TANK}; {@code container} is the line's key either way.
+     */
+    public static <K> NodeLine<K> fluid(K container, long amount, String fluid, FluidRoute route) {
+        return new NodeLine<>(container, amount, Optional.empty(), Optional.of(Objects.requireNonNull(fluid, "fluid")),
+                route);
     }
 
     /** Whether this is a fluid line (issue #55). */
     public boolean isFluid() {
         return fluid.isPresent();
+    }
+
+    /** Whether this is a fluid line poured from a crane's tank, counted in millibuckets (issue #70). */
+    public boolean isTank() {
+        return route == FluidRoute.TANK;
     }
 
     /** A line of an exact ingredient. */
