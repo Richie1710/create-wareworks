@@ -522,7 +522,7 @@ A Create `SafeBlockEntityRenderer` on the dock block entity. No Flywheel visuali
 |---|---|---|
 | dock | normal block model (casing + rail start) | static |
 | base + wheels | `wareworks:block/stacker_crane/base` | translate `f · posX` |
-| cog | Create `SHAFTLESS_COGWHEEL` partial | on base, rotated by kinetic angle |
+| cog | Create `SHAFTLESS_COGWHEEL` partial | on base, rotated by kinetic angle; not on a tank crane (§7.3, `CraneModelLayout#drawsDriveCog`) |
 | mast | `wareworks:block/stacker_crane/mast` × H segments + `mast_top` | translate `f · posX`, `up · i` |
 | lift carriage | `wareworks:block/stacker_crane/carriage` | translate `f · posX + up · posY` |
 | telescopic arm | `arm_outer`, `arm_inner` | outer: `side · armExtension · 0.5`; inner: `side · armExtension` |

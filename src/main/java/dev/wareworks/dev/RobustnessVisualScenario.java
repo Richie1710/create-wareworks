@@ -312,9 +312,14 @@ public final class RobustnessVisualScenario implements VisualScenario {
         return List.of(new ItemStack(Items.GOLD_INGOT, STACK), new ItemStack(Items.REDSTONE, STACK));
     }
 
-    /** The fill of the chunk-hold phase (M19): its own item type, like every other phase's. */
+    /**
+     * The fill of the chunk-hold phase (M19): its own item type, like every other phase's. Four stacks, so the crane is
+     * still working {@link #UNLOADED_TICKS} after the camera left; one stack finished in about 30 ticks, and a hold that
+     * ends before an unheld aisle would have unloaded proves nothing.
+     */
     private static List<ItemStack> chunkHoldFill() {
-        return List.of(new ItemStack(Items.EMERALD, STACK));
+        return List.of(new ItemStack(Items.EMERALD, STACK), new ItemStack(Items.EMERALD, STACK),
+                new ItemStack(Items.EMERALD, STACK), new ItemStack(Items.EMERALD, STACK));
     }
 
     /** The fill of the broken-bay phase: the bay's own item, so the crane consolidates into the bay it is about to lose. */
@@ -977,6 +982,7 @@ public final class RobustnessVisualScenario implements VisualScenario {
                     dockBeforeUnload = crane(server, context);
                     holdAwaySince = server.overworld().getGameTime();
                     holdJobDone = false;
+                    holdOutlastedUnload = false;
                     moveAway(server, context);
                 })
                 .serverUntil("robustness: wait until the job finished with nobody near the aisle, the dock checked on "
@@ -2632,36 +2638,53 @@ public final class RobustnessVisualScenario implements VisualScenario {
                 now.craneState().phase(), now.heldItems().totalCount());
     }
 
-    /**
-     * The whole aisle held and released its chunks while nobody was there: the dock's block entity is the <b>same</b>
-     * instance it was before the camera left, so its chunk never unloaded (M19, issue #10).
-     */
     /** Game time at which the camera left in the chunk hold phase. */
     private volatile long holdAwaySince;
     /** Whether the chunk hold phase saw its job finish with the dock still the same block entity. */
     private volatile boolean holdJobDone;
+    /** Whether the chunk hold phase saw the job still running {@link #UNLOADED_TICKS} after the camera left. */
+    private volatile boolean holdOutlastedUnload;
 
     /**
      * The chunk hold phase's watch, on every tick from the moment the camera left: while the job runs the dock must stay
      * the same block entity, and in the first tick the crane is idle with the input empty the dock is checked once more
-     * and the census taken, <b>in that tick</b>, before the idle aisle can release its chunks. It ends once that happened
-     * and the camera has been away for {@link #UNLOADED_TICKS}, which is long enough for an unheld aisle to unload. A
+     * and the census taken, <b>in that tick</b>, before the idle aisle can release its chunks. It ends once that happened. A
      * fixed wait followed by the check raced the release on a slow server: a job of one stack can finish and the idle
      * aisle let go of its chunks before the wait was over.
+     * <p>
+     * The hold only counts as proved if the job was <b>still running</b> {@link #UNLOADED_TICKS} after the camera left
+     * (an unheld aisle unloads within a few ticks, see the round-trip phases): a job that finishes earlier would have
+     * kept the same dock without any hold, so the run fails instead of passing a vacuous phase.
      */
     private boolean holdWatch(MinecraftServer server, VisualContext context) {
+        long away = server.overworld().getGameTime() - holdAwaySince;
         if (!holdJobDone) {
             if (dockBeforeUnload.isRemoved())
                 throw new VisualTestException("the aisle did not hold its chunks: the dock block entity was unloaded "
                         + "while its job ran with nobody near it");
+            if (!holdOutlastedUnload && away >= UNLOADED_TICKS) {
+                holdOutlastedUnload = true;
+                LOGGER.info(PREFIX + "robustness: the crane still works {} ticks after the camera left (game time {}); "
+                        + "the dock is the same block entity, so the aisle holds its chunks", away,
+                        server.overworld().getGameTime());
+            }
             if (craneIdleAndInputEmpty(server, context)) {
+                if (!holdOutlastedUnload)
+                    throw new VisualTestException("the chunk hold phase proves nothing: the job finished " + away
+                            + " ticks after the camera left, before an unheld aisle would have unloaded ("
+                            + UNLOADED_TICKS + " ticks); give chunkHoldFill() more items");
                 assertDockStayedLoaded(server, context);
                 census(server, "a job that finished while nobody was near the aisle");
                 holdJobDone = true;
             }
         }
-        return holdJobDone && server.overworld().getGameTime() - holdAwaySince >= UNLOADED_TICKS;
+        return holdJobDone;
     }
+
+    /**
+     * The whole aisle held and released its chunks while nobody was there: the dock's block entity is the <b>same</b>
+     * instance it was before the camera left, so its chunk never unloaded (M19, issue #10).
+     */
 
     private void assertDockStayedLoaded(MinecraftServer server, VisualContext context) {
         StackerCraneBlockEntity now = crane(server, context);
