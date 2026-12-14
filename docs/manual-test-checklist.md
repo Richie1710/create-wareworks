@@ -4377,3 +4377,48 @@ you get tired of waiting, and put it back before judging check 160.
      translucent terrain.**
 558. **The Ponder scene.** Hold W on the Crane Beacon. **Does it show the lamp colours, fitting, no power, a fault,
      taking it out with a Wrench and a dyed beacon, and is every text readable in German and Spanish?**
+
+## CG. Crane Fluid Tank ([issue #70](https://github.com/Richie1710/create-wareworks/issues/70))
+
+> A crane with a Crane Fluid Tank pumps a fluid cell's millibuckets at a Fluid Bay and pours them into the production
+> station's drain-only tank (ADR-093, `docs/stacker-crane.md` §6.4 and §7.3, `docs/warehouse-system.md` §3.13.1).
+> `TankTripTest`, `JobPlannerPourTest`, `PourLedgerTest`, `StationTankFacesTest`, `ProductionPlannerFluidTest`,
+> `TankFillAnimationTest` and `CraneModelLayoutTest` check the rules and the geometry, `CraneTankGameTests`,
+> `CraneTankPlanGameTests`, `CraneTankJobGameTests` and `StationTankGameTests` the server side, the `cranetank`
+> scenario a whole order with every drawn frame compared with the synced state, and `runRobustnessTest` a pour across a
+> chunk round trip and a save, quit and rejoin. What only eyes and hands can judge is below.
+
+559. **The tank in daylight.** Fit a tank and look at the crane from the aisle, from the side and from above, in plain
+     daylight. **Does the tank read as a tank with a window (the body is a flat plate under the window, accepted), the
+     fluid in its own colour, no drive cog in front of it, the status lamp still visible beside it?** Does anything poke out
+     when the crane turns at a corner?
+560. **The tank at night.** Repeat 559 at night with no light source near the crane. **Is the fluid still readable (lava
+     glows, water is dark), and does the lamp's glow stay off the tank?**
+561. **The level moves.** Order a product of a fluid pattern and watch the tank. **Does the level rise evenly while the
+     crane pumps at the bay and fall evenly while it pours at the station, without a jump at the start or the end?**
+     Water, lava and a modded fluid (a gas, if a mod has one: it should hang at the top of the window).
+562. **The hose along the mast.** With a tank fitted, raise the carriage to every level and extend the arm both ways.
+     **Does the hose lie against the mast from the tank to the carriage, follow the carriage without a gap or a stretch
+     that looks wrong, run along the arm to the nozzle at the grabber, and never cut through the mast, the carriage or a
+     rack?** Look from the aisle and from behind the rack wall.
+563. **Pump from each face.** Put a Mechanical Pump with a pipe into a Basin on each face of a station that holds one
+     fluid: back, bottom, left, right and top. **Does each face drain it, and does a pump or pipe on the aisle face not
+     connect at all?** Try to pipe fluid *into* the station from a tank: **nothing goes in.**
+564. **Two fluids.** A pattern with water and lava cells at one station. **Do the goggles name compartment 1 at the back
+     and bottom and compartment 2 at the left, right and top, and does a pump on the back get only compartment 1 and
+     one on the top only compartment 2?** A third fluid ordered at the same station waits with "both station tank
+     compartments hold other fluids" until you pump one empty.
+565. **A modded fluid without a bucket stays refused.** With a mod that adds a fluid that has no bucket item, try to
+     put it into a fluid cell (from JEI too). **It cannot be set, also with a tank crane**, and nothing in the warehouse
+     claims it.
+566. **Display Board pour line.** Point a Display Link with the Crane Status source at a crane while it pours. **The
+     line reads "Pouring <fluid> <mB>" and repeats the word "Pouring" (a known wording point). Acceptable, or should it
+     be shortened?**
+567. **Wrench and break.** While the crane pumps or pours, a Wrench on the dock says "The crane is pumping or pouring;
+     wait until its trip ends" and the tank stays; once the trip ends the Wrench gives the tank **with** its fluid (its
+     tooltip says "Holds: ..."); fitting it on another crane puts the fluid there. Break a dock with fluid in its tank:
+     **one tank item drops, with its fluid.** An Item Drain, a Spout and a bucket do nothing with the item.
+568. **The Ponder scene.** Hold W on the Crane Fluid Tank, and on the production station for "Fluid in a Production
+     Pattern". **Does the tank scene show fitting, pumping at the bay, pouring at the station, the pump and pipe to the
+     Basin and the Wrench, and does the fluid pattern scene start with the short layout? Is every text readable in
+     German and Spanish?**

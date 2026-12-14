@@ -9801,6 +9801,106 @@ more boolean and the beacon stack (only while fitted); nothing else costs the se
 GameTests `CraneBeaconGameTests`, `CraneLampGameTests`; visual scenarios `cranelights`, `poses`, `cranedoor`, `blocks`,
 `tooltips`, `ponder`; `runRobustnessTest` (crane persistence changed).
 
+### ADR-093 — A Crane Fluid Tank: tank cranes pump fluid at a bay and pour it into a drain-only tank of the production station (amends ADR-089 D2, D5, D9) ([issue #70](https://github.com/Richie1710/create-wareworks/issues/70))
+
+*Context:* since ADR-089 a pattern's fluid travels as filled buckets, and the player needs a filtered funnel, an Item
+Drain, a pump and a way back for the empty bucket. That is where players stumble. ADR-089 D9 named "a station tank
+(exact mB, no bucket)" as the later step; issue #70 (from #58) asked for it as an upgrade of the crane, not a crane
+type of its own. Facts read before the design: the dock's upgrade slot is already a list (ADR-092 D5); the handling
+head knows only items; the station had no fluid handler; both fluid censuses read a block's `null` side once.
+
+*Options:* the crane pours straight into the Basin (Basin and Mixer would have to stand in the rack wall: dropped); a
+"fluid port" block beside the station (one more block to build and link: dropped); `FILL` with millibuckets (breaks
+"held amount = what the head holds" and mixes two units in one job type: dropped); an invisible container item in the
+head (confuses census and goggles: dropped); **a job type of its own, the crane's own tank and a tank in the station**
+(chosen).
+
+*Decision:*
+
+* **D1 The item.** `crane_fluid_tank` ("Crane Fluid Tank", stacks to 1, creative tab after the Crane Beacon; shapeless
+  from a Create Fluid Tank, a Mechanical Pump and 2 Fluid Pipes, unlocked by the stacker crane). It fits into the
+  dock's upgrade slot beside a beacon (one of each, same protection checks as the beacon, "already has a fluid tank"
+  otherwise). A wrench takes out the upgrade fitted last first; the tank is refused in the action bar while the crane
+  has a `POUR` job ("pumping or pouring", the beacon comes out instead when it is there). **The tank item keeps its
+  fluid** (owner, 14.12.): the wrench and a broken dock give an item carrying fluid, its components and mB in the data
+  component `wareworks:crane_tank_content` (clamped 0..4000; an unknown fluid empties it with one log line), and
+  fitting it again puts the fluid back into the dock. The item has **no** `Capabilities.FluidHandler.ITEM`: an Item
+  Drain, a Spout, a bucket or a pipe never reaches the fluid, only a dock fills or empties it, so it is no fluid
+  transporter. A schematic requires and prints an **empty** tank. `WareworksNetwork.VERSION` 34 to 35.
+* **D2 The crane's tank (amends ADR-089 D2 for the tank route).** 4000 mB, one fluid, forgets the fluid when empty;
+  saved in the dock under `CraneTank` (clamped on load), the item in `Upgrades`. A new job type `POUR` (source a Fluid
+  Bay, target a production station; amounts in millibuckets, `JobType#carriesFluid`) pumps at the bay in the existing
+  `PICK` phase (the bay's ungated `drain`, simulated first, all or nothing) and pours in the existing `DROP` phase
+  (simulated first; what does not fit waits in `WAITING_FOR_TARGET`, like a full station). No new phase; the handling
+  head is never used for a pour. A trip moves
+  `min(4000, free room of the matching compartment minus pours already inbound, the line's rest in mB minus mB in
+  flight, the bay's fluid minus reservations)`, never rounded to buckets. The dock answers a read-only fluid view for a
+  `null` side only (censuses), and a crane whose tank holds fluid cannot have its aisle turned.
+* **D3 The station's tank (amends ADR-089 D5).** Every production station has **two compartments of 2000 mB**, one
+  fluid each, bound while not empty (`StationTank`, saved under `StationTank` only while it holds something). It is
+  **drain-only**: `Capabilities.FluidHandler.BLOCK` on every side but the aisle and for `null`, `fill` takes nothing,
+  so a pump and pipe connect directly; no pipe ever fills it and the crane never pumps it back. With one compartment
+  bound every face drains it; with two, compartment 1 leaves at the back and bottom and compartment 2 at the left,
+  right and top (seen from the aisle), so one pump does not stall on the first fluid and a Mixer gets both. The goggles
+  name both compartments and their faces. Breaking a station loses its fluid with one `INFO` log line naming fluid and
+  mB (as breaking a tank does). The documented player layout is now: **station, pump, pipe, Basin** under a Mixer;
+  the bucket layout of ADR-089 D5 stays for cranes without a tank.
+* **D4 The route of a fluid line.** A fluid line is **TANK** iff, when it is created, a crane with a tank of this
+  warehouse reaches the station and a bay holding the fluid (`CraneDispatch` reach, `ControllerFluidSupply`);
+  otherwise it is a bucket line exactly as in ADR-089. The route is saved with the line (`Route:"TANK"`, absent reads
+  as bucket, so every older save loads unchanged) and never changes: a tank line without a tank crane waits with
+  `NO_TANK_CRANE` instead of falling back to buckets, and runs on as soon as a tank is fitted again. A tank line counts
+  millibuckets, takes no empty bucket and no buffer slot (ADR-089 D3's two-container cap is the bucket route's), and
+  the terminal's makeable count follows the same route. `POUR` jobs go only to cranes with a tank; otherwise the
+  nearest free crane of ADR-075 is chosen as before.
+* **D5 Compartment claims.** A compartment counts as taken for fluid F when it is bound to another fluid or a planned
+  or held pour of another fluid is inbound to it; an empty compartment is claimed by the first inbound fluid. When no
+  compartment is left the line waits with `STATION_TANK_BOUND` (pump one compartment empty); a full one is the shared
+  `PRODUCTION_FULL`. A crane never arrives with a third fluid.
+* **D6 Bookings in millibuckets, never saved.** `PourLedger` (the sibling of `FillLedger`) is rebuilt from the open
+  tank lines and the tracked jobs per question: an unpumped pour reserves its mB at its bay, a pumped one no longer
+  owes the bays, both are inbound to the station. `availableFluid` subtracts both ledgers, so a terminal fill, a
+  bucket line and a tank line never promise the same millibucket twice.
+* **D7 Leftovers.** Fluid left in a compartment after an order ends is credited to the next order of that fluid at
+  that station first (the planner's station residue), and the goggles say so. A pour whose order is cancelled or
+  whose station breaks is rerouted only to a bay of its fluid (or an empty bay that takes it) with room for all of it
+  (`planPourReroute`); with none the crane holds the fluid and its lamp turns red by ADR-092 D3.
+* **D8 Pattern edits cancel after a grace.** An open order whose incomplete tank line needs a fluid that no pattern of
+  its station names any more is cancelled only after **100 ticks** (`PATTERN_FLUID_GRACE_TICKS`), counted per station
+  from the first edit that orphaned it, so clearing a fluid cell and setting it again does not lose the order. The
+  marks are **not saved**: an order orphaned across a reload is left to its normal timeout. Pours are not held during
+  the grace.
+* **D9 Planned waits do not time out.** An order whose tank line waits with `NO_TANK_CRANE` or `STATION_TANK_BOUND`,
+  whose tank crane is unpowered, overstressed or busy, or whose crane waits at the full station tank is treated like a
+  paused Recipe Selector order (ADR-085): its deadline does not run, and it gets a whole fresh one when the wait ends.
+* **D10 The click's bound.** A tank line counts `ceil(mB / 1000)` against `maxIngredientItems`, the buckets the same
+  fluid would have taken, so what one click may consume does not depend on the route (raw mB would refuse almost
+  every tank plan at the default cap of 256, 0 would leave it unbounded). Pinned by
+  `ProductionPlannerFluidTest#aTankLineCountsItsBucketEquivalentAsIngredientItems`; cheap to change.
+* **D11 Unchanged (amends ADR-089 D9 only by doing its station tank).** Terminal fill requests, the Ender Recipe
+  Selector (`FLUID_FAR`) and the Stock Keeper's restock (`RestockOutcome.FLUID_PATTERN`, ADR-089 D8: restocking still
+  skips fluid patterns) stay on buckets or are refused as before; patterns still make no fluid; a tank crane never
+  refills a bay.
+* **D12 The look (placement A, owner's choice).** A flat tank with a window at the front of the chassis base, in the
+  drive cog's place (a tank crane draws no cog; under the window the body is only 1.2 px deep because of the front
+  wheel, the "plate look" the owner accepted), the fill level rising over the `PICK` phase at the bay and falling over the `DROP`
+  phase at the station (`TankFillAnimation`, the pour amount synced from the server), a hose from the tank laid
+  against the mast up to the carriage and along the arm stages to a nozzle at the grabber. Only existing `create:`
+  textures, everything inside the 9 px turn sweep, carriage height, arm strokes and crane-door rules unchanged; the
+  dock's item model has no tank (`CraneModelLayoutTest`). The status lamp moved aside and stays visible.
+
+*Consequences:* a fluid pattern with a tank crane runs without one bucket: station, pump, pipe, Basin. Fluid is always
+in exactly one of a Fluid Bay, a crane tank, a station compartment, a tank item or the player's machine (or lost with a
+broken station, logged). Every production station now offers a fluid handler on five faces, so a pipe placed beside
+any station connects to it. A Display Link's crane status line shows "Pouring <fluid> <mB>". The fluid's components
+travel in the item.
+
+*Tests:* JUnit `TankTripTest`, `JobPlannerPourTest`, `PourLedgerTest`, `StationTankFacesTest`,
+`ProductionPlannerFluidTest` (tank route, residue, the click's bound), `TankFillAnimationTest`, `CraneModelLayoutTest`,
+`LangConsistencyTest`, `ItemTooltipLengthTest`; GameTests `CraneTankGameTests`, `CraneTankPlanGameTests`,
+`StationTankGameTests`, `CraneTankJobGameTests`; visual scenarios `cranetank`, `poses`, `cranedoor`, `ponder`,
+`tooltips`, `blocks`, `fluidpattern` (bucket route unchanged); `runRobustnessTest` phase "tank in flight".
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).
@@ -9926,6 +10026,14 @@ GameTests `CraneBeaconGameTests`, `CraneLampGameTests`; visual scenarios `cranel
   is not empty, so a schematic print never carries or clears a clipboard. Reading skips an undecodable item and
   re-applies the 128-entry cap and the byte budget. The client packet carries neither; an open screen gets the list
   through its own payloads. The broken block drops a plain desk, so the list is not kept on the item.
+* The **Crane Fluid Tank** (issue #70, ADR-093) adds three keys and one item component. The dock saves the fitted
+  tank item in its `Upgrades` list (beside a beacon, the last fitted written last) and the fluid under `CraneTank`
+  (`{Fluid, Amount}`, clamped to 0..4000 on load, an unknown fluid empties it with one log line); a production station
+  saves its two compartments under `StationTank`, only while one holds something; a tank line saves `Route:"TANK"`,
+  absent is the bucket route of every older save. A taken-out tank keeps its fluid in `wareworks:crane_tank_content`
+  (fluid, components, mB). The `PourLedger`, the compartment claims and the pattern-edit grace marks are derived or
+  transient and never saved. Clients get the tank's fluid and mB in the dock packet, the pour amount of a `DROP` phase
+  and both compartments in the station packet; network version 35.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules

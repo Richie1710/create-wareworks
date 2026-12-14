@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Crane Fluid Tank: fluid ingredients without buckets
+  ([issue #70](https://github.com/Richie1710/create-wareworks/issues/70)).** A new upgrade for the Stacker Crane, fitted
+  like the Crane Beacon by using it on the crane dock (one per crane, beside a beacon). A crane with a tank pumps
+  **exactly** the millibuckets a production pattern's fluid cell needs out of a Fluid Bay into its **4000 mB tank** and
+  pours them into the **production station's new tank**: two compartments of 2000 mB, one fluid each, which you only
+  pump **out** (a Mechanical Pump on any side but the aisle and a pipe into the Basin under your Mixer). No buckets, no
+  filtered funnel, no Item Drain, no way back for an empty bucket. Leftover fluid in a compartment is used first by the
+  next order of that fluid; a third fluid waits until you pump a compartment empty, and the station's goggles say so
+  and which faces each compartment leaves by. Orders that wait for the tank route do not time out. The tank is drawn on
+  the front of the crane's base with a window, its level rising at the bay and falling at the station, and a hose runs
+  up the mast to a nozzle at the grabber. A Wrench takes the tank out **with its fluid** (not while the crane pumps or
+  pours), and breaking the dock drops it with its fluid; only a dock fills or empties it, so it is no fluid
+  transporter. Schematics carry an empty tank. Dock goggles show the tank's contents and a Display Link's crane status
+  line shows "Pouring". A crane without a tank, terminal fluid orders, the Ender Recipe Selector and the Stock Keeper
+  work as before (fluid patterns are still not restocked automatically). Recipe: a Create Fluid Tank, a Mechanical Pump
+  and two Fluid Pipes. A Ponder scene shows it, and the fluid pattern scene now starts with the short layout.
+
 ## [0.30.0-beta] - 2026-12-14
 
 ### Added

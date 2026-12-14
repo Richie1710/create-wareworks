@@ -193,6 +193,12 @@ teleported: every item you put in or take out is carried by the crane, where you
   Beacon** is a turning warning light for the mast: click it onto the crane dock (one per crane), take it out again
   with a Wrench, and **dye it** to tell your cranes apart; on a fault it turns red. Drawn light only, nothing in the
   world gets brighter; `rendering.showCraneLights` in `config/wareworks-client.toml` turns it off on your client.
+* **Crane Fluid Tank** ([issue #70](https://github.com/Richie1710/create-wareworks/issues/70)): a 4000 mB tank for a
+  Stacker Crane. Click it onto the crane dock (one per crane, beside a beacon); the crane then pumps the fluid a
+  production pattern needs out of a Fluid Bay into its tank and pours it into the **production station's own tank**, so
+  your Basin gets its water through a **pump and a pipe** from the station: no buckets, no funnel, no Item Drain. You
+  can watch the level rise at the bay and fall at the station. A Wrench takes the tank out **with its fluid**; only a
+  dock fills or empties it. See **A pattern can name a fluid** below.
 
 **Mechanical Arms** can use the stations directly: the warehouse input only as a target to put items into, and the
 output, terminal and production station only as a source to take items from. Clicking a station again with the arm
@@ -344,8 +350,10 @@ input, stairs and then slabs, the item that comes back unexpected and how to tak
 The twenty-eighth, **Setting a Far Factory's Recipe with Recipe Slips**, belongs to the **Ender Recipe Selector** and
 the production station: the four sneak-clicks, the saw set as a package arrives, the slab package waiting in its port
 until the line is empty, and the two ways of bypassing the selector to avoid. The twenty-ninth, **Fluid in a Production Pattern**, belongs to the production
-station: the fluid cell, the filled bucket the crane brings, the machine behind the station that needs no arm, and the
-warnings about arms and depots. The **List Desk** has one of its own, **Writing Lists Without a Warehouse**: the desk
+station: the short layout with a tank crane first, then the fluid cell, the filled bucket a crane without a tank
+brings, the machine behind the station that needs no arm, and the warnings about arms and depots. **The Crane Fluid
+Tank** has a scene of its own: the tank fitted on the dock, the crane pumping at a fluid bay and pouring into the
+station, the pump and pipe to the Basin, and the Wrench taking the tank out. The **List Desk** has one of its own, **Writing Lists Without a Warehouse**: the desk
 with a clipboard in its slot, items clicked into the list, the written clipboard carried to a terminal's list slot, and
 Load taking only the missing amounts from a Schematicannon's material list.
 
@@ -873,7 +881,19 @@ takes (50 mB a notch, Shift 250, Ctrl 1000; at most 1000 mB, the size of a Basin
 is for the recipes of a **Basin under a Mechanical Mixer** that need water or lava, for example mud from dirt and 250
 mB of water. Order the product at the terminal as always:
 
-* **The crane brings the fluid as filled buckets**, never as fluid: it takes empty buckets out of stock, fills them at
+* **With a Crane Fluid Tank (the short way).** Fit a **Crane Fluid Tank** to a crane that reaches the station and a
+  fluid bay of that fluid. The crane then pumps **exactly** the millibuckets the order needs (no rounding to buckets)
+  into its 4000 mB tank and pours them into the station's tank: **two compartments of 2000 mB**, one fluid each. Your
+  machine is a **Mechanical Pump on any side but the aisle** and a pipe into the Basin under the Mixer (each pipe with
+  exactly two connections), a filtered funnel for the item ingredients, and the Basin's spout into a Warehouse Input.
+  Nothing can be piped *into* the station, and the crane never pumps anything back out of it. With two fluids,
+  compartment 1 leaves at the back and bottom and compartment 2 at the left, right and top (seen from the aisle); the
+  station's goggles say which. A compartment's leftover is used first by the next order of that fluid. If both
+  compartments hold other fluids, a third fluid waits until you pump one empty; a full compartment makes the crane wait
+  with the rest in its tank. An order that waits for the tank route does not time out. Once a line goes by tank it
+  stays so: if you take the last tank out, it waits for one instead of switching to buckets. The Ponder scene **The
+  Crane Fluid Tank** shows it. Without a tank crane, everything below applies.
+* **Without a tank, the crane brings the fluid as filled buckets**, never as fluid: it takes empty buckets out of stock, fills them at
   a fluid bay of that fluid and carries them to the station, whole buckets only (one bucket serves four runs of 250
   mB). So choose an amount that **divides 1000 mB**; any other amount works, but a rest stays in your machine and the
   tooltip says so in gold. The warehouse needs the fluid in a bay and **empty buckets in stock**, and it says which is

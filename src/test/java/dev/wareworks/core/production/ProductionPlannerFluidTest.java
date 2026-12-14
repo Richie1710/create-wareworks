@@ -455,6 +455,34 @@ class ProductionPlannerFluidTest {
         assertEquals(Optional.of(WATER), water.fluid());
     }
 
+    /**
+     * A tank line counts {@code ceil(mB / 1000)} against one click's ingredient items (ADR-093): the buckets the same
+     * fluid would have taken, so a click's bound does not depend on the route.
+     */
+    @Test
+    void aTankLineCountsItsBucketEquivalentAsIngredientItems() {
+        stock.put(DIRT, 10L);
+        fluidMb.put(WATER, 100_000L);
+        ProductionPlan<String, String> quarter = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 250))).withFluidRouting(allTank()), MUD, 3));
+        assertEquals(3L + 1L, quarter.ingredientItems(), "3 dirt and 750 mB, which is one bucket's worth");
+        ProductionPlan<String, String> more = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 500))).withFluidRouting(allTank()), MUD, 5));
+        assertEquals(5L + 3L, more.ingredientItems(), "5 dirt and 2500 mB, rounded up to three buckets");
+        ProductionPlan<String, String> exact = planned(ProductionPlanner.plan(
+                input(aisle(mud(1, 1000))).withFluidRouting(allTank()), MUD, 2));
+        assertEquals(2L + 2L, exact.ingredientItems(), "2 dirt and exactly two buckets' worth");
+
+        ProductionPlanInput<String, String> capped = ProductionPlanInput.of(aisle(mud(1, 250)), PlanBudget.ofMap(stock),
+                new PlanLimits(PlanLimits.MAX_STEPS, 4L), 16).withFluids(supply()).withFluidRouting(allTank());
+        assertEquals(3, planned(ProductionPlanner.plan(capped, MUD, 3)).root().runs(), "4 items fit a cap of 4");
+        ProductionPlanInput<String, String> tight = ProductionPlanInput.of(aisle(mud(1, 250)), PlanBudget.ofMap(stock),
+                new PlanLimits(PlanLimits.MAX_STEPS, 3L), 16).withFluids(supply()).withFluidRouting(allTank());
+        ProductionPlanResult<String, String> refused = ProductionPlanner.plan(tight, MUD, 3);
+        assertFalse(refused.accepted() && refused.orElseThrow().root().runs() == 3,
+                "3 dirt and one bucket's worth do not fit a cap of 3");
+    }
+
     @Test
     void tankRouteTakesNoEmptyBuckets() {
         stock.put(DIRT, 10L);
