@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -31,7 +32,8 @@ class CraneDoorLayoutTest {
     /** The crane's moving parts (the dock's own block and item models stand still and are not the machine). */
     private static final List<String> CRANE_PARTS = List.of("base", "wheel", "mast_segment", "mast_top", "hoist_belt",
             "carriage", "arm_outer", "arm_inner", "grabber", "status_lamp", "beacon_mount", "beacon_dome",
-            "tank_shell", "tank_hose_base", "tank_hose", "tank_hose_arm", "tank_nozzle");
+            "tank_shell", "tank_hose_base", "tank_hose", "tank_hose_carriage_right", "tank_hose_carriage_left",
+            "tank_hose_outer", "tank_hose_inner", "tank_nozzle");
     /** The Crane Beacon's models in the mast cap's frame (issue #65): solid parts, glow and beam. */
     private static final List<String> BEACON_PARTS = List.of("beacon_mount", "beacon_dome", "beacon_glow",
             "beacon_beam");
@@ -140,16 +142,16 @@ class CraneDoorLayoutTest {
     }
 
     /**
-     * <b>A tank crane passes every door</b> (issue #70): with the tank, the drive cog on top of it, its hose up to the
-     * carriage at every lift in quarter blocks and the arm's hoses and nozzle retracted (a crane travels with its arm
-     * in, and an extended arm reaches sideways into the racks, never along the door's line), the crane is moved along the door's line in steps of a pixel past doors of
-     * every height. Wherever the fixed rule draws the door closed, no part of the tank reaches the door cell's
+     * <b>A tank crane passes every door</b> (issue #70): with the tank, its hose up to the carriage at every lift in
+     * quarter blocks, the carriage's hose for either arm side and the arm's hoses and nozzle retracted on both sides (a
+     * crane travels with its arm in, and an extended arm reaches sideways into the racks, never along the door's line),
+     * the crane is moved along the door's line in steps of a pixel past doors of every height. Wherever the fixed rule draws the door closed, no part of the tank reaches the door cell's
      * curtains; wherever it holds the door open, none reaches the open lip at the top of the stack or the sill's rail
      * and sleepers on the floor.
      */
     @Test
     void aTankCranePassesEveryDoor() throws IOException {
-        List<double[]> sill = new java.util.ArrayList<>();
+        List<double[]> sill = new ArrayList<>();
         for (Object element : elements(SILL.resolve("block.json")))
             sill.add(box(element));
         for (int mast = 1; mast <= 8; mast++) {
@@ -187,19 +189,14 @@ class CraneDoorLayoutTest {
 
     /**
      * The tank crane's own parts at carriage level {@code lift} (blocks), arm retracted, in pixels of the crane's frame:
-     * the drive cog's envelope on the tank included.
+     * the carriage's hose of both arm sides, and the arm's hoses and nozzle on the right and turned half around for the
+     * left. A tank crane draws no drive cog.
      */
     private static List<double[]> tankCraneParts(double lift) throws IOException {
-        List<double[]> parts = new java.util.ArrayList<>();
+        List<double[]> parts = new ArrayList<>();
         for (String part : List.of("tank_shell", "tank_hose_base"))
             for (Object element : elements(CRANE.resolve(part + ".json")))
                 parts.add(box(element));
-        double cogHalf = CraneModelLayout.DRIVE_COG_MODEL_RADIUS_PX * CraneModelLayout.DRIVE_COG_SCALE;
-        double cogHalfDepth = CraneModelLayout.DRIVE_COG_MODEL_HALF_DEPTH_PX * CraneModelLayout.DRIVE_COG_SCALE;
-        double cogY = CraneModelLayout.driveCogY(true);
-        parts.add(new double[] {CraneModelLayout.BLOCK_CENTER_PX - cogHalf, cogY - cogHalf,
-                CraneModelLayout.DRIVE_COG_Z_PX - cogHalfDepth, CraneModelLayout.BLOCK_CENTER_PX + cogHalf,
-                cogY + cogHalf, CraneModelLayout.DRIVE_COG_Z_PX + cogHalfDepth});
         double hoseTop = CraneModelLayout.TANK_HOSE_BASE_Y_PX + CraneModelLayout.tankHoseLength(lift) * PX;
         for (Object element : elements(CRANE.resolve("tank_hose.json"))) {
             double[] hose = box(element);
@@ -208,14 +205,24 @@ class CraneDoorLayoutTest {
             if (hoseTop > hose[1])
                 parts.add(hose);
         }
-        for (String part : List.of("tank_hose_arm", "tank_nozzle"))
+        for (String part : List.of("tank_hose_carriage_right", "tank_hose_carriage_left"))
+            for (Object element : elements(CRANE.resolve(part + ".json")))
+                parts.add(lifted(box(element), lift));
+        for (String part : List.of("tank_hose_outer", "tank_hose_inner", "tank_nozzle"))
             for (Object element : elements(CRANE.resolve(part + ".json"))) {
-                double[] moving = box(element);
-                moving[1] += lift * PX;
-                moving[4] += lift * PX;
-                parts.add(moving);
+                double[] right = lifted(box(element), lift);
+                parts.add(right);
+                // The left side's arm is the right one turned half around the block's vertical centre line.
+                parts.add(new double[] {PX - right[3], right[1], PX - right[5], PX - right[0], right[4], PX - right[2]});
             }
         return parts;
+    }
+
+    /** {@code box} raised by {@code lift} blocks. */
+    private static double[] lifted(double[] box, double lift) {
+        box[1] += lift * PX;
+        box[4] += lift * PX;
+        return box;
     }
 
     /** {@code element} as {@code {minX, minY, minZ, maxX, maxY, maxZ}} in pixels. */

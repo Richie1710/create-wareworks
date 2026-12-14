@@ -47,8 +47,8 @@ class TankFillAnimationTest {
         assertEquals(750, TankFillAnimation.pouredMb(750, 2000), "room for all of it");
         assertEquals(200, TankFillAnimation.pouredMb(750, 200), "a full station takes only 200 of 750");
         assertEquals(0, TankFillAnimation.pouredMb(750, 0), "no room: nothing falls");
-        assertEquals(750, TankFillAnimation.pouredMb(750, TankFillAnimation.UNKNOWN_ROOM),
-                "a target the client cannot see: the whole held amount");
+        assertEquals(0, TankFillAnimation.pouredMb(750, TankFillAnimation.UNKNOWN_ROOM),
+                "no preview from the server yet: the level holds");
         assertEquals(0, TankFillAnimation.pouredMb(-5, 2000), "nothing held, nothing poured");
     }
 
@@ -76,5 +76,28 @@ class TankFillAnimationTest {
         int firstPouredFrame = TankFillAnimation.shownMb(500, 0, false, false, 0, TRANSFER, 0.0F);
         assertEquals(500, lastPourFrame, "the pour ends at the pre-transfer amount minus the job");
         assertEquals(lastPourFrame, firstPouredFrame, "no jump and no double count");
+    }
+
+    /**
+     * Task 7 review: a pour whose target the server could not ask on the first DROP tick sends the phase without a
+     * preview. The level holds until the preview arrives and the pour's clock starts then, so the level never runs
+     * ahead and jumps back up, nor jumps down part of the way.
+     */
+    @Test
+    void aLatePreviewStartsThePourWithoutAJump() {
+        int held = 750;
+        int beforePreview = TankFillAnimation.shownMb(held, TankFillAnimation.pouredMb(held, TankFillAnimation.UNKNOWN_ROOM),
+                false, true, 3, TRANSFER, 0.5F);
+        assertEquals(held, beforePreview, "no preview: the level stands");
+        assertEquals(true, TankFillAnimation.restartsPourClock(true, TankFillAnimation.UNKNOWN_ROOM, 200),
+                "the preview arrives in the DROP phase: the pour's clock starts now");
+        int firstPreviewFrame = TankFillAnimation.shownMb(held, TankFillAnimation.pouredMb(held, 200), false, true, 0,
+                TRANSFER, 0.0F);
+        assertEquals(beforePreview, firstPreviewFrame, "and the level goes on from where it stood");
+        assertEquals(false, TankFillAnimation.restartsPourClock(true, 200, 200), "the same preview again: no restart");
+        assertEquals(false, TankFillAnimation.restartsPourClock(false, TankFillAnimation.UNKNOWN_ROOM, 200),
+                "outside the DROP phase the phase change itself starts the clock");
+        assertEquals(false, TankFillAnimation.restartsPourClock(true, 200, TankFillAnimation.UNKNOWN_ROOM),
+                "a preview that goes away starts nothing");
     }
 }

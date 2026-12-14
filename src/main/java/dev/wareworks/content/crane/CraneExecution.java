@@ -42,6 +42,7 @@ import dev.wareworks.core.crane.CraneThroughput;
 import dev.wareworks.core.crane.CraneTickMotion;
 import dev.wareworks.core.crane.CraneTimings;
 import dev.wareworks.core.crane.HomeReturn;
+import dev.wareworks.core.crane.TankFillAnimation;
 import dev.wareworks.core.crane.ThroughputWindow;
 import dev.wareworks.core.job.CraneKinematics;
 import dev.wareworks.core.job.CraneSpeeds;
@@ -244,8 +245,11 @@ final class CraneExecution {
         syncRequested = true;
     }
 
-    /** {@link #pourPreviewMb()} outside the {@code DROP} phase of a pour trip. */
-    static final int NO_POUR_PREVIEW = -1;
+    /**
+     * {@link #pourPreviewMb()} outside the {@code DROP} phase of a pour trip: the client's "no preview yet"
+     * ({@link TankFillAnimation#UNKNOWN_ROOM}), which is what clients get for it.
+     */
+    static final int NO_POUR_PREVIEW = TankFillAnimation.UNKNOWN_ROOM;
 
     /**
      * The millibuckets the pour of the current {@code DROP} phase moves into its target, as the server's simulation

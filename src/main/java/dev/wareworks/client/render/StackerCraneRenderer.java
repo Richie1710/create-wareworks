@@ -93,10 +93,12 @@ import net.neoforged.neoforge.fluids.FluidStack;
  * it does not shine through a wall; glass and water let it pass. No light level of the world changes. The client
  * config {@code showCraneLights} turns all of it off ({@link WareworksClientConfig}).
  * <p>
- * Crane Fluid Tank (issue #70, design §5.6): a fitted tank lies across the chassis front with its window to the aisle
- * direction, the drive cog moved up onto it; a hose runs from it round the chassis to the mast, up the mast to the
- * carriage in pieces like the hoist belt, along both arm stages to a nozzle at the grabber. The fluid in the window is
- * Create's fluid box, drawn after the held items like the glows, at the level {@link TankFillAnimation} gives.
+ * Crane Fluid Tank (issue #70, design §5.6): a fitted tank fills the chassis front up to the carriage with its window
+ * to the aisle direction, and hides the drive cog behind it; one hose runs from it behind the status lamp and along
+ * the chassis's east face to the mast, up the mast's front east corner to the carriage in pieces like the hoist
+ * belt, over the carriage to the arm's side (its own model per side, since the arm is turned for the left and the
+ * mast is not) and along both arm stages to a nozzle at the grabber. The fluid in the window is Create's fluid box,
+ * drawn after the held items like the glows, at the level {@link TankFillAnimation} gives.
  */
 public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBlockEntity> {
     /** Vanilla's block entity view distance, measured from the dock. */
@@ -210,6 +212,11 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         ms.translate(0.0, pose.y(), 0.0);
         int carriageLight = lights.carriage();
         part(WareworksPartialModels.CRANE_CARRIAGE, state).light(carriageLight).renderInto(ms, geometry);
+        // The carriage carries the hose from the mast run to the arm's side, before the arm is turned for the left.
+        if (tank)
+            part(pose.side() == Side.LEFT ? WareworksPartialModels.CRANE_TANK_HOSE_CARRIAGE_LEFT
+                    : WareworksPartialModels.CRANE_TANK_HOSE_CARRIAGE_RIGHT, state).light(carriageLight)
+                    .renderInto(ms, geometry);
         if (pose.side() == Side.LEFT)
             TransformStack.of(ms).center().rotateYDegrees(HALF_TURN_DEGREES).uncenter();
         float outer = (float) CraneModelLayout.outerStageOffset(pose.arm());
@@ -224,10 +231,9 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         if (tank) {
             // One hose segment on each stage, the inner one against the inner stage's side, and the nozzle at the
             // grabber (issue #70, design §5.6).
-            part(WareworksPartialModels.CRANE_TANK_HOSE_ARM, state).translate(outer, 0.0F, 0.0F)
+            part(WareworksPartialModels.CRANE_TANK_HOSE_OUTER, state).translate(outer, 0.0F, 0.0F)
                     .light(lights.head(outer, carriageLight)).renderInto(ms, geometry);
-            part(WareworksPartialModels.CRANE_TANK_HOSE_ARM, state)
-                    .translate(inner, 0.0F, pixels(CraneModelLayout.ARM_HOSE_INNER_SHIFT_Z_PX)).light(headLight)
+            part(WareworksPartialModels.CRANE_TANK_HOSE_INNER, state).translate(inner, 0.0F, 0.0F).light(headLight)
                     .renderInto(ms, geometry);
             part(WareworksPartialModels.CRANE_TANK_NOZZLE, state).translate(inner, 0.0F, 0.0F).light(headLight)
                     .renderInto(ms, geometry);
@@ -383,7 +389,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
 
     /**
      * Chassis, both wheels (turned by the travelled distance) and the drive cog (turned with the kinetic network); with
-     * a Crane Fluid Tank fitted also the tank and its hose to the mast foot, and the cog on top of the tank.
+     * a Crane Fluid Tank fitted the tank and its hose to the mast foot instead of the cog, which the tank hides.
      */
     private static void renderBase(StackerCraneBlockEntity crane, BlockState state, CranePose pose, CraneLight lights,
             PoseStack ms, VertexConsumer geometry) {
@@ -398,16 +404,18 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
                             pixels(wheelZ - CraneModelLayout.BLOCK_CENTER_PX))
                     .rotateCentered(wheelAngle, Direction.EAST).light(baseLight).renderInto(ms, geometry);
         }
-        // Create's cog turns about Y: scale it about its centre, stand it up facing the aisle direction, move it in front
-        // of the chassis; the kinetic spin is applied to the model first.
         boolean tank = crane.hasTank();
         if (tank) {
             part(WareworksPartialModels.CRANE_TANK_SHELL, state).light(baseLight).renderInto(ms, geometry);
             part(WareworksPartialModels.CRANE_TANK_HOSE_BASE, state).light(baseLight).renderInto(ms, geometry);
         }
-        // A fitted tank takes the chassis front: the cog then sits on top of it.
+        // A fitted tank takes the chassis front the cog stands on, and behind it is the chassis: the cog is hidden.
+        if (!CraneModelLayout.drawsDriveCog(tank))
+            return;
+        // Create's cog turns about Y: scale it about its centre, stand it up facing the aisle direction, move it in front
+        // of the chassis; the kinetic spin is applied to the model first.
         SuperByteBuffer cog = part(AllPartialModels.SHAFTLESS_COGWHEEL, state)
-                .translate(0.0F, pixels(CraneModelLayout.driveCogY(tank) - CraneModelLayout.BLOCK_CENTER_PX),
+                .translate(0.0F, pixels(CraneModelLayout.DRIVE_COG_Y_PX - CraneModelLayout.BLOCK_CENTER_PX),
                         pixels(CraneModelLayout.DRIVE_COG_Z_PX - CraneModelLayout.BLOCK_CENTER_PX))
                 .rotateCentered(QUARTER_TURN_RADIANS, Direction.EAST).center().scale(CraneModelLayout.DRIVE_COG_SCALE)
                 .uncenter();

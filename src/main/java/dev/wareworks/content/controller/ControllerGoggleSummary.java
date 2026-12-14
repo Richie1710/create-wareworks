@@ -82,7 +82,7 @@ import net.minecraft.nbt.Tag;
  *                          M25 (issue #16, ADR-039) — what the machine got done in the rolling minute behind it, which
  *                          {@code WarehouseControllerBlockEntity#createSummary} merges in fresh. It rides inside
  *                          {@link CraneGoggleInfo} and is deliberately <b>not</b> a field of its own here: this record
- *                          already carries the crane, so the measurement cost no new component in a 25-component
+ *                          already carries the crane, so the measurement cost no new component in a 30-component
  *                          record whose own note below explains why that matters
  * @param lastPlanReason    why the last planning run created no job (empty if it created one or never ran)
  * @param tankWait          a fluid line's planned wait of that run ({@link NoJobReason#NO_TANK_CRANE} or

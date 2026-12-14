@@ -63,9 +63,9 @@ import net.minecraft.world.phys.Vec3;
  * <p>
  * Crane Fluid Tank (issue #70, design §5.6): the north crane shows a full tank of water (4000 mB), the east crane half
  * a tank of lava (2000 mB) and the west crane an empty tank, all through {@link StackerCraneBlockEntity#showClientTank};
- * the south crane has none, for comparison. One more shot per pass, {@code pose-east-tank}, is a close-up of the east
- * crane's tank window, and a client check compares what each crane's renderer drew of its tank with what it was given
- * ({@code poses: CHECK PASS poses tank drawn}).
+ * the south crane has none, for comparison. Two more shots per pass, {@code pose-north-tank} and {@code pose-east-tank},
+ * are close-ups of the north and the east crane's tank and hose, and a client check compares what each crane's renderer
+ * drew of its tank with what it was given ({@code poses: CHECK PASS poses tank drawn}).
  */
 public final class CranePosesVisualScenario implements VisualScenario {
     public static final String NAME = "poses";
@@ -201,8 +201,11 @@ public final class CranePosesVisualScenario implements VisualScenario {
             new Stand("west", Direction.WEST, new BlockPos(DOCK_OFFSET, 0, DOCK_OFFSET),
                     new CranePose(2.5, 1.5, CranePose.RETRACTED, Side.LEFT), CranePhase.TRAVEL_TO_TARGET,
                     List.of(new KeyCount<>(Items.COPPER_INGOT, HALF_STACK)), NO_BEACON, TankShown.empty()));
-    /** The crane whose tank window the close-up shows. */
-    private static final int TANK_CLOSE_UP = 1;
+    /**
+     * The cranes whose tank the close-ups show: the north crane (full of water, carriage lifted, arm out to the left, so
+     * the hose runs up the mast and round the carriage) and the east crane (half a tank of lava, arm out to the right).
+     */
+    private static final List<Integer> TANK_CLOSE_UPS = List.of(0, 1);
 
     @Override
     public String name() {
@@ -230,7 +233,8 @@ public final class CranePosesVisualScenario implements VisualScenario {
         script.shotFrom(TOP, "poses");
         for (Stand stand : STANDS)
             script.shotFrom(stand.frontView(), "pose");
-        script.shotFrom(STANDS.get(TANK_CLOSE_UP).tankView(), "pose");
+        for (int closeUp : TANK_CLOSE_UPS)
+            script.shotFrom(STANDS.get(closeUp).tankView(), "pose");
         script.shotFrom(STANDS.get(STANDS.size() - 1).baseView(), "pose");
         script.shotFrom(ITEM_FRAME, "item");
         script.client("poses: stop the tank draw records", CranePosesVisualScenario::stopDrawRecords);

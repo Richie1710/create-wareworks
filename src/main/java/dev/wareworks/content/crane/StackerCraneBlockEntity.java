@@ -2039,7 +2039,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * {@link #clientPourPreviewMb()}.
      */
     public int pourPreviewMb() {
-        return Math.max(TankFillAnimation.UNKNOWN_ROOM, execution.pourPreviewMb());
+        return execution.pourPreviewMb();
     }
 
     /**
@@ -2284,9 +2284,14 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         }
         controllerLinked = tag.getBoolean(CONTROLLER_LINKED_TAG);
         clientStuck = tag.getBoolean(STUCK_TAG);
+        int previousPourPreview = clientPourPreviewMb;
         clientPourPreviewMb = tag.contains(POUR_PREVIEW_TAG, Tag.TAG_INT)
                 ? Math.max(0, tag.getInt(POUR_PREVIEW_TAG)) : TankFillAnimation.UNKNOWN_ROOM;
         readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG));
+        // A pour's preview that comes a tick after its phase starts the pour from where the level stands.
+        if (TankFillAnimation.restartsPourClock(craneState.phase() == CranePhase.DROP, previousPourPreview,
+                clientPourPreviewMb))
+            clientPhaseSince = level == null ? 0L : level.getGameTime();
         goggleInfo = CraneGoggleInfo.read(tag.getCompound(GOGGLE_TAG));
         observedJoin = DockJoinStatus.read(tag.getCompound(GOGGLE_TAG).getCompound(JOIN_TAG)).orElse(null);
         if (!geometry().equals(before) || !Objects.equals(networkBefore, warehouseNetwork)

@@ -9,26 +9,26 @@
 	"elements": [
 		{
 			"name": "pipe",
-			"from": [12.5, 10.5, 5.5],
-			"to": [14, 11, 6],
+			"from": [12.5, 10.5, 10],
+			"to": [14.25, 11, 10.5],
 			"faces": {
-				"north": {"uv": [12.5, 5, 14, 5.5], "texture": "#copper"},
-				"east": {"uv": [5.5, 5, 6, 5.5], "texture": "#copper"},
-				"south": {"uv": [12.5, 5, 14, 5.5], "texture": "#copper"},
-				"up": {"uv": [12.5, 5.5, 14, 6], "texture": "#copper"},
-				"down": {"uv": [12.5, 5.5, 14, 6], "texture": "#copper"}
+				"north": {"uv": [12.5, 5, 14.25, 5.5], "texture": "#copper"},
+				"east": {"uv": [10, 5, 10.5, 5.5], "texture": "#copper"},
+				"south": {"uv": [12.5, 5, 14.25, 5.5], "texture": "#copper"},
+				"up": {"uv": [12.5, 10, 14.25, 10.5], "texture": "#copper"},
+				"down": {"uv": [12.5, 10, 14.25, 10.5], "texture": "#copper"}
 			}
 		},
 		{
 			"name": "tip",
-			"from": [13.5, 9.75, 5.5],
-			"to": [14, 10.5, 6],
+			"from": [13.75, 9.75, 10],
+			"to": [14.25, 10.5, 10.5],
 			"faces": {
-				"north": {"uv": [13.5, 5.5, 14, 6.25], "texture": "#copper"},
-				"east": {"uv": [5.5, 5.5, 6, 6.25], "texture": "#copper"},
-				"south": {"uv": [13.5, 5.5, 14, 6.25], "texture": "#copper"},
-				"west": {"uv": [5.5, 5.5, 6, 6.25], "texture": "#copper"},
-				"down": {"uv": [13.5, 5.5, 14, 6], "texture": "#spout"}
+				"north": {"uv": [13.75, 5.5, 14.25, 6.25], "texture": "#copper"},
+				"east": {"uv": [10, 5.5, 10.5, 6.25], "texture": "#copper"},
+				"south": {"uv": [13.75, 5.5, 14.25, 6.25], "texture": "#copper"},
+				"west": {"uv": [10, 5.5, 10.5, 6.25], "texture": "#copper"},
+				"down": {"uv": [13.75, 10, 14.25, 10.5], "texture": "#spout"}
 			}
 		}
 	]

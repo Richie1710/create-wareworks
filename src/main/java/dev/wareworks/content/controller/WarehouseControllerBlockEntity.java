@@ -173,6 +173,7 @@ import dev.wareworks.util.Headings;
 import dev.wareworks.util.LogThrottle;
 import dev.wareworks.util.SyncThrottle;
 import dev.wareworks.util.WareworksLang;
+import net.createmod.catnip.lang.LangBuilder;
 import net.createmod.catnip.math.BlockFace;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -8929,7 +8930,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         });
         // A fluid line's planned wait gets its own line when the request waiting for its product answers first
         // (issue #70): "Last planning: no crane with a fluid tank can serve this fluid line".
-        for (net.createmod.catnip.lang.LangBuilder line : planLines(shown))
+        for (LangBuilder line : planLines(shown))
             line.forGoggles(tooltip, 1);
         // What a player has to do to see a name here at all (M25, issue #15, ADR-038). It is the last line of the
         // tooltip and dark grey, so it never pushes a number anybody asked for out of the way.
@@ -8943,7 +8944,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * The goggles' planning lines of {@code shown}, one per {@link ControllerGoggleSummary#planReasons()}. Public and
      * static so a GameTest can check on a server what the client draws.
      */
-    public static List<net.createmod.catnip.lang.LangBuilder> planLines(ControllerGoggleSummary shown) {
+    public static List<LangBuilder> planLines(ControllerGoggleSummary shown) {
         return shown.planReasons().stream().map(WareworksLang::lastPlan).toList();
     }
 
@@ -8968,15 +8969,15 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /** One crane's line: "1: Storing to A-03-07R, about 12 s", "2: waiting for crane 1", "3: idle". */
-    private static net.createmod.catnip.lang.LangBuilder rosterLine(CraneRoster.Entry entry,
+    private static LangBuilder rosterLine(CraneRoster.Entry entry,
             ControllerGoggleSummary shown) {
-        net.createmod.catnip.lang.LangBuilder number = WareworksLang.number(entry.number()).style(ChatFormatting.GOLD);
+        LangBuilder number = WareworksLang.number(entry.number()).style(ChatFormatting.GOLD);
         if (entry.activity().isJob() && entry.target().isPresent()) {
             String target = shown.crane().map(crane -> crane.address(entry.target().get()))
                     .orElseGet(() -> CraneGoggleInfo.NONE.address(entry.target().get()));
-            net.createmod.catnip.lang.LangBuilder activity = WareworksLang.translate(displayKeyOf(entry.activity()))
+            LangBuilder activity = WareworksLang.translate(displayKeyOf(entry.activity()))
                     .style(ChatFormatting.WHITE);
-            net.createmod.catnip.lang.LangBuilder where = WareworksLang.text(target).style(ChatFormatting.GOLD);
+            LangBuilder where = WareworksLang.text(target).style(ChatFormatting.GOLD);
             if (entry.hasSeconds())
                 return WareworksLang.translate(CraneTrafficLang.GOGGLES_ROSTER_JOB, number, activity, where,
                         WareworksLang.number(entry.seconds()).style(ChatFormatting.GOLD)).style(ChatFormatting.GRAY);
@@ -9037,7 +9038,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * The goggle line for the chunk hold: what is held and why, or what stops the aisle from holding. The two refusals
      * that are about a number name both numbers, because "needs 12 of 8 chunks" is the only form a player can act on.
      */
-    private static net.createmod.catnip.lang.LangBuilder chunkKeepLine(ControllerGoggleSummary shown) {
+    private static LangBuilder chunkKeepLine(ControllerGoggleSummary shown) {
         ChunkKeepReason reason = shown.chunkKeepReason();
         if (reason.isHolding())
             return WareworksLang.chunkLoading(shown.chunkKeepChunks(), reason);

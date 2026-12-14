@@ -13,7 +13,10 @@ import dev.wareworks.core.job.TankTrip;
  * transfer is exactly the animation's end value: no jump and nothing counted twice.
  */
 public final class TankFillAnimation {
-    /** {@link #pouredMb}'s room for a pour target the client cannot see: the whole held amount is shown poured. */
+    /**
+     * {@link #pouredMb}'s room while the server has sent no preview of the pour (its target could not be asked yet):
+     * the level holds until the preview arrives ({@link #restartsPourClock}).
+     */
     public static final int UNKNOWN_ROOM = -1;
 
     private TankFillAnimation() {
@@ -25,11 +28,25 @@ public final class TankFillAnimation {
      * the drawn level by 200, not by 750, and the level never jumps back up when the 550 left are synced.
      *
      * @param heldMb what the tank holds before the pour
-     * @param roomMb what the target takes of the fluid, or {@link #UNKNOWN_ROOM} (any negative value)
+     * @param roomMb what the target takes of the fluid, or {@link #UNKNOWN_ROOM} (any negative value): nothing yet
      */
     public static int pouredMb(int heldMb, int roomMb) {
-        int held = Math.max(0, heldMb);
-        return roomMb < 0 ? held : Math.min(held, roomMb);
+        return roomMb < 0 ? 0 : Math.min(Math.max(0, heldMb), roomMb);
+    }
+
+    /**
+     * Whether a client packet starts the pour's clock anew: in the {@code DROP} phase, when it brings the first preview
+     * of the pour. The server sends the phase without one when it could not ask the target on the phase's first tick;
+     * the level then holds, and the pour runs from where it stood once the preview arrives instead of jumping part of
+     * the way down. (A phase change starts the clock by itself; restarting it in the packet that brings the phase
+     * changes nothing.)
+     *
+     * @param dropPhase       the crane is in the {@code DROP} phase after the packet
+     * @param previousPreview the preview the client had, or {@link #UNKNOWN_ROOM}
+     * @param preview         the packet's preview, or {@link #UNKNOWN_ROOM}
+     */
+    public static boolean restartsPourClock(boolean dropPhase, int previousPreview, int preview) {
+        return dropPhase && previousPreview < 0 && preview >= 0;
     }
 
     /**

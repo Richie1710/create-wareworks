@@ -94,16 +94,16 @@ public final class CraneModelLayout {
      * Centre of the status lamp's lens ({@code status_lamp.json}): on the chassis top at its front east corner, its
      * east face flush with the chassis side, in front of the carriage's lip and beside the drive cog, so it faces the
      * aisle direction and is seen from in front, from above and from the side. Moved to the side for the Crane Fluid
-     * Tank (issue #70): the tank's hose rises at the corner the lens used to start at. Its glow is drawn around this
-     * point.
+     * Tank (issue #70), which reaches up to it, and one pixel deep, so the tank's hose passes behind it. Its glow is
+     * drawn around this point.
      */
     public static final float STATUS_LAMP_X_PX = 13.0F;
     public static final float STATUS_LAMP_Y_PX = 8.75F;
-    public static final float STATUS_LAMP_Z_PX = 2.125F;
+    public static final float STATUS_LAMP_Z_PX = 2.0F;
     /** Size of the status lamp's additive glow: the lens plus about a pixel all round. */
     public static final float STATUS_LAMP_GLOW_WIDTH_PX = 3.25F;
     public static final float STATUS_LAMP_GLOW_HEIGHT_PX = 2.75F;
-    public static final float STATUS_LAMP_GLOW_DEPTH_PX = 2.5F;
+    public static final float STATUS_LAMP_GLOW_DEPTH_PX = 2.25F;
     /**
      * Highest point of the Crane Beacon in the mast cap's frame: the cap's own height, so that a crane door built for
      * the crane without a beacon still clears it ({@code CraneDoorLayoutTest#theLipClearsTheMastTop}).
@@ -127,37 +127,36 @@ public final class CraneModelLayout {
     // --- Crane Fluid Tank (issue #70, ADR-093, design §5.6) -------------------------------------------------------
 
     /**
-     * The tank ({@code tank_shell.json}): a flat copper tank lying across the chassis front between the two buffers,
-     * from the rail head up to under the chassis top, its back against the chassis front. Its front is a frame round a
-     * window into the aisle direction, in which the fluid is drawn ({@link #TANK_FLUID_MIN_X_PX} ..).
+     * The tank ({@code tank_shell.json}), reworked after the owner saw the first shots ("A überarbeiten"): one copper
+     * tank across the chassis front from the rail head to a quarter pixel under the carriage's lip at level 0, as wide
+     * as the status lamp beside it leaves ({@link #STATUS_LAMP_X_PX}), centred on the crane. Its lower part stands in
+     * front of the chassis and the buffers, its crown lies on the chassis top back to the carriage deck's front. Its
+     * front is a frame round a window into the aisle direction, in which the fluid is drawn
+     * ({@link #TANK_FLUID_MIN_X_PX} ..).
      */
-    public static final float TANK_MIN_X_PX = 4.5F;
-    public static final float TANK_MAX_X_PX = 11.5F;
+    public static final float TANK_MIN_X_PX = 4.0F;
+    public static final float TANK_MAX_X_PX = 12.0F;
     public static final float TANK_MIN_Y_PX = 3.25F;
-    public static final float TANK_MAX_Y_PX = 7.0F;
-    /** Front of the tank: the drive cog's front, so the tank adds nothing to the crane's length (crane doors). */
+    public static final float TANK_MAX_Y_PX = 9.25F;
+    /**
+     * Front of the tank: the drive cog's front, so the tank adds nothing to the crane's length (crane doors,
+     * {@code CraneDoorLayout#craneHalfLengthPx}).
+     */
     public static final float TANK_MIN_Z_PX = 0.3F;
-    /** Back of the tank: on the chassis front face. */
-    public static final float TANK_MAX_Z_PX = 1.5F;
+    /** Back of the tank's crown: the carriage deck's front at level 0, so the tank is as deep as it can be (2.7 px). */
+    public static final float TANK_MAX_Z_PX = 3.0F;
     /** The window's cavity, where the fluid is drawn: full at {@link #TANK_FLUID_MAX_Y_PX}. */
-    public static final float TANK_FLUID_MIN_X_PX = 5.25F;
-    public static final float TANK_FLUID_MAX_X_PX = 10.75F;
+    public static final float TANK_FLUID_MIN_X_PX = 5.0F;
+    public static final float TANK_FLUID_MAX_X_PX = 11.0F;
     public static final float TANK_FLUID_MIN_Y_PX = 4.0F;
-    public static final float TANK_FLUID_MAX_Y_PX = 6.25F;
+    public static final float TANK_FLUID_MAX_Y_PX = 8.5F;
     public static final float TANK_FLUID_MIN_Z_PX = 0.4F;
-    public static final float TANK_FLUID_MAX_Z_PX = 1.0F;
+    public static final float TANK_FLUID_MAX_Z_PX = 0.95F;
     /**
-     * Height of the drive cog's centre while a tank is fitted: the tank takes the chassis front the cog stands on, so
-     * the cog sits on top of the tank, like the cog of the pump the tank is made with, in front of the carriage's lip.
+     * Bottom of the hose's mast run: the chassis top, where it rises out of the base hose at the outside of the
+     * chassis's east face, in front of the mast's east column.
      */
-    public static final float DRIVE_COG_TANK_Y_PX = 10.4F;
-    /** Bottom of the hose's mast run: the chassis top, out of which it rises at the mast's front east corner. */
     public static final float TANK_HOSE_BASE_Y_PX = CHASSIS_TOP_PX;
-    /**
-     * How far the arm hose model ({@code tank_hose_arm.json}, authored on the outer stage's top) is moved across the
-     * arm for its copy on the inner stage: from the outer stage's south strip to its north strip, beside the inner stage.
-     */
-    public static final float ARM_HOSE_INNER_SHIFT_Z_PX = -4.8F;
 
     // --- carriage and arm -----------------------------------------------------------------------------------------
 
@@ -256,9 +255,12 @@ public final class CraneModelLayout {
         return Math.max(0.0, liftY + (CHASSIS_TOP_PX - TANK_HOSE_BASE_Y_PX) / PIXELS_PER_BLOCK);
     }
 
-    /** Height of the drive cog's centre: on the chassis front, or on top of a fitted tank. */
-    public static float driveCogY(boolean tank) {
-        return tank ? DRIVE_COG_TANK_Y_PX : DRIVE_COG_Y_PX;
+    /**
+     * Whether the drive cog is drawn: not on a tank crane. Its one place on the chassis front is inside the tank, and
+     * behind the tank is the chassis, so a fitted tank hides it (issue #70 rework, owner: the cog goes behind the tank).
+     */
+    public static boolean drawsDriveCog(boolean tank) {
+        return !tank;
     }
 
     /** Height of the fluid drawn in the tank's window for {@code millibuckets} of {@code capacity}, in model pixels. */
