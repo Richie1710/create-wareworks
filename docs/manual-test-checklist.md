@@ -4364,9 +4364,10 @@ you get tired of waiting, and put it back before judging check 160.
 554. **The client switch.** Set `rendering.showCraneLights = false` in `config/wareworks-client.toml` (and in the mod's
      config screen if it shows one). **Are lamp, glow and beam gone from every crane, the beacon still fitted
      (goggles), and back after switching it on?**
-555. **Beam through the wall at a crane door.** Put a beacon on a crane that drives through a crane door of the
-     default height, so the mast top is at the lintel. **The beam is drawn geometry and may be seen through the stone
-     wall beside the door at mast-top height. Is that acceptable to you, or too distracting?**
+555. **The beam stops at walls.** Put a beacon on a working crane next to a stone wall (within 3 blocks of the mast
+     head) and on one that drives through a crane door of the default height, so the mast top is at the lintel; put
+     glass or water in the beam's sweep somewhere else. **Does the beam stop at every wall, also at the crane door's
+     wall beside the mast head, without poking out on the other side, and does it still pass glass and water?**
 556. **Dim ready beacon and dark beacon.** At night, compare a ready crane (dim dome) with one without rotation
      (unlit dome). **The two domes look much alike; the status lamp (green against dark) tells them apart. Is that
      enough?**

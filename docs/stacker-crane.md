@@ -593,8 +593,13 @@ animation ticks (`AnimationTickHolder#getTicks(level)`: the client's ticks, in a
 the level's game time, so a Ponder scene still blinks and turns while the game is paused. The client config
 `rendering.showCraneLights` (default true) stops drawing the lamp and the fitted beacon (mount, dome, glow and beam)
 altogether. No light level changes. Glass or water directly behind a glow or beam loses a few pixels (the additive
-layer writes depth), the beam is drawn geometry and is hidden by solid blocks only by depth. Dev hook:
-`StackerCraneBlockEntity#recordDrawn`.
+layer writes depth). The beam is drawn geometry, so **each half ends at the first solid block** in its direction, like
+real light (ADR-092 D7): `beacon_beam` is one half, drawn forward and turned half around; per frame the renderer walks
+each half's current direction from the dome's centre at the beam's height (`CraneModelLayout.BEACON_BEAM_Y_PX`) cell
+by cell up to its 3 blocks (`BeamReach`, a pure grid traversal) and stretches that half to where the first block with
+`BlockState#isSolidRender` stands, so its fade ends at the wall. Stone stops it; glass, water, leaves, slabs, chests
+and the crane door's own parts do not; a wall in the dome's own cell leaves that half undrawn. Dev hook:
+`StackerCraneBlockEntity#recordDrawn` (it records the beam's world yaw and both clipped lengths).
 
 ## 8. Sounds
 
