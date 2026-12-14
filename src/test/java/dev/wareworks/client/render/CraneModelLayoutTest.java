@@ -857,9 +857,11 @@ class CraneModelLayoutTest {
         assertEquals(CraneModelLayout.TANK_FLUID_MAX_Y_PX, CraneModelLayout.tankFluidTopPx(4000, 4000), EPSILON);
         assertEquals((CraneModelLayout.TANK_FLUID_MIN_Y_PX + CraneModelLayout.TANK_FLUID_MAX_Y_PX) / 2.0F,
                 CraneModelLayout.tankFluidTopPx(2000, 4000), EPSILON, "the level is proportional to the amount");
-        // The cog on top of the tank keeps its sweep (only its height changes) and stays below the carriage's top.
+        // The cog on top of the tank keeps its sweep (only its height changes) and stays clear of the carriage and the
+        // arm stages at the lowest lift, at every extension on both sides.
         assertEquals(CraneModelLayout.DRIVE_COG_Y_PX, CraneModelLayout.driveCogY(false), EPSILON);
         assertTrue(driveCogBox(true).min(Y) >= max(tank, Y), "the cog stands on the tank");
+        assertNoOverlap(List.of(driveCogBox(true)), carriageAndArmAtEveryExtension(0.0F));
     }
 
     /** The status lamp, moved to the side for the tank, still faces the aisle direction and nothing covers its lens. */

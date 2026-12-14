@@ -140,8 +140,9 @@ class CraneDoorLayoutTest {
     }
 
     /**
-     * <b>A tank crane passes every door</b> (issue #70): with the tank, its hose up to the carriage at every lift and
-     * the arm's hoses and nozzle retracted, the crane is moved along the door's line in steps of a pixel past doors of
+     * <b>A tank crane passes every door</b> (issue #70): with the tank, the drive cog on top of it, its hose up to the
+     * carriage at every lift in quarter blocks and the arm's hoses and nozzle retracted (a crane travels with its arm
+     * in, and an extended arm reaches sideways into the racks, never along the door's line), the crane is moved along the door's line in steps of a pixel past doors of
      * every height. Wherever the fixed rule draws the door closed, no part of the tank reaches the door cell's
      * curtains; wherever it holds the door open, none reaches the open lip at the top of the stack or the sill's rail
      * and sleepers on the floor.
@@ -153,7 +154,8 @@ class CraneDoorLayoutTest {
             sill.add(box(element));
         for (int mast = 1; mast <= 8; mast++) {
             int stack = mast + 1;
-            for (int lift = 0; lift < mast; lift++) {
+            for (int quarter = 0; quarter <= (mast - 1) * 4; quarter++) {
+                double lift = quarter / 4.0;
                 List<double[]> tank = tankCraneParts(lift);
                 for (int step = -48; step <= 48; step++) {
                     double along = step / PX;
@@ -183,12 +185,21 @@ class CraneDoorLayoutTest {
         }
     }
 
-    /** The tank crane's own parts at carriage level {@code lift}, arm retracted, in pixels of the crane's frame. */
-    private static List<double[]> tankCraneParts(int lift) throws IOException {
+    /**
+     * The tank crane's own parts at carriage level {@code lift} (blocks), arm retracted, in pixels of the crane's frame:
+     * the drive cog's envelope on the tank included.
+     */
+    private static List<double[]> tankCraneParts(double lift) throws IOException {
         List<double[]> parts = new java.util.ArrayList<>();
         for (String part : List.of("tank_shell", "tank_hose_base"))
             for (Object element : elements(CRANE.resolve(part + ".json")))
                 parts.add(box(element));
+        double cogHalf = CraneModelLayout.DRIVE_COG_MODEL_RADIUS_PX * CraneModelLayout.DRIVE_COG_SCALE;
+        double cogHalfDepth = CraneModelLayout.DRIVE_COG_MODEL_HALF_DEPTH_PX * CraneModelLayout.DRIVE_COG_SCALE;
+        double cogY = CraneModelLayout.driveCogY(true);
+        parts.add(new double[] {CraneModelLayout.BLOCK_CENTER_PX - cogHalf, cogY - cogHalf,
+                CraneModelLayout.DRIVE_COG_Z_PX - cogHalfDepth, CraneModelLayout.BLOCK_CENTER_PX + cogHalf,
+                cogY + cogHalf, CraneModelLayout.DRIVE_COG_Z_PX + cogHalfDepth});
         double hoseTop = CraneModelLayout.TANK_HOSE_BASE_Y_PX + CraneModelLayout.tankHoseLength(lift) * PX;
         for (Object element : elements(CRANE.resolve("tank_hose.json"))) {
             double[] hose = box(element);

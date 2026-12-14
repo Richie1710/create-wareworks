@@ -46,6 +46,7 @@ import dev.wareworks.core.crane.CraneResync;
 import dev.wareworks.core.crane.CraneState;
 import dev.wareworks.core.crane.CraneThroughput;
 import dev.wareworks.core.crane.RemainingTrip;
+import dev.wareworks.core.crane.TankFillAnimation;
 import dev.wareworks.core.job.CraneKinematics;
 import dev.wareworks.core.job.CraneSpeeds;
 import dev.wareworks.core.job.TransportJob;
@@ -169,6 +170,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * true and never saved: the flag is derived on the server ({@code CraneStuckClock}).
      */
     private static final String STUCK_TAG = "Stuck";
+    /** Client packets only: what the pour under way moves ({@code CraneExecution#pourPreviewMb}), issue #70. */
+    private static final String POUR_PREVIEW_TAG = "PourMb";
     /** Key inside the client packet's {@link #GOGGLE_TAG}: why the dock is no crane of the warehouse it faces. */
     private static final String JOIN_TAG = "Join";
     /**
@@ -340,6 +343,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * or pour has run (the phase's ticks are not synced). Never saved.
      */
     private long clientPhaseSince;
+    /** Client: the synced {@code CraneExecution#pourPreviewMb}, or {@link TankFillAnimation#UNKNOWN_ROOM}. */
+    private int clientPourPreviewMb = TankFillAnimation.UNKNOWN_ROOM;
     /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
      * visual — never saved, never synced — and the only thing that can turn the wheels correctly now that
@@ -2021,6 +2026,23 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     }
 
     /**
+     * Client: what the pour of the synced {@code DROP} phase moves, as the server worked it out when the phase started
+     * ({@link #pourPreviewMb()}), or {@link TankFillAnimation#UNKNOWN_ROOM} when the packet carried none.
+     */
+    public int clientPourPreviewMb() {
+        return clientPourPreviewMb;
+    }
+
+    /**
+     * Server: what the pour of the current {@code DROP} phase moves, as worked out when the phase started, or
+     * {@link TankFillAnimation#UNKNOWN_ROOM} outside a pour (issue #70). What clients get as
+     * {@link #clientPourPreviewMb()}.
+     */
+    public int pourPreviewMb() {
+        return Math.max(TankFillAnimation.UNKNOWN_ROOM, execution.pourPreviewMb());
+    }
+
+    /**
      * Client: how many ticks the synced phase has run, counted from the packet that brought it (0 on a server, and for
      * a pose shown without one). The tank's fill animation reads it ({@code TankFillAnimation}).
      */
@@ -2182,6 +2204,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             tag.putBoolean(CONTROLLER_LINKED_TAG, controllerLinked);
             if (execution.isStuck())
                 tag.putBoolean(STUCK_TAG, true);
+            if (execution.pourPreviewMb() >= 0)
+                tag.putInt(POUR_PREVIEW_TAG, execution.pourPreviewMb());
             tag.put(CranePersistence.SYNC_TAG, CranePersistence.writeSync(craneState, restingYaw()));
             CompoundTag goggles = new CompoundTag();
             // The throughput is merged in here and nowhere else, so every client packet carries the same numbers
@@ -2260,6 +2284,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         }
         controllerLinked = tag.getBoolean(CONTROLLER_LINKED_TAG);
         clientStuck = tag.getBoolean(STUCK_TAG);
+        clientPourPreviewMb = tag.contains(POUR_PREVIEW_TAG, Tag.TAG_INT)
+                ? Math.max(0, tag.getInt(POUR_PREVIEW_TAG)) : TankFillAnimation.UNKNOWN_ROOM;
         readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG));
         goggleInfo = CraneGoggleInfo.read(tag.getCompound(GOGGLE_TAG));
         observedJoin = DockJoinStatus.read(tag.getCompound(GOGGLE_TAG).getCompound(JOIN_TAG)).orElse(null);

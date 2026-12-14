@@ -37,6 +37,7 @@ import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.crane.CraneLampState;
 import dev.wareworks.core.crane.CranePhase;
+import dev.wareworks.core.crane.TankFillAnimation;
 import dev.wareworks.core.job.JobType;
 import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.job.TransportJob;
@@ -190,6 +191,10 @@ public final class CraneTankJobGameTests {
                             "somebody else's water fills the compartment to 1800 mB");
                     census.fluid(WATER, 1800);
                 })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.dock().craneState().phase(), CranePhase.DROP,
+                        "the crane pours"))
+                .thenExecute(() -> helper.assertValueEqual(aisle.dock().pourPreviewMb(), 200,
+                        "the pour is previewed as the 200 mB that fit"))
                 .thenWaitUntil(() -> helper.assertValueEqual(aisle.dock().craneState().phase(),
                         CranePhase.WAITING_FOR_TARGET, "the crane waits at the full station"))
                 .thenExecute(() -> {
@@ -228,6 +233,63 @@ public final class CraneTankJobGameTests {
                 })
                 .thenWaitUntil(() -> helper.assertValueEqual(CraneTankPlanGameTests.onlyOrder(helper, aisle).state(),
                         ProductionOrderState.COMPLETE, "the order completes"))
+                .thenSucceed();
+    }
+
+    /**
+     * The pour preview a client animates with comes from the server, not from the client's copy of the station's tank
+     * (issue #70, Task 7 review): the compartment is filled to 1800 mB while the crane carries 750 mB and then pumped
+     * empty by the player's pump, which never syncs the station, so a client would still see 1800 mB and expect a pour
+     * of 200. When the {@code DROP} phase starts the crane's own preview and its client packet both say 750, the pour
+     * moves exactly that, and the preview is gone once the phase ends ({@link #fullstationmakesthecranewait} checks a
+     * preview of the 200 mB that fit a compartment at 1800 mB).
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void pourpreviewcomesfromtheserver(GameTestHelper helper) {
+        AisleFixture aisle = CraneTankPlanGameTests.warehouse(helper, true);
+        Census census = Census.watch(helper, false);
+        AtomicReference<Integer> previewed = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> fillWater(helper, aisle, census, BAY_MB))
+                .thenWaitUntil(() -> indexed(helper, aisle, BAY_MB))
+                .thenExecute(() -> {
+                    census.start();
+                    CraneTankPlanGameTests.order(helper, aisle, MUD, 3);
+                })
+                .thenWaitUntil(() -> carrying(helper, aisle, TRIP_MB))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.dock().pourPreviewMb(), TankFillAnimation.UNKNOWN_ROOM,
+                            "no preview while the crane travels");
+                    helper.assertValueEqual(station(aisle).pourIntoTank(WATER, 1800, false), 1800,
+                            "somebody else's water fills the compartment to 1800 mB");
+                    IFluidHandler pump = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK,
+                            aisle.absoluteRackPos(STATION_RACK), null);
+                    helper.assertTrue(pump != null, "the station's tank view");
+                    FluidStack drained = pump.drain(WATER.toStack(1800), IFluidHandler.FluidAction.EXECUTE);
+                    helper.assertTrue(WATER.matches(drained) && drained.getAmount() == 1800,
+                            "the pump drains the compartment empty again");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.dock().craneState().phase(), CranePhase.DROP,
+                        "the crane pours"))
+                .thenExecute(() -> {
+                    StackerCraneBlockEntity dock = aisle.dock();
+                    helper.assertValueEqual(dock.pourPreviewMb(), TRIP_MB, "the whole trip fits the emptied compartment");
+                    CompoundTag packet = dock.getUpdateTag(helper.getLevel().registryAccess());
+                    helper.assertValueEqual(packet.getInt("PourMb"), TRIP_MB, "the client packet carries the preview");
+                    previewed.set(dock.pourPreviewMb());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(aisle.dock().craneState().phase() != CranePhase.DROP,
+                        "the pour ends"))
+                .thenExecute(() -> {
+                    StackerCraneBlockEntity dock = aisle.dock();
+                    helper.assertValueEqual(dock.tank().millibuckets(), TRIP_MB - previewed.get(),
+                            "the pour moved exactly the preview");
+                    helper.assertValueEqual(dock.pourPreviewMb(), TankFillAnimation.UNKNOWN_ROOM,
+                            "the preview ends with the phase");
+                    helper.assertFalse(dock.getUpdateTag(helper.getLevel().registryAccess()).contains("PourMb"),
+                            "and leaves the client packet");
+                })
                 .thenSucceed();
     }
 

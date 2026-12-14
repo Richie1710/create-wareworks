@@ -125,6 +125,12 @@ final class CraneExecution {
     private CranePauseReason pauseReason = CranePauseReason.NONE;
     private boolean resumePending;
     private boolean syncRequested;
+    /**
+     * What the pour under way really moves, worked out on the server when the {@code DROP} phase of a pour trip starts
+     * ({@link #pourPreviewMb()}); {@link #NO_POUR_PREVIEW} in every other phase. Never saved: a reload in the phase
+     * works it out again on the first tick.
+     */
+    private int pourPreviewMb = NO_POUR_PREVIEW;
     /** The warehouse traffic that gated this tick's motion, if any; told the pose the tick ended at (issue #14). */
     @Nullable
     private CraneTraffic trafficOfThisTick;
@@ -238,6 +244,20 @@ final class CraneExecution {
         syncRequested = true;
     }
 
+    /** {@link #pourPreviewMb()} outside the {@code DROP} phase of a pour trip. */
+    static final int NO_POUR_PREVIEW = -1;
+
+    /**
+     * The millibuckets the pour of the current {@code DROP} phase moves into its target, as the server's simulation
+     * said when the phase started (issue #70): synced to clients, so the tank's fill animation lowers the level by what
+     * the station really takes and not by what a client's possibly stale copy of the station's tank suggests (a pump
+     * draining a compartment never syncs the station). {@link #NO_POUR_PREVIEW} while no pour runs or its target could
+     * not be asked.
+     */
+    int pourPreviewMb() {
+        return pourPreviewMb;
+    }
+
     /** Whether the state machine would accept a job (the block entity adds power and head checks). */
     boolean canAcceptJob() {
         CraneState<ItemKey, RackPosition> state = crane.craneState();
@@ -321,6 +341,7 @@ final class CraneExecution {
         if (after.phase() != before.phase() || !after.target().equals(before.target())
                 || !after.job().equals(before.job()))
             syncRequested = true;
+        updatePourPreview(level, after);
         if (after.isMoving() && now >= nextMovingSyncTick)
             syncRequested = true;
         // Crane lights: whether the crane could proceed this tick. Clients are told only when the flag flips.
@@ -888,6 +909,47 @@ final class CraneExecution {
                 events.add(CraneEvent.dropResult(poured, held - poured));
             }
         }
+    }
+
+    /**
+     * Keeps {@link #pourPreviewMb} in step with the phase: worked out once when the {@code DROP} phase of a pour trip
+     * starts (or on the first tick after a reload inside it), by the same simulation the pour runs at the phase's end,
+     * and cleared in every other phase. One simulated fill per pour, never a scan; a change is synced.
+     */
+    private void updatePourPreview(Level level, CraneState<ItemKey, RackPosition> state) {
+        Optional<TransportJob<ItemKey, RackPosition>> job = state.job();
+        boolean pouring = state.phase() == CranePhase.DROP && job.isPresent() && job.get().type().carriesFluid()
+                && job.get().picked();
+        if (!pouring) {
+            if (pourPreviewMb != NO_POUR_PREVIEW) {
+                pourPreviewMb = NO_POUR_PREVIEW;
+                syncRequested = true;
+            }
+            return;
+        }
+        if (pourPreviewMb != NO_POUR_PREVIEW)
+            return;
+        Optional<FluidKey> fluid = fluidOf(job.get());
+        int held = job.get().heldAmount();
+        if (fluid.isEmpty() || !crane.hasTank() || !crane.tank().fluid().equals(fluid)
+                || crane.tank().millibuckets() < held)
+            return;
+        TransferContexts.Resolution resolution = TransferContexts.resolve(level, crane.warehouse(), job.get().target(),
+                job.get().targetKind());
+        if (resolution.status() != TransferContexts.Status.AVAILABLE)
+            return;
+        pourPreviewMb = simulatePour(level, resolution.context().orElseThrow().position(), fluid.get(), held);
+        syncRequested = true;
+    }
+
+    /** What {@link #pour} would move now, without moving anything. */
+    private static int simulatePour(Level level, BlockPos targetPos, FluidKey fluid, int held) {
+        BlockEntity target = level.getBlockEntity(targetPos);
+        if (target instanceof WarehouseProductionBlockEntity station)
+            return Math.max(0, Math.min(held, station.pourIntoTank(fluid, held, true)));
+        if (target instanceof FluidBayBlockEntity bay)
+            return Math.max(0, Math.min(held, bay.fill(fluid.toStack(held), true)));
+        return 0;
     }
 
     private static int pour(Level level, BlockPos targetPos, FluidKey fluid, int held) {

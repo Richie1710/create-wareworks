@@ -29,7 +29,6 @@ import dev.wareworks.content.crane.StackerCraneBlockEntity.DrawnTank;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
-import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.crane.CraneLampState;
 import dev.wareworks.core.crane.CranePhase;
@@ -457,8 +456,9 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
     /**
      * The fluid in the tank's window (issue #70, design §5.6): Create's fluid box in the window's cavity, its top at the
      * share of {@link CraneTank#CAPACITY_MB} the tank shows ({@link TankFillAnimation}): rising evenly while the crane
-     * pumps at a fluid bay, falling while it pours into a station by what the station really takes, else what was
-     * synced. Recorded for a watcher ({@link DrawnTank}).
+     * pumps at a fluid bay, falling while it pours into a station by what the station really takes (the server's
+     * {@link StackerCraneBlockEntity#clientPourPreviewMb() pour preview}, synced with the phase), else what was synced.
+     * Recorded for a watcher ({@link DrawnTank}).
      */
     private void renderTankFluid(StackerCraneBlockEntity crane, Level level, float partialTicks, int light,
             PoseStack ms, MultiBufferSource buffer) {
@@ -473,7 +473,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         if (pumping)
             jobMb = job.get().amount();
         else if (pouring)
-            jobMb = TankFillAnimation.pouredMb(saved, pourRoom(crane, level, job.get(), fluid.get(), saved));
+            jobMb = TankFillAnimation.pouredMb(saved, crane.clientPourPreviewMb());
         int shown = TankFillAnimation.shownMb(saved, jobMb, pumping, pouring, crane.clientPhaseTicks(),
                 WareworksConfig.transferTicks(), partialTicks);
         // A pump into an empty tank shows the bay's fluid, which the job's key (its filled bucket) names.
@@ -487,24 +487,18 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         if (display.isEmpty())
             return;
         float top = CraneModelLayout.tankFluidTopPx(shown, CraneTank.CAPACITY_MB);
+        float bottom = CraneModelLayout.TANK_FLUID_MIN_Y_PX;
+        // A gas fills the window from the top down: renderFluidBox's invertGasses turns the box about its own centre
+        // and leaves it where it is, so the box itself hangs from the window's top (as in FluidBayRenderer).
+        if (display.getFluid().getFluidType().isLighterThanAir()) {
+            float height = top - bottom;
+            top = CraneModelLayout.TANK_FLUID_MAX_Y_PX;
+            bottom = top - height;
+        }
         NeoForgeCatnipServices.FLUID_RENDERER.renderFluidBox(display,
-                pixels(CraneModelLayout.TANK_FLUID_MIN_X_PX), pixels(CraneModelLayout.TANK_FLUID_MIN_Y_PX),
+                pixels(CraneModelLayout.TANK_FLUID_MIN_X_PX), pixels(bottom),
                 pixels(CraneModelLayout.TANK_FLUID_MIN_Z_PX), pixels(CraneModelLayout.TANK_FLUID_MAX_X_PX), pixels(top),
                 pixels(CraneModelLayout.TANK_FLUID_MAX_Z_PX), buffer, ms, light, false, true);
-    }
-
-    /**
-     * What the pour's target takes of {@code fluid}, as this client sees it: a production station's simulated pour,
-     * else {@link TankFillAnimation#UNKNOWN_ROOM} (a fluid bay after a reroute, or a target not loaded here).
-     */
-    private static int pourRoom(StackerCraneBlockEntity crane, Level level, CraneJobSummary job, FluidKey fluid,
-            int held) {
-        Optional<BlockPos> target = crane.warehouse().worldPosOf(job.target());
-        if (target.isEmpty() || !level.isLoaded(target.get()))
-            return TankFillAnimation.UNKNOWN_ROOM;
-        if (level.getBlockEntity(target.get()) instanceof WarehouseProductionBlockEntity station)
-            return station.pourIntoTank(fluid, held, true);
-        return TankFillAnimation.UNKNOWN_ROOM;
     }
 
     /**
