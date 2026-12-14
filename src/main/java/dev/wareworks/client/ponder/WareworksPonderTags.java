@@ -47,6 +47,8 @@ public final class WareworksPonderTags {
                 .add(WareworksBlocks.CRANE_DOOR)
                 // The Crane Beacon (issue #65) is fitted to the crane's dock, so it stands beside the crane's blocks.
                 .add(WareworksItems.CRANE_BEACON)
+                // So is the Crane Fluid Tank (issue #70): it is fitted to the dock beside the beacon.
+                .add(WareworksItems.CRANE_FLUID_TANK)
                 .add(WareworksBlocks.WAREHOUSE_CONTROLLER)
                 .add(WareworksBlocks.WAREHOUSE_INTERFACE)
                 .add(WareworksBlocks.WAREHOUSE_INPUT)
@@ -74,7 +76,9 @@ public final class WareworksPonderTags {
         // and a container only ever reaches it through the crane's handling head or a player's hand (ADR-052).
         entries.addToTag(AllCreatePonderTags.FLUIDS)
                 .add(WareworksBlocks.FLUID_BAY_COPPER)
-                .add(WareworksBlocks.FLUID_BAY_BRASS);
+                .add(WareworksBlocks.FLUID_BAY_BRASS)
+                // The Crane Fluid Tank (issue #70) carries fluid from a bay to a station, where Create's pumps take it.
+                .add(WareworksItems.CRANE_FLUID_TANK);
 
         // The dock is a kinetic appliance: it consumes rotational force and its speed depends on the RPM.
         entries.addToTag(AllCreatePonderTags.KINETIC_APPLIANCES)

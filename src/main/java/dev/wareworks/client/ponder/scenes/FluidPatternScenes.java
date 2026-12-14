@@ -16,11 +16,18 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 /**
  * Ponder scene of a production pattern with a <b>fluid cell</b> (issue #55, ADR-089): the crane brings the fluid as a
  * filled bucket, and the player's own machine, built with <b>no Mechanical Arm</b>, turns it into water in a Basin.
+ * <p>
+ * <b>The short layout first</b> (issue #70, ADR-093): a crane with a Crane Fluid Tank pours the fluid into the station
+ * itself, so a pump on the station's back, a pipe and a Basin under a Mixer are the whole machine. The scene shows that
+ * layout first, then takes it away and names the bucket way below for cranes without a tank. The short layout's pump
+ * stands where the bucket machine's funnel goes; its Basin stands on a casing beside the short pipe, clear of
+ * every block of the bucket machine. The tank's own scene ({@code CraneTankScenes}) shows the crane pumping and pouring.
  * <p>
  * The machine is the same idea as the one the visual scenario {@code fluidpattern} runs for real (simplified here: one
  * sink, the pump beside the drain, station level 1; the scenario's exact positions are the tested ones): an extracting
@@ -68,14 +75,26 @@ public final class FluidPatternScenes {
         BlockPos basin = pipe.east();
         BlockPos mixer = basin.above(2);
         BlockPos stock = aisle.rack(util, POSITION + 2, 0, Side.RIGHT);
+        // The short layout of a crane with a tank: the pump where the funnel goes later, a pipe turning east, a Basin on
+        // a casing and a Mixer two blocks above it.
+        BlockPos tankPump = funnel;
+        BlockPos tankPipe = tankPump.relative(Direction.NORTH);
+        BlockPos tankBasin = tankPipe.relative(Direction.EAST);
+        BlockPos tankPillar = tankBasin.below();
+        BlockPos tankMixer = tankBasin.above(2);
 
         aisle.placeAisle(scene, util);
         scene.world().setBlock(pillar, AllBlocks.ANDESITE_CASING.getDefaultState(), false);
         aisle.placeProduction(scene, util, POSITION, 1, Side.LEFT);
         aisle.placeStorage(scene, util, POSITION + 2, 0, Side.RIGHT);
-        scene.world().setBlock(funnel, AllBlocks.BRASS_FUNNEL.getDefaultState()
-                .setValue(AbstractDirectionalFunnelBlock.FACING, Direction.NORTH)
-                .setValue(FunnelBlock.EXTRACTING, true), false);
+        scene.world().setBlock(tankPump, AllBlocks.MECHANICAL_PUMP.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.NORTH), false);
+        scene.world().setBlock(tankPipe, AllBlocks.FLUID_PIPE.getDefaultState()
+                .setValue(PipeBlock.SOUTH, true)
+                .setValue(PipeBlock.EAST, true), false);
+        scene.world().setBlock(tankPillar, AllBlocks.ANDESITE_CASING.getDefaultState(), false);
+        scene.world().setBlock(tankBasin, AllBlocks.BASIN.getDefaultState(), false);
+        scene.world().setBlock(tankMixer, AllBlocks.MECHANICAL_MIXER.getDefaultState(), false);
         scene.world().setBlock(drain, AllBlocks.ITEM_DRAIN.getDefaultState(), false);
         scene.world().setBlock(chest, Blocks.CHEST.defaultBlockState(), false);
         scene.world().setBlock(sinkFunnel, AllBlocks.ANDESITE_FUNNEL.getDefaultState()
@@ -91,6 +110,9 @@ public final class FluidPatternScenes {
                 aisle.lastRailX(), PonderAisle.FLOOR_Y, aisle.aisleZ());
         Selection stationSelection = util.select().position(pillar).add(util.select().position(station));
         Selection funnelSelection = util.select().position(funnel);
+        Selection tankLayout = util.select().position(tankPump).add(util.select().position(tankPipe))
+                .add(util.select().position(tankPillar)).add(util.select().position(tankBasin))
+                .add(util.select().position(tankMixer));
         Selection drainSelection = util.select().position(drain).add(util.select().position(sinkFunnel))
                 .add(util.select().position(chest));
         Selection pumpSelection = util.select().position(pump).add(util.select().position(pipe));
@@ -116,11 +138,30 @@ public final class FluidPatternScenes {
                 .pointAt(util.vector().topOf(station));
         scene.idle(TEXT_IDLE);
 
+        // --- the short layout of a crane with a Crane Fluid Tank -----------------------------------------------------
+        scene.world().showSection(tankLayout, Direction.DOWN);
+        scene.idle(FADE_IDLE);
+        scene.overlay().showOutline(PonderPalette.GREEN, "tank_layout", tankLayout, TEXT_TICKS);
+        scene.overlay().showText(TEXT_TICKS)
+                .text("A crane with a Crane Fluid Tank pours the fluid into the station: a pump on its back and a pipe "
+                        + "carry it to the Basin under your Mixer")
+                .attachKeyFrame()
+                .placeNearTarget()
+                .pointAt(util.vector().blockSurface(tankPump, FRONT));
+        scene.idle(TEXT_IDLE);
+        scene.world().hideSection(tankLayout, Direction.UP);
+        scene.idle(FADE_IDLE);
+        // The bucket machine's funnel takes the pump's place while it is hidden.
+        scene.world().setBlock(funnel, AllBlocks.BRASS_FUNNEL.getDefaultState()
+                .setValue(AbstractDirectionalFunnelBlock.FACING, Direction.NORTH)
+                .setValue(FunnelBlock.EXTRACTING, true), false);
+
+        // --- the bucket way of a crane without a tank ---------------------------------------------------------------
         scene.overlay().showControls(util.vector().topOf(station), Pointing.DOWN, CONTROL_TICKS)
                 .withItem(new ItemStack(Items.WATER_BUCKET));
         scene.idle(CLICK_LEAD);
         scene.overlay().showText(TEXT_TICKS)
-                .text("The crane brings fluid in whole filled buckets, so choose amounts that divide 1000 mB")
+                .text("A crane without a tank brings filled buckets instead, so choose amounts that divide 1000 mB")
                 .attachKeyFrame()
                 .placeNearTarget()
                 .pointAt(util.vector().blockSurface(station, Direction.WEST));
