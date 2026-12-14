@@ -483,7 +483,7 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         else if (pouring)
             jobMb = TankFillAnimation.pouredMb(saved, crane.clientPourPreviewMb());
         int shown = TankFillAnimation.shownMb(saved, jobMb, pumping, pouring, crane.clientPhaseTicks(),
-                WareworksConfig.transferTicks(), partialTicks);
+                crane.clientTransferStartTicks(), WareworksConfig.transferTicks(), partialTicks);
         // A pump into an empty tank shows the bay's fluid, which the job's key (its filled bucket) names.
         Optional<FluidKey> shownFluid = fluid.isPresent() || !pumping ? fluid
                 : FluidContainers.contents(ItemKey.of(job.get().item())).map(FluidContainers.Contents::fluid);

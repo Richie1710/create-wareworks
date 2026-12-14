@@ -1,6 +1,8 @@
 package dev.wareworks.core.crane;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -80,24 +82,33 @@ class TankFillAnimationTest {
 
     /**
      * Task 7 review: a pour whose target the server could not ask on the first DROP tick sends the phase without a
-     * preview. The level holds until the preview arrives and the pour's clock starts then, so the level never runs
-     * ahead and jumps back up, nor jumps down part of the way.
+     * preview. The level holds until the preview arrives; then the pour runs from where it stood over the ticks the
+     * phase has left, so it neither jumps down at the start nor at the end, where the server pours and syncs the rest.
      */
     @Test
     void aLatePreviewStartsThePourWithoutAJump() {
         int held = 750;
+        int late = 3;
         int beforePreview = TankFillAnimation.shownMb(held, TankFillAnimation.pouredMb(held, TankFillAnimation.UNKNOWN_ROOM),
-                false, true, 3, TRANSFER, 0.5F);
+                false, true, late - 1, TRANSFER, 0.5F);
         assertEquals(held, beforePreview, "no preview: the level stands");
-        assertEquals(true, TankFillAnimation.restartsPourClock(true, TankFillAnimation.UNKNOWN_ROOM, 200),
-                "the preview arrives in the DROP phase: the pour's clock starts now");
-        int firstPreviewFrame = TankFillAnimation.shownMb(held, TankFillAnimation.pouredMb(held, 200), false, true, 0,
-                TRANSFER, 0.0F);
-        assertEquals(beforePreview, firstPreviewFrame, "and the level goes on from where it stood");
-        assertEquals(false, TankFillAnimation.restartsPourClock(true, 200, 200), "the same preview again: no restart");
-        assertEquals(false, TankFillAnimation.restartsPourClock(false, TankFillAnimation.UNKNOWN_ROOM, 200),
+        assertTrue(TankFillAnimation.startsPourLate(true, TankFillAnimation.UNKNOWN_ROOM, 200),
+                "the preview arrives in the DROP phase: the pour starts late");
+        int poured = TankFillAnimation.pouredMb(held, 200);
+        int firstPreviewFrame = TankFillAnimation.shownMb(held, poured, false, true, late, late, TRANSFER, 0.0F);
+        assertEquals(beforePreview, firstPreviewFrame, "the level goes on from where it stood");
+        assertEquals(650, TankFillAnimation.shownMb(held, poured, false, true, late + (TRANSFER - late) / 2, late,
+                TRANSFER, 0.5F), "half of the 200 over half the ticks left");
+        int lastPourFrame = TankFillAnimation.shownMb(held, poured, false, true, TRANSFER - 1, late, TRANSFER, 1.0F);
+        int firstSyncedFrame = TankFillAnimation.shownMb(held - poured, 0, false, false, 0, TRANSFER, 0.0F);
+        assertEquals(550, lastPourFrame, "the late pour still ends with the phase");
+        assertEquals(lastPourFrame, firstSyncedFrame, "no jump down when the server's pour is synced");
+        assertFalse(TankFillAnimation.startsPourLate(true, 200, 200), "the same preview again: nothing new");
+        assertFalse(TankFillAnimation.startsPourLate(false, TankFillAnimation.UNKNOWN_ROOM, 200),
                 "outside the DROP phase the phase change itself starts the clock");
-        assertEquals(false, TankFillAnimation.restartsPourClock(true, 200, TankFillAnimation.UNKNOWN_ROOM),
+        assertFalse(TankFillAnimation.startsPourLate(true, 200, TankFillAnimation.UNKNOWN_ROOM),
                 "a preview that goes away starts nothing");
+        assertEquals(held - poured, TankFillAnimation.shownMb(held, poured, false, true, TRANSFER + 2, TRANSFER + 1,
+                TRANSFER, 0.0F), "a preview after the phase's time shows the end at once");
     }
 }

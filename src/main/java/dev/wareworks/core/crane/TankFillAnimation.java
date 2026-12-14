@@ -15,7 +15,7 @@ import dev.wareworks.core.job.TankTrip;
 public final class TankFillAnimation {
     /**
      * {@link #pouredMb}'s room while the server has sent no preview of the pour (its target could not be asked yet):
-     * the level holds until the preview arrives ({@link #restartsPourClock}).
+     * the level holds until the preview arrives ({@link #startsPourLate}).
      */
     public static final int UNKNOWN_ROOM = -1;
 
@@ -35,18 +35,29 @@ public final class TankFillAnimation {
     }
 
     /**
-     * Whether a client packet starts the pour's clock anew: in the {@code DROP} phase, when it brings the first preview
-     * of the pour. The server sends the phase without one when it could not ask the target on the phase's first tick;
-     * the level then holds, and the pour runs from where it stood once the preview arrives instead of jumping part of
-     * the way down. (A phase change starts the clock by itself; restarting it in the packet that brings the phase
-     * changes nothing.)
+     * Whether a client packet brings the first preview of a pour whose phase is already running: in the {@code DROP}
+     * phase, when the client had none. The server sends the phase without one when it could not ask the target on the
+     * phase's first tick; the level then holds, and once the preview arrives the pour runs from where the level stood
+     * over the ticks the phase has left ({@link #shownMb(int, int, boolean, boolean, int, int, int, float)} with the
+     * phase's ticks at that packet as {@code startTicks}), so it neither jumps down at the start nor at the end, where
+     * the server still pours on the phase's last tick. (A phase change starts the phase's clock by itself.)
      *
      * @param dropPhase       the crane is in the {@code DROP} phase after the packet
      * @param previousPreview the preview the client had, or {@link #UNKNOWN_ROOM}
      * @param preview         the packet's preview, or {@link #UNKNOWN_ROOM}
      */
-    public static boolean restartsPourClock(boolean dropPhase, int previousPreview, int preview) {
+    public static boolean startsPourLate(boolean dropPhase, int previousPreview, int preview) {
         return dropPhase && previousPreview < 0 && preview >= 0;
+    }
+
+    /**
+     * The millibuckets to draw, for a transfer that runs over the whole phase.
+     *
+     * @see #shownMb(int, int, boolean, boolean, int, int, int, float)
+     */
+    public static int shownMb(int savedMb, int jobMb, boolean pumping, boolean pouring, int phaseTicks,
+            int transferTicks, float partialTick) {
+        return shownMb(savedMb, jobMb, pumping, pouring, phaseTicks, 0, transferTicks, partialTick);
     }
 
     /**
@@ -57,16 +68,20 @@ public final class TankFillAnimation {
      * @param pumping       the crane is in the {@code PICK} phase of a pour trip
      * @param pouring       the crane is in the {@code DROP} phase of a pour trip
      * @param phaseTicks    ticks the phase has run
+     * @param startTicks    the phase's ticks when the drawn transfer began: 0, or later for a pour whose preview came
+     *                      late ({@link #startsPourLate}); the transfer still ends with the phase
      * @param transferTicks ticks a transfer takes; 0 or less shows the end at once
      * @param partialTick   the frame's share of the next tick, 0..1
      * @return the amount, clamped to {@code 0..}{@link TankTrip#CRANE_TANK_MB}
      */
     public static int shownMb(int savedMb, int jobMb, boolean pumping, boolean pouring, int phaseTicks,
-            int transferTicks, float partialTick) {
+            int startTicks, int transferTicks, float partialTick) {
         double shown = savedMb;
         if (pumping != pouring) {
-            double progress = transferTicks <= 0 ? 1.0
-                    : Math.max(0.0, Math.min(1.0, (phaseTicks + (double) partialTick) / transferTicks));
+            int start = Math.max(0, startTicks);
+            int span = transferTicks - start;
+            double progress = span <= 0 ? 1.0
+                    : Math.max(0.0, Math.min(1.0, (phaseTicks - start + (double) partialTick) / span));
             shown += (pumping ? 1.0 : -1.0) * jobMb * progress;
         }
         return (int) Math.max(0L, Math.min(TankTrip.CRANE_TANK_MB, Math.round(shown)));

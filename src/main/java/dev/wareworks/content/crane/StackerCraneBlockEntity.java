@@ -346,6 +346,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     /** Client: the synced {@code CraneExecution#pourPreviewMb}, or {@link TankFillAnimation#UNKNOWN_ROOM}. */
     private int clientPourPreviewMb = TankFillAnimation.UNKNOWN_ROOM;
     /**
+     * Client: the phase's ticks when the drawn transfer began, 0 unless a pour's preview came after its phase
+     * ({@link TankFillAnimation#startsPourLate}). Reset with the phase clock. Never saved.
+     */
+    private int clientTransferStartTicks;
+    /**
      * Client: how far the machine has really travelled through the world since it was loaded, in blocks. Purely
      * visual — never saved, never synced — and the only thing that can turn the wheels correctly now that
      * {@link CranePose#x()} restarts at 0 on every aisle the crane hands over to (ADR-033).
@@ -2052,6 +2057,14 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         return (int) Math.max(0L, Math.min(Integer.MAX_VALUE, level.getGameTime() - clientPhaseSince));
     }
 
+    /**
+     * Client: the phase's ticks when the drawn transfer began (0, or later for a pour whose preview came late), for
+     * {@code TankFillAnimation#shownMb}.
+     */
+    public int clientTransferStartTicks() {
+        return clientTransferStartTicks;
+    }
+
     /** Whether the tank, rather than the beacon, comes out first: it is fitted and was fitted last (or alone). */
     boolean tankComesOutFirst() {
         return hasTank() && (tankFittedLast || beacon.isEmpty());
@@ -2288,10 +2301,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         clientPourPreviewMb = tag.contains(POUR_PREVIEW_TAG, Tag.TAG_INT)
                 ? Math.max(0, tag.getInt(POUR_PREVIEW_TAG)) : TankFillAnimation.UNKNOWN_ROOM;
         readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG));
-        // A pour's preview that comes a tick after its phase starts the pour from where the level stands.
-        if (TankFillAnimation.restartsPourClock(craneState.phase() == CranePhase.DROP, previousPourPreview,
+        // A pour's preview that comes after its phase started runs the pour from where the level stands over the ticks
+        // the phase has left, so the level ends where the server's pour at the phase's end leaves it.
+        if (TankFillAnimation.startsPourLate(craneState.phase() == CranePhase.DROP, previousPourPreview,
                 clientPourPreviewMb))
-            clientPhaseSince = level == null ? 0L : level.getGameTime();
+            clientTransferStartTicks = clientPhaseTicks();
         goggleInfo = CraneGoggleInfo.read(tag.getCompound(GOGGLE_TAG));
         observedJoin = DockJoinStatus.read(tag.getCompound(GOGGLE_TAG).getCompound(JOIN_TAG)).orElse(null);
         if (!geometry().equals(before) || !Objects.equals(networkBefore, warehouseNetwork)
@@ -2306,8 +2320,10 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      */
     private void readClientCrane(CompoundTag syncTag) {
         CraneState<ItemKey, RackPosition> synced = CranePersistence.readSync(syncTag, restingYaw());
-        if (!clientSynced || synced.phase() != craneState.phase())
+        if (!clientSynced || synced.phase() != craneState.phase()) {
             clientPhaseSince = level == null ? 0L : level.getGameTime();
+            clientTransferStartTicks = 0;
+        }
         CranePose own = craneState.pose();
         if (!clientSynced || CraneResync.diverges(own, synced.pose(), currentSpeeds())) {
             craneState = synced;
