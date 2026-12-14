@@ -516,8 +516,21 @@ final class CraneDispatch {
                 free.add(freeCrane(layout, crane));
         }
         // Fluid in a free crane's tank that no trip owns goes back into a bay before the crane takes other work.
-        free.removeIf(candidate -> returnTankFluid(level, layout, candidate.crane(), candidate.reach(),
-                candidate.speeds(), now));
+        // A crane that took a return trip is busy now: the reach of every crane after it is worked out again, so
+        // nobody is sent past it (§8.2).
+        boolean returned = false;
+        for (int i = 0; i < free.size(); ) {
+            FreeCrane candidate = returned ? freeCrane(layout, free.get(i).crane()) : free.get(i);
+            if (returnTankFluid(level, layout, candidate.crane(), candidate.reach(), candidate.speeds(), now)) {
+                free.remove(i);
+                returned = true;
+            } else {
+                free.set(i, candidate);
+                i++;
+            }
+        }
+        // tankReturnRetry only holds docks that are still cranes of this warehouse.
+        tankReturnRetry.keySet().removeIf(dock -> cranes.stream().noneMatch(crane -> crane.getBlockPos().equals(dock)));
         if (free.isEmpty())
             return;
         boolean retrieveOnly = isBackingOff(now);
@@ -538,8 +551,9 @@ final class CraneDispatch {
                 List<TransportJob<ItemKey, RackPosition>> working = warehouseJobs(traffic);
                 busyPorts = portsReceiving(level, layout, working);
                 // A crane that took a job in the last round is busy now, and nobody is sent past it (§8.2).
-                if (assigned)
+                if (assigned || returned)
                     free.replaceAll(candidate -> freeCrane(layout, candidate.crane()));
+                returned = false;
                 Planned planned = planOne(level, layout, now, free, withoutCollectedPorts(collectSources, working),
                         retrieveOnly, assigned, !working.isEmpty());
                 if (planned == Planned.NOTHING)
