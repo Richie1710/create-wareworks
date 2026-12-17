@@ -34,16 +34,17 @@ class InboundFluidTest {
     @Test
     void aReturnOfTheSameFluidTakesItsRoom() {
         InboundFluid<String, String> inbound = of(back("water_bucket", 750));
-        assertEquals(7250L, inbound.roomFor(BAY, "water", 8000L));
-        assertEquals(0L, inbound.roomFor(BAY, "water", 500L), "never negative");
-        assertEquals(8000L, inbound.roomFor("other", "water", 8000L), "another bay is untouched");
+        assertEquals(7250L, inbound.roomFor(BAY, true, "water", 8000L));
+        assertEquals(0L, inbound.roomFor(BAY, true, "water", 500L), "never negative");
+        assertEquals(8000L, inbound.roomFor("other", true, "water", 8000L), "another bay is untouched");
     }
 
     @Test
     void anEmptyBayBelongsToTheFluidOnItsWay() {
         InboundFluid<String, String> inbound = of(back("lava_bucket", 100));
-        assertEquals(0L, inbound.roomFor(BAY, "water", 8000L));
-        assertEquals(7900L, inbound.roomFor(BAY, "lava", 8000L));
+        assertEquals(0L, inbound.roomFor(BAY, true, "water", 8000L));
+        assertEquals(7900L, inbound.roomFor(BAY, true, "lava", 8000L));
+        assertEquals(5000L, inbound.roomFor(BAY, false, "water", 5000L), "a bay that got water meanwhile takes water");
     }
 
     @Test
@@ -51,14 +52,14 @@ class InboundFluidTest {
         InboundFluid<String, String> inbound = of(
                 TransportJob.store(UUID.randomUUID(), "input", BAY, "water_bucket", 3),
                 TransportJob.store(UUID.randomUUID(), "input", BAY, "stone", 64));
-        assertEquals(5000L, inbound.roomFor(BAY, "water", 8000L), "three buckets, and stone is no fluid");
+        assertEquals(5000L, inbound.roomFor(BAY, true, "water", 8000L), "three buckets, and stone is no fluid");
     }
 
     @Test
     void aPourToAStationTakesNoBaysRoom() {
         InboundFluid<String, String> inbound = of(TransportJob.pour(UUID.randomUUID(), BAY, "station", "water_bucket",
                 500, UUID.randomUUID()));
-        assertEquals(8000L, inbound.roomFor(BAY, "water", 8000L));
-        assertEquals(8000L, inbound.roomFor("station", "water", 8000L));
+        assertEquals(8000L, inbound.roomFor(BAY, true, "water", 8000L));
+        assertEquals(8000L, inbound.roomFor("station", true, "water", 8000L));
     }
 }

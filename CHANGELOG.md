@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   station's tank, before any crane trip, kept its Recipe Selector line, counted items of other orders as its own, ran on
   when its production chain failed and was shown with lost ingredients after a cancel. It now counts as started when a
   crane has brought something.
+- **A Recipe Selector station no longer gets stuck over fluid in its tank.** An order of a fluid-only recipe whose fluid
+  was already there could stop the order before it while waiting for its own turn, and neither timed out. The station
+  also no longer switches to another recipe while a crane is on its way with fluid for the current one.
 
 ## [0.31.0-beta] - 2026-12-17
 

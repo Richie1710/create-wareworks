@@ -260,10 +260,11 @@ final class CraneDispatch {
     /**
      * The jobs that may be bringing fluid into a bay (issue #72, {@link InboundFluid}), read from the cranes themselves so
      * a job given out or rerouted a moment ago counts. Left out are the pour being rerouted right now, whose own leftover
-     * must not take the room it is looking for, and the job of a crane that holds its load: it is on its way nowhere.
+     * must not take the room it is looking for, and the job of a crane that holds its load or is not loaded: it is on its
+     * way nowhere now, and is rerouted if its bay no longer takes the fluid.
      */
     List<TransportJob<ItemKey, RackPosition>> jobsOnTheirWay() {
-        List<TransportJob<ItemKey, RackPosition>> jobs = new ArrayList<>(rememberedJobsOfAbsentCranes());
+        List<TransportJob<ItemKey, RackPosition>> jobs = new ArrayList<>();
         for (StackerCraneBlockEntity crane : controller.cranes()) {
             if (crane.craneState().phase() != CranePhase.HOLDING)
                 crane.currentJob().filter(job -> !job.id().equals(reroutedPour)).ifPresent(jobs::add);

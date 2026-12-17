@@ -4607,7 +4607,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof FluidBayBlockEntity bay)
                     || bay.isRemoved())
                 continue;
-            long room = inbound.roomFor(rack, fluid,
+            long room = inbound.roomFor(rack, bay.millibuckets() <= 0, fluid,
                     bay.fill(fluid.toStack((int) Math.min(Integer.MAX_VALUE, bay.capacity())), true));
             if (room > 0)
                 bays.add(new PlannerInput.TankBay<>(rack, room));

@@ -396,17 +396,22 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      * other order such residue alone starts nothing, because no item has reached the machine.
      */
     public boolean machineMayWork() {
+        return handedOver() || PackageModeDrain.makeable(this) > 0L;
+    }
+
+    /** Whether a crane trip has handed anything over for this order ({@link SupplyLine#handedOver()}). */
+    public boolean handedOver() {
         for (SupplyLine<K> line : lines) {
             if (line.handedOver() > 0)
                 return true;
         }
-        return PackageModeDrain.makeable(this) > 0L;
+        return false;
     }
 
     /**
-     * The ingredients the screens show as being at the machine, and that ending this order would leave there: for an
-     * open order {@link #deliveredIngredients()}, 0 while its machine cannot have begun ({@link #machineMayWork()});
-     * for a finished one {@link #lostIngredients()}.
+     * The ingredients the screens show as being at the machine: for an open order {@link #deliveredIngredients()}, poured
+     * fluid included, and 0 exactly while its machine cannot have begun ({@link #machineMayWork()}), which is what
+     * decides whether a failing plan ends it. For a finished order it is {@link #lostIngredients()}, items only.
      */
     public int ingredientsAtMachine() {
         if (!isOpen())

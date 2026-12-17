@@ -60,15 +60,15 @@ public final class InboundFluid<F, L> {
 
     /**
      * What is left of {@code room}, the millibuckets of {@code fluid} that {@code bay} takes now, once everything on its
-     * way there has arrived: 0 while another fluid is on its way, because a bay that takes both now is empty and will
-     * hold the other one.
+     * way there has arrived. An {@code empty} bay has none while another fluid is on its way, because it will hold that
+     * one; a bay that already holds {@code fluid} never takes the other, whatever is on its way.
      */
-    public long roomFor(L bay, F fluid, long room) {
+    public long roomFor(L bay, boolean empty, F fluid, long room) {
         Map<F, Long> coming = inbound.get(Objects.requireNonNull(bay, "bay"));
         if (coming == null)
             return Math.max(0L, room);
         for (F other : coming.keySet()) {
-            if (!other.equals(fluid))
+            if (empty && !other.equals(fluid))
                 return 0L;
         }
         return Math.max(0L, room - coming.getOrDefault(fluid, 0L));

@@ -9880,7 +9880,10 @@ head (confuses census and goggles: dropped); **a job type of its own, the crane'
   still pour lines of that fluid, and is asked again after 100 ticks. Without it such fluid stayed for good and kept
   every other fluid's line from the crane. The room of a bay for such a trip, and for a rerouted pour, is what the
   bay takes now less what other cranes are bringing there (`InboundFluid`, issue #72), and an empty bay belongs to the
-  first fluid on its way to it; a crane that holds its load is on its way nowhere and claims nothing.
+  first fluid on its way to it; a crane that holds its load is on its way nowhere and claims nothing, nor does one whose
+  chunk is away. In the gate of ADR-085 a credited order is in the line only while the line is set to its result
+  (`SelectorGate#inLine`), so residue of a queued order never stops the head, and a pour on its way to the station
+  counts as inbound there, so the line never switches under it.
 * **D8 Pattern edits cancel after a grace.** An open order whose incomplete tank line needs a fluid that no pattern of
   its station names any more is cancelled only after **100 ticks** (`PATTERN_FLUID_GRACE_TICKS`), counted per station
   from the first edit that orphaned it, so clearing a fluid cell and setting it again does not lose the order. The
