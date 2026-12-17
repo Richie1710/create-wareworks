@@ -187,6 +187,7 @@ final class ControllerPersistence {
     private static final String FLUID = "Fluid";
     /** How a fluid line reaches its station (issue #70, ADR-093): {@code "TANK"} on a tank line only; absent is bucket. */
     private static final String ROUTE = "Route";
+    private static final String CREDITED = "Credited";
     private static final String REQUEST = "Request";
     /** Marks an order the warehouse started by itself to refill a stock rule (M15 part 2). */
     private static final String RESTOCK = "Restock";
@@ -628,7 +629,7 @@ final class ControllerPersistence {
      * ProductionOrders: [ { Id: UUID, Station: {X, Y, Side, B?}, Result: &lt;ItemKey&gt;, ResultAmount: int,
      *                       State: "WAITING_FOR_RESULT", Produced: long, StockSeen: long, Request?: UUID,
      *                       Promised: long, Restock?: boolean, Parent?: UUID,
-     *                       Lines: [ { Id: UUID, Item: &lt;ItemKey&gt;, Required: int, Delivered: int } ] } ]
+     *                       Lines: [ { Id: UUID, Item: &lt;ItemKey&gt;, Required: int, Delivered: int, Credited?: int } ] } ]
      * </pre>
      * <b>The deadline is deliberately not saved.</b> A world that was closed for an hour would otherwise time out
      * every order the moment it loads; a restored order starts its timeout over instead
@@ -677,6 +678,9 @@ final class ControllerPersistence {
                     // BUCKET, so a line never changes its route after it was created.
                     if (line.isTank())
                         lineTag.putString(ROUTE, FluidRoute.TANK.name());
+                    // Only where residue was credited (issue #72); an older save reads back as "all of it by crane".
+                    if (line.credited() > 0)
+                        lineTag.putInt(CREDITED, line.credited());
                     lines.add(lineTag);
                 }
                 if (!complete || lines.isEmpty())
@@ -763,7 +767,8 @@ final class ControllerPersistence {
             // A route only for a fluid line; a missing or unknown one is the bucket route of every older save.
             FluidRoute route = fluid.isPresent() && lineTag.contains(ROUTE, Tag.TAG_STRING)
                     ? FluidRoute.byName(lineTag.getString(ROUTE)).orElse(FluidRoute.BUCKET) : FluidRoute.BUCKET;
-            lines.add(new SupplyLine<>(lineTag.getUUID(ID), key.get(), required, delivered, choice, fluid, route));
+            lines.add(new SupplyLine<>(lineTag.getUUID(ID), key.get(), required, delivered, choice, fluid, route,
+                    route == FluidRoute.TANK ? Mth.clamp(lineTag.getInt(CREDITED), 0, delivered) : 0));
         }
         if (lines.isEmpty())
             return Optional.empty(); // an order without ingredients could never finish and promises nothing

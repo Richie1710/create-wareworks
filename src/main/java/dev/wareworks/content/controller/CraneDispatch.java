@@ -31,6 +31,7 @@ import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.crane.CranePhase;
 import dev.wareworks.core.crane.CranePose;
 import dev.wareworks.core.inventory.InventorySnapshot;
 import dev.wareworks.core.inventory.LocationCount;
@@ -204,6 +205,7 @@ final class CraneDispatch {
      * <b>other</b> failing inventory of this aisle for the rest of the controller's life.
      */
     private final LogThrottle planningFailures = new LogThrottle();
+    private final LogThrottle tankReturns = new LogThrottle();
     /**
      * Per dock: the game time before which a crane whose tank holds fluid no trip owns is not asked again for a tank
      * return trip, after no bay it reaches took the fluid (final review fix). Never saved.
@@ -226,6 +228,9 @@ final class CraneDispatch {
      * reroute. Not saved: after a rejoin that reroute asks afresh.
      */
     private final Map<UUID, RackPosition> refusedAtBay = new HashMap<>();
+    /** The pour {@link #planPourReroute} is looking for a bay for, only while it does ({@link #jobsOnTheirWay}). */
+    @Nullable
+    private UUID reroutedPour;
 
     /**
      * Items of {@code key} that jobs are bringing into storage locations that keep them as items (ADR-089 amendment),
@@ -250,6 +255,20 @@ final class CraneDispatch {
     /** The jobs the ledger holds reservations for (unmodifiable copy): the crane's current job, if any. */
     List<TransportJob<ItemKey, RackPosition>> trackedJobs() {
         return List.copyOf(tracked.values());
+    }
+
+    /**
+     * The jobs that may be bringing fluid into a bay (issue #72, {@link InboundFluid}), read from the cranes themselves so
+     * a job given out or rerouted a moment ago counts. Left out are the pour being rerouted right now, whose own leftover
+     * must not take the room it is looking for, and the job of a crane that holds its load: it is on its way nowhere.
+     */
+    List<TransportJob<ItemKey, RackPosition>> jobsOnTheirWay() {
+        List<TransportJob<ItemKey, RackPosition>> jobs = new ArrayList<>(rememberedJobsOfAbsentCranes());
+        for (StackerCraneBlockEntity crane : controller.cranes()) {
+            if (crane.craneState().phase() != CranePhase.HOLDING)
+                crane.currentJob().filter(job -> !job.id().equals(reroutedPour)).ifPresent(jobs::add);
+        }
+        return jobs;
     }
 
     /**
@@ -578,9 +597,11 @@ final class CraneDispatch {
      */
     private boolean returnTankFluid(Level level, WarehouseLayout layout, StackerCraneBlockEntity crane,
             Predicate<RackPosition> reach, CraneSpeeds speeds, long now) {
-        if (!crane.hasTank() || crane.tank().isEmpty())
-            return false;
         BlockPos dock = crane.getBlockPos().immutable();
+        if (!crane.hasTank() || crane.tank().isEmpty()) {
+            tankReturnRetry.remove(dock);
+            return false;
+        }
         Long retry = tankReturnRetry.get(dock);
         if (retry != null && now < retry)
             return false;
@@ -591,7 +612,7 @@ final class CraneDispatch {
         ItemKey key = bucket == net.minecraft.world.item.Items.AIR ? null : ItemKey.of(bucket);
         if (key == null || dev.wareworks.content.fluid.FluidContainers.contents(key)
                 .filter(contents -> contents.fluid().equals(fluid)).isEmpty()) {
-            tankReturnRetry.put(dock, now + TANK_RETURN_RETRY_TICKS);
+            retryTankReturn(dock, fluid, millibuckets, now);
             return false;
         }
         PlannerInput.TravelCost travel = travelCost(layout.routes(), speeds);
@@ -615,7 +636,7 @@ final class CraneDispatch {
             }
         }
         if (best == null || bestRoom < 1L) {
-            tankReturnRetry.put(dock, now + TANK_RETURN_RETRY_TICKS);
+            retryTankReturn(dock, fluid, millibuckets, now);
             return false;
         }
         tankReturnRetry.remove(dock);
@@ -628,9 +649,18 @@ final class CraneDispatch {
         }
         rememberJob(crane, job);
         controller.markChunkKeepDirty();
-        LOGGER.info("Stacker crane at {}: {} mB of {} in its tank belong to no trip; it takes {} mB back to the fluid bay "
-                + "at {}", dock, millibuckets, fluid, bestRoom, best);
+        if (tankReturns.tryLog(now))
+            LOGGER.info("Stacker crane at {}: {} mB of {} in its tank belong to no trip; it takes {} mB back to the fluid "
+                    + "bay at {}", dock, millibuckets, fluid, bestRoom, best);
         return true;
+    }
+
+    /** No bay takes the fluid in the tank of the crane at {@code dock} now: asked again later, logged the first time. */
+    private void retryTankReturn(BlockPos dock, FluidKey fluid, int millibuckets, long now) {
+        if (tankReturnRetry.put(dock, now + TANK_RETURN_RETRY_TICKS) == null)
+            LOGGER.info("Stacker crane at {}: {} mB of {} in its tank belong to no trip, and no fluid bay it reaches takes "
+                    + "them now; it keeps them and asks again every {} ticks", dock, millibuckets, fluid,
+                    TANK_RETURN_RETRY_TICKS);
     }
 
     /** What one round of {@link #planOne} achieved. */
@@ -1722,6 +1752,7 @@ final class CraneDispatch {
     private Optional<RerouteTarget<RackPosition>> planPourReroute(Level level, WarehouseLayout layout,
             StackerCraneBlockEntity dock, TransportJob<ItemKey, RackPosition> job,
             @Nullable RackPosition failedTarget, int millibuckets) {
+        reroutedPour = job.id();
         try {
             return planner.planPourReroute(input(level, layout, dock, List.of()).build(), job, failedTarget,
                     millibuckets);
@@ -1729,6 +1760,8 @@ final class CraneDispatch {
             if (planningFailures.tryLog(level.getGameTime()))
                 LOGGER.error("Warehouse controller at {} could not plan a reroute", controller.getBlockPos(), e);
             return Optional.empty();
+        } finally {
+            reroutedPour = null;
         }
     }
 

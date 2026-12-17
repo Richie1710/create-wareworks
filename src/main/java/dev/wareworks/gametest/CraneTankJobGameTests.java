@@ -628,6 +628,62 @@ public final class CraneTankJobGameTests {
     }
 
     /**
+     * Issue #72: two free cranes hold stray fluid, one lava and one water, and the one empty bay takes either. Only one of
+     * them gets a return trip to it, also in the dispatch that asks both; the other keeps its fluid and stays free, and
+     * takes it to a second bay as soon as there is one. No crane ever ends up holding. Fluid census exact on every tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void tworeturntripsnevershareanemptybay(GameTestHelper helper) {
+        MultiCraneGameTests.Line line = new MultiCraneGameTests.Line(3, 13);
+        BlockPos firstBay = line.rack(7, Side.LEFT);
+        BlockPos secondBay = line.rack(9, Side.LEFT);
+        Runnable[] place = new Runnable[2];
+        for (int i = 0; i < 2; i++) {
+            BlockPos pos = i == 0 ? firstBay : secondBay;
+            place[i] = () -> helper.setBlock(pos, WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                    .setValue(FluidBayBlock.FACING, MultiCraneGameTests.Line.away(Side.LEFT)));
+        }
+        place[0].run();
+        MultiCraneGameTests.build(helper, line, true);
+        if (!MultiCraneGameTests.severalCranes()) {
+            MultiCraneGameTests.assertLegacy(helper, line);
+            return;
+        }
+        StackerCraneBlockEntity one = MultiCraneGameTests.crane(helper, line.dock());
+        StackerCraneBlockEntity two = MultiCraneGameTests.crane(helper, line.memberDock());
+        Census census = Census.watch(helper, false);
+        helper.onEachTick(() -> {
+            Set<RackPosition> targets = new HashSet<>();
+            for (StackerCraneBlockEntity crane : List.of(one, two)) {
+                helper.assertFalse(crane.craneState().phase() == CranePhase.HOLDING, "no crane is left holding");
+                crane.currentJob().filter(job -> job.type() == JobType.POUR).ifPresent(job -> helper.assertTrue(
+                        targets.add(job.target()), "two return trips to one bay: " + job));
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> MultiCraneGameTests.assertReady(helper, line))
+                .thenExecute(() -> {
+                    for (StackerCraneBlockEntity crane : List.of(one, two))
+                        crane.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    one.setTankContent(Optional.of(LAVA), TRIP_MB);
+                    two.setTankContent(Optional.of(WATER), TRIP_MB);
+                    census.start();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(CraneTankPlanGameTests.bayEntity(helper, firstBay)
+                        .millibuckets(), TRIP_MB, "the first bay took one crane's fluid"))
+                .thenExecuteAfter(40, () -> {
+                    helper.assertTrue(one.tank().isEmpty() != two.tank().isEmpty(), "the other crane kept its own");
+                    place[1].run();
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(one.tank().isEmpty() && two.tank().isEmpty(), "both tanks are empty");
+                    helper.assertValueEqual(CraneTankPlanGameTests.bayEntity(helper, secondBay).millibuckets(), TRIP_MB,
+                            "the second bay took the other fluid");
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Two tank cranes on one line, the one beside the bay holding 100 mB of lava: the water line is served by the clean
      * crane only, and the lava crane is never given a pour (no zero picks). Item and fluid census exact on every tick.
      */

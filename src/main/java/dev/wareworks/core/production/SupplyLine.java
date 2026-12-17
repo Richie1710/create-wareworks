@@ -34,10 +34,13 @@ import dev.wareworks.core.warehouse.FluidRoute;
  *                  for good: {@link FluidRoute#BUCKET} counts {@code required}/{@code delivered} in filled containers,
  *                  {@link FluidRoute#TANK} in millibuckets poured from a crane's tank. Always BUCKET for an item line
  *                  and for every line saved before ADR-093
+ * @param credited  the part of {@code delivered} no crane trip brought (issue #72): fluid that already stood in the
+ *                  station's compartment when the order was created, {@code 0..delivered}. Always 0 for a line that does
+ *                  not go by tank, and for a line saved before issue #72
  * @param <K>       item key type
  */
 public record SupplyLine<K>(UUID id, K key, int required, int delivered, Optional<K> choice, Optional<String> fluid,
-                            FluidRoute route) {
+                            FluidRoute route, int credited) {
     public SupplyLine {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(key, "key");
@@ -50,6 +53,16 @@ public record SupplyLine<K>(UUID id, K key, int required, int delivered, Optiona
             throw new IllegalArgumentException("required must be at least 1: " + required);
         if (delivered < 0 || delivered > required)
             throw new IllegalArgumentException("delivered must be within 0.." + required + ": " + delivered);
+        if (credited < 0 || credited > delivered)
+            throw new IllegalArgumentException("credited must be within 0.." + delivered + ": " + credited);
+        if (credited > 0 && route != FluidRoute.TANK)
+            throw new IllegalArgumentException("only a tank line is credited with residue");
+    }
+
+    /** A line that was credited with nothing: everything delivered came by crane. */
+    public SupplyLine(UUID id, K key, int required, int delivered, Optional<K> choice, Optional<String> fluid,
+            FluidRoute route) {
+        this(id, key, required, delivered, choice, fluid, route, 0);
     }
 
     /** A line that goes by bucket if it is a fluid line: what every line was before ADR-093. */
@@ -82,6 +95,11 @@ public record SupplyLine<K>(UUID id, K key, int required, int delivered, Optiona
         return new SupplyLine<>(id, key, required, 0);
     }
 
+    /** What crane trips really brought to the station: {@link #delivered()} without the {@link #credited()} residue. */
+    public int handedOver() {
+        return delivered - credited;
+    }
+
     /** Items still to deliver. */
     public int remaining() {
         return required - delivered;
@@ -102,6 +120,21 @@ public record SupplyLine<K>(UUID id, K key, int required, int delivered, Optiona
         if (amount < 0)
             throw new IllegalArgumentException("amount must not be negative: " + amount);
         int counted = Math.min(amount, remaining());
-        return counted == 0 ? this : new SupplyLine<>(id, key, required, delivered + counted, choice, fluid, route);
+        return counted == 0 ? this
+                : new SupplyLine<>(id, key, required, delivered + counted, choice, fluid, route, credited);
+    }
+
+    /**
+     * This tank line with {@code amount} millibuckets that already stood in the station's compartment (issue #72): they
+     * count as delivered, at most up to what is still needed, but not as handed over by a trip.
+     *
+     * @throws IllegalArgumentException if {@code amount < 0}, or if the line does not go by tank
+     */
+    public SupplyLine<K> withCredited(int amount) {
+        if (amount < 0)
+            throw new IllegalArgumentException("amount must not be negative: " + amount);
+        int counted = Math.min(amount, remaining());
+        return counted == 0 ? this
+                : new SupplyLine<>(id, key, required, delivered + counted, choice, fluid, route, credited + counted);
     }
 }

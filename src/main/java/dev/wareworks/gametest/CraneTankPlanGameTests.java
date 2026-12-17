@@ -798,6 +798,8 @@ public final class CraneTankPlanGameTests {
                     helper.assertValueEqual(water.route(), FluidRoute.TANK, "a tank line");
                     helper.assertValueEqual(water.required(), 750, "of 750 mB");
                     helper.assertValueEqual(water.delivered(), 500, "the residue is used first");
+                    helper.assertValueEqual(water.credited(), 500, "and no trip brought it");
+                    helper.assertFalse(onlyOrder(helper, aisle).machineMayWork(), "so the order has not begun");
                 })
                 .thenWaitUntil(() -> helper.assertFalse(jobs.pours().isEmpty(), "the rest is poured"))
                 .thenExecute(() -> helper.assertTrue(jobs.pours().stream().allMatch(job -> job.plannedAmount() == 250),
@@ -860,6 +862,7 @@ public final class CraneTankPlanGameTests {
                     helper.assertValueEqual(loaded.route(), FluidRoute.TANK, "the route");
                     helper.assertValueEqual(loaded.required(), 750, "the millibuckets");
                     helper.assertValueEqual(loaded.delivered(), 100, "what was delivered");
+                    helper.assertValueEqual(loaded.credited(), 100, "all of it residue");
                     helper.assertValueEqual(loaded, live, "the whole line");
                     // A save from before ADR-093 has no route: the same line reads back as a bucket line.
                     tag.getList("ProductionOrders", net.minecraft.nbt.Tag.TAG_COMPOUND).getCompound(0)

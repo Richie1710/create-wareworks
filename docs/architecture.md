@@ -9868,12 +9868,19 @@ head (confuses census and goggles: dropped); **a job type of its own, the crane'
   (`planPourReroute`); with none the crane holds the fluid and its lamp turns red by ADR-092 D3. A line credited with
   residue had nothing handed over: a tank line never counts towards an order's lost ingredients
   (`ProductionOrder#lostIngredients`), so cancelling such an order trips no safety stop, and the ingredient sums the
-  goggles and screens show count a tank line as `ceil(mB / 1000)` like D10. Fluid in a **free crane's** tank that no
-  trip owns (a tank item fitted with fluid in it) goes back first: the dispatch gives that crane a **tank return trip**
+  goggles and screens show count a tank line as `ceil(mB / 1000)` like D10. The credited part is kept on the line
+  (`SupplyLine#credited`, saved, issue #72), and whether an order has begun asks what a trip handed over
+  (`ProductionOrder#machineMayWork`): a Recipe Selector order is not engaged, a restock or step order counts no
+  arrivals, and a failing plan cancels rather than detaches while only residue is there. The exception is an order whose
+  ingredients are all fluids: residue that pays for some result feeds its machine without a trip. Fluid in a
+  **free crane's** tank that no trip owns (a tank item fitted with fluid in it) goes back first: the dispatch gives
+  that crane a **tank return trip**
   (`TransportJob#tankReturn`, a `POUR` to a bay that takes on the tank's fluid at its pick and pumps nothing) to the
   nearest bay it reaches with room for all of it, else the one with the most room; with none it keeps the fluid, may
   still pour lines of that fluid, and is asked again after 100 ticks. Without it such fluid stayed for good and kept
-  every other fluid's line from the crane.
+  every other fluid's line from the crane. The room of a bay for such a trip, and for a rerouted pour, is what the
+  bay takes now less what other cranes are bringing there (`InboundFluid`, issue #72), and an empty bay belongs to the
+  first fluid on its way to it; a crane that holds its load is on its way nowhere and claims nothing.
 * **D8 Pattern edits cancel after a grace.** An open order whose incomplete tank line needs a fluid that no pattern of
   its station names any more is cancelled only after **100 ticks** (`PATTERN_FLUID_GRACE_TICKS`), counted per station
   from the first edit that orphaned it, so clearing a fluid cell and setting it again does not lose the order. The
