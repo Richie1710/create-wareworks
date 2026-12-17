@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0-beta] - 2026-12-17
+
 ### Added
 
 - **Crane Fluid Tank: fluid ingredients without buckets
@@ -26,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line shows "Pouring". A crane without a tank, terminal fluid orders, the Ender Recipe Selector and the Stock Keeper
   work as before (fluid patterns are still not restocked automatically). Recipe: a Create Fluid Tank, a Mechanical Pump
   and two Fluid Pipes. A Ponder scene shows it, and the fluid pattern scene now starts with the short layout.
+
+### Changed
+
+- **Server and players have to update together**: the new item changes what a client has to know, so a 0.30 client
+  cannot join a 0.31 server and the other way round.
 
 ## [0.30.0-beta] - 2026-12-14
 
@@ -1975,7 +1982,8 @@ First public alpha. Please back up your world before trying it.
 - Production station: patterns deliver ingredients to your own Create machines and collect the result
 - Ponder scenes, English and German translations
 
-[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.30.0-beta...HEAD
+[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.31.0-beta...HEAD
+[0.31.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.30.0-beta...v0.31.0-beta
 [0.30.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.29.0-beta...v0.30.0-beta
 [0.29.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.28.1-beta...v0.29.0-beta
 [0.28.1-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.28.0-beta...v0.28.1-beta
