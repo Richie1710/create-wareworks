@@ -14,6 +14,8 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 
+import dev.wareworks.core.warehouse.FluidRoute;
+
 /**
  * The one scheduling rule of a Recipe Selector station (ADR-085, design §5.2): one result in the line, a switch only
  * when it is drained, FIFO between results, and deadlines that run only where something physical is awaited.
@@ -215,6 +217,34 @@ class SelectorGateTest {
                         true, true));
         assertEquals(Optional.of(STAIRS), firstSwitch.switchTo(), "arming is what a switch does, so it may start one");
         assertEquals(SelectorWait.SWITCHING, firstSwitch.waitOf(stairs.id()));
+    }
+
+    /**
+     * Issue #72: an order of fluid only whose fluid already stood in the station's tank is served from the start, but it
+     * has not had its turn. It must neither stop the head of another result nor take the line without a switch.
+     */
+    @Test
+    void residueOfAQueuedOrderNeverHoldsTheLine() {
+        ProductionOrder<String, String> bars = ProductionOrder.start(UUID.randomUUID(), STATION,
+                new ProductionPattern<>(List.of(), new ProductionEntry<>(WALL, 1), Set.of(),
+                        List.of(new FluidCell("minecraft:lava", 1000))), 1,
+                List.of(NodeLine.fluid("lava_bucket", 1000L, "minecraft:lava", FluidRoute.TANK)), lineIds, START,
+                TIMEOUT, 0L, null, 0L).withSelector(RETURN, 1);
+        ProductionOrder<String, String> served = bars.withCredited(bars.lines().getFirst().id(), 1000, START, TIMEOUT);
+        assertEquals(ProductionOrderState.DELIVERED, served.state());
+        ProductionOrder<String, String> slab = order(SLAB, 2);
+
+        SelectorGate.Decision<String> running = decide(List.of(slab, served), local(Optional.of(SLAB)));
+        assertEquals(Set.of(slab.id()), running.admitted(), "the head fetches");
+        assertEquals(SelectorWait.BEHIND, running.waitOf(served.id()));
+        assertEquals(Optional.of(SLAB), decide(List.of(slab, served), local(Optional.of(STAIRS))).switchTo(),
+                "and the line switches to the head");
+        assertEquals(Optional.of(SLAB), decide(List.of(slab, served), local(Optional.empty())).switchTo());
+
+        assertEquals(Optional.of(WALL), decide(List.of(served), local(Optional.of(SLAB))).switchTo(), "then its turn");
+        SelectorGate.Decision<String> own = decide(List.of(slab, served), local(Optional.of(WALL)));
+        assertEquals(Set.of(served.id()), own.admitted(), "on its own line it is in the machine and keeps it");
+        assertEquals(SelectorWait.LINE_BUSY, own.waitOf(slab.id()));
     }
 
     @Test

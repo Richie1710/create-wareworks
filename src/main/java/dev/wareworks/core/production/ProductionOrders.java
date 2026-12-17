@@ -522,7 +522,7 @@ public final class ProductionOrders<K, L> {
      * <b>Cancel downward only what has cost nothing.</b> Every other open order of the plan — the descendants of the
      * failing order and the other branches of its plan — is judged on its own:
      * <ul>
-     * <li>nothing delivered → <b>cancelled</b>. The crane aborts before the pick or reroutes what it already holds back
+     * <li>nothing handed over ({@link ProductionOrder#machineMayWork()}) → <b>cancelled</b>. The crane aborts before the pick or reroutes what it already holds back
      * into storage, and the ingredients it still promised are free again;</li>
      * <li>ingredients already at a machine → <b>detached</b> ({@link ProductionOrder#withoutParentLine()}) and left
      * running. Those items are in the machine and nothing takes them back out, so letting the order finish turns them
@@ -546,7 +546,7 @@ public final class ProductionOrders<K, L> {
         for (ProductionOrder<K, L> member : plan) {
             if (member.id().equals(nodeId) || !member.isOpen())
                 continue;
-            if (ancestors.contains(member.id()) || member.deliveredIngredients() == 0) {
+            if (ancestors.contains(member.id()) || !member.machineMayWork()) {
                 Optional<ProductionOrder<K, L>> ended = cancel(member.id(), now);
                 if (ended.isPresent() && ended.get().isOpen()) {
                     // A Recipe Selector order that had handed something over is trimmed, not ended (ADR-085): it runs
@@ -908,7 +908,7 @@ public final class ProductionOrders<K, L> {
      * What "ended" means follows the same rule as a failing plan, so nothing is lost that has not been lost already
      * ({@code docs/warehouse-system.md} §3.5.4):
      * <ul>
-     * <li>nothing delivered yet → <b>cancelled</b>. It cost nothing, and cancelling frees the ingredients it still
+     * <li>nothing handed over yet ({@link ProductionOrder#machineMayWork()}) → <b>cancelled</b>. It cost nothing, and cancelling frees the ingredients it still
      * promised;</li>
      * <li>ingredients already at the machine → <b>detached</b> and left running. Those items are in the machine and
      * nothing takes them back out, so the product comes back and lands in stock as items the player keeps.</li>
@@ -931,9 +931,9 @@ public final class ProductionOrders<K, L> {
         for (ProductionOrder<K, L> order : List.copyOf(orders.values())) {
             if (!order.isOpen() || !order.isStep() || planOfIsIntact(order))
                 continue;
-            Optional<ProductionOrder<K, L>> ended = order.deliveredIngredients() == 0
-                    ? cancel(order.id(), now)
-                    : detach(order.id());
+            Optional<ProductionOrder<K, L>> ended = order.machineMayWork()
+                    ? detach(order.id())
+                    : cancel(order.id(), now);
             ended.ifPresent(changed::add);
         }
         return List.copyOf(changed);

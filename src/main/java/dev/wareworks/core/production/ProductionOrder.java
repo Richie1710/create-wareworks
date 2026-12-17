@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -378,14 +379,44 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
     }
 
     /**
-     * Whether this order has <b>handed something over</b> to its line (ADR-085): the crane dropped an ingredient at
-     * the station, or the order got past waiting for its ingredients. An engaged order's ingredients may be in the
+     * Whether this order has <b>something in its line</b> (ADR-085): its machine may be at work
+     * ({@link #machineMayWork()}), or the order got past waiting for its ingredients. An engaged order's ingredients may be in the
      * station, its Packager, a box on the way or the machine, which is why a Recipe Selector never switches the line to
      * another result while one is open, and why cancelling one trims it instead of ending it
      * ({@link #trimmedToDelivered}). A finished order is engaged only if something was delivered.
      */
     public boolean engaged() {
-        return deliveredIngredients() > 0 || (isOpen() && state != ProductionOrderState.WAITING_FOR_INGREDIENTS);
+        return machineMayWork() || (isOpen() && state != ProductionOrderState.WAITING_FOR_INGREDIENTS);
+    }
+
+    /**
+     * Whether the machine behind the station may have begun on this order (issue #72): a crane trip handed something
+     * over, or what is there pays for some of the result without one. The second half only ever holds for an order whose
+     * ingredients are all fluids that already stood in the station's compartment ({@link SupplyLine#credited()}); for any
+     * other order such residue alone starts nothing, because no item has reached the machine.
+     */
+    public boolean machineMayWork() {
+        return handedOver() || PackageModeDrain.makeable(this) > 0L;
+    }
+
+    /** Whether a crane trip has handed anything over for this order ({@link SupplyLine#handedOver()}). */
+    public boolean handedOver() {
+        for (SupplyLine<K> line : lines) {
+            if (line.handedOver() > 0)
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * The ingredients the screens show as being at the machine: for an open order {@link #deliveredIngredients()}, poured
+     * fluid included, and 0 exactly while its machine cannot have begun ({@link #machineMayWork()}), which is what
+     * decides whether a failing plan ends it. For a finished order it is {@link #lostIngredients()}, items only.
+     */
+    public int ingredientsAtMachine() {
+        if (!isOpen())
+            return lostIngredients();
+        return machineMayWork() ? deliveredIngredients() : 0;
     }
 
     /**
@@ -393,7 +424,8 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      * automatic order must have been given something first.
      * <p>
      * The gate is the mirror image of {@link #endedWithLostIngredients()}. A machine cannot have made anything before
-     * the crane dropped an ingredient at it, so an automatic order with nothing delivered can only be completed by
+     * the crane dropped an ingredient at it ({@link #machineMayWork()}, which also knows the one exception: fluid that
+     * already stood in the station's tank), so an automatic order with nothing handed over can only be completed by
      * somebody else's items — and it is exactly the order that has delivered nothing which must be allowed to time out
      * without pausing anything.
      * <p>
@@ -403,7 +435,7 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      * the next machine on no evidence at all.
      */
     public boolean countsArrivals() {
-        return isOpen() && (countsStockLevels() || deliveredIngredients() > 0);
+        return isOpen() && (countsStockLevels() || machineMayWork());
     }
 
     /**
@@ -492,7 +524,9 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
     }
 
     /**
-     * Items the crane already dropped into the production station, over all ingredients.
+     * Ingredients already at the production station, over all lines: what the crane dropped there, and fluid a tank line
+     * was credited with because it already stood in the station's compartment ({@link SupplyLine#credited()}). Whether
+     * the order has begun is {@link #machineMayWork()}, never this number (issue #72).
      * <p>
      * This is the number the "cannot be undone" boundary is about ({@code docs/warehouse-system.md} §3.5): a cancelled
      * or timed-out order with a positive count left those items at the machine, and nothing takes them back out of it.
@@ -572,13 +606,27 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      * ({@code docs/warehouse-system.md} §3.5.4).
      */
     public ProductionOrder<K, L> withDelivered(UUID lineId, int amount, long now, long timeoutTicks) {
+        return withLine(lineId, amount, line -> line.withDelivered(amount), now, timeoutTicks);
+    }
+
+    /**
+     * This order with {@code amount} millibuckets on tank line {@code lineId} that already stood in its station's
+     * compartment (issue #72): delivered, as with {@link #withDelivered}, but handed over by no trip, so on its own it
+     * does not begin the order ({@link #machineMayWork()}).
+     */
+    public ProductionOrder<K, L> withCredited(UUID lineId, int amount, long now, long timeoutTicks) {
+        return withLine(lineId, amount, line -> line.withCredited(amount), now, timeoutTicks);
+    }
+
+    private ProductionOrder<K, L> withLine(UUID lineId, int amount, UnaryOperator<SupplyLine<K>> change, long now,
+            long timeoutTicks) {
         Objects.requireNonNull(lineId, "lineId");
         if (amount <= 0)
             return this;
         List<SupplyLine<K>> updated = new ArrayList<>(lines.size());
         boolean changed = false;
         for (SupplyLine<K> line : lines) {
-            SupplyLine<K> next = line.id().equals(lineId) ? line.withDelivered(amount) : line;
+            SupplyLine<K> next = line.id().equals(lineId) ? change.apply(line) : line;
             changed |= next != line;
             updated.add(next);
         }
@@ -735,7 +783,7 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
             // fullRuns > 0 means every line delivered something, so required stays at least 1.
             trimmed.add(line.isComplete() ? line
                     : new SupplyLine<>(line.id(), line.key(), line.delivered(), line.delivered(), line.choice(),
-                            line.fluid(), line.route()));
+                            line.fluid(), line.route(), line.credited()));
         }
         int runs = (int) fullRuns;
         int amount = (int) Math.max(1L, Math.min(resultAmount, (long) resultAmount * runs / selectorRuns));

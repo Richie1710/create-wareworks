@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Two cranes no longer take leftover fluid to the same Fluid Bay**
+  ([#72](https://github.com/Richie1710/create-wareworks/issues/72)). A crane that brings back the fluid in its tank now
+  counts what other cranes are already bringing to a bay, buckets included, and leaves an empty bay to the first fluid
+  on its way there. Before, the second crane made an extra trip or stood waiting with its fluid.
+- **Leftover fluid in a production station no longer makes a new order look started**
+  ([#72](https://github.com/Richie1710/create-wareworks/issues/72)). An order that only used what was left in the
+  station's tank, before any crane trip, kept its Recipe Selector line, counted items of other orders as its own, ran on
+  when its production chain failed and was shown with lost ingredients after a cancel. It now counts as started when a
+  crane has brought something.
+- **A Recipe Selector station no longer gets stuck over fluid in its tank.** An order of a fluid-only recipe whose fluid
+  was already there could stop the order before it while waiting for its own turn, and neither timed out. The station
+  also no longer switches to another recipe while a crane is on its way with fluid for the current one.
+
 ## [0.31.0-beta] - 2026-12-17
 
 ### Added

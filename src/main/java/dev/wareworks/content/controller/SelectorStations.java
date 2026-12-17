@@ -634,7 +634,10 @@ final class SelectorStations {
         SelectorGate.StationFacts<ItemKey> facts = new SelectorGate.StationFacts<>(mode, station.selection(),
                 mode != SelectorMode.LOCAL || station.selectorArmed(), fault,
                 station.selectorHold().isPresent() || pendingHolds.containsKey(rack), station.selectorProbeOrder(),
-                station.bufferIsEmpty(), controller.reservations().reservedInbound(rack) == 0L,
+                station.bufferIsEmpty(),
+                // A pour books no items, so the reservations do not know it (issue #72).
+                controller.reservations().reservedInbound(rack) == 0L
+                        && controller.pourLedger().inboundFluids(rack).isEmpty(),
                 !slips || PackageHandover.packagersIdle(level, packagers));
         SelectorGate.Decision<ItemKey> decision = SelectorGate.decide(open, orders::hasOpenChildren, facts);
         containers.removeAll(expected);

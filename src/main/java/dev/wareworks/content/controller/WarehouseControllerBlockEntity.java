@@ -2670,7 +2670,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             SelectorWait selectorWait = waiting ? SelectorWait.NONE : waitsForSelector(order);
             views.add(new ProductionScreenState.OrderView(order.id(), order.state(), order.result(),
                     order.resultAmount(), order.produced(), order.outstandingIngredients(),
-                    order.deliveredIngredients(), plan, depth, stationAddress(order.station()), waiting, uses,
+                    order.ingredientsAtMachine(), plan, depth, stationAddress(order.station()), waiting, uses,
                     usesMore, selectorWait, selectorWaitItem(order, selectorWait)));
         }
         return List.copyOf(views);
@@ -4587,12 +4587,17 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * The bays a pour's leftover {@code fluid} may be pumped back into (issue #70, ADR-093): every loaded fluid bay of this
      * warehouse that holds the fluid, or is empty and accepts it by its filter, each with the room it takes of it now (the
-     * bay's own fill, simulated). In storage order; a walk over the storage locations, asked only by a pour reroute.
+     * bay's own fill, simulated) less what is already on its way there (issue #72, {@link InboundFluid}): another crane's
+     * leftover, or a filled container being stored. An empty bay another fluid is on its way to is left out, because it
+     * will hold that fluid when the crane arrives. In storage order; a walk over the storage locations, asked only by a
+     * pour reroute and a tank return trip.
      */
     List<PlannerInput.TankBay<RackPosition>> tankReturnBays(FluidKey fluid) {
         Objects.requireNonNull(fluid, "fluid");
         if (level == null || level.isClientSide || layout == null)
             return List.of();
+        InboundFluid<FluidKey, RackPosition> inbound = InboundFluid.of(dispatch.jobsOnTheirWay(), key -> FluidContainers
+                .contents(key).map(held -> new InboundFluid.Contents<>(held.fluid(), held.millibuckets())));
         List<PlannerInput.TankBay<RackPosition>> bays = new ArrayList<>();
         for (LocationRecord record : storageLocations()) {
             RackPosition rack = record.position();
@@ -4602,7 +4607,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof FluidBayBlockEntity bay)
                     || bay.isRemoved())
                 continue;
-            int room = bay.fill(fluid.toStack((int) Math.min(Integer.MAX_VALUE, bay.capacity())), true);
+            long room = inbound.roomFor(rack, bay.millibuckets() <= 0, fluid,
+                    bay.fill(fluid.toStack((int) Math.min(Integer.MAX_VALUE, bay.capacity())), true));
             if (room > 0)
                 bays.add(new PlannerInput.TankBay<>(rack, room));
         }
@@ -4715,7 +4721,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (credit <= 0)
                 continue;
             credited.merge(fluid.get(), (long) credit, Long::sum);
-            result = result.withDelivered(line.id(), credit, now, timeout);
+            result = result.withCredited(line.id(), credit, now, timeout);
         }
         return result;
     }

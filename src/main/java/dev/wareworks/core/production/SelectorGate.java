@@ -20,8 +20,8 @@ import java.util.function.Predicate;
  * <b>One result in the line.</b> A selector station's buffer, Packagers, boxes on the way and machine never hold
  * ingredients of two different results (design I2). The gate keeps that where items enter the line, in the crane's
  * supply needs: only orders of the current {@linkplain StationFacts#selection() selection} are admitted, and the line
- * switches to another result only when no order of any other result has handed something over
- * ({@link ProductionOrder#engaged()}), the station's buffer is empty, no crane trip is inbound and, in slip mode, the
+ * switches to another result only when no order of any other result has something in the line
+ * ({@link #inLine}), the station's buffer is empty, no crane trip is inbound and, in slip mode, the
  * Packagers are idle (design I3). Same-result orders next to each other in creation order run together; a result
  * further back waits its turn (FIFO), and an engaged order of the selection keeps its lane even when an older order
  * becomes the head.
@@ -179,12 +179,12 @@ public final class SelectorGate {
                 prefix &= same;
                 // Sticky: an engaged order of the selection finishes its lane; FIFO: same-result neighbours of the head
                 // run together.
-                if (same && (order.engaged() || prefix))
+                if (same && (inLine(order, selection) || prefix))
                     runSet.add(order);
             }
             // Never start a newcomer while another result is in the line.
-            if (engagedOther(open, selected))
-                runSet.removeIf(order -> !order.engaged());
+            if (engagedOther(open, selected, selection))
+                runSet.removeIf(order -> !inLine(order, selection));
         }
 
         // 2. A switch to the head's result.
@@ -194,7 +194,7 @@ public final class SelectorGate {
         if (switchDue) {
             Optional<SelectorWait> otherFault = fault
                     .filter(wait -> wait != SelectorWait.MACHINE_BUSY && wait != SelectorWait.ARMING);
-            if (engagedOther(open, head.result())) {
+            if (engagedOther(open, head.result(), selection)) {
                 headWait = SelectorWait.LINE_BUSY;
             } else if (!facts.bufferEmpty()) {
                 headWait = SelectorWait.BUFFER_NOT_EMPTY;
@@ -218,7 +218,8 @@ public final class SelectorGate {
         for (ProductionOrder<K, L> order : runSet) {
             if (stopping.isPresent()) {
                 waits.put(order.id(), stopping.get());
-            } else if (probe.isPresent() && !probe.get().equals(order.id()) && !order.engaged()) {
+            } else if (probe.isPresent() && !probe.get().equals(order.id())
+                    && !inLine(order, selection)) {
                 waits.put(order.id(), SelectorWait.PROBE_BEHIND);
             } else {
                 admitted.add(order.id());
@@ -242,7 +243,7 @@ public final class SelectorGate {
             SelectorWait wait = waits.get(order.id());
             if (wait == null || admitted.contains(order.id()))
                 continue;
-            if (wait.queues() || order != head || order.engaged())
+            if (wait.queues() || order != head || inLine(order, selection))
                 paused.add(order.id());
         }
         Optional<K> firstResult = runSet.isEmpty() ? Optional.of(head.result()) : selection;
@@ -250,12 +251,22 @@ public final class SelectorGate {
     }
 
     /**
-     * Whether any open order of the station, chain-blocked and trimmed ones included, has handed something over for a
+     * Whether {@code order} has ingredients in the station's line (issue #72): a trip handed something over, or the line
+     * is set to its result and it is {@linkplain ProductionOrder#engaged() engaged} by fluid that already stood in the
+     * station's tank. While the line is set to another result such fluid holds nothing: the order has not had its turn,
+     * and letting it hold the line would stop the head for an order that itself waits behind the head.
+     */
+    private static <K, L> boolean inLine(ProductionOrder<K, L> order, Optional<K> selection) {
+        return order.handedOver() || order.engaged() && selection.filter(order.result()::equals).isPresent();
+    }
+
+    /**
+     * Whether any open order of the station, chain-blocked and trimmed ones included, has something in the line for a
      * result other than {@code result}.
      */
-    private static <K, L> boolean engagedOther(List<ProductionOrder<K, L>> open, K result) {
+    private static <K, L> boolean engagedOther(List<ProductionOrder<K, L>> open, K result, Optional<K> selection) {
         for (ProductionOrder<K, L> order : open) {
-            if (order.engaged() && !order.result().equals(result))
+            if (inLine(order, selection) && !order.result().equals(result))
                 return true;
         }
         return false;
@@ -264,7 +275,7 @@ public final class SelectorGate {
     /** The result of the oldest open order of the station that has handed something over, if any. */
     private static <K, L> Optional<K> oldestEngagedResult(List<ProductionOrder<K, L>> open) {
         for (ProductionOrder<K, L> order : open) {
-            if (order.engaged())
+            if (order.handedOver())
                 return Optional.of(order.result());
         }
         return Optional.empty();

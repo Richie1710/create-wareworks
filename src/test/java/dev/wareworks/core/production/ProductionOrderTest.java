@@ -702,6 +702,71 @@ class ProductionOrderTest {
         assertEquals(2, withLog.lostIngredients(), "only the logs, never the millibuckets");
     }
 
+    /**
+     * Issue #72: residue credited at creation is delivered, but handed over by no trip. A selector order, a restock order
+     * and a step with only residue have not begun; the first item, or the first poured millibucket, begins them.
+     */
+    @Test
+    void residueAloneDoesNotBeginAnOrder() {
+        ProductionPattern<String> mud = new ProductionPattern<>(List.of(new ProductionEntry<>(LOG, 1)),
+                new ProductionEntry<>(PLANK, 1), java.util.Set.of(), List.of(new FluidCell("minecraft:water", 250)));
+        List<NodeLine<String>> planned = List.of(NodeLine.exact(LOG, 4L),
+                NodeLine.fluid("water_bucket", 1000L, "minecraft:water", FluidRoute.TANK));
+        ProductionOrder<String, String> order = ProductionOrder.start(UUID.randomUUID(), STATION, mud, 4, planned,
+                lineIds, START, TIMEOUT, 0L, null, 0L).withSelector("return", 4);
+        UUID logs = order.lines().get(0).id();
+        UUID water = order.lines().get(1).id();
+
+        ProductionOrder<String, String> credited = order.withCredited(water, 1000, START, TIMEOUT);
+        assertTrue(credited.lines().get(1).isComplete(), "the residue serves the line");
+        assertEquals(1000, credited.lines().get(1).credited());
+        assertEquals(0, credited.lines().get(1).handedOver());
+        assertFalse(credited.machineMayWork());
+        assertFalse(credited.engaged(), "a selector order has not begun");
+        assertFalse(credited.countsArrivals(), "and nothing can have come back");
+        assertEquals(0, credited.ingredientsAtMachine(), "the screens show nothing at the machine");
+        assertEquals(0, credited.cancelled(START).ingredientsAtMachine());
+
+        ProductionOrder<String, String> begun = credited.withDelivered(logs, 2, START, TIMEOUT);
+        assertTrue(begun.engaged());
+        assertTrue(begun.countsArrivals());
+        assertEquals(2 + 1, begun.ingredientsAtMachine(), "2 logs and 1000 mB as a bucket");
+        assertEquals(2, begun.cancelled(START).ingredientsAtMachine(), "only the logs are lost");
+        ProductionOrder<String, String> trimmed = begun.trimmedToDelivered(START, TIMEOUT);
+        assertEquals(2, trimmed.selectorRuns(), "the residue pays for the runs the logs pay for");
+        assertEquals(1000, trimmed.lines().get(1).credited(), "and stays credited");
+
+        ProductionOrder<String, String> poured = order.withCredited(water, 500, START, TIMEOUT)
+                .withDelivered(water, 250, START, TIMEOUT);
+        assertEquals(750, poured.lines().get(1).delivered());
+        assertEquals(250, poured.lines().get(1).handedOver());
+        assertTrue(poured.engaged(), "a poured millibucket is a trip");
+    }
+
+    /**
+     * Issue #72, the one exception: where every ingredient is a fluid, residue can feed the machine without any trip, so
+     * the order has begun as soon as it pays for some result. Otherwise its product would never be counted.
+     */
+    @Test
+    void residueBeginsAnOrderThatNeedsOnlyFluid() {
+        ProductionPattern<String> obsidian = new ProductionPattern<>(List.of(), new ProductionEntry<>(PLANK, 1),
+                java.util.Set.of(), List.of(new FluidCell("minecraft:lava", 1000)));
+        ProductionOrder<String, String> order = ProductionOrder.start(UUID.randomUUID(), STATION, obsidian, 2,
+                List.of(NodeLine.fluid("lava_bucket", 2000L, "minecraft:lava", FluidRoute.TANK)), lineIds, START,
+                TIMEOUT, 0L, null, 0L).withSelector("return", 2);
+        UUID lava = order.lines().getFirst().id();
+        assertFalse(order.withCredited(lava, 500, START, TIMEOUT).engaged(), "half a run makes nothing");
+        ProductionOrder<String, String> oneRun = order.withCredited(lava, 1000, START, TIMEOUT);
+        assertTrue(oneRun.engaged());
+        assertEquals(1L, oneRun.withStored(1L, START, TIMEOUT).produced(), "its product is counted");
+        assertTrue(order.withCredited(lava, 2000, START, TIMEOUT).countsArrivals(), "served in full: waits for result");
+    }
+
+    @Test
+    void onlyATankLineIsCredited() {
+        assertThrows(IllegalArgumentException.class, () -> SupplyLine.of(UUID.randomUUID(), LOG, 4).withCredited(1));
+    }
+
     @Test
     void linesKeepTheirRoute() {
         ProductionPattern<String> mud = new ProductionPattern<>(List.of(new ProductionEntry<>(LOG, 1)),
