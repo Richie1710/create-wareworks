@@ -8991,14 +8991,20 @@ player confirms it.
   station is unloaded, across a restart.
   **Amended for ADR-089:** it also stores the empty containers of the station's own fluid ingredients, see ADR-089,
   *Amendment: the empty container at a selector station*.
+  **Amended for issue #74:** "engaged" here means in the line (`SelectorGate#inLine`, ADR-093 D7): an order served
+  only by fluid already in the station's tank has no result on its way before its turn.
 * **D10 Holds stop the station.** An order that ends after handing ingredients over without completing, or an
   unexpected return, arms a `SelectorHold`: nothing fetches, nothing switches, no deadline runs, the selection is kept.
   Only the player releases it (empty-hand sneak-click on the station or Resume), and only once the buffer, the return
   input and the Packagers are clear. A hold armed while the station was unloaded waits in the controller
   (`SelectorHolds`, saved, remapped). Switching the selector off is refused while a controller can release the hold.
+  **Amended for issue #74:** an order that ends unfinished in its turn with tank fluid at its station holds too,
+  although a tank line is no lost ingredient (ADR-093 D7).
 * **D11 Trim on cancel.** Cancelling an engaged selector order keeps it open with what was handed over in whole runs
   (`ProductionOrder#trimmedToDelivered`), so the line drains and the switch waits for it; an order with no whole run in
   the line is cancelled.
+  **Amended for issue #74:** "engaged" means in the line (`SelectorGate#inLine`): a queued order served only by
+  residue in the station's tank is cancelled, and so is such a step of a failing plan.
 * **D12 The probe.** In slip mode the head order after a switch fetches one run while the line is untrusted
   (`selector.remoteProbe`: `UNTRUSTED`, `EVERY_SWITCH`, `OFF`); the right product back through the return input makes
   the line trusted. A factory without a working selector costs one run of junk, which the quarantine keeps out.

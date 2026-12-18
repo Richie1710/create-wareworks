@@ -1067,6 +1067,27 @@ class ProductionOrdersTest {
         assertEquals(List.of(), failure.detached());
     }
 
+    /** Issue #74: an orphaned step served by residue is cancelled while it waits its turn, detached once in it. */
+    @Test
+    void validatePlansDecidesAResidueStepByTheInLineRule() {
+        ProductionOrder<String, String> root = newOrder(STATION_B, 1);
+        String[] selection = {"other"};
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        ProductionOrder<String, String> queued = residueStep(root);
+        plans.restore(List.of(queued));
+        assertEquals(List.of(queued.id()), ids(plans.validatePlans(START)));
+        assertEquals(ProductionOrderState.CANCELLED, plans.get(queued.id()).orElseThrow().state(), "never made");
+
+        selection[0] = LOG;
+        ProductionOrders<String, String> another = new ProductionOrders<>(8);
+        another.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        ProductionOrder<String, String> inTurn = residueStep(root);
+        another.restore(List.of(inTurn));
+        assertEquals(List.of(inTurn.id()), ids(another.validatePlans(START)));
+        ProductionOrder<String, String> loose = another.get(inTurn.id()).orElseThrow();
+        assertTrue(loose.isOpen() && !loose.isStep(), "its lava may be in the machine: detached and left running");
+    }
+
     /** A selector order of one run of 1000 mB of lava into one plank, served in full by residue in the tank. */
     private ProductionOrder<String, String> residueOrder(String station) {
         ProductionOrder<String, String> order = ProductionOrder.start(UUID.randomUUID(), station, LAVA_PATTERN, 1,

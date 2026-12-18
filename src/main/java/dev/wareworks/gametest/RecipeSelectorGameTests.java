@@ -727,9 +727,18 @@ public final class RecipeSelectorGameTests {
                 })
                 .thenExecute(() -> {
                     helper.assertValueEqual(line.order(ids[1]).produced(), 0L, "the queued order counted nothing");
+                    // Unloaded, the station's last seen selection decides the same way (planks, not obsidian).
+                    line.controller().hideSelectorStationForTest(line.aisle.absoluteRackPos(STATION), true);
                     helper.assertTrue(line.controller().cancelProductionOrder(ids[1]).isPresent(), "cancelled");
                     line.assertState(ids[1], ProductionOrderState.CANCELLED);
+                    line.controller().hideSelectorStationForTest(line.aisle.absoluteRackPos(STATION), false);
                     helper.assertValueEqual(line.station().residue(LAVA), 1000L, "its lava stays in the tank");
+                })
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    SelectorHold hold = line.station().selectorHold().orElseThrow();
+                    helper.assertValueEqual(hold.cause(), SelectorHold.Cause.UNEXPECTED_RETURN,
+                            "the cancel of an order that never had its turn armed no hold of its own");
+                    helper.assertValueEqual(hold.orderId(), Optional.empty(), "the hold names no order");
                 })
                 .thenSucceed();
     }
