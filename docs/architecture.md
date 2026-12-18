@@ -9884,6 +9884,11 @@ head (confuses census and goggles: dropped); **a job type of its own, the crane'
   chunk is away. In the gate of ADR-085 a credited order is in the line only while the line is set to its result
   (`SelectorGate#inLine`), so residue of a queued order never stops the head, and a pour on its way to the station
   counts as inbound there, so the line never switches under it.
+  The same rule (issue #74) decides a cancel (trim or end), a failing plan (detach or cancel), whether a return
+  input may be bound, and which products a return input expects (`ProductionOrders#useInLineRule`,
+  `SelectorStations#inLine`). An order that ends unfinished in its turn with fluid of a tank line at its station arms
+  the selector hold, although a tank line is no lost ingredient: the fluid may be in the machine. The stock safety
+  stop stays as D7 says.
 * **D8 Pattern edits cancel after a grace.** An open order whose incomplete tank line needs a fluid that no pattern of
   its station names any more is cancelled only after **100 ticks** (`PATTERN_FLUID_GRACE_TICKS`), counted per station
   from the first edit that orphaned it, so clearing a fluid cell and setting it again does not lose the order. The

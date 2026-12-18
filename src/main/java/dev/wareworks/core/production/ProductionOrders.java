@@ -81,7 +81,24 @@ public final class ProductionOrders<K, L> {
      * deadlines are not persisted either, and a restore gives every open order a fresh one anyway.
      */
     private final Set<UUID> blockedLastPass = new HashSet<>();
+    /**
+     * Whether a Recipe Selector order has ingredients in its station's line (issue #74): such an order is trimmed by a
+     * cancel and detached by a failing plan, keeps its return input, and every other one is ended. The station's
+     * selection is not known here, so the owner sets the rule ({@link #useInLineRule}); without it, every
+     * {@linkplain ProductionOrder#engaged() engaged} order counts.
+     */
+    private Predicate<ProductionOrder<K, L>> inLine = ProductionOrder::engaged;
     private int maxOpenOrders;
+
+    /** Sets the rule for "in the line" ({@link #inLine}), normally {@code SelectorGate#inLine} with the selection. */
+    public void useInLineRule(Predicate<ProductionOrder<K, L>> rule) {
+        inLine = Objects.requireNonNull(rule, "rule");
+    }
+
+    /** Whether {@code order} has begun at its machine: in the line for a Recipe Selector order (issue #74). */
+    private boolean begun(ProductionOrder<K, L> order) {
+        return order.selectorBound() ? inLine.test(order) : order.machineMayWork();
+    }
 
     public ProductionOrders(int maxOpenOrders) {
         setMaxOpenOrders(maxOpenOrders);
@@ -546,7 +563,7 @@ public final class ProductionOrders<K, L> {
         for (ProductionOrder<K, L> member : plan) {
             if (member.id().equals(nodeId) || !member.isOpen())
                 continue;
-            if (ancestors.contains(member.id()) || !member.machineMayWork()) {
+            if (ancestors.contains(member.id()) || !begun(member)) {
                 Optional<ProductionOrder<K, L>> ended = cancel(member.id(), now);
                 if (ended.isPresent() && ended.get().isOpen()) {
                     // A Recipe Selector order that had handed something over is trimmed, not ended (ADR-085): it runs
@@ -640,7 +657,7 @@ public final class ProductionOrders<K, L> {
 
     /** {@link #cancel(UUID, long)} with the timeout a trimmed selector order's fresh deadline is measured with. */
     public Optional<ProductionOrder<K, L>> cancel(UUID id, long now, long timeoutTicks) {
-        return replace(get(id).filter(ProductionOrder::isOpen), order -> order.selectorBound() && order.engaged()
+        return replace(get(id).filter(ProductionOrder::isOpen), order -> order.selectorBound() && inLine.test(order)
                 ? order.trimmedToDelivered(now, timeoutTicks)
                 : order.cancelled(now));
     }
@@ -682,7 +699,7 @@ public final class ProductionOrders<K, L> {
         for (ProductionOrder<K, L> order : List.copyOf(orders.values())) {
             if (!order.isOpen() || !order.selectorBound() || !order.station().equals(station))
                 continue;
-            if (order.engaged() && order.selectorReturn().isPresent())
+            if (inLine.test(order) && order.selectorReturn().isPresent())
                 continue;
             ProductionOrder<K, L> next = order.withSelectorReturn(returnInput);
             if (next != order) {
@@ -908,8 +925,8 @@ public final class ProductionOrders<K, L> {
      * What "ended" means follows the same rule as a failing plan, so nothing is lost that has not been lost already
      * ({@code docs/warehouse-system.md} §3.5.4):
      * <ul>
-     * <li>nothing handed over yet ({@link ProductionOrder#machineMayWork()}) → <b>cancelled</b>. It cost nothing, and cancelling frees the ingredients it still
-     * promised;</li>
+     * <li>nothing handed over yet ({@link ProductionOrder#machineMayWork()}; for a Recipe Selector order: not in the
+     * line, issue #74) → <b>cancelled</b>. It cost nothing, and cancelling frees the ingredients it still promised;</li>
      * <li>ingredients already at the machine → <b>detached</b> and left running. Those items are in the machine and
      * nothing takes them back out, so the product comes back and lands in stock as items the player keeps.</li>
      * </ul>
@@ -931,7 +948,7 @@ public final class ProductionOrders<K, L> {
         for (ProductionOrder<K, L> order : List.copyOf(orders.values())) {
             if (!order.isOpen() || !order.isStep() || planOfIsIntact(order))
                 continue;
-            Optional<ProductionOrder<K, L>> ended = order.machineMayWork()
+            Optional<ProductionOrder<K, L>> ended = begun(order)
                     ? detach(order.id())
                     : cancel(order.id(), now);
             ended.ifPresent(changed::add);

@@ -397,7 +397,8 @@ final class SelectorStations {
                         found.setSelectorSlipsTrusted(true);
                     found.setSelectorProbeOrder(Optional.empty());
                 });
-        if (!order.endedWithLostIngredients())
+        boolean fluidInLine = endedWithFluidInLine(order);
+        if (!order.endedWithLostIngredients() && !fluidInLine)
             return;
         SelectorHold hold = SelectorHold.lostIngredients(order.result(), order.id(), now, order.lostIngredients());
         if (station.isPresent()) {
@@ -407,8 +408,24 @@ final class SelectorStations {
             controller.setChanged(); // saved with the controller
         }
         Wareworks.LOGGER.info("Recipe Selector station at {} holds: the order for {} ended {} with {} ingredient items "
-                + "in the line", order.station(), order.result(), order.state().name().toLowerCase(java.util.Locale.ROOT),
-                order.lostIngredients());
+                + "{}in the line", order.station(), order.result(), order.state().name().toLowerCase(java.util.Locale.ROOT),
+                order.lostIngredients(), fluidInLine ? "and its fluid " : "");
+    }
+
+    /**
+     * Whether {@code order} ended unfinished in its turn while fluid of a tank line was at its station (issue #74): poured
+     * there, or residue it was credited with while the line was set to its result. That fluid may be in the machine
+     * already, and a tank line never counts as a lost ingredient (ADR-093 D7), so this is the station's only reason to
+     * hold before it switches to another result. The stock safety stop is not touched.
+     */
+    private boolean endedWithFluidInLine(ProductionOrder<ItemKey, RackPosition> order) {
+        if (!order.state().isFinished() || order.state() == ProductionOrderState.COMPLETE)
+            return false;
+        boolean tankDelivered = false;
+        for (SupplyLine<ItemKey> line : order.lines())
+            tankDelivered |= line.isTank() && line.delivered() > 0;
+        return tankDelivered && (order.handedOver() || selectionAt(order.station()).filter(order.result()::equals)
+                .isPresent());
     }
 
     /** What was last seen of each selector station, for the save and the remap (re-review fix). */
@@ -483,13 +500,30 @@ final class SelectorStations {
         invalidate();
     }
 
-    /** Whether any open order of the station at {@code rack} has handed something over. */
+    /** Whether any open order of the station at {@code rack} has ingredients in its line ({@link #inLine}). */
     boolean engaged(RackPosition rack) {
+        Optional<ItemKey> selection = selectionAt(rack);
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
-            if (order.isOpen() && order.engaged())
+            if (order.isOpen() && SelectorGate.inLine(order, selection))
                 return true;
         }
         return false;
+    }
+
+    /**
+     * Whether {@code order} has ingredients in its station's line ({@code SelectorGate#inLine}, issue #74), with the
+     * station's selection: read from the station while it is loaded, else what was last seen of it.
+     */
+    boolean inLine(ProductionOrder<ItemKey, RackPosition> order) {
+        return SelectorGate.inLine(order, selectionAt(order.station()));
+    }
+
+    /** The result the station at {@code rack} is set to: its own while loaded, else the one last seen. */
+    private Optional<ItemKey> selectionAt(RackPosition rack) {
+        Optional<WarehouseProductionBlockEntity> station = stationAt(rack);
+        if (station.isPresent())
+            return station.get().selection();
+        return Optional.ofNullable(lastSeen.get(rack)).flatMap(LastSeen::selection);
     }
 
     /** An item in {@code view}'s return input that the station does not expect, if there is one (bounded read). */
@@ -583,6 +617,7 @@ final class SelectorStations {
         Set<ItemKey> expected = new LinkedHashSet<>();
         Set<ItemKey> containers = new LinkedHashSet<>();
         Optional<RackPosition> orderReturn = Optional.empty();
+        Optional<ItemKey> selection = selectionAt(rack);
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
             if (order.selectorBound())
                 addDeliveredContainers(order, containers);
@@ -592,7 +627,8 @@ final class SelectorStations {
             if (order.selectorBound()) {
                 // Only what is in the line may come back (review fix): an order that handed nothing over yet has no
                 // product on its way, so a B made out of A's ingredients is quarantined while B merely waits in the queue.
-                if (order.engaged())
+                // Fluid already in the station's tank does not put a queued order in the line either (issue #74).
+                if (SelectorGate.inLine(order, selection))
                     expected.add(order.result());
                 if (orderReturn.isEmpty())
                     orderReturn = order.selectorReturn();

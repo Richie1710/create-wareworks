@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Recipe Selector: a fluid-only order whose fluid is already in the station waits its turn properly**
+  ([#74](https://github.com/Richie1710/create-wareworks/issues/74)). Until its turn, cancelling it ends it instead of
+  keeping it, the return input can still be changed, and its product coming back early holds the station instead of
+  counting for it. If it times out in its turn, the station now holds before it makes anything else, because the fluid
+  may already be in the machine.
+
 ## [0.31.1-beta] - 2026-12-17
 
 ### Fixed
