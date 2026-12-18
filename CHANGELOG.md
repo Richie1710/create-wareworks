@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.2-beta] - 2026-12-18
+
 ### Fixed
 
 - **Recipe Selector: a fluid-only order whose fluid is already in the station waits its turn properly**
@@ -2007,7 +2009,8 @@ First public alpha. Please back up your world before trying it.
 - Production station: patterns deliver ingredients to your own Create machines and collect the result
 - Ponder scenes, English and German translations
 
-[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.31.1-beta...HEAD
+[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.31.2-beta...HEAD
+[0.31.2-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.1-beta...v0.31.2-beta
 [0.31.1-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.0-beta...v0.31.1-beta
 [0.31.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.30.0-beta...v0.31.0-beta
 [0.30.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.29.0-beta...v0.30.0-beta
