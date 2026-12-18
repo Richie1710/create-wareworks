@@ -251,12 +251,17 @@ public final class SelectorGate {
     }
 
     /**
-     * Whether {@code order} has ingredients in the station's line (issue #72): a trip handed something over, or the line
-     * is set to its result and it is {@linkplain ProductionOrder#engaged() engaged} by fluid that already stood in the
-     * station's tank. While the line is set to another result such fluid holds nothing: the order has not had its turn,
-     * and letting it hold the line would stop the head for an order that itself waits behind the head.
+     * Whether {@code order} has ingredients in the station's line (issues #72, #74): a trip handed something over, or the
+     * line is set to its result and it is {@linkplain ProductionOrder#engaged() engaged} by fluid that already stood in
+     * the station's tank. While the line is set to another result such fluid holds nothing: the order has not had its
+     * turn, and letting it hold the line would stop the head for an order that itself waits behind the head.
+     * <p>
+     * The one rule for "in the line": the gate, a cancel (trim or end), a failing plan, the binding of a return input
+     * and the products a return input expects all ask it.
      */
-    private static <K, L> boolean inLine(ProductionOrder<K, L> order, Optional<K> selection) {
+    public static <K, L> boolean inLine(ProductionOrder<K, L> order, Optional<K> selection) {
+        Objects.requireNonNull(order, "order");
+        Objects.requireNonNull(selection, "selection");
         return order.handedOver() || order.engaged() && selection.filter(order.result()::equals).isPresent();
     }
 

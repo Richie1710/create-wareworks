@@ -17,6 +17,9 @@ import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.RequestResult;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.storage.FluidBayBlock;
+import dev.wareworks.content.storage.FluidBayBlockEntity;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.ProductionGoggleSummary;
 import dev.wareworks.content.station.ProductionMenu;
@@ -38,6 +41,7 @@ import dev.wareworks.core.production.SelectorWait;
 import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.core.stock.StockRulePause;
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.network.ProductionScreenPayload;
 import dev.wareworks.network.ProductionSelectorPayload;
 import dev.wareworks.util.WareworksLang;
@@ -59,10 +63,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 
@@ -115,6 +121,8 @@ public final class RecipeSelectorGameTests {
     private static final ItemKey LOG = ItemKey.of(Items.OAK_LOG);
     private static final ItemKey PLANK = ItemKey.of(Items.OAK_PLANKS);
     private static final ItemKey STICK = ItemKey.of(Items.STICK);
+    private static final ItemKey OBSIDIAN = ItemKey.of(Items.OBSIDIAN);
+    private static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
 
     /** Slot 0: one log makes four planks. Slot 1: one log makes two sticks (Wareworks checks no recipe here). */
     private static final List<Recipe> LOG_RECIPES = List.of(new Recipe(LOG, 1, PLANK, 4), new Recipe(LOG, 1, STICK, 2));
@@ -635,6 +643,144 @@ public final class RecipeSelectorGameTests {
                     line.runMachine(census);
                 })
                 .thenWaitUntil(() -> line.assertState(ids[1], ProductionOrderState.COMPLETE))
+                .thenSucceed();
+    }
+
+    // --- fluid already in the station's tank (issue #74) ------------------------------------------------------------
+
+    /**
+     * A copper Fluid Bay with 500 mB of lava at {@link #SECOND_LOGS}, so the warehouse knows how lava is delivered. The
+     * station's residue is counted before it, so no lava is taken from it.
+     */
+    private static void lavaBay(GameTestHelper helper, Line line) {
+        helper.setBlock(line.aisle.rackPos(SECOND_LOGS), WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                .setValue(FluidBayBlock.FACING, line.aisle.sideDirection(SECOND_LOGS)));
+    }
+
+    private static void fillLavaBay(GameTestHelper helper, Line line) {
+        FluidBayBlockEntity bay = (FluidBayBlockEntity) helper.getBlockEntity(line.aisle.rackPos(SECOND_LOGS));
+        helper.assertValueEqual(bay.fill(new FluidStack(Fluids.LAVA, 500), false), 500,
+                "lava in the bay");
+    }
+
+    /**
+     * Pattern slot 2 of {@code line}: 1000 mB of lava make one obsidian. The crane gets a Crane Fluid Tank, so the order's
+     * line goes by tank, and 1000 mB of lava stand in the station's compartment, so the order is served at once.
+     */
+    private static void lavaResidue(GameTestHelper helper, Line line) {
+        WarehouseProductionBlockEntity station = line.station();
+        helper.assertValueEqual(station.editFluidCell(2, 0, "minecraft:lava", 1000),
+                WarehouseProductionBlockEntity.EditOutcome.CHANGED, "the lava cell");
+        helper.assertTrue(station.setPatternEntry(2, ProductionPatterns.RESULT_ENTRY, OBSIDIAN, 1), "the result");
+        line.aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+        helper.assertValueEqual(station.pourIntoTank(LAVA, 1000, false), 1000, "lava left over in the station");
+    }
+
+    /**
+     * Issue #74: an obsidian order served by lava already in the station's tank waits behind a planks order. It is not in
+     * the line: the return input can still be bound while it is the only order with something at the station, obsidian
+     * in the return input holds the station instead of counting for it, and a cancel ends it instead of keeping its run.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void selectorQueuedResidueOrderIsNotInTheLine(GameTestHelper helper) {
+        Line line = new Line(helper, LOG_RECIPES, LOGS_IN_STOCK, 0, true);
+        Map<ItemKey, Long> census = ItemCensus.of(LOG, LOGS_IN_STOCK);
+        helper.onEachTick(() -> ItemCensus.assertEquals(helper, census, "around the queued obsidian"));
+        UUID[] ids = new UUID[2];
+        helper.startSequence()
+                .thenExecute(() -> lavaBay(helper, line))
+                .thenWaitUntil(line::assertReady)
+                .thenExecute(() -> fillLavaBay(helper, line))
+                .thenWaitUntil(() -> helper.assertValueEqual(line.controller().availableFluid(LAVA), 500L, "indexed"))
+                .thenExecute(() -> {
+                    line.select();
+                    lavaResidue(helper, line);
+                    ItemCensus.change(census, ItemKey.of(WareworksItems.CRANE_FLUID_TANK.asStack().getItem()), 1);
+                    ids[0] = line.order(PLANK, 4);
+                    ids[1] = line.order(OBSIDIAN, 1);
+                    SupplyLine<ItemKey> lava = line.order(ids[1]).lines().getFirst();
+                    helper.assertTrue(lava.isTank(), "the obsidian order's lava goes by tank");
+                    helper.assertValueEqual(lava.credited(), 1000, "and is served by the residue");
+                    WarehouseControllerBlockEntity controller = line.controller();
+                    helper.assertValueEqual(controller.bindSelectorReturnInput(line.station(),
+                            line.aisle.absoluteRackPos(OTHER_INPUT)),
+                            WarehouseControllerBlockEntity.ReturnInputBinding.BOUND,
+                            "the residue puts nothing in the line, so the input can still change");
+                    helper.assertValueEqual(controller.bindSelectorReturnInput(line.station(),
+                            line.aisle.absoluteRackPos(RETURN)),
+                            WarehouseControllerBlockEntity.ReturnInputBinding.BOUND, "and back");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(line.aisle.stationCount(STATION, LOG), 1L,
+                        "the planks' log arrived"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(line.station().selection(), Optional.of(PLANK), "the line makes planks");
+                    helper.assertValueEqual(line.controller().waitsForSelector(line.order(ids[1])),
+                            SelectorWait.BEHIND, "the obsidian order waits its turn");
+                    line.aisle.insertAll(line.returnInput(), OBSIDIAN.toStack(1));
+                    ItemCensus.change(census, OBSIDIAN, 1);
+                })
+                .thenWaitUntil(() -> {
+                    Optional<SelectorHold> hold = line.station().selectorHold();
+                    helper.assertTrue(hold.isPresent(), "the obsidian holds the station");
+                    helper.assertValueEqual(hold.get().cause(), SelectorHold.Cause.UNEXPECTED_RETURN, "its cause");
+                    helper.assertValueEqual(hold.get().unexpected(), Optional.of(OBSIDIAN), "and the item");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(line.order(ids[1]).produced(), 0L, "the queued order counted nothing");
+                    // Unloaded, the station's last seen selection decides the same way (planks, not obsidian).
+                    line.controller().hideSelectorStationForTest(line.aisle.absoluteRackPos(STATION), true);
+                    helper.assertTrue(line.controller().cancelProductionOrder(ids[1]).isPresent(), "cancelled");
+                    line.assertState(ids[1], ProductionOrderState.CANCELLED);
+                    line.controller().hideSelectorStationForTest(line.aisle.absoluteRackPos(STATION), false);
+                    helper.assertValueEqual(line.station().residue(LAVA), 1000L, "its lava stays in the tank");
+                })
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    SelectorHold hold = line.station().selectorHold().orElseThrow();
+                    helper.assertValueEqual(hold.cause(), SelectorHold.Cause.UNEXPECTED_RETURN,
+                            "the cancel of an order that never had its turn armed no hold of its own");
+                    helper.assertValueEqual(hold.orderId(), Optional.empty(), "the hold names no order");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Issue #74: an obsidian order served by lava already in the station's tank has its turn and times out without a
+     * product. Its lava may be in the machine, so the station holds before it makes anything else, although a tank line
+     * is no lost ingredient and obsidian production is not paused.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = CONFIG_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorResidueOrderTimedOutInItsTurnHolds(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.productionOrderTimeoutTicks, SHORT_TIMEOUT);
+        Line line = new Line(helper, LOG_RECIPES, LOGS_IN_STOCK, 0, true);
+        UUID[] ids = new UUID[2];
+        helper.startSequence()
+                .thenExecute(() -> lavaBay(helper, line))
+                .thenWaitUntil(line::assertReady)
+                .thenExecute(() -> fillLavaBay(helper, line))
+                .thenWaitUntil(() -> helper.assertValueEqual(line.controller().availableFluid(LAVA), 500L, "indexed"))
+                .thenExecute(() -> {
+                    line.select();
+                    lavaResidue(helper, line);
+                    ids[0] = line.order(OBSIDIAN, 1);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(line.station().selection(), Optional.of(OBSIDIAN),
+                        "the line is set to obsidian"))
+                .thenExecute(() -> ids[1] = line.order(PLANK, 4))
+                .thenWaitUntil(() -> line.assertState(ids[0], ProductionOrderState.TIMED_OUT))
+                .thenExecute(() -> {
+                    Optional<SelectorHold> hold = line.station().selectorHold();
+                    helper.assertTrue(hold.isPresent(), "the lava in the line arms the hold");
+                    helper.assertValueEqual(hold.get().cause(), SelectorHold.Cause.LOST_INGREDIENTS, "its cause");
+                    helper.assertValueEqual(hold.get().orderId(), Optional.of(ids[0]), "the order it names");
+                    helper.assertTrue(line.controller().stockRulePause(OBSIDIAN).isEmpty(),
+                            "the stock safety stop is not armed");
+                })
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    helper.assertValueEqual(line.station().selection(), Optional.of(OBSIDIAN), "no switch to planks");
+                    helper.assertValueEqual(line.controller().waitsForSelector(line.order(ids[1])), SelectorWait.HOLD,
+                            "the planks order waits for the hold");
+                    helper.assertValueEqual(line.aisle.stationCount(STATION, LOG), 0L, "and nothing is fetched");
+                })
                 .thenSucceed();
     }
 
@@ -1640,7 +1786,7 @@ public final class RecipeSelectorGameTests {
             for (ProductionOrder<ItemKey, RackPosition> order : controller().productionOrders())
                 before.add(order.id());
             RequestResult result = controller().request(aisle.absoluteRackPos(OUTPUT), key, amount);
-            helper.assertTrue(result.isAccepted(), "the request is accepted");
+            helper.assertTrue(result.isAccepted(), "the request is accepted: " + result);
             helper.assertValueEqual(result.producing(), amount, "all of it is made");
             UUID created = null;
             for (ProductionOrder<ItemKey, RackPosition> order : controller().productionOrders()) {

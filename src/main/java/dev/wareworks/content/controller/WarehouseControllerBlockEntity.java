@@ -663,6 +663,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     public WarehouseControllerBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
+        // A Recipe Selector order is "in the line" by its station's selection, which the order book cannot see (#74).
+        productionOrders.useInLineRule(selectors::inLine);
     }
 
     @Override
@@ -2984,7 +2986,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         REFUSED_OTHER_CONTROLLER,
         /** The input is already the return input of another selector station. */
         REFUSED_INPUT_TAKEN,
-        /** An order of the station has handed ingredients over: its products may be on their way back already. */
+        /** An order of the station has ingredients in its line: its products may be on their way back already. */
         REFUSED_ENGAGED
     }
 

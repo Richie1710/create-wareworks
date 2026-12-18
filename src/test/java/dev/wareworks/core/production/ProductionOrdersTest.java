@@ -1031,6 +1031,85 @@ class ProductionOrdersTest {
         assertEquals(START + 30L + TIMEOUT, trimmed.deadlineTick());
     }
 
+    /**
+     * Issue #74: a fluid-only selector order whose fluid already stood in the station's tank is served at once. While the
+     * line is set to another result it is not in the line: a cancel ends it, a failing plan cancels it, and a new return
+     * input is bound to it. In its turn it is in the line and keeps its runs.
+     */
+    @Test
+    void aQueuedOrderServedByResidueIsNotInTheLine() {
+        String[] selection = {"other"};
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        ProductionOrder<String, String> queued = residueOrder(STATION_A);
+        plans.add(queued);
+        assertEquals(1, plans.bindSelectorReturn(STATION_A, "new input").size(), "the new input is bound to it");
+        ProductionOrder<String, String> cancelled = plans.cancel(queued.id(), START + 10L, TIMEOUT).orElseThrow();
+        assertEquals(ProductionOrderState.CANCELLED, cancelled.state(), "ended, not trimmed: it was never made");
+        assertFalse(cancelled.endedWithLostIngredients());
+
+        selection[0] = PLANK;
+        ProductionOrder<String, String> inTurn = residueOrder(STATION_A);
+        plans.add(inTurn);
+        assertTrue(plans.bindSelectorReturn(STATION_A, "third input").isEmpty(), "in its turn it keeps its input");
+        ProductionOrder<String, String> trimmed = plans.cancel(inTurn.id(), START + 10L, TIMEOUT).orElseThrow();
+        assertTrue(trimmed.isOpen(), "its fluid may be in the machine: trimmed");
+        assertEquals(1, trimmed.selectorRuns());
+    }
+
+    @Test
+    void aFailingPlanCancelsAQueuedStepServedByResidue() {
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of("other")));
+        ProductionOrder<String, String> parent = newOrder(STATION_B, 1);
+        ProductionOrder<String, String> step = residueStep(parent);
+        assertTrue(plans.addAll(List.of(step, parent)));
+        ProductionOrders.PlanFailure<String, String> failure = plans.failPlan(parent.id(), START + 5L);
+        assertEquals(List.of(step.id()), ids(failure.cancelled()), "never made, so nothing is detached");
+        assertEquals(List.of(), failure.detached());
+    }
+
+    /** Issue #74: an orphaned step served by residue is cancelled while it waits its turn, detached once in it. */
+    @Test
+    void validatePlansDecidesAResidueStepByTheInLineRule() {
+        ProductionOrder<String, String> root = newOrder(STATION_B, 1);
+        String[] selection = {"other"};
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        ProductionOrder<String, String> queued = residueStep(root);
+        plans.restore(List.of(queued));
+        assertEquals(List.of(queued.id()), ids(plans.validatePlans(START)));
+        assertEquals(ProductionOrderState.CANCELLED, plans.get(queued.id()).orElseThrow().state(), "never made");
+
+        selection[0] = LOG;
+        ProductionOrders<String, String> another = new ProductionOrders<>(8);
+        another.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        ProductionOrder<String, String> inTurn = residueStep(root);
+        another.restore(List.of(inTurn));
+        assertEquals(List.of(inTurn.id()), ids(another.validatePlans(START)));
+        ProductionOrder<String, String> loose = another.get(inTurn.id()).orElseThrow();
+        assertTrue(loose.isOpen() && !loose.isStep(), "its lava may be in the machine: detached and left running");
+    }
+
+    /** A selector order of one run of 1000 mB of lava into one plank, served in full by residue in the tank. */
+    private ProductionOrder<String, String> residueOrder(String station) {
+        ProductionOrder<String, String> order = ProductionOrder.start(UUID.randomUUID(), station, LAVA_PATTERN, 1,
+                List.of(NodeLine.fluid("lava_bucket", 1000L, "minecraft:lava",
+                        dev.wareworks.core.warehouse.FluidRoute.TANK)),
+                lineIds, START, TIMEOUT, 0L, null, 0L).withSelector(RETURN, 1);
+        return order.withCredited(order.lines().getFirst().id(), 1000, START, TIMEOUT);
+    }
+
+    private ProductionOrder<String, String> residueStep(ProductionOrder<String, String> parent) {
+        ProductionOrder<String, String> step = ProductionOrder.step(UUID.randomUUID(), STATION_A,
+                new ProductionPattern<>(List.of(), new ProductionEntry<>(LOG, 1), Set.of(),
+                        List.of(new FluidCell("minecraft:lava", 1000))), 1,
+                List.of(NodeLine.fluid("lava_bucket", 1000L, "minecraft:lava",
+                        dev.wareworks.core.warehouse.FluidRoute.TANK)),
+                lineIds, START, TIMEOUT, parent.lines().getFirst().id()).withSelector(RETURN, 1);
+        return step.withCredited(step.lines().getFirst().id(), 1000, START, TIMEOUT);
+    }
+
+    private static final ProductionPattern<String> LAVA_PATTERN = new ProductionPattern<>(List.of(),
+            new ProductionEntry<>(PLANK, 4), Set.of(), List.of(new FluidCell("minecraft:lava", 1000)));
+
     @Test
     void aRemovedStationEndsItsSelectorOrdersOutright() {
         ProductionOrder<String, String> order = selectorOrder(STATION_A, 4, RETURN);
