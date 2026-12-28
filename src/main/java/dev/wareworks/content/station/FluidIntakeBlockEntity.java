@@ -221,9 +221,15 @@ public class FluidIntakeBlockEntity extends WarehouseStationBlockEntity implemen
         super.onGoggleObserved();
     }
 
-    /** Why the buffer waits for a crane; the dispatch answers it from Task 4 on. */
+    /**
+     * Why the buffer waits for a crane, as the warehouse's last dispatch saw it (issue #77): no fluid bay takes it, a
+     * stock keeper's maximum, or no crane with a tank. Empty while it holds nothing.
+     */
     protected Optional<NoJobReason> waitReason() {
-        return Optional.empty();
+        if (level == null || tank.isEmpty())
+            return Optional.empty();
+        return WarehouseRegistry.findController(level, worldPosition)
+                .flatMap(controller -> controller.intakeWaitReasonAt(worldPosition));
     }
 
     @Override

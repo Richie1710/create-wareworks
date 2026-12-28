@@ -1313,6 +1313,26 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             pendingSnapshots.addUrgent(rack);
         else if (kind == LocationKind.OUTPUT && ports.at(rack).isCollecting())
             pendingCollections.addUrgent(rack);
+        else if (kind == LocationKind.FLUID_INPUT || kind == LocationKind.FLUID_OUTPUT)
+            dispatch.onFluidStationChanged(rack); // asked again at the next dispatch (issue #77)
+    }
+
+    /**
+     * Why the fluid in the fluid intake at {@code rack} waits for a crane (issue #77, ADR-094), as the last dispatch saw
+     * it: {@code WAREHOUSE_FULL} (no fluid bay takes it), {@code AT_MAXIMUM} (a stock keeper's maximum) or
+     * {@code NO_TANK_CRANE}. Server knowledge, never saved; one map lookup.
+     */
+    public Optional<NoJobReason> intakeWaitReason(RackPosition rack) {
+        Objects.requireNonNull(rack, "rack");
+        return dispatch.fluidStationReason(rack);
+    }
+
+    /** {@link #intakeWaitReason(RackPosition)} for the intake at world position {@code pos}. */
+    public Optional<NoJobReason> intakeWaitReasonAt(BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        if (layout == null)
+            return Optional.empty();
+        return rackAt(pos).flatMap(dispatch::fluidStationReason);
     }
 
     /**
@@ -5290,7 +5310,47 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * reservation ledger, which holds the jobs of one crane, and asked only for a fluid a rule governs.
      */
     long inboundFluid(FluidKey fluid) {
-        return inboundFluid(fluid, dispatch.reservations().reservations());
+        return inboundFluid(fluid, dispatch.reservations().reservations()) + tankTripsInbound(fluid, null);
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the tracked tank trips are bringing into a fluid bay (issue #77): every intake collect
+     * and output reclaim (planned: its ceiling; picked: what it holds), and every pour or delivery a reroute pointed at a
+     * bay after its pump. Fluid jobs reserve nothing in the ledger, so without this a stock keeper's maximum would be
+     * overshot by fluid in the cranes. Only into {@code rack} when it is given.
+     */
+    private long tankTripsInbound(FluidKey fluid, @Nullable RackPosition rack) {
+        long inbound = 0L;
+        for (TransportJob<ItemKey, RackPosition> job : dispatch.trackedJobs()) {
+            if (!job.type().carriesFluid() || job.targetKind() != LocationKind.STORAGE)
+                continue;
+            boolean intoBay = switch (job.type()) {
+                case TANK_COLLECT, TANK_RECLAIM -> true;
+                case POUR, TANK_DELIVER -> job.picked();
+                default -> false;
+            };
+            if (!intoBay || rack != null && !job.target().equals(rack) || !takesFluidContainers(job.target()))
+                continue;
+            Optional<FluidContainers.Contents> contents = FluidContainers.contents(job.key());
+            if (contents.isPresent() && contents.get().fluid().equals(fluid))
+                inbound += job.picked() ? job.heldAmount() : job.plannedAmount();
+        }
+        return inbound;
+    }
+
+    /**
+     * Millibuckets of {@code fluid} a stock keeper's maximum still lets into the bays (issue #77, ADR-094): the rule's
+     * headroom over what the bays hold and what is on its way into one ({@link #inboundFluid}), {@link Long#MAX_VALUE}
+     * for a fluid no maximum caps. What bounds an intake collect trip; a reclaim is never held to it.
+     */
+    public long fluidKeeperHeadroom(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (fluidStockRules().isEmpty())
+            return Long.MAX_VALUE;
+        Optional<StockRule<FluidKey>> rule = fluidStockRules().ruleFor(fluid);
+        if (rule.isEmpty() || !rule.get().hasMaximum())
+            return Long.MAX_VALUE;
+        return Math.max(0L, rule.get().headroom(fluidStock.count(fluid), inboundFluid(fluid), 0L));
     }
 
     /** {@link #inboundFluid(FluidKey)} over {@code reservations}, which may be those of one location. */
@@ -5323,7 +5383,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (contents.isEmpty())
             return 0L;
         FluidKey fluid = contents.get().fluid();
-        return fluidStock.countAt(fluid, rack) + inboundFluid(fluid, dispatch.reservations().reservationsAt(rack));
+        return fluidStock.countAt(fluid, rack) + inboundFluid(fluid, dispatch.reservations().reservationsAt(rack))
+                + tankTripsInbound(fluid, rack);
     }
 
     /**
