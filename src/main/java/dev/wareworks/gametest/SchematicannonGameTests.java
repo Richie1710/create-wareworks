@@ -60,6 +60,12 @@ public final class SchematicannonGameTests {
     /** The small site: one block per spot of a 7 x 3 x 5 grid, the cannon and its chest in front of it. */
     private static final Site GRID = new Site(new BlockPos(0, BASE_Y, 2), new Vec3i(7, 3, 5),
             new BlockPos(0, BASE_Y, 0), new BlockPos(1, BASE_Y, 0));
+    /**
+     * The site for every Wareworks block at once: the grid's rows stretched along the 16-block aisle template, since 24
+     * spots of the small grid no longer hold every block (the fluid output of issue #77 was the 25th).
+     */
+    private static final Site ALL_BLOCKS = new Site(new BlockPos(0, BASE_Y, 2), new Vec3i(15, 3, 5),
+            new BlockPos(0, BASE_Y, 0), new BlockPos(1, BASE_Y, 0));
 
     /** The warehouse site on the aisle template: the aisle at z = 3, eight rails, the cannon beyond the rail end. */
     private static final int AISLE_Z = 3;
@@ -72,12 +78,12 @@ public final class SchematicannonGameTests {
 
     // --- every block ---------------------------------------------------------------------------------------------------
 
-    @GameTest(template = EMPTY_7X5X7, timeoutTicks = 1600)
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 1600)
     public static void schematicannonPrintsEveryWareworksBlock(GameTestHelper helper) {
         Map<BlockPos, Block> targets = gridLayout();
         for (Map.Entry<BlockPos, Block> target : targets.entrySet())
             helper.setBlock(target.getKey(), target.getValue().defaultBlockState());
-        SchematicannonBlockEntity cannon = cannonFor(helper, GRID, true);
+        SchematicannonBlockEntity cannon = cannonFor(helper, ALL_BLOCKS, true);
         helper.succeedWhen(() -> assertPrinted(helper, cannon, targets));
     }
 
@@ -279,7 +285,7 @@ public final class SchematicannonGameTests {
                 .map(entity -> entity.getItem().toString()).toList());
     }
 
-    /** Every Wareworks block that has an item, each on its own spot of the grid site, with a gap to the next. */
+    /** Every Wareworks block that has an item, each on its own spot of the all-blocks site, with a gap to the next. */
     private static Map<BlockPos, Block> gridLayout() {
         List<Block> blocks = new ArrayList<>();
         for (Block block : BuiltInRegistries.BLOCK)
@@ -288,11 +294,11 @@ public final class SchematicannonGameTests {
                 blocks.add(block);
         Map<BlockPos, Block> layout = new LinkedHashMap<>();
         int index = 0;
-        Vec3i size = GRID.size();
+        Vec3i size = ALL_BLOCKS.size();
         for (int y = 0; y < size.getY() && index < blocks.size(); y += 2)
             for (int z = 0; z < size.getZ() && index < blocks.size(); z += 2)
                 for (int x = 0; x < size.getX() && index < blocks.size(); x += 2)
-                    layout.put(GRID.min().offset(x, y, z), blocks.get(index++));
+                    layout.put(ALL_BLOCKS.min().offset(x, y, z), blocks.get(index++));
         if (index < blocks.size())
             throw new IllegalStateException("the grid has room for " + index + " blocks, but Wareworks has "
                     + blocks.size());

@@ -1,0 +1,502 @@
+package dev.wareworks.gametest;
+
+import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
+import static dev.wareworks.gametest.WareworksGameTests.BASE_Y;
+import static dev.wareworks.gametest.WareworksGameTests.EMPTY_7X5X7;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllFluids;
+import com.simibubi.create.AllItems;
+import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
+import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import com.simibubi.create.content.kinetics.simpleRelays.CogWheelBlock;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour.ValueSettings;
+
+import dev.wareworks.Wareworks;
+import dev.wareworks.config.WareworksConfig;
+import dev.wareworks.content.crane.CraneFluidTankItem;
+import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.station.FluidAmountBehaviour;
+import dev.wareworks.content.station.FluidOutputBlock;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
+import dev.wareworks.content.station.FluidOutputFilterBehaviour;
+import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.address.Side;
+import dev.wareworks.core.warehouse.LocationKind;
+import dev.wareworks.registry.WareworksBlockEntityTypes;
+import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.gametest.framework.AfterBatch;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Clearable;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.PipeBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+/**
+ * GameTests of the fluid output block (issue #77, ADR-094, Task 5): it joins an aisle as a {@code FLUID_OUTPUT}, its
+ * filter takes only containers whose fluid travels through its bucket, its amount box defaults to a bucket and clamps,
+ * each rising redstone edge orders the amount (capped by the configured open requests), a crane's pour reaches only the
+ * released tank and only of the filter fluid, pipes only drain the released tank, a Crane Fluid Tank and a wrench
+ * bypass both boxes, its state survives a save and a schematic print, and a break loses exactly the released tank with
+ * a log line. Crane deliveries are Task 6's.
+ */
+@GameTestHolder(Wareworks.ID)
+@PrefixGameTestTemplate(false)
+public final class FluidOutputGameTests {
+    /** The batch of the tests that override the server config (they would see each other's overrides otherwise). */
+    static final String CONFIG_BATCH = "wareworksFluidOutputConfig";
+    private static final BlockPos LONE = new BlockPos(3, BASE_Y, 3);
+    private static final int AISLE_Z = 3;
+    private static final int RAILS = 6;
+    private static final RackPosition OUTPUT_RACK = new RackPosition(3, 1, Side.RIGHT);
+    /** Ticks a test waits before reading {@link LogCapture}: log4j may deliver an event on another thread. */
+    private static final int LOG_TICKS = 3;
+    /** The creative motor's speed for the drain test: fast enough to move a bucket well inside the time limit. */
+    private static final int FAST_RPM = 128;
+    private static final FluidKey WATER = FluidKey.of(Fluids.WATER);
+    private static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
+
+    private FluidOutputGameTests() {
+    }
+
+    /** An aligned output joins the aisle as a fluid output (no item output), and leaves it when it is broken. */
+    @GameTest(template = AISLE_16X10X7)
+    public static void outputJoinsAsFluidOutput(GameTestHelper helper) {
+        AisleFixture aisle = new AisleFixture(helper, AISLE_Z, RAILS).build(false);
+        aisle.fluidOutput(OUTPUT_RACK);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    CraneTankPlanGameTests.ready(helper, aisle);
+                    helper.assertValueEqual(aisle.controller().fluidOutputStations().size(), 1, "one fluid output");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().fluidOutputStations().getFirst().position(),
+                            OUTPUT_RACK, "at its rack position");
+                    FluidOutputBlockEntity output = aisle.fluidOutputAt(OUTPUT_RACK);
+                    helper.assertValueEqual(output.locationKind(), LocationKind.FLUID_OUTPUT, "of kind FLUID_OUTPUT");
+                    helper.assertValueEqual(aisle.controller().outputStations().size(), 0, "and no item output");
+                    aisle.breakBlock(aisle.rackPos(OUTPUT_RACK));
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().fluidOutputStations().size(), 0,
+                        "the broken output left the aisle"))
+                .thenSucceed();
+    }
+
+    /**
+     * A water bucket is a filter and names water; a lava bucket replaces it; a stick, Create's List Filter and a Crane
+     * Fluid Tank (no item fluid capability) are refused and leave the filter as it was; an empty stack clears it.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void filterTakesOnlyFluidContainers(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        FluidOutputFilterBehaviour filter = output.filterBehaviour();
+        helper.assertValueEqual(output.filterFluid(), Optional.empty(), "no filter at first");
+        helper.assertTrue(filter.setFilter(new ItemStack(Items.WATER_BUCKET)), "a water bucket is accepted");
+        helper.assertValueEqual(output.filterFluid(), Optional.of(WATER), "the filter names water");
+        helper.assertFalse(filter.setFilter(new ItemStack(Items.STICK)), "a stick is refused");
+        helper.assertFalse(filter.setFilter(AllItems.FILTER.asStack()), "a List Filter is refused");
+        helper.assertFalse(filter.setFilter(CraneFluidTankItem.withContent(Optional.of(WATER), 1000)),
+                "a Crane Fluid Tank is no filter");
+        helper.assertValueEqual(output.filterFluid(), Optional.of(WATER), "the refusals kept the water");
+        helper.assertTrue(filter.setFilter(new ItemStack(Items.LAVA_BUCKET)), "a lava bucket is accepted");
+        helper.assertValueEqual(output.filterFluid(), Optional.of(LAVA), "the filter names lava");
+        helper.assertTrue(filter.setFilter(ItemStack.EMPTY), "an empty hand clears the filter");
+        helper.assertValueEqual(output.filterFluid(), Optional.empty(), "no filter any more");
+        helper.succeed();
+    }
+
+    /**
+     * A fresh output orders one bucket per pulse; row 1 column 30 of the board is 750 mB and reads back as that cell; a
+     * saved {@code AmountMb} of 9999 loads as 4000, a missing one as 1000.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void amountDefaultsToOneBucketAndClamps(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        FluidAmountBehaviour amount = output.amountBehaviour();
+        helper.assertValueEqual(output.amountMb(), 1000, "a fresh output orders one bucket");
+        helper.assertValueEqual(amount.getValueSettings(), new ValueSettings(2, 10), "shown as row 2, column 10");
+        amount.setValueSettings(null, new ValueSettings(1, 30), false);
+        helper.assertValueEqual(output.amountMb(), 750, "row 1 column 30 is 750 mB");
+        helper.assertValueEqual(amount.getValueSettings(), new ValueSettings(1, 30), "and reads back as that cell");
+        amount.setValueSettings(null, new ValueSettings(0, 7), false);
+        helper.assertValueEqual(output.amountMb(), 7, "row 0 counts single millibuckets");
+
+        CompoundTag saved = output.saveWithFullMetadata(registries);
+        helper.assertValueEqual(saved.getInt(FluidAmountBehaviour.AMOUNT_TAG), 7, "saved as AmountMb");
+        amount.setValueSettings(null, new ValueSettings(2, 10), false);
+        helper.assertFalse(output.saveWithFullMetadata(registries).contains(FluidAmountBehaviour.AMOUNT_TAG),
+                "the default amount writes nothing");
+        FluidOutputBlockEntity loaded = fresh(helper);
+        CompoundTag tooMuch = saved.copy();
+        tooMuch.putInt(FluidAmountBehaviour.AMOUNT_TAG, 9999);
+        loaded.loadWithComponents(tooMuch, registries);
+        helper.assertValueEqual(loaded.amountMb(), 4000, "9999 loads as 4000");
+        CompoundTag missing = saved.copy();
+        missing.remove(FluidAmountBehaviour.AMOUNT_TAG);
+        loaded.loadWithComponents(missing, registries);
+        helper.assertValueEqual(loaded.amountMb(), 1000, "a missing amount loads as one bucket");
+        helper.succeed();
+    }
+
+    /** Lever on, off, on: two pulses, 2000 mB pending; a neighbour update while the lever is held adds nothing. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void risingEdgeAddsOnePulse(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        BlockPos lever = LONE.east();
+        helper.setBlock(lever, Blocks.LEVER.defaultBlockState().setValue(LeverBlock.FACE, AttachFace.FLOOR));
+        helper.pullLever(lever);
+        helper.assertValueEqual(output.pendingMb(), 1000, "the first rising edge orders a bucket");
+        helper.assertTrue(helper.getBlockState(LONE).getValue(FluidOutputBlock.POWERED), "the signal is stored");
+        helper.pullLever(lever);
+        helper.assertValueEqual(output.pendingMb(), 1000, "the falling edge orders nothing");
+        helper.pullLever(lever);
+        helper.assertValueEqual(output.pendingMb(), 2000, "the second rising edge orders another bucket");
+        helper.setBlock(LONE.west(), Blocks.STONE);
+        helper.assertValueEqual(output.pendingMb(), 2000, "a held signal adds nothing on another update");
+        FluidCensus.assertEquals(helper, Map.of(), "a pulse moves no fluid without a stock");
+        helper.succeed();
+    }
+
+    /** With {@code maxOpenRequestsPerOutput} 2, five rising edges at 1000 mB leave 2000 mB pending. */
+    @GameTest(template = EMPTY_7X5X7, batch = CONFIG_BATCH)
+    public static void pulsesAreCapped(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.maxOpenRequestsPerOutput, 2);
+        try {
+            FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+            output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+            BlockPos lever = LONE.east();
+            helper.setBlock(lever, Blocks.LEVER.defaultBlockState().setValue(LeverBlock.FACE, AttachFace.FLOOR));
+            for (int edge = 0; edge < 5; edge++) {
+                helper.pullLever(lever);
+                helper.pullLever(lever);
+            }
+            helper.assertValueEqual(output.pendingMb(), 2000, "five pulses are capped at two buckets");
+        } finally {
+            ConfigOverrides.restoreAll();
+        }
+        helper.succeed();
+    }
+
+    /** Restores the config even when a test of {@link #CONFIG_BATCH} fails before its own restore. */
+    @AfterBatch(batch = CONFIG_BATCH)
+    public static void restoreConfig(ServerLevel level) {
+        ConfigOverrides.restoreAll();
+    }
+
+    /**
+     * An output placed beside a redstone block stores the signal without ordering: a later neighbour update is no edge.
+     * Taking the redstone block away and back is one pulse.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void placedPoweredIsNoPulse(GameTestHelper helper) {
+        BlockPos power = LONE.east();
+        helper.setBlock(power, Blocks.REDSTONE_BLOCK);
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        helper.assertTrue(helper.getBlockState(LONE).getValue(FluidOutputBlock.POWERED),
+                "placement stored the signal");
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        helper.setBlock(LONE.west(), Blocks.STONE);
+        helper.assertValueEqual(output.pendingMb(), 0, "placed powered is no pulse");
+        helper.setBlock(power, Blocks.AIR);
+        helper.setBlock(power, Blocks.REDSTONE_BLOCK);
+        helper.assertValueEqual(output.pendingMb(), 1000, "a real rising edge orders a bucket");
+        helper.succeed();
+    }
+
+    /**
+     * A crane's pour of 1000 mB for a pending bucket lands in the released tank; a real Create pump on the back draws it
+     * into a Create Fluid Tank. No face fills, the aisle face has no handler, and the census holds throughout.
+     */
+    @GameTest(template = EMPTY_7X5X7, timeoutTicks = 200)
+    public static void pipesOnlyDrainTheReleasedTank(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.onRedstoneChanged(true);
+        helper.assertValueEqual(output.pendingMb(), 1000, "one bucket pending");
+        helper.assertValueEqual(output.cranePour(WATER, 1000, true), 1000, "the simulated pour takes the bucket");
+        helper.assertValueEqual(output.cranePour(WATER, 1000, false), 1000, "the pour takes the bucket");
+        helper.assertValueEqual(output.released().millibuckets(), 1000, "into the released tank");
+        helper.assertValueEqual(output.pendingMb(), 0, "nothing pending any more");
+        helper.assertValueEqual(output.cranePour(WATER, 1000, false), 0, "no more without a pulse or a stock");
+        Map<FluidKey, Long> expected = FluidCensus.of(WATER, 1000);
+        FluidCensus.assertEquals(helper, expected, "the census sees the released tank");
+        helper.assertTrue(handlerAt(helper, LONE, Direction.NORTH) == null, "the aisle face answers no handler");
+        IFluidHandler census = handlerAt(helper, LONE, null);
+        helper.assertTrue(census != null, "a null query answers");
+        helper.assertTrue(census.drain(1000, FluidAction.SIMULATE).isEmpty(), "the null view drains nothing");
+        for (Direction side : new Direction[] { null, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP,
+                Direction.DOWN }) {
+            IFluidHandler handler = handlerAt(helper, LONE, side);
+            helper.assertValueEqual(handler.fill(new FluidStack(Fluids.WATER, 1000), FluidAction.EXECUTE), 0,
+                    "nothing fills at " + side);
+        }
+        BlockPos tank = placePumpLine(helper, Direction.NORTH);
+        helper.succeedWhen(() -> {
+            helper.assertTrue(output.released().isEmpty(), "the released tank is not empty yet");
+            FluidStack inTank = createdTankContents(helper, tank);
+            helper.assertTrue(inTank.is(Fluids.WATER) && inTank.getAmount() == 1000,
+                    "the Create tank holds 1000 mB of water: " + inTank.getAmount());
+            FluidCensus.assertEquals(helper, expected, "after the pump");
+        });
+    }
+
+    /** With a water filter and a bucket pending, lava is not poured, simulated or real. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void wrongFluidIsNotPoured(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.onRedstoneChanged(true);
+        helper.assertValueEqual(output.cranePour(LAVA, 500, true), 0, "no lava, simulated");
+        helper.assertValueEqual(output.cranePour(LAVA, 500, false), 0, "no lava, for real");
+        helper.assertTrue(output.released().isEmpty(), "nothing got in");
+        helper.assertValueEqual(output.pendingMb(), 1000, "the bucket still waits");
+        helper.assertFalse(output.wantsFluid(LAVA), "the output does not want lava");
+        helper.assertTrue(output.wantsFluid(WATER), "it wants water");
+        helper.assertFalse(output.acceptsDelivery(output.demandId(), LAVA), "no lava delivery");
+        helper.assertTrue(output.acceptsDelivery(output.demandId(), WATER), "a water delivery for its demand");
+        helper.assertFalse(output.acceptsDelivery(UUID.randomUUID(), WATER), "but not for another demand");
+        helper.succeed();
+    }
+
+    /** Released tank, pending pulses, demand id, amount and filter load back exactly. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void outputSurvivesSaveAndLoad(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.amountBehaviour().setValueSettings(null, new ValueSettings(1, 30), false);
+        output.onRedstoneChanged(true);
+        output.cranePour(WATER, 500, false);
+        helper.assertValueEqual(output.pendingMb(), 250, "750 ordered, 500 poured");
+        CompoundTag saved = output.saveWithFullMetadata(registries);
+        FluidOutputBlockEntity loaded = fresh(helper);
+        loaded.loadWithComponents(saved, registries);
+        helper.assertValueEqual(loaded.released().fluid(), Optional.of(WATER), "the released water loads");
+        helper.assertValueEqual(loaded.released().millibuckets(), 500, "500 mB of it");
+        helper.assertValueEqual(loaded.pendingMb(), 250, "the pending 250 mB load");
+        helper.assertValueEqual(loaded.demandId(), output.demandId(), "the demand id loads");
+        helper.assertValueEqual(loaded.amountMb(), 750, "the amount loads");
+        helper.assertValueEqual(loaded.filterFluid(), Optional.of(WATER), "the filter loads");
+        helper.succeed();
+    }
+
+    /**
+     * Two pulses at 1000 mB, then the amount lowered to 250 mB: the save keeps 2000 mB pending, and the load warns
+     * about nothing.
+     */
+    @GameTest(template = EMPTY_7X5X7, timeoutTicks = 40)
+    public static void loweredAmountKeepsWaitingPulses(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.onRedstoneChanged(true);
+        output.onRedstoneChanged(true);
+        helper.assertValueEqual(output.pendingMb(), 2000, "two buckets pending");
+        output.amountBehaviour().setValueSettings(null, new ValueSettings(1, 10), false);
+        helper.assertValueEqual(output.amountMb(), 250, "the amount is 250 mB now");
+        helper.assertValueEqual(output.pendingMb(), 2000, "the waiting pulses are kept");
+        CompoundTag saved = output.saveWithFullMetadata(registries);
+        FluidOutputBlockEntity loaded = fresh(helper);
+        LogCapture log = LogCapture.ofWarnings();
+        try {
+            loaded.loadWithComponents(saved, registries);
+        } catch (RuntimeException | Error thrown) {
+            log.closeAndTake();
+            throw thrown;
+        }
+        helper.runAfterDelay(LOG_TICKS, () -> {
+            List<String> recorded = log.closeAndTake();
+            helper.assertValueEqual(loaded.pendingMb(), 2000, "2000 mB pending after the load");
+            helper.assertTrue(LogCapture.firstContaining(recorded, "fluid output") == null,
+                    "no warning about the output: " + recorded);
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A schematic print hands a standing output only the safe settings tag (filter and amount): its tanks, pending
+     * pulses and demand id stay. {@code clearContent} then empties the tanks and the pending pulses.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void schematicPrintKeepsTheOutput(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.onRedstoneChanged(true);
+        output.cranePour(WATER, 1000, false);
+        output.amountBehaviour().setValueSettings(null, new ValueSettings(1, 30), false);
+        output.onRedstoneChanged(true);
+        UUID demand = output.demandId();
+        helper.assertValueEqual(output.released().millibuckets(), 1000, "1000 mB released");
+        helper.assertValueEqual(output.pendingMb(), 750, "750 mB pending");
+        CompoundTag safe = new CompoundTag();
+        output.writeSafe(safe, registries);
+        helper.assertFalse(safe.contains(FluidOutputBlockEntity.RELEASED_TANK_TAG), "a schematic carries no fluid");
+        helper.assertFalse(safe.contains(FluidOutputBlockEntity.STOCK_TANK_TAG), "nor a stock");
+        helper.assertFalse(safe.contains(FluidOutputBlockEntity.PENDING_TAG), "nor pulses");
+        helper.assertFalse(safe.contains(FluidOutputBlockEntity.DEMAND_TAG), "nor a demand id");
+        helper.assertTrue(safe.contains(FluidAmountBehaviour.AMOUNT_TAG), "but the amount");
+        helper.assertTrue(safe.contains("Filter"), "and the filter");
+        output.loadWithComponents(safe, registries);
+        helper.assertValueEqual(output.released().millibuckets(), 1000, "the print kept the released tank");
+        helper.assertValueEqual(output.pendingMb(), 750, "and the pulses");
+        helper.assertValueEqual(output.amountMb(), 750, "and the amount");
+        helper.assertValueEqual(output.demandId(), demand, "and the demand id");
+        helper.assertValueEqual(output.filterFluid(), Optional.of(WATER), "and the filter");
+        FluidCensus.assertEquals(helper, FluidCensus.of(WATER, 1000), "after the print");
+        output.clearContent();
+        helper.assertTrue(output.released().isEmpty() && output.stock().isEmpty(), "cleared tanks");
+        helper.assertValueEqual(output.pendingMb(), 0, "no pulses after a clear");
+        FluidCensus.assertEquals(helper, Map.of(), "the census dropped by exactly the released tank");
+        helper.succeed();
+    }
+
+    /**
+     * The filter refuses a fluid a crane job could not name: water carrying a data component a plain water bucket does
+     * not carry, and Create's tea, which has no bucket. No item in the game hands out such a fluid through its item
+     * capability, so the fluid rule the stack predicate rests on is asked directly; plain water passes.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void filterRefusesAComponentFluid(GameTestHelper helper) {
+        FluidStack named = new FluidStack(Fluids.WATER, 1000);
+        named.set(DataComponents.CUSTOM_NAME, Component.literal("Holy Water"));
+        helper.assertFalse(FluidOutputFilterBehaviour.acceptsFluid(FluidKey.of(named)), "named water is refused");
+        helper.assertFalse(FluidOutputFilterBehaviour.acceptsFluid(
+                FluidKey.of(new FluidStack(AllFluids.TEA.get().getSource(), 1000))), "tea is refused");
+        helper.assertTrue(FluidOutputFilterBehaviour.acceptsFluid(WATER), "plain water is accepted");
+        helper.assertTrue(FluidOutputFilterBehaviour.acceptsAsFilter(new ItemStack(Items.WATER_BUCKET)),
+                "and its bucket is a filter");
+        helper.succeed();
+    }
+
+    /** A Crane Fluid Tank and Create's wrench bypass both boxes; a water bucket and an empty hand do not. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void tankAndWrenchBypassTheBoxes(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        ItemStack tank = WareworksItems.CRANE_FLUID_TANK.asStack();
+        ItemStack wrench = AllItems.WRENCH.asStack();
+        ItemStack bucket = new ItemStack(Items.WATER_BUCKET);
+        for (ValueSettingsBehaviour box : List.<ValueSettingsBehaviour>of(output.filterBehaviour(),
+                output.amountBehaviour())) {
+            String name = box.getClass().getSimpleName();
+            helper.assertTrue(box.bypassesInput(tank), name + " lets the tank through");
+            helper.assertTrue(box.bypassesInput(wrench), name + " lets the wrench through");
+            helper.assertFalse(box.bypassesInput(bucket), name + " keeps a water bucket");
+            helper.assertFalse(box.bypassesInput(ItemStack.EMPTY), name + " keeps an empty hand");
+        }
+        helper.succeed();
+    }
+
+    /** Breaking an output with 1500 mB released loses exactly that, with one log line naming fluid and amount. */
+    @GameTest(template = EMPTY_7X5X7, timeoutTicks = 40)
+    public static void breakingLosesTheReleasedTankWithALogLine(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.amountBehaviour().setValueSettings(null, new ValueSettings(2, 15), false);
+        output.onRedstoneChanged(true);
+        helper.assertValueEqual(output.cranePour(WATER, 1500, false), 1500, "1500 mB poured");
+        Map<FluidKey, Long> expected = FluidCensus.of(WATER, 1500);
+        FluidCensus.assertEquals(helper, expected, "before the break");
+        LogCapture log = LogCapture.ofInfo();
+        boolean broken;
+        try {
+            broken = helper.getLevel().destroyBlock(helper.absolutePos(LONE), true);
+        } catch (RuntimeException | Error thrown) {
+            log.closeAndTake();
+            throw thrown;
+        }
+        helper.runAfterDelay(LOG_TICKS, () -> {
+            List<String> recorded = log.closeAndTake();
+            helper.assertTrue(broken, "the output is broken");
+            helper.assertTrue(LogCapture.firstContaining(recorded, "fluid output", "minecraft:water", "1500") != null,
+                    "a log line names the water and its millibuckets: " + recorded);
+            FluidCensus.change(expected, WATER, -1500);
+            FluidCensus.assertEquals(helper, expected, "the census dropped by exactly the logged loss");
+            helper.succeed();
+        });
+    }
+
+    // --- helpers ----------------------------------------------------------------------------------------------------
+
+    private static FluidOutputBlockEntity place(GameTestHelper helper, Direction facing) {
+        Clearable.tryClear(helper.getLevel().getBlockEntity(helper.absolutePos(LONE)));
+        helper.setBlock(LONE, Blocks.AIR);
+        helper.setBlock(LONE, WareworksBlocks.FLUID_OUTPUT.getDefaultState().setValue(FluidOutputBlock.FACING, facing));
+        FluidOutputBlockEntity be = WareworksBlockEntityTypes.FLUID_OUTPUT.getNullable(helper.getLevel(),
+                helper.absolutePos(LONE));
+        if (be == null)
+            throw new AssertionError("no fluid output at " + LONE);
+        return be;
+    }
+
+    private static FluidOutputBlockEntity fresh(GameTestHelper helper) {
+        return new FluidOutputBlockEntity(WareworksBlockEntityTypes.FLUID_OUTPUT.get(), helper.absolutePos(LONE),
+                helper.getBlockState(LONE));
+    }
+
+    private static IFluidHandler handlerAt(GameTestHelper helper, BlockPos pos, Direction side) {
+        return helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK, helper.absolutePos(pos), side);
+    }
+
+    private static FluidStack createdTankContents(GameTestHelper helper, BlockPos tank) {
+        IFluidHandler handler = handlerAt(helper, tank, null);
+        return handler == null ? FluidStack.EMPTY : handler.getFluidInTank(0);
+    }
+
+    /**
+     * A Create Mechanical Pump on the output's back face pushing away from it, a pipe with exactly its two connections
+     * and a Create Fluid Tank after it; a cogwheel beside the pump turned by a creative motor, placed last.
+     *
+     * @return the Create tank's position
+     */
+    private static BlockPos placePumpLine(GameTestHelper helper, Direction facing) {
+        Direction away = facing.getOpposite();
+        BlockPos pump = LONE.relative(away);
+        BlockPos pipe = pump.relative(away);
+        BlockPos tank = pipe.relative(away);
+        BlockPos cog = pump.relative(facing.getClockWise());
+        BlockPos motor = cog.relative(away);
+        helper.setBlock(tank, AllBlocks.FLUID_TANK.getDefaultState());
+        BlockState pipeState = AllBlocks.FLUID_PIPE.getDefaultState();
+        for (Direction side : Direction.values())
+            pipeState = pipeState.setValue(PipeBlock.PROPERTY_BY_DIRECTION.get(side), side.getAxis() == away.getAxis());
+        helper.getLevel().setBlock(helper.absolutePos(pipe), pipeState,
+                Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        helper.setBlock(pump, AllBlocks.MECHANICAL_PUMP.getDefaultState().setValue(BlockStateProperties.FACING, away));
+        helper.setBlock(cog, AllBlocks.COGWHEEL.getDefaultState().setValue(CogWheelBlock.AXIS, away.getAxis()));
+        helper.setBlock(motor, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(CreativeMotorBlock.FACING, facing));
+        if (helper.getLevel().getBlockEntity(helper.absolutePos(motor)) instanceof CreativeMotorBlockEntity be)
+            be.generatedSpeed.setValue(FAST_RPM);
+        return tank;
+    }
+}

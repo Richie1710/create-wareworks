@@ -15,7 +15,7 @@ import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 /**
- * Keeps the goggle rows of the fluid intake (issue #77, ADR-094) inside the room a goggle row has, in English, German
+ * Keeps the goggle rows of the fluid intake and the fluid output (issue #77, ADR-094) inside the room a goggle row has, in English, German
  * and Spanish, with the real advance of every glyph of Minecraft 1.21.1's default font ({@link ItemTooltipLengthTest}).
  * A goggle row is never wrapped, so a long one runs off the screen. Rows that name a fluid are measured with the
  * longest fluid name of Create and vanilla, and the "waiting" row with every reason the dispatch can give an intake.
@@ -28,7 +28,7 @@ class FluidStationTextWidthTest {
     private static final String MOD = "wareworks.";
     /** The goggle keys of the fluid stations; a fluid bay's keys ({@code gui.goggles.fluid_bay*}) are not theirs. */
     private static final List<String> PREFIXES = List.of("gui.goggles.fluid_intake", "gui.goggles.fluid_buffer",
-            "gui.goggles.fluid_station");
+            "gui.goggles.fluid_station", "gui.goggles.fluid_output");
     /**
      * A goggle row's room: the scaled width of the 1600x900 window at GUI scale 3 less 24 px, less the 24 px of indent
      * a detail row spends ({@code LangConsistencyTest#GOGGLE_ROW_PIXELS}, {@code #GOGGLE_INDENT_PIXELS}).
@@ -47,6 +47,17 @@ class FluidStationTextWidthTest {
     private static final String BUFFER_EMPTY = "gui.goggles.fluid_buffer_empty";
     private static final String NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
     private static final String WAITING = "gui.goggles.fluid_station_waiting";
+    /** The reasons an output waits for: nothing in stock, no tank crane, no room at the output. */
+    private static final List<String> OUTPUT_WAIT_REASONS = List.of("gui.goggles.no_job_reason.not_in_stock",
+            "gui.goggles.no_job_reason.no_tank_crane", "gui.goggles.no_job_reason.output_full");
+    /** The widest pending amount at the default cap: four open requests of a full tank. */
+    private static final String WIDEST_PENDING = "16,000";
+    private static final String OUTPUT_HEADER = "gui.goggles.fluid_output";
+    private static final String OUTPUT_AMOUNT = "gui.goggles.fluid_output_amount";
+    private static final String OUTPUT_PENDING = "gui.goggles.fluid_output_pending";
+    private static final String OUTPUT_RELEASED = "gui.goggles.fluid_output_released";
+    private static final String OUTPUT_NO_FILTER = "gui.goggles.fluid_output_no_filter";
+    private static final String OUTPUT_NO_STOCK = "gui.goggles.fluid_output_no_stock";
 
     @Test
     void intakeLinesFitTheGoggles() throws IOException {
@@ -79,6 +90,37 @@ class FluidStationTextWidthTest {
     }
 
     @Test
+    void outputLinesFitTheGoggles() throws IOException {
+        Map<Character, Integer> advances = ItemTooltipLengthTest.advances();
+        List<String> tooWide = new ArrayList<>();
+        int measured = 0;
+        for (Map.Entry<String, Path> language : languages().entrySet()) {
+            String code = language.getKey();
+            Map<String, String> lang = ItemTooltipLengthTest.strings(language.getValue());
+            String fluid = LONG_FLUID.get(code);
+            List<String> rows = new ArrayList<>();
+            rows.add(text(lang, OUTPUT_HEADER, tooWide, code));
+            rows.add(String.format(text(lang, OUTPUT_AMOUNT, tooWide, code), WIDEST_AMOUNT));
+            rows.add(String.format(text(lang, OUTPUT_PENDING, tooWide, code), WIDEST_PENDING, WIDEST_PENDING));
+            rows.add(String.format(text(lang, OUTPUT_RELEASED, tooWide, code), fluid, WIDEST_AMOUNT, WIDEST_AMOUNT));
+            rows.add(text(lang, OUTPUT_NO_FILTER, tooWide, code));
+            rows.add(text(lang, OUTPUT_NO_STOCK, tooWide, code));
+            for (String reason : OUTPUT_WAIT_REASONS)
+                rows.add(String.format(text(lang, WAITING, tooWide, code), text(lang, reason, tooWide, code)));
+            for (String row : rows) {
+                int width = ItemTooltipLengthTest.width(row, advances);
+                measured++;
+                if (width > GOGGLE_ROW)
+                    tooWide.add(String.format("%s: '%s' is %d px, a goggle row has %d px", code, row, width,
+                            GOGGLE_ROW));
+            }
+        }
+        assertTrue(measured >= 3 * 9 || !tooWide.isEmpty(), "too few texts were measured");
+        if (!tooWide.isEmpty())
+            fail("These fluid output goggle rows do not fit; shorten them:\n  " + String.join("\n  ", tooWide));
+    }
+
+    @Test
     void everyFluidStationKeyIsMeasured() throws IOException {
         Set<String> present = new TreeSet<>();
         for (String key : ItemTooltipLengthTest.strings(GENERATED_EN_US).keySet()) {
@@ -86,7 +128,8 @@ class FluidStationTextWidthTest {
                 if (key.startsWith(MOD + prefix))
                     present.add(key.substring(MOD.length()));
         }
-        Set<String> measured = new TreeSet<>(List.of(HEADER, BUFFER, BUFFER_EMPTY, NO_BUCKET, WAITING));
+        Set<String> measured = new TreeSet<>(List.of(HEADER, BUFFER, BUFFER_EMPTY, NO_BUCKET, WAITING, OUTPUT_HEADER,
+                OUTPUT_AMOUNT, OUTPUT_PENDING, OUTPUT_RELEASED, OUTPUT_NO_FILTER, OUTPUT_NO_STOCK));
         assertTrue(!present.isEmpty(), "the generated lang has no fluid station goggle key; run ./gradlew runData");
         assertTrue(measured.containsAll(present), "fluid station goggle keys no width check covers: " + present);
     }

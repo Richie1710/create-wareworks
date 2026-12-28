@@ -542,6 +542,26 @@ public final class WareworksLang {
     public static final String GOGGLES_FLUID_INTAKE_NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
     /** {@code "Waiting: %1$s"}: why a fluid station waits for a crane, with a {@link #noJobReasonKey} (issue #77). */
     public static final String GOGGLES_FLUID_STATION_WAITING = "gui.goggles.fluid_station_waiting";
+    /** {@code "Fluid Output:"}: goggle header of a fluid output (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT = "gui.goggles.fluid_output";
+    /** {@code "Per pulse: %1$s mB"}: what one redstone pulse at a fluid output orders (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_AMOUNT = "gui.goggles.fluid_output_amount";
+    /** {@code "Ordered: %1$s mB, on its way: %2$s mB"}: a fluid output's pending pulses and the crane trips for them. */
+    public static final String GOGGLES_FLUID_OUTPUT_PENDING = "gui.goggles.fluid_output_pending";
+    /** {@code "Ready for pipes: %1$s %2$s / %3$s mB"}: a fluid output's released tank (fluid, held, capacity). */
+    public static final String GOGGLES_FLUID_OUTPUT_RELEASED = "gui.goggles.fluid_output_released";
+    /** A fluid output without a filter: it orders nothing (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_NO_FILTER = "gui.goggles.fluid_output_no_filter";
+    /** A fluid output without a fitted Crane Fluid Tank: every pulse is a crane trip (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_NO_STOCK = "gui.goggles.fluid_output_no_stock";
+    /** {@code "Amount per pulse"}: label and board title of a fluid output's amount box (issue #77). */
+    public static final String FLUID_OUTPUT_AMOUNT = "fluid_output.amount";
+    /** Board row of single millibuckets on a fluid output's amount box (issue #77). */
+    public static final String FLUID_OUTPUT_AMOUNT_ROW_ONES = "fluid_output.amount_row_ones";
+    /** Board row of steps of 25 mB on a fluid output's amount box (issue #77). */
+    public static final String FLUID_OUTPUT_AMOUNT_ROW_QUARTERS = "fluid_output.amount_row_quarters";
+    /** Board row of steps of 100 mB on a fluid output's amount box (issue #77). */
+    public static final String FLUID_OUTPUT_AMOUNT_ROW_HUNDREDS = "fluid_output.amount_row_hundreds";
     /** {@code "Patterns: %1$s"}: complete patterns of a production station. */
     public static final String GOGGLES_PRODUCTION_PATTERNS = "gui.goggles.production_patterns";
     /** {@code "No patterns set"}: a production station nothing can be ordered from yet. */

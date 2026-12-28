@@ -24,6 +24,7 @@ import dev.wareworks.content.selector.RecipeSelectorBlockItem;
 import dev.wareworks.content.station.WarehouseCrafterFeederBlock;
 import dev.wareworks.content.station.WarehouseHomePointBlock;
 import dev.wareworks.content.station.FluidIntakeBlock;
+import dev.wareworks.content.station.FluidOutputBlock;
 import dev.wareworks.content.station.WarehouseInputBlock;
 import dev.wareworks.content.station.WarehouseOutputBlock;
 import dev.wareworks.content.station.WarehouseProductionBlock;
@@ -279,6 +280,25 @@ public final class WareworksBlocks {
      */
     public static final BlockEntry<FluidIntakeBlock> FLUID_INTAKE =
             REGISTRATE.block("fluid_intake", FluidIntakeBlock::new)
+                    .initialProperties(SharedProperties::copperMetal)
+                    .properties(p -> p.mapColor(MapColor.COLOR_ORANGE).sound(SoundType.COPPER)
+                            .isRedstoneConductor((state, level, pos) -> false))
+                    .transform(TagGen.pickaxeOnly())
+                    .transform(WareworksTags.relocationProtected())
+                    .blockstate(BlockStateGen.horizontalBlockProvider(true))
+                    .item()
+                    .transform(ModelGen.customItemModel("_", "block"))
+                    .register();
+
+    /**
+     * Fluid output (issue #77, ADR-094): the fluid counterpart of the warehouse output. Horizontal blockstate over the
+     * hand-made {@code models/block/fluid_output/block.json} (aisle opening facing north, a nozzle on the back); every
+     * {@code powered} variant keeps the same model, since a stored edge is nothing a player can see. Copper like the
+     * fluid bays. Does not conduct redstone, so neighbouring outputs in a rack row are triggered separately. Protected
+     * from contraptions; drops itself.
+     */
+    public static final BlockEntry<FluidOutputBlock> FLUID_OUTPUT =
+            REGISTRATE.block("fluid_output", FluidOutputBlock::new)
                     .initialProperties(SharedProperties::copperMetal)
                     .properties(p -> p.mapColor(MapColor.COLOR_ORANGE).sound(SoundType.COPPER)
                             .isRedstoneConductor((state, level, pos) -> false))

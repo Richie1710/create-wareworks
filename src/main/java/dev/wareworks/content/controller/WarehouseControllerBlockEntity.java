@@ -546,6 +546,11 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     private Optional<RackPosition> servingHomePoint = Optional.empty();
     /**
+     * The live demand ids of this warehouse's fluid outputs and where they stand (issue #77, ADR-094). Not saved: each
+     * output registers its saved id when it loads ({@link #setFluidDemand}).
+     */
+    private final Map<UUID, RackPosition> liveFluidDemands = new HashMap<>();
+    /**
      * The <b>world positions</b> of the home points this controller last wrote a lamp to, so it can switch them off
      * again — including the ones whose aisle a player has just broken away.
      * <p>
@@ -1333,6 +1338,48 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (layout == null)
             return Optional.empty();
         return rackAt(pos).flatMap(dispatch::fluidStationReason);
+    }
+
+    /**
+     * Server: the fluid output at {@code rack} now orders under {@code now} instead of {@code old} (issue #77, ADR-094).
+     * Every change that lowers what an output wants (a filter change, the stock tank taken out) gives it a fresh demand
+     * id: the old one is no longer live, and a crane job working for it is cancelled, so a carrying crane pours its
+     * fluid back into a bay instead of waiting at an output that no longer wants it. {@code old == null} registers an
+     * output that has just loaded. The map is unsaved: every output registers itself again when it loads.
+     */
+    public void setFluidDemand(@Nullable UUID old, UUID now, RackPosition rack) {
+        Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(rack, "rack");
+        if (old != null && !old.equals(now))
+            clearFluidDemand(old);
+        liveFluidDemands.values().removeIf(rack::equals);
+        liveFluidDemands.put(now, rack);
+    }
+
+    /** {@link #setFluidDemand} for the output at world position {@code pos}; only cancels {@code old} off the aisle. */
+    public void setFluidDemandAt(@Nullable UUID old, UUID now, BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        Optional<RackPosition> rack = rackAt(pos);
+        if (rack.isPresent()) {
+            setFluidDemand(old, now, rack.get());
+        } else if (old != null && !old.equals(now)) {
+            clearFluidDemand(old);
+        }
+    }
+
+    /**
+     * Server: the fluid output demand {@code id} is over (the output was broken, or its id renewed): it is no longer
+     * live, and a crane job working for it is cancelled ({@code CraneDispatch#onOwnersCancelled}).
+     */
+    public void clearFluidDemand(UUID id) {
+        Objects.requireNonNull(id, "id");
+        liveFluidDemands.remove(id);
+        dispatch.onOwnersCancelled(Set.of(id));
+    }
+
+    /** Whether {@code id} is the current demand id of a fluid output of this warehouse (issue #77). */
+    public boolean isLiveFluidDemand(UUID id) {
+        return liveFluidDemands.containsKey(id);
     }
 
     /**

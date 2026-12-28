@@ -2466,7 +2466,8 @@ class CraneModelLayoutTest {
         // Outputs (every mode), the production station and the fluid intake: one body, the far port (or the intake's
         // pipe stub) behind it.
         for (String model : List.of("warehouse_output/block", "warehouse_output/block_accept",
-                "warehouse_output/block_collect", "warehouse_production/block", "fluid_intake/block")) {
+                "warehouse_output/block_collect", "warehouse_production/block", "fluid_intake/block",
+                "fluid_output/block")) {
             List<Box> member = boxes(BLOCK_MODELS.resolve(model + JSON_SUFFIX), model);
             Box body = member.stream().filter(box -> box.name().equals("body")).findFirst().orElseThrow();
             List<Box> farSide = member.stream().filter(box -> box.min(Z) >= body.max(Z) - EPSILON).toList();
