@@ -44,9 +44,9 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
    truck is a shaft over andesite alloy over a cogwheel, an iron sheet and a cogwheel, and the warehouse remote is a
    Create Transmitter over an ender pearl between two brass sheets, with a third brass sheet below, and the list desk
    is three wooden slabs of any wood over a Create **clipboard** over an andesite casing, the fluid intake is a Create
-   **fluid tank** over a copper casing and the fluid output a copper casing over a fluid tank between two brass nuggets
-   (both unlocked by holding a copper fluid bay). In the **vanilla recipe book**
-   the other **thirty-one** appear once you hold one of their ingredients — the terminal shows up with a precision
+   **fluid tank** over a copper casing and the fluid output a copper casing over a fluid tank between two brass nuggets.
+   In the **vanilla recipe book** the other **thirty-one** appear once you hold one of their ingredients (the fluid
+   intake and fluid output instead once you hold a copper fluid bay) — the terminal shows up with a precision
    mechanism, the output with a brass nugget, the optimizer with a brass hand, the requester with an empty schematic,
    the remote with an ender pearl and the list desk with a clipboard — while the stacker crane never does, because
    mechanical crafting has no recipe-book category (Create's own mechanical crafting recipes behave the same).

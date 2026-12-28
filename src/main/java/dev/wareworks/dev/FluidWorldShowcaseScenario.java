@@ -221,7 +221,7 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     private static final BlockPos TIMER_D = new BlockPos(1, 0, -9);
     private static final BlockPos LEVER_D = new BlockPos(1, 0, -10);
 
-    private static final BlockPos STARTER_CHEST = new BlockPos(-1, 0, 5);
+    private static final BlockPos STARTER_CHEST = new BlockPos(-1, 0, 4);
 
     private static final int CLEAR_MARGIN = 6;
     private static final int CLEAR_HEIGHT = 8;
@@ -555,16 +555,16 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
                         "on = no milk")),
                 new Label(new BlockPos(6, 0, -2), Direction.EAST, List.of("Fluid Intake A", "takes the milk", "from the pipe",
                         "into storage")),
-                new Label(new BlockPos(6, 0, -3), Direction.EAST, List.of("Fluid Output B", "milk, 250 mB", "per pulse, stock",
+                new Label(new BlockPos(6, 0, -3), Direction.EAST, List.of("B's lever:", "on = timer", "paused", "")),
+                new Label(new BlockPos(6, 0, -4), Direction.EAST, List.of("Fluid Output B", "milk, 250 mB", "per pulse, stock",
                         "tank fitted")),
-                new Label(new BlockPos(6, 0, -4), Direction.EAST, List.of("B's lever:", "on = timer", "paused", "")),
                 new Label(new BlockPos(6, 0, -5), Direction.EAST, List.of("Mixer: sugar +", "cocoa + milk", "= chocolate",
                         "(creative heat)")),
                 new Label(new BlockPos(6, 0, -6), Direction.EAST, List.of("Fluid Intake C", "chocolate from", "the Basin's",
                         "Item Drain")),
                 new Label(new BlockPos(6, 0, -8), Direction.EAST, List.of("Fluid Output D", "chocolate,", "1000 mB per pulse",
                         "into the tank")),
-                new Label(new BlockPos(6, 0, -9), Direction.EAST, List.of("D's lever:", "on = timer", "paused", "")),
+                new Label(new BlockPos(6, 0, -10), Direction.EAST, List.of("D's lever:", "on = timer", "paused", "")),
                 new Label(new BlockPos(-3, 0, -2), Direction.WEST, List.of("Milk bay", "", "", "")),
                 new Label(new BlockPos(-3, 0, -4), Direction.WEST, List.of("Chocolate bay", "", "", "")),
                 new Label(new BlockPos(-3, 0, -6), Direction.WEST, List.of("Warehouse", "terminal", "", "")),
