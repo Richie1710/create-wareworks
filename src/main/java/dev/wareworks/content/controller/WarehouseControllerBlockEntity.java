@@ -4767,7 +4767,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> refills = new ArrayList<>();
         FillLedger<ItemKey, FluidKey, RackPosition> fills = null;
         PourLedger<ItemKey, FluidKey, RackPosition> pours = null;
-        for (FluidOutputDemandAt output : loadedFluidOutputs()) {
+        List<FluidOutputDemandAt> outputs = loadedFluidOutputs();
+        for (FluidOutputDemandAt output : outputs) {
             FluidOutputDemand.View<FluidKey> view = output.output().view();
             if (FluidOutputDemand.needsReclaim(view))
                 continue;
@@ -4780,7 +4781,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 pours = pourLedger();
             }
             UUID demand = output.output().demandId();
-            long remaining = Math.min(wanted, fluidAvailableToLine(output.fluid(), demand, fills, pours));
+            // A released need yields only to the outputs ranked before it; a refill yields to every output.
+            long laterOwed = view.pendingMb() > 0 ? owedByLaterOutputs(output.fluid(), demand, pours, outputs) : 0L;
+            long remaining = Math.min(wanted, fluidAvailableToLine(output.fluid(), demand, fills, pours, laterOwed));
             if (remaining < 1)
                 continue;
             PlannerInput.SupplyNeed<ItemKey, RackPosition> need = PlannerInput.SupplyNeed.forFluidOutput(demand,
@@ -4794,20 +4797,64 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * Whether a fluid output still has work for a crane (issue #77): one of {@link #fluidOutputNeeds} is not all on its
+     * way yet and its output has room for a pour. A need whose trips are all in flight, or whose output is full and never
+     * drained, is no work, so such a warehouse idles and backs off like any other.
+     */
+    public boolean hasFluidOutputWork() {
+        List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> needs = fluidOutputNeeds();
+        if (needs.isEmpty())
+            return false;
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
+        for (PlannerInput.SupplyNeed<ItemKey, RackPosition> need : needs) {
+            if (need.remaining() - pours.inFlight(need.id()) < 1)
+                continue;
+            Optional<FluidOutputDemandAt> output = fluidOutputDemandAt(need.station());
+            if (output.isPresent() && fluidOutputRoom(need.station(), output.get().fluid(), pours) >= 1)
+                return true;
+        }
+        return false;
+    }
+
+    /**
      * Millibuckets of {@code fluid} pour line {@code lineId} may take out of storage in all (issue #77, ADR-094): the
      * bays' fluid plus what the cranes already hold for this line, less what every <b>other</b> fill and pour line still
      * owes, and then the stock keeper's reserve for {@link StockAccess#AUTOMATION}. The reserve is applied to that net
      * amount before any clamp, so a reserve of 400 over 1000 mB leaves exactly 600 to the line. Never negative.
+     * <p>
+     * Fluid outputs rank among themselves in {@link #fluidOutputStations()} order: the pulses of an output yield only to
+     * the outputs of the same fluid ranked before it, never to those after it, so two outputs that share too little
+     * fluid do not both wait for each other (the first is served, the second takes what is left). A stock refill yields
+     * to every output.
      */
     public long fluidAvailableToLine(FluidKey fluid, UUID lineId) {
         Objects.requireNonNull(fluid, "fluid");
         Objects.requireNonNull(lineId, "lineId");
-        return fluidAvailableToLine(fluid, lineId, fillLedger(), pourLedger());
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
+        return fluidAvailableToLine(fluid, lineId, fillLedger(), pours,
+                owedByLaterOutputs(fluid, lineId, pours, loadedFluidOutputs()));
+    }
+
+    /**
+     * What the outputs of {@code fluid} ranked after output line {@code lineId} still owe (issue #77): their owed fluid
+     * does not count against that line. 0 when {@code lineId} is no output among {@code outputs}.
+     */
+    private static long owedByLaterOutputs(FluidKey fluid, UUID lineId, PourLedger<ItemKey, FluidKey, RackPosition> pours,
+            List<FluidOutputDemandAt> outputs) {
+        long later = 0L;
+        boolean seen = false;
+        for (FluidOutputDemandAt output : outputs) {
+            if (!seen)
+                seen = output.output().demandId().equals(lineId);
+            else if (output.fluid().equals(fluid))
+                later += pours.owedBy(output.output().demandId());
+        }
+        return later;
     }
 
     private long fluidAvailableToLine(FluidKey fluid, UUID lineId, FillLedger<ItemKey, FluidKey, RackPosition> fills,
-            PourLedger<ItemKey, FluidKey, RackPosition> pours) {
-        long owedByOthers = fills.owedFluid(fluid) + pours.owedFluid(fluid) - pours.owedBy(lineId);
+            PourLedger<ItemKey, FluidKey, RackPosition> pours, long laterOutputsOwed) {
+        long owedByOthers = fills.owedFluid(fluid) + pours.owedFluid(fluid) - pours.owedBy(lineId) - laterOutputsOwed;
         long net = fluidStock.count(fluid) + pours.heldFor(lineId) - owedByOthers;
         return fluidStockRules().availableTo(StockAccess.AUTOMATION, fluid, Math.max(0L, net));
     }
@@ -4836,7 +4883,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return Optional.empty();
         if (!hasTankCrane())
             return Optional.of(NoJobReason.NO_TANK_CRANE);
-        long available = fluidAvailableToLine(output.fluid(), demand, fillLedger(), pours);
+        long available = fluidAvailableToLine(output.fluid(), demand, fillLedger(), pours,
+                owedByLaterOutputs(output.fluid(), demand, pours, loadedFluidOutputs()));
         if (Math.min(view.pendingMb(), available) - inFlight < 1)
             return Optional.of(NoJobReason.NOT_IN_STOCK);
         if (FluidOutputDemand.pourRoom(view) - pours.inboundAt(rack, output.fluid()) < 1)

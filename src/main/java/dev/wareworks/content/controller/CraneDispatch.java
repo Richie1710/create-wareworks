@@ -1309,7 +1309,7 @@ final class CraneDispatch {
      */
     private boolean hasWork(Level level, WarehouseLayout layout, List<RackPosition> collectSources) {
         if (controller.openRequestCount() > 0 || !controller.supplyNeeds().isEmpty()
-                || controller.hasPendingRelocation() || !controller.fluidOutputNeeds().isEmpty())
+                || controller.hasPendingRelocation() || controller.hasFluidOutputWork())
             return true;
         for (LocationRecord input : controller.inputStations()) {
             BlockPos pos = layout.rackPos(input.position());
@@ -1328,7 +1328,7 @@ final class CraneDispatch {
     private boolean hasBackoffWork() {
         // A fluid output's delivery takes fluid out of storage (issue #77): a full warehouse must not hide it.
         return controller.openRequestCount() > 0 || !controller.supplyNeeds().isEmpty()
-                || controller.hasPendingRelocation() || !controller.fluidOutputNeeds().isEmpty();
+                || controller.hasPendingRelocation() || controller.hasFluidOutputWork();
     }
 
     /** The production lines, then the fluid outputs' needs (issue #77): the planner's supply list. */

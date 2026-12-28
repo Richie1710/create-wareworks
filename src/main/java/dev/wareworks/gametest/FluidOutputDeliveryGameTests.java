@@ -37,6 +37,7 @@ import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.core.stock.StockAccess;
 import dev.wareworks.core.warehouse.FluidRoute;
+import dev.wareworks.core.warehouse.LocationRecord;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import net.minecraft.core.BlockPos;
@@ -86,6 +87,7 @@ public final class FluidOutputDeliveryGameTests {
     private static final int CHEST_SLOTS = 27;
 
     private static final RackPosition OUTPUT = new RackPosition(3, 1, Side.RIGHT);
+    private static final RackPosition OUTPUT_B = new RackPosition(2, 1, Side.RIGHT);
     private static final RackPosition STATION = new RackPosition(0, 0, Side.RIGHT);
     private static final RackPosition INPUT = new RackPosition(1, 0, Side.RIGHT);
     private static final RackPosition KEEPER = new RackPosition(4, 0, Side.RIGHT);
@@ -413,6 +415,71 @@ public final class FluidOutputDeliveryGameTests {
                     helper.assertValueEqual(aisle.controller().outputWaitReason(OUTPUT), Optional.empty(),
                             "nothing waits");
                     helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 1000, "1000 mB stay");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Two water outputs, 1000 mB pending each, only 1000 mB in the bay: they must not wait for each other. The output
+     * ranked first in {@code fluidOutputStations()} gets all 1000 mB, the other waits with {@code NOT_IN_STOCK} and
+     * gets nothing.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void twoOutputsShareTooLittleStock(GameTestHelper helper) {
+        twoOutputsShare(helper, 1000);
+    }
+
+    /** As {@link #twoOutputsShareTooLittleStock} with 1500 mB: the first output gets 1000, the second 500 and waits. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void twoOutputsShareAStockAndAHalf(GameTestHelper helper) {
+        twoOutputsShare(helper, 1500);
+    }
+
+    private static void twoOutputsShare(GameTestHelper helper, int stockMb) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        aisle.fluidOutput(OUTPUT_B);
+        aisle.fluidOutputAt(OUTPUT_B).filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        Census census = Census.watch(helper);
+        int second = stockMb - 1000;
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    CraneTankPlanGameTests.ready(helper, aisle);
+                    helper.assertValueEqual(aisle.controller().fluidOutputStations().size(), 2, "both outputs joined");
+                })
+                .thenExecute(() -> fillBay(helper, aisle, BAY, stockMb))
+                .thenWaitUntil(() -> indexed(helper, aisle, stockMb))
+                .thenExecute(() -> {
+                    census.start();
+                    aisle.fluidOutputAt(OUTPUT).onRedstoneChanged(true);
+                    aisle.fluidOutputAt(OUTPUT_B).onRedstoneChanged(true);
+                })
+                .thenWaitUntil(() -> {
+                    List<LocationRecord> ranked = aisle.controller().fluidOutputStations();
+                    FluidOutputBlockEntity first = aisle.fluidOutputAt(ranked.get(0).position());
+                    FluidOutputBlockEntity last = aisle.fluidOutputAt(ranked.get(1).position());
+                    helper.assertValueEqual(first.released().millibuckets(), 1000, "the first output got 1000 mB");
+                    helper.assertValueEqual(last.released().millibuckets(), second,
+                            "the second output got " + second + " mB");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");
+                    helper.assertTrue(aisle.dock().tank().isEmpty(), "with an empty tank");
+                })
+                .thenExecuteAfter(100, () -> {
+                    List<LocationRecord> ranked = aisle.controller().fluidOutputStations();
+                    RackPosition firstRack = ranked.get(0).position();
+                    RackPosition lastRack = ranked.get(1).position();
+                    FluidOutputBlockEntity first = aisle.fluidOutputAt(firstRack);
+                    FluidOutputBlockEntity last = aisle.fluidOutputAt(lastRack);
+                    helper.assertValueEqual(first.released().millibuckets(), 1000, "still 1000 mB in the first");
+                    helper.assertValueEqual(first.pendingMb(), 0, "the first output waits for nothing");
+                    helper.assertValueEqual(last.released().millibuckets(), second, "still " + second + " mB");
+                    helper.assertValueEqual(last.pendingMb(), 1000 - second, "the rest of the second is pending");
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 0, "the bay is empty");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "no trip without stock");
+                    helper.assertValueEqual(aisle.controller().outputWaitReason(firstRack), Optional.empty(),
+                            "the first output waits for nothing");
+                    helper.assertValueEqual(aisle.controller().outputWaitReason(lastRack),
+                            Optional.of(NoJobReason.NOT_IN_STOCK), "the second output waits for stock");
+                    helper.assertFalse(aisle.controller().hasFluidOutputWork(), "nothing a crane could do");
                 })
                 .thenSucceed();
     }
@@ -760,6 +827,7 @@ public final class FluidOutputDeliveryGameTests {
                     helper.assertValueEqual(controller.pourLedger().inFlight(demand.get()), 500L, "500 mB in flight");
                     helper.assertValueEqual(controller.outputWaitReason(OUTPUT), Optional.empty(),
                             "nothing waits that is not on its way");
+                    helper.assertFalse(controller.hasFluidOutputWork(), "a need all on its way is no work");
                 });
     }
 
