@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Stacker Crane item no longer shows smeared stripes and purple and black spots in the hand or on the ground. Five parts of its item model mapped a single texture row onto the whole face (issue #76).
+
 ## [0.31.2-beta] - 2026-12-18
 
 ### Fixed
