@@ -514,6 +514,26 @@ to `performPump` and `performPour`, and any item that appears on the head of a p
 Goggles on the dock show `Tank: <fluid> <mB> / 4000 mB` (or `Tank: empty`) and the pour job as `Pouring <fluid> <mB>`;
 a Display Link's crane status line uses the same words.
 
+**Collect, deliver and reclaim (issue #77, ADR-094).** Three more fluid job types use the same tank, the same `PICK`
+and `DROP` phases and the same port (`content.fluid.CraneFluidPort`: `craneDrain`, `cranePour`, `acceptsDelivery`),
+which the bay, the production station, the Fluid Intake and the Fluid Output implement; `CraneExecution` never asks
+which block it is.
+
+* `TANK_COLLECT` (Fluid Intake to a bay) and `TANK_RECLAIM` (Fluid Output to a bay): the pump takes what the station
+  holds **now** up to the planned ceiling (`IntakeTrip#pumpAmount`), so a partial load is fine and fluid that flowed in
+  during the trip comes along. Nothing present, or another fluid than planned, is a zero pick. A reclaim never takes
+  the output's current filter fluid.
+* `TANK_DELIVER` (a bay to a Fluid Output): pumped all or nothing like `POUR`, poured into the output's released tank
+  and stock. A full output makes the crane wait in `WAITING_FOR_TARGET` while the output's demand is live; the request
+  stays attached after a partial pour because the controller's `liveFluidDemands` answers `hasOpenJobOwner`. An output
+  whose filter changed, whose stock tank was taken out or which broke answers `MISSING` (`acceptsDelivery` fails), and
+  the crane reroutes into a bay by `planPourReroute`, as for a cancelled pour.
+* All three go only to cranes with a tank. A collect or reclaim is given to a crane only when the planner gave it
+  nothing else, so requests and deliveries always take a free crane first. The goggles call a collect or reclaim
+  "Taking in <fluid> <mB>" and a delivery "Pouring <fluid> <mB>"; the Display Link's crane status uses the same words.
+* A wrench does not take the tank out while any of the four fluid jobs runs. A crane whose tank was taken out mid
+  trip aborts before the pick and is reconciled to zero after it, as for `POUR`.
+
 ## 7. Rendering
 
 A Create `SafeBlockEntityRenderer` on the dock block entity. No Flywheel visualizer is registered, so the BER renders with and without a Flywheel backend.
@@ -645,6 +665,10 @@ and along the arm stages to a **nozzle** at the grabber (`tank_hose_*`, `tank_no
 visible beside the tank; the dock's item model has no tank. `CraneModelLayoutTest` checks bounds, overlaps, the hose
 against the mast and the lamp's glow against the tank. Only existing `create:` textures. Dev hook:
 `StackerCraneBlockEntity#lastDrawnTank`, which the `cranetank` scenario compares with the synced state every frame.
+
+The level follows every fluid job the same way (issue #77): it rises over the `PICK` phase at a bay, an intake or an
+output being reclaimed, and falls over the `DROP` phase at a station, an output or a bay. Nothing else is drawn for
+the new jobs.
 
 ## 8. Sounds
 

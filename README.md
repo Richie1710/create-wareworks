@@ -124,6 +124,12 @@ teleported: every item you put in or take out is carried by the crane, where you
   requesting or accepting port either way. A **Create Packager** against it makes it an **out door**: what the
   warehouse hands over leaves as a package, addressed by a plain sign. Details in the **The warehouse port** and
   **Packages at the door** sections below.
+* **Fluid Intake** and **Fluid Output** ([issue #77](https://github.com/Richie1710/create-wareworks/issues/77)): the
+  input and the output for **fluids, without a bucket**. Pipe any fluid that has a bucket into a Fluid Intake (4000
+  mB, one fluid at a time) and a crane with a **Crane Fluid Tank** pumps it empty into a Fluid Bay. Give a Fluid Output
+  a bucket as its filter and a redstone pulse, and the crane pours the set amount (1 to 4000 mB, 1000 at first) into
+  it for your pump to draw off; a Crane Fluid Tank fitted into the output keeps a 4000 mB stock, so a pulse is served at
+  once. See **Fluid in and out without a bucket** below.
 * **Warehouse Terminal**: a searchable screen showing the whole warehouse's stock; click an item and the crane
   delivers it into the terminal. Its grid is ordered by what there is most of, by what **you** request most often, or
   by name — your choice, remembered for you. Or hand it a whole **list**: put a clipboard with a Schematicannon's
@@ -940,6 +946,31 @@ mB of water. Order the product at the terminal as always:
   skips such a pattern: a Stock Keeper rule that has no other pattern for its item says "Uses a fluid: not
   auto-restocked. Order it at the terminal". JEI's "+" lays a recipe's fluid inputs as fluid cells. **Downgrading** to an older Wareworks
   loses the cells: a pattern that has only fluid cells is empty after the next save there.
+
+**Fluid in and out without a bucket.** Two stations stand in the rack wall facing the aisle, like the input and the
+output, and are served only by cranes with a **Crane Fluid Tank**:
+
+* **Fluid Intake.** Pump fluid into it on any face but the aisle; it holds **4000 mB of one fluid**. Another fluid
+  waits in its pipe until the intake is empty, so build one intake per fluid you want to store at the same time. A
+  tank crane comes as soon as there is fluid, pumps out **everything that is there** (also less than a full load, and
+  what flowed in on its way) and pours it into a Fluid Bay of that fluid or an empty one. If no bay has room, or a
+  Stock Keeper's maximum for the fluid is reached, the intake fills up, the pipe waits and the goggles say why. A
+  pipe that never stops cannot keep a crane to itself: other work goes first.
+* **Fluid Output.** Click its filter with a **bucket** (or another filled container) of the fluid. **Hold use on the
+  small box** above the filter to set what one pulse orders on Create's value board: 1 to 40 mB, 25 to 1000 mB or 100
+  to 4000 mB, **1000 mB** at first. Each **rising redstone edge** orders that amount once (pulses add up, at most
+  `maxOpenRequestsPerOutput` of them); a tank crane pumps it from a Fluid Bay and pours it into the output, and your
+  **Mechanical Pump** draws it off on any face but the aisle. Nothing can be piped into the output.
+* **With a stock.** Right-click a **Crane Fluid Tank** onto the output and it keeps **4000 mB** of the filter fluid in
+  stock: the crane fills it when it has nothing more urgent to do, and a pulse is served from it at once. A Wrench
+  takes the tank out with its fluid; breaking the output drops it with its fluid.
+* **Changing the filter** drops the pulses still waiting, and the crane first takes the old fluid back into storage,
+  then brings the new one.
+* **What is lost.** Breaking an intake loses what is in its buffer, breaking an output what is ready for your pipes
+  (one line in the server log each, as breaking a Create Fluid Tank does).
+* **Which fluids.** Any fluid that **has a bucket**, from Create or another mod (molten metals from Create: Metalwork
+  or Metallurgy work the same); a fluid without a bucket, such as Create's tea, is refused at the pipe. The Ponder
+  scenes **The Fluid Intake** and **The Fluid Output** show both, the second with a Basin under a Mixer.
 
 **One machine, several products: the Recipe Selector.** Sneak-click the production station with a **Recipe
 Selector**, place it against the saw (facing up) or against the Basin under a Mixer or Press, and sneak-click the
