@@ -40,6 +40,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 
 import dev.wareworks.client.gui.WarehouseTerminalScreen;
+import dev.wareworks.content.controller.AisleAssignment;
 import dev.wareworks.content.controller.BranchLayout;
 import dev.wareworks.content.controller.ControllerStatus;
 import dev.wareworks.content.controller.WarehouseControllerBlock;
@@ -53,6 +54,8 @@ import dev.wareworks.content.station.FluidIntakeBlockEntity;
 import dev.wareworks.content.station.FluidOutputBlock;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.ProductionPatterns;
+import dev.wareworks.content.station.ProductionGoggleSummary;
+import dev.wareworks.content.station.StationGoggleSummary;
 import dev.wareworks.content.station.WarehouseInputBlock;
 import dev.wareworks.content.station.WarehouseProductionBlock;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
@@ -285,7 +288,7 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     private static final CameraView CASTING = CameraView.of("casting", 7.5, 2.6, -11.5, 2.5, 0.5, -8.0);
     private static final CameraView ALONG = CameraView.of("aisle", 0.5, 3.2, 2.5, 0.5, 0.8, -9.0);
     private static final CameraView BAYS = CameraView.of("bays", -6.5, 2.6, -1.0, -1.5, 0.5, -5.0);
-    private static final CameraView PRESS_VIEW = CameraView.of("press", -6.5, 3.8, -3.0, -1.5, 1.8, -6.5);
+    private static final CameraView PRESS_VIEW = CameraView.of("press", -4.8, 4.4, -9.8, -1.5, 2.0, -6.3);
 
     /** One label in the world: where it stands, which way its text faces and its lines. */
     private record Label(BlockPos pos, Direction facing, List<String> lines) {
@@ -938,6 +941,8 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
                             return output(level, context.origin(), OUTPUT_D_REL).pendingMb() == 0
                                     && bay(level, context.origin(), CHOCOLATE_BAY).millibuckets() >= PROOF_MB;
                         }, CHAIN_TIMEOUT_TICKS)
+                .server(TAG + "CHECK the press station reads ready in its goggles", (server, context) ->
+                        requirePressReady(server.overworld(), context.origin()))
                 .server(TAG + "open the terminal screen", (server, context) -> {
                     if (!terminal(server.overworld(), context.origin()).openScreen(context.serverPlayer(server)))
                         throw new VisualTestException("the terminal screen could not be opened");
@@ -984,6 +989,25 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
                             + "chocolate bay still holds {} mB; D's lever is off again", barsPressed,
                             bay(level, context.origin(), CHOCOLATE_BAY).millibuckets());
                 });
+    }
+
+    /**
+     * What a player reads through goggles at the press station before the order: assigned to the aisle, one complete
+     * pattern with a fluid cell, nothing refused, no pattern without a result, no safety stop, no order yet.
+     */
+    private static void requirePressReady(ServerLevel level, BlockPos dock) {
+        WarehouseProductionBlockEntity station = pressStation(level, dock);
+        station.onGoggleObserved();
+        StationGoggleSummary base = station.summary();
+        ProductionGoggleSummary production = station.productionSummary();
+        if (base.assignment().state() != AisleAssignment.State.ASSIGNED || production.patterns() != 1
+                || production.fluidPatterns() != 1 || production.noResultPatterns() != 0
+                || production.refusedPatterns() != 0 || production.anyStopped() || production.openOrders() != 0)
+            throw new VisualTestException("the press station does not read ready: " + base.assignment() + ", "
+                    + production);
+        LOGGER.info(PREFIX + TAG + "CHECK PASS the press station reads ready in its goggles: {} at {}, {} "
+                + "pattern with a fluid cell, nothing refused, no safety stop", base.assignment().state(),
+                base.assignment().address().map(Object::toString).orElse("-"), production.patterns());
     }
 
     private static void pullLever(ServerLevel level, BlockPos pos, boolean powered) {
