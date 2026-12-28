@@ -4474,3 +4474,8 @@ you get tired of waiting, and put it back before judging check 160.
 578. **The Ponder scenes.** Hold W on the Fluid Intake and on the Fluid Output. **Do the scenes show the pipe, the crane
      emptying the intake, one fluid at a time and the keeper maximum, and the filter, the value board, the pulse, the
      pump into the Basin, the stock tank and the filter change? Is every text readable in German and Spanish?**
+579. **The filter fluid's name on the output.** Set a chocolate bucket, a water bucket and a lava bucket as an output's
+     filter in turn and look at its top, back and side faces from one to ten blocks away, in daylight and at night.
+     **Is the name under the bucket easy to read on the dark top panel and on the copper, upright like the amount
+     number, clear of the bucket and of the number (look at the block so Create shows the number), and gone when the
+     filter is cleared?** Switch the game to German and Spanish: **does the name follow the language?**

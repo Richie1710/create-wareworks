@@ -1,7 +1,6 @@
 package dev.wareworks.registry;
 
 import com.simibubi.create.content.kinetics.base.ShaftRenderer;
-import com.simibubi.create.foundation.blockEntity.renderer.SmartBlockEntityRenderer;
 import com.simibubi.create.content.kinetics.base.SingleAxisRotatingVisual;
 import com.simibubi.create.foundation.data.CreateRegistrate;
 import com.tterrag.registrate.util.entry.BlockEntityEntry;
@@ -9,6 +8,7 @@ import com.tterrag.registrate.util.entry.BlockEntityEntry;
 import dev.wareworks.Wareworks;
 import dev.wareworks.client.render.CraneDoorRenderer;
 import dev.wareworks.client.render.FluidBayRenderer;
+import dev.wareworks.client.render.FluidOutputRenderer;
 import dev.wareworks.client.render.RackBayRenderer;
 import dev.wareworks.client.render.SchematicannonRequesterRenderer;
 import dev.wareworks.client.render.StackerCraneRenderer;
@@ -155,13 +155,13 @@ public final class WareworksBlockEntityTypes {
             .register();
 
     /**
-     * Fluid output (issue #77): Create's plain {@code SmartBlockEntityRenderer}, which draws the filter item and the
-     * amount on their value boxes; fluid capability only, drain-only on the pipe faces and only from the released tank.
+     * Fluid output (issue #77): {@code FluidOutputRenderer}, Create's {@code SmartBlockEntityRenderer} (the filter item
+     * on its value box) plus the filter fluid's name under it on every player face; fluid capability only, drain-only on the pipe faces and only from the released tank.
      */
     public static final BlockEntityEntry<FluidOutputBlockEntity> FLUID_OUTPUT = REGISTRATE
             .blockEntity("fluid_output", FluidOutputBlockEntity::new)
             .validBlocks(WareworksBlocks.FLUID_OUTPUT)
-            .renderer(() -> SmartBlockEntityRenderer::new)
+            .renderer(() -> FluidOutputRenderer::new)
             .register();
 
     /**

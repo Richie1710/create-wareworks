@@ -10064,6 +10064,25 @@ result.
 visual scenarios `fluidio`, `fluidworld` (the owner's playable test world), `blocks`, `tooltips`, `ponder`;
 `runRobustnessTest` phase "fluid in and out in flight".
 
+**Amendment: the filter fluid's name on the output's faces.** The owner could not read a chocolate bucket on the dark
+top panel ("da erkennt man quasi nix"). Of the fixes offered (a colour field, a bigger or brighter slot, "mB" after the
+number, the name as text) the owner chose the name. `client.render.FluidOutputRenderer` replaces the plain
+`SmartBlockEntityRenderer` (which it extends, so Create still draws the bucket) and draws the filter fluid's name on
+every face that has the boxes (`FluidAmountValueBox#isPlayerFace`: not the bottom, not the aisle face), oriented like the
+number: the game's own name (`FluidKey#hoverName`, the fluid type's description), so every language reads it without a
+key of ours; light text with a dark 8x outline at full brightness, as a glowing sign draws its text. Nothing is drawn
+without a filter. The view distance is Create's `filterItemRenderDistance`, the distance the bucket is cut off at, and
+the label checks the exact distance before it looks anything up.
+* **Where:** under the bucket, not between the number and the bucket. Create draws the bucket from about 3.4 to 7.6 px
+  and the amount box starts at 8.8 px, so the gap is about 1.2 px, too small for any readable text, and the boxes stay
+  where they are (moving them was not chosen). The band under the bucket, 0.5 to 3.2 px, is the closest free place
+  under the number. `client.render.FluidOutputLabelLayout` holds the band, the scale (as large as the band allows,
+  smaller to keep a long name within 14 px of the face, cut with "..." only below a scale of 1.25) and the bucket's and
+  the box's edges; `FluidOutputLabelLayoutTest` checks that no label leaves the band or the face.
+* **Proof:** the `fluidio` scenario ends with the lever taken off, the filter cleared (no label drawn) and set to
+  chocolate; the renderer's draw record (`FluidOutputBlockEntity#recordDrawnLabel`, only while the harness asks) must
+  hold "Chocolate", then "Schokolade", on exactly the player faces, with shots `fluidio-output-label` and `-de`.
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).

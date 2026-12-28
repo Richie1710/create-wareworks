@@ -66,6 +66,14 @@ public final class FluidAmountValueBox extends ValueBoxTransform.Sided {
     /** Top, back and both sides: not the bottom, and not the aisle side the crane reaches through. */
     @Override
     protected boolean isSideActive(BlockState state, Direction direction) {
+        return isPlayerFace(state, direction);
+    }
+
+    /**
+     * Whether {@code direction} is a face the boxes sit on: not the bottom, not the aisle side. Public for the label
+     * renderer and the visual harness, which must agree with Create on the faces.
+     */
+    public static boolean isPlayerFace(BlockState state, Direction direction) {
         return direction != Direction.DOWN
                 && direction != state.getOptionalValue(WarehouseStationBlock.FACING).orElse(null);
     }

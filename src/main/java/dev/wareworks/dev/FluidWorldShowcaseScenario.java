@@ -29,6 +29,7 @@ import com.simibubi.create.content.kinetics.simpleRelays.CogWheelBlock;
 import com.simibubi.create.content.kinetics.transmission.GearshiftBlock;
 import com.simibubi.create.content.logistics.funnel.AbstractDirectionalFunnelBlock;
 import com.simibubi.create.content.logistics.funnel.FunnelBlock;
+import com.simibubi.create.content.kinetics.press.MechanicalPressBlock;
 import com.simibubi.create.content.processing.basin.BasinBlock;
 import com.simibubi.create.content.processing.basin.BasinBlockEntity;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock;
@@ -38,6 +39,8 @@ import com.simibubi.create.content.redstone.diodes.BrassDiodeBlock;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 
+import dev.wareworks.client.gui.WarehouseTerminalScreen;
+import dev.wareworks.content.controller.AisleAssignment;
 import dev.wareworks.content.controller.BranchLayout;
 import dev.wareworks.content.controller.ControllerStatus;
 import dev.wareworks.content.controller.WarehouseControllerBlock;
@@ -50,6 +53,13 @@ import dev.wareworks.content.station.FluidIntakeBlock;
 import dev.wareworks.content.station.FluidIntakeBlockEntity;
 import dev.wareworks.content.station.FluidOutputBlock;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
+import dev.wareworks.content.station.ProductionPatterns;
+import dev.wareworks.content.station.ProductionGoggleSummary;
+import dev.wareworks.content.station.StationGoggleSummary;
+import dev.wareworks.content.station.WarehouseInputBlock;
+import dev.wareworks.content.station.WarehouseProductionBlock;
+import dev.wareworks.content.station.WarehouseProductionBlockEntity;
+import dev.wareworks.content.station.WarehouseTerminalBlockEntity;
 import dev.wareworks.content.station.WarehouseTerminalBlock;
 import dev.wareworks.content.storage.FluidBayBlock;
 import dev.wareworks.content.storage.FluidBayBlockEntity;
@@ -59,9 +69,12 @@ import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.job.JobType;
 import dev.wareworks.core.job.TransportJob;
+import dev.wareworks.core.production.FluidCell;
+import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -124,6 +137,11 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
  *       Pulse Timer behind a lever and a pump into a Create Fluid Tank.</li>
  *   <li>A copper bay each for milk and chocolate (empty at first), a warehouse terminal, a storage chest each of sugar
  *       and cocoa beans, a chest of starter items at the spawn point and English signs at every part.</li>
+ *   <li><b>Chocolate press</b> (left wall): a Warehouse Production station at rack (7, level 2) whose pattern is one
+ *       fluid cell of {@value #PER_BAR_MB} mB of chocolate making one Bar of Chocolate. A crane pours the chocolate into
+ *       the station's tank (tank route, ADR-093); a pump on the station's back face and four pipes carry it into a
+ *       Basin under a Mechanical Press (Create's {@code compacting/chocolate}, no heat), and the Basin's spout drops
+ *       the bars into a Warehouse Input below it, which stores them. The player orders bars at the terminal.</li>
  * </ul>
  * <b>Deviation from the plan (Create's own rule):</b> the plan drew the Basin's chocolate "through a pump and pipe"
  * straight out of the Basin. A pump on a Basin drains its <i>input</i> tanks too ({@code BasinBlockEntity}'s
@@ -137,8 +155,13 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
  * Intake A (its buffer's rise plus what a crane pumped out of it in that tick) equals the milk now stored anywhere in
  * the scene plus 250 mB per recipe the mixer ran, and the chocolate in the scene (plus the Basin's spout buffer, which
  * no capability shows) equals 250 mB per recipe; a recipe is one sugar and one cocoa bean less in the scene, and no
- * other item ever changes. No crane job is a {@code FILL}, and no crane's head ever holds an item. A broken chain fails
- * the run instead of being handed over. Grep {@code fluidworld: CHAIN PROVEN}.
+ * other item ever changes. No crane job is a {@code FILL}, and no crane's head ever holds anything but bars of
+ * chocolate. Then D's timer is paused with its lever until D owes nothing and the bay holds {@value #PROOF_MB} mB,
+ * {@value #BAR_ORDER} Bars of Chocolate are ordered with real clicks at the terminal screen (the screen must answer
+ * with its "producing" line), and the ledger goes on: the chocolate also counts {@value #PER_BAR_MB} mB per bar pressed,
+ * and the bars in the scene (the press Basin's hidden {@code Overflow} included) are the bars pressed. Once the
+ * {@value #BAR_ORDER} bars are stored, D's lever is turned back. A broken chain fails the run instead of being handed
+ * over. Grep {@code fluidworld: CHAIN PROVEN}.
  */
 public final class FluidWorldShowcaseScenario implements VisualScenario {
     public static final String NAME = "fluidworld";
@@ -157,11 +180,15 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     private static final int CHOCOLATE_PULSE_MB = 1000;
     /** Ticks between two pulses of B's timer and of D's timer. */
     private static final int MILK_TIMER_TICKS = 40;
-    private static final int CHOCOLATE_TIMER_TICKS = 100;
+    /** Slower than the mixer makes chocolate, so the bay fills for the press over time. */
+    private static final int CHOCOLATE_TIMER_TICKS = 400;
     private static final int PER_RECIPE_MB = 250;
     private static final int PROOF_MB = 1000;
     private static final int FEED_STACKS = 4;
     private static final int STOCK_ITEMS = 128;
+    private static final int PER_BAR_MB = 250;
+    private static final int BAR_ORDER = 4;
+    private static final String CHOCOLATE_ID = "create:chocolate";
 
     // Rack positions; relative block positions below: the right rack wall is x = 1, position n at z = -n, level at y.
     private static final RackPosition INTAKE_A = RackPosition.of(2, 0, Side.RIGHT);
@@ -173,6 +200,8 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     private static final RackPosition TERMINAL = RackPosition.of(6, 0, Side.LEFT);
     private static final RackPosition SUGAR_STORE = RackPosition.of(8, 0, Side.LEFT);
     private static final RackPosition COCOA_STORE = RackPosition.of(9, 0, Side.LEFT);
+    private static final RackPosition PRESS_STATION = RackPosition.of(7, 2, Side.LEFT);
+    private static final RackPosition PRESS_INPUT = RackPosition.of(5, 0, Side.LEFT);
 
     /** The second dock, facing back south from just past the last rail. */
     private static final BlockPos MEMBER_DOCK = new BlockPos(0, 0, -(RAILS + 1));
@@ -221,6 +250,21 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     private static final BlockPos TIMER_D = new BlockPos(1, 0, -9);
     private static final BlockPos LEVER_D = new BlockPos(1, 0, -10);
 
+    // Chocolate press (left wall, x = -1, back faces west): station over a casing pillar, pump on its back face, pipes
+    // into the Basin's west side, the press two blocks above the Basin, the Basin's spout south into the Input below.
+    private static final BlockPos PRESS_STATION_REL = new BlockPos(-1, 2, -7);
+    private static final BlockPos PRESS_PILLAR = new BlockPos(-1, 0, -7);
+    private static final BlockPos PRESS_BASIN = new BlockPos(-1, 1, -6);
+    private static final BlockPos PRESS = new BlockPos(-1, 3, -6);
+    private static final BlockPos PRESS_MOTOR = new BlockPos(-1, 3, -5);
+    private static final BlockPos PRESS_INPUT_REL = new BlockPos(-1, 0, -5);
+    private static final BlockPos PRESS_PUMP = new BlockPos(-2, 2, -7);
+    private static final BlockPos PRESS_PUMP_COG = new BlockPos(-2, 2, -6);
+    private static final BlockPos PRESS_PUMP_MOTOR = new BlockPos(-3, 2, -6);
+    private static final List<BlockPos> PRESS_PIPES = List.of(new BlockPos(-3, 2, -7), new BlockPos(-3, 1, -7),
+            new BlockPos(-3, 1, -6), new BlockPos(-2, 1, -6));
+    private static final int PRESS_RPM = 128;
+
     private static final BlockPos STARTER_CHEST = new BlockPos(-1, 0, 4);
 
     private static final int CLEAR_MARGIN = 6;
@@ -232,6 +276,8 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     private static final int PROGRESS_LOG_TICKS = 400;
     private static final int SETTLE_TICKS = 10;
     private static final int HOTBAR_CAKE = 0;
+    private static final int SCREEN_TIMEOUT_TICKS = 300;
+    private static final int ORDER_TIMEOUT_TICKS = 12000;
 
     private static final double EYE_HEIGHT = 1.62;
     /** The world spawn and its view: south-west of the controller, looking up the aisle at the machines. */
@@ -242,6 +288,7 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     private static final CameraView CASTING = CameraView.of("casting", 7.5, 2.6, -11.5, 2.5, 0.5, -8.0);
     private static final CameraView ALONG = CameraView.of("aisle", 0.5, 3.2, 2.5, 0.5, 0.8, -9.0);
     private static final CameraView BAYS = CameraView.of("bays", -6.5, 2.6, -1.0, -1.5, 0.5, -5.0);
+    private static final CameraView PRESS_VIEW = CameraView.of("press", -4.8, 4.4, -9.8, -1.5, 2.0, -6.3);
 
     /** One label in the world: where it stands, which way its text faces and its lines. */
     private record Label(BlockPos pos, Direction facing, List<String> lines) {
@@ -266,6 +313,7 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     private long baseChocolate;
     private long milkIn;
     private long recipes;
+    private long barsPressed;
     private int lastBufferA;
     private final int[] lastCraneMb = new int[2];
     private final Set<UUID> collectJobs = new HashSet<>();
@@ -310,8 +358,9 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
                 })
                 .server(TAG + "take the baseline and start the per-tick ledger", this::startLedger)
                 .serverUntil(TAG + "wait until at least " + PROOF_MB + " mB of chocolate reached D's end tank",
-                        this::chainDelivered, CHAIN_TIMEOUT_TICKS)
-                .server(TAG + "stop the ledger and prove the chain", this::finishLedger)
+                        this::chainDelivered, CHAIN_TIMEOUT_TICKS);
+        pressChapter(script);
+        script.server(TAG + "stop the ledger and prove the chain", this::finishLedger)
                 .server(TAG + "place the player and the world spawn", FluidWorldShowcaseScenario::placePlayer)
                 .waitTicks(SETTLE_TICKS);
     }
@@ -319,7 +368,7 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
     @Override
     public void pass(VisualPass pass, VisualScript script) {
         if (pass == VisualPass.FLYWHEEL) {
-            for (CameraView view : List.of(SPAWN, HALL, SUPPLY, MIXER_VIEW, CASTING, ALONG, BAYS))
+            for (CameraView view : List.of(SPAWN, HALL, SUPPLY, MIXER_VIEW, CASTING, ALONG, BAYS, PRESS_VIEW))
                 script.shotFrom(view, NAME);
             return;
         }
@@ -356,8 +405,9 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
 
     @Override
     public String status(VisualContext context) {
-        return String.format(Locale.ROOT, "world=%s rails=%d recipes=%d milkIn=%d collect=%d deliver=%d reclaim=%d",
-                WORLD_FOLDER, RAILS, recipes, milkIn, collectJobs.size(), deliverJobs.size(), reclaimJobs.size());
+        return String.format(Locale.ROOT, "world=%s rails=%d recipes=%d bars=%d milkIn=%d collect=%d deliver=%d "
+                + "reclaim=%d", WORLD_FOLDER, RAILS, recipes, barsPressed, milkIn, collectJobs.size(),
+                deliverJobs.size(), reclaimJobs.size());
     }
 
     // --- build (server thread) -----------------------------------------------------------------------------------
@@ -381,6 +431,8 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
         motorAt(level, dock.offset(MOTOR_C), Direction.WEST);
         motorAt(level, dock.offset(MOTOR_D), Direction.WEST);
         motorAt(level, dock.offset(MIXER_MOTOR), Direction.UP);
+        motorAt(level, dock.offset(PRESS_MOTOR), Direction.NORTH);
+        motorAt(level, dock.offset(PRESS_PUMP_MOTOR), Direction.EAST);
     }
 
     private static void motorAt(ServerLevel level, BlockPos pos, Direction facing) {
@@ -396,6 +448,8 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
         for (BlockPos pump : List.of(MOTOR_A, MOTOR_B, MOTOR_C, MOTOR_D))
             motor(level, dock.offset(pump)).generatedSpeed.setValue(PUMP_RPM);
         motor(level, dock.offset(MIXER_MOTOR)).generatedSpeed.setValue(MIXER_RPM);
+        motor(level, dock.offset(PRESS_MOTOR)).generatedSpeed.setValue(PRESS_RPM);
+        motor(level, dock.offset(PRESS_PUMP_MOTOR)).generatedSpeed.setValue(PUMP_RPM);
 
         // The warehouse: a dock with its controller, the rails, and a second dock facing back at the far end.
         level.setBlockAndUpdate(dock, WareworksBlocks.STACKER_CRANE.getDefaultState()
@@ -480,6 +534,23 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
         level.setBlockAndUpdate(dock.offset(PUMP_D), pump(Direction.EAST));
         placePipes(level, dock, PUMP_D, List.of(PIPE_D), END_TANK);
         level.setBlockAndUpdate(dock.offset(COG_D), cog(Direction.Axis.X));
+
+        // Chocolate press: the station, the Basin under the press, the Input under the Basin's spout, the pump line.
+        requireAt(layout.rackPos(PRESS_STATION), dock.offset(PRESS_STATION_REL), "the press station");
+        requireAt(layout.rackPos(PRESS_INPUT), dock.offset(PRESS_INPUT_REL), "the press input");
+        level.setBlockAndUpdate(dock.offset(PRESS_PILLAR), AllBlocks.ANDESITE_CASING.getDefaultState());
+        level.setBlockAndUpdate(layout.rackPos(PRESS_STATION), WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState()
+                .setValue(WarehouseProductionBlock.FACING, inward(layout, PRESS_STATION)));
+        level.setBlockAndUpdate(layout.rackPos(PRESS_INPUT), WareworksBlocks.WAREHOUSE_INPUT.getDefaultState()
+                .setValue(WarehouseInputBlock.FACING, inward(layout, PRESS_INPUT)));
+        level.setBlockAndUpdate(dock.offset(PRESS_BASIN), AllBlocks.BASIN.getDefaultState()
+                .setValue(BasinBlock.FACING, Direction.SOUTH));
+        level.setBlockAndUpdate(dock.offset(PRESS), AllBlocks.MECHANICAL_PRESS.getDefaultState()
+                .setValue(MechanicalPressBlock.HORIZONTAL_FACING, Direction.NORTH));
+        level.setBlockAndUpdate(dock.offset(PRESS_PUMP), pump(Direction.WEST));
+        placePipes(level, dock, PRESS_PUMP, PRESS_PIPES, PRESS_BASIN);
+        // Last, as in cranetank: the pump starts with everything in place.
+        level.setBlockAndUpdate(dock.offset(PRESS_PUMP_COG), cog(Direction.Axis.X));
     }
 
     private static BlockState pump(Direction facing) {
@@ -567,7 +638,10 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
                 new Label(new BlockPos(6, 0, -10), Direction.EAST, List.of("D's lever:", "on = timer", "paused", "")),
                 new Label(new BlockPos(-3, 0, -2), Direction.WEST, List.of("Milk bay", "", "", "")),
                 new Label(new BlockPos(-3, 0, -4), Direction.WEST, List.of("Chocolate bay", "", "", "")),
-                new Label(new BlockPos(-3, 0, -6), Direction.WEST, List.of("Warehouse", "terminal", "", "")),
+                new Label(new BlockPos(-3, 0, -6), Direction.WEST, List.of("Warehouse", "terminal:", "Order Bar of",
+                        "Chocolate here")),
+                new Label(new BlockPos(-3, 0, -7), Direction.WEST, List.of("Chocolate press:", "250 mB chocolate",
+                        "-> 1 bar", "")),
                 new Label(new BlockPos(-3, 0, -8), Direction.WEST, List.of("Sugar and", "cocoa beans", "in storage", "")),
                 new Label(new BlockPos(-2, 0, 4), Direction.SOUTH, List.of("Wareworks", "Fluid World", "Starter chest",
                         "to the right")));
@@ -673,6 +747,15 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
                 || d.amountMb() != CHOCOLATE_PULSE_MB)
             throw new VisualTestException("the outputs are B " + b.filterFluid() + "/" + b.amountMb() + "/stock "
                     + b.stockFitted() + " and D " + d.filterFluid() + "/" + d.amountMb());
+        WarehouseProductionBlockEntity station = pressStation(level, dock);
+        if (station.editFluidCell(0, 0, CHOCOLATE_ID, PER_BAR_MB) != WarehouseProductionBlockEntity.EditOutcome.CHANGED
+                || !station.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, bar(), 1))
+            throw new VisualTestException("the press station refused its pattern");
+        if (station.activePatterns().size() != 1 || !station.activePatterns().getFirst().fluids()
+                .equals(List.of(new FluidCell(CHOCOLATE_ID, PER_BAR_MB))))
+            throw new VisualTestException("the press station plans with " + station.activePatterns());
+        LOGGER.info(PREFIX + TAG + "CHECK PASS the press station's pattern: {} mB of chocolate -> 1 Bar of Chocolate",
+                PER_BAR_MB);
         timer(level, dock.offset(TIMER_B)).setValue(MILK_TIMER_TICKS);
         timer(level, dock.offset(TIMER_D)).setValue(CHOCOLATE_TIMER_TICKS);
         LOGGER.info(PREFIX + TAG + "both cranes have a Crane Fluid Tank; B: milk, {} mB per pulse, stock tank fitted, "
@@ -758,7 +841,7 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
                     }
                 }
             });
-            if (!crane.heldItems().isEmpty())
+            if (crane.heldItems().entries().stream().anyMatch(entry -> !entry.key().equals(bar())))
                 throw new VisualTestException("crane " + crane.craneNumber() + "'s head holds "
                         + crane.heldItems().entries());
             int mb = crane.tank().millibuckets();
@@ -776,14 +859,20 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
         lastBufferA = bufferA;
         milkIn += inflow;
 
-        Map<ItemKey, Long> items = SceneItemCensus.take(level, censusBox);
+        Map<ItemKey, Long> items = SceneItemCensus.plusAll(SceneItemCensus.take(level, censusBox),
+                pressOverflow(level, dock));
+        long bars = items.getOrDefault(bar(), 0L);
+        if (bars < barsPressed)
+            throw new VisualTestException("bars of chocolate left the scene: " + bars + " after " + barsPressed
+                    + " pressed");
+        barsPressed = bars;
         long usedSugar = baseSugar - items.getOrDefault(ItemKey.of(Items.SUGAR), 0L);
         long usedCocoa = baseCocoa - items.getOrDefault(ItemKey.of(Items.COCOA_BEANS), 0L);
         if (usedSugar != usedCocoa || usedSugar < recipes)
             throw new VisualTestException("the scene used " + usedSugar + " sugar and " + usedCocoa
                     + " cocoa beans (after " + recipes + " recipes)");
-        Map<ItemKey, Long> expected = SceneItemCensus.plus(SceneItemCensus.plus(baseItems, ItemKey.of(Items.SUGAR),
-                -usedSugar), ItemKey.of(Items.COCOA_BEANS), -usedSugar);
+        Map<ItemKey, Long> expected = SceneItemCensus.plus(SceneItemCensus.plus(SceneItemCensus.plus(baseItems,
+                ItemKey.of(Items.SUGAR), -usedSugar), ItemKey.of(Items.COCOA_BEANS), -usedSugar), bar(), bars);
         if (!items.equals(expected))
             throw new VisualTestException("items changed beyond the recipes: " + SceneItemCensus.describe(items)
                     + ", the ledger says " + SceneItemCensus.describe(expected));
@@ -801,9 +890,10 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
             throw new VisualTestException("milk does not add up: " + milkIn + " mB entered intake A, the scene "
                     + "holds " + milkNow + " mB (from " + baseMilk + ") and " + recipes + " recipes used " + made
                     + " mB");
-        if (chocolateNow - baseChocolate != made)
+        if (chocolateNow - baseChocolate + PER_BAR_MB * barsPressed != made)
             throw new VisualTestException("chocolate does not add up: the scene holds " + chocolateNow + " mB (from "
-                    + baseChocolate + ") after " + recipes + " recipes made " + made + " mB");
+                    + baseChocolate + ") after " + recipes + " recipes made " + made + " mB and " + barsPressed
+                    + " bars were pressed");
     }
 
     /** What the Basin poured out and its spout still holds: Create keeps it in a buffer no capability shows. */
@@ -822,6 +912,112 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
             total += stack.getAmount();
         }
         return total;
+    }
+
+    /** What the press Basin has made and not yet dropped: a buffer no item capability shows (as in cranetank). */
+    private static List<ItemStack> pressOverflow(ServerLevel level, BlockPos dock) {
+        if (!(level.getBlockEntity(dock.offset(PRESS_BASIN)) instanceof BasinBlockEntity basin))
+            throw new VisualTestException("the press Basin is gone");
+        List<ItemStack> stacks = new ArrayList<>();
+        for (Tag tag : basin.saveWithoutMetadata(level.registryAccess()).getList("Overflow", Tag.TAG_COMPOUND))
+            stacks.add(ItemStack.parseOptional(level.registryAccess(), (CompoundTag) tag));
+        return stacks;
+    }
+
+    // --- the chocolate press, ordered at the terminal --------------------------------------------------------------
+
+    /**
+     * D's timer paused, the bay given time to hold enough chocolate, {@value #BAR_ORDER} bars ordered with real clicks
+     * at the terminal screen, the bars stored, D's timer running again. The ledger runs on every tick throughout.
+     */
+    private void pressChapter(VisualScript script) {
+        String[] seen = {"nothing"};
+        script.server(TAG + "pause D's timer with its lever", (server, context) -> pullLever(server.overworld(),
+                        context.origin().offset(LEVER_D), true))
+                .serverUntil(TAG + "wait until D owes nothing and the chocolate bay holds " + PROOF_MB + " mB",
+                        (server, context) -> {
+                            check();
+                            ServerLevel level = server.overworld();
+                            return output(level, context.origin(), OUTPUT_D_REL).pendingMb() == 0
+                                    && bay(level, context.origin(), CHOCOLATE_BAY).millibuckets() >= PROOF_MB;
+                        }, CHAIN_TIMEOUT_TICKS)
+                .server(TAG + "CHECK the press station reads ready in its goggles", (server, context) ->
+                        requirePressReady(server.overworld(), context.origin()))
+                .server(TAG + "open the terminal screen", (server, context) -> {
+                    if (!terminal(server.overworld(), context.origin()).openScreen(context.serverPlayer(server)))
+                        throw new VisualTestException("the terminal screen could not be opened");
+                })
+                .until(TAG + "wait until the terminal offers the Bar of Chocolate",
+                        context -> context.minecraft().screen instanceof WarehouseTerminalScreen terminal
+                                && terminal.hasStock() && terminal.entry(bar()).isPresent(), SCREEN_TIMEOUT_TICKS)
+                .waitTicks(SETTLE_TICKS)
+                .client(TAG + "scroll the requested amount to " + BAR_ORDER,
+                        context -> TerminalOrder.scrollAmount(context, NAME, BAR_ORDER))
+                .waitTicks(SETTLE_TICKS)
+                .client(TAG + "click the Bar of Chocolate cell",
+                        context -> TerminalOrder.clickCell(context, NAME, bar()));
+        ArmVisualScenario.untilOrFail(script, TAG + "the terminal says the bars are being produced", context -> {
+            Optional<Component> line = TerminalOrder.terminalScreen(context).feedbackLine();
+            line.ifPresent(shown -> seen[0] = shown.getString());
+            return line.filter(shown -> TerminalOrder.isProducingSentence(shown.getString(), BAR_ORDER)).isPresent();
+        }, SCREEN_TIMEOUT_TICKS, context -> "the terminal said '" + seen[0] + "', not the producing sentence for "
+                + BAR_ORDER + " bars");
+        script.client(TAG + "CHECK the terminal's answer", context -> LOGGER.info(PREFIX + TAG
+                        + "CHECK PASS the terminal answered '{}'", seen[0]))
+                .client(TAG + "close the terminal screen", context -> {
+                    LocalPlayer player = context.minecraft().player;
+                    if (player != null)
+                        player.closeContainer();
+                })
+                .until(TAG + "wait until the terminal screen is closed", context -> context.minecraft().screen == null,
+                        SCREEN_TIMEOUT_TICKS)
+                .serverUntil(TAG + "wait until " + BAR_ORDER + " bars of chocolate are stored", (server, context) -> {
+                    check();
+                    ServerLevel level = server.overworld();
+                    WarehouseControllerBlockEntity controller = controller(level, context.origin());
+                    return controller != null && controller.stockIndex().count(bar()) == BAR_ORDER
+                            && !controller.productionOrders().isEmpty() && controller.productionOrders().stream()
+                                    .allMatch(order -> order.state() == ProductionOrderState.COMPLETE);
+                }, ORDER_TIMEOUT_TICKS)
+                .server(TAG + "CHECK the bars are stored and D's timer runs again", (server, context) -> {
+                    check();
+                    ServerLevel level = server.overworld();
+                    if (barsPressed != BAR_ORDER)
+                        throw new VisualTestException(barsPressed + " bars were pressed, " + BAR_ORDER + " ordered");
+                    pullLever(level, context.origin().offset(LEVER_D), false);
+                    LOGGER.info(PREFIX + TAG + "CHECK PASS {} bars of chocolate pressed on order and stored; the "
+                            + "chocolate bay still holds {} mB; D's lever is off again", barsPressed,
+                            bay(level, context.origin(), CHOCOLATE_BAY).millibuckets());
+                });
+    }
+
+    /**
+     * What a player reads through goggles at the press station before the order: assigned to the aisle, one complete
+     * pattern with a fluid cell, nothing refused, no pattern without a result, no safety stop, no order yet.
+     */
+    private static void requirePressReady(ServerLevel level, BlockPos dock) {
+        WarehouseProductionBlockEntity station = pressStation(level, dock);
+        station.onGoggleObserved();
+        StationGoggleSummary base = station.summary();
+        ProductionGoggleSummary production = station.productionSummary();
+        if (base.assignment().state() != AisleAssignment.State.ASSIGNED || production.patterns() != 1
+                || production.fluidPatterns() != 1 || production.noResultPatterns() != 0
+                || production.refusedPatterns() != 0 || production.anyStopped() || production.openOrders() != 0)
+            throw new VisualTestException("the press station does not read ready: " + base.assignment() + ", "
+                    + production);
+        LOGGER.info(PREFIX + TAG + "CHECK PASS the press station reads ready in its goggles: {} at {}, {} "
+                + "pattern with a fluid cell, nothing refused, no safety stop", base.assignment().state(),
+                base.assignment().address().map(Object::toString).orElse("-"), production.patterns());
+    }
+
+    private static void pullLever(ServerLevel level, BlockPos pos, boolean powered) {
+        BlockState state = level.getBlockState(pos);
+        if (!(state.getBlock() instanceof LeverBlock lever))
+            throw new VisualTestException("no lever at " + pos + ": " + state);
+        if (state.getValue(LeverBlock.POWERED) != powered)
+            lever.pull(state, level, pos, null);
+        if (level.getBlockState(pos).getValue(LeverBlock.POWERED) != powered)
+            throw new VisualTestException("the lever at " + pos + " did not switch");
     }
 
     private boolean chainDelivered(MinecraftServer server, VisualContext context) {
@@ -862,13 +1058,16 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
                     + collectJobs.size() + " collect and " + deliverJobs.size() + " delivery trips");
         long milkStored = SceneFluidCensus.take(level, censusBox).getOrDefault(FluidKey.of(milkFluid()), 0L)
                 - creativeMilk;
+        if (barsPressed != BAR_ORDER || controller(level, dock).stockIndex().count(bar()) != BAR_ORDER)
+            throw new VisualTestException(barsPressed + " bars pressed, " + BAR_ORDER + " ordered");
         LOGGER.info(PREFIX + TAG + "CHAIN PROVEN over {} server ticks: milk in {} mB = milk stored {} mB (from {}) + "
-                + "used {} mB by {} mixer recipes; chocolate made {} mB = stored and delivered (chocolate bay {} mB, "
-                + "end tank {} mB); {} collect, {} delivery and {} reclaim trips by two cranes; no FILL job, no item "
-                + "in a crane's head, every other item unchanged on every tick", running.ticks(), milkIn, milkStored,
-                baseMilk, PER_RECIPE_MB * recipes, recipes, PER_RECIPE_MB * recipes,
-                bay(level, dock, CHOCOLATE_BAY).millibuckets(), delivered, collectJobs.size(), deliverJobs.size(),
-                reclaimJobs.size());
+                + "used {} mB by {} mixer recipes; chocolate made {} mB = stored, delivered and pressed (chocolate bay "
+                + "{} mB, end tank {} mB, {} mB into bars); {} bars of chocolate pressed on order; {} collect, {} "
+                + "delivery and {} reclaim trips by two cranes; no FILL job, nothing but bars in a crane's head, every "
+                + "other item unchanged on every tick", running.ticks(), milkIn, milkStored, baseMilk,
+                PER_RECIPE_MB * recipes, recipes, PER_RECIPE_MB * recipes,
+                bay(level, dock, CHOCOLATE_BAY).millibuckets(), delivered, PER_BAR_MB * barsPressed, barsPressed,
+                collectJobs.size(), deliverJobs.size(), reclaimJobs.size());
     }
 
     private void check() {
@@ -925,6 +1124,27 @@ public final class FluidWorldShowcaseScenario implements VisualScenario {
 
     private static Item chocolateBucket() {
         return chocolateFluid().getBucket();
+    }
+
+    /** Looked up late: the scenario class loads while the mods are constructed. */
+    private static ItemKey bar() {
+        return ItemKey.of(AllItems.BAR_OF_CHOCOLATE.get());
+    }
+
+    private static WarehouseProductionBlockEntity pressStation(ServerLevel level, BlockPos dock) {
+        WarehouseProductionBlockEntity station = WareworksBlockEntityTypes.WAREHOUSE_PRODUCTION.getNullable(level,
+                dock.offset(PRESS_STATION_REL));
+        if (station == null)
+            throw new VisualTestException("the press station is missing");
+        return station;
+    }
+
+    private static WarehouseTerminalBlockEntity terminal(ServerLevel level, BlockPos dock) {
+        WarehouseTerminalBlockEntity terminal = WareworksBlockEntityTypes.WAREHOUSE_TERMINAL.getNullable(level,
+                layout(dock).rackPos(TERMINAL));
+        if (terminal == null)
+            throw new VisualTestException("the terminal is missing");
+        return terminal;
     }
 
     private static BranchLayout layout(BlockPos dock) {

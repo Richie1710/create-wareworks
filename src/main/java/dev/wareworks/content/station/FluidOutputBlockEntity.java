@@ -125,6 +125,13 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
      * this fluid drops the pulses ({@link #applyFilterFluid()}).
      */
     private Optional<FluidKey> appliedFilterFluid = Optional.empty();
+    /**
+     * The filter fluid's name the label renderer drew last on each face ({@code Direction#get3DDataValue} index), for
+     * the visual harness; {@code null} until {@link #forgetDrawnLabels()} is called, so a normal client records nothing.
+     * Render thread only.
+     */
+    @Nullable
+    private String[] drawnLabels;
     /** Server: what crane trips carry here as of the last goggle look; client: as synced. */
     private long inFlightMb;
     private FluidStationGoggleSummary fluidSummary = FluidStationGoggleSummary.NONE;
@@ -215,6 +222,28 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
 
     public FluidAmountBehaviour amountBehaviour() {
         return amount;
+    }
+
+    /** Starts recording which filter fluid names the label renderer draws, and clears what it drew; render thread. */
+    public void forgetDrawnLabels() {
+        drawnLabels = new String[Direction.values().length];
+    }
+
+    /** Records that the renderer just drew {@code text} on {@code face}; a no-op unless the harness asked for it. */
+    public void recordDrawnLabel(Direction face, String text) {
+        if (drawnLabels != null)
+            drawnLabels[face.get3DDataValue()] = text;
+    }
+
+    /** The name last drawn on {@code face} since {@link #forgetDrawnLabels()}, or {@code null} if none. */
+    @Nullable
+    public String drawnLabel(Direction face) {
+        return drawnLabels == null ? null : drawnLabels[face.get3DDataValue()];
+    }
+
+    /** Stops recording the drawn labels. */
+    public void stopDrawnLabels() {
+        drawnLabels = null;
     }
 
     /** The fluid the filter names; empty without a filter. */
