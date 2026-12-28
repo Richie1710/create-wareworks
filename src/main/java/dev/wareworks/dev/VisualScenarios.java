@@ -66,6 +66,7 @@ final class VisualScenarios {
             Map.entry(CraneDoorVisualScenario.NAME, CraneDoorVisualScenario::new),
             Map.entry(CraneLightsVisualScenario.NAME, CraneLightsVisualScenario::new),
             Map.entry(CraneTankVisualScenario.NAME, CraneTankVisualScenario::new),
+            Map.entry(FluidIoVisualScenario.NAME, FluidIoVisualScenario::new),
             Map.entry(ArmDedicatedServerScenario.NAME, ArmDedicatedServerScenario::new));
 
     private VisualScenarios() {

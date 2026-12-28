@@ -7,7 +7,10 @@ import java.util.List;
 
 import org.lwjgl.glfw.GLFW;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.simibubi.create.content.schematics.cannon.SchematicannonScreen;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour.ValueSettings;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsScreen;
 import com.simibubi.create.foundation.gui.widget.IconButton;
 import com.simibubi.create.foundation.gui.widget.ScrollInput;
 
@@ -35,6 +38,7 @@ import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.phys.Vec2;
 
 /**
  * Mouse and key input into an open screen, delivered through the methods GLFW's input callbacks call: a click is
@@ -217,6 +221,23 @@ final class ScreenInput {
         minecraft.keyboardHandler.keyPress(window, key, scanCode, GLFW.GLFW_RELEASE, 0);
     }
 
+    /**
+     * Lets go of the use key's mouse button at {@code point}: {@code MouseHandler#onPress} with a release only, so the open
+     * screen's {@code mouseReleased} runs as for a player who lets go. That is how Create's value board
+     * ({@link ValueSettingsScreen}, opened by holding use on a value box) takes the cell under the cursor; the press that
+     * opened it happened in the world, and opening a screen released the key mapping, so no press is sent here.
+     */
+    static void releaseUse(Minecraft minecraft, Point point) {
+        requireScreen(minecraft, "release of the use button");
+        requireNoModifiers("release of the use button");
+        InputConstants.Key use = minecraft.options.keyUse.getKey();
+        if (use.getType() != InputConstants.Type.MOUSE)
+            throw new VisualTestException("the use key is bound to " + use + ", not to a mouse button");
+        moveMouse(minecraft, point);
+        invoke(ON_PRESS, minecraft.mouseHandler, minecraft.getWindow().getWindow(), use.getValue(), GLFW.GLFW_RELEASE,
+                0);
+    }
+
     /** Writes the cursor position the mouse handler converts back to {@code point} (window pixels from GUI units). */
     private static void moveMouse(Minecraft minecraft, Point point) {
         double toWindowX = (double) minecraft.getWindow().getScreenWidth() / minecraft.getWindow().getGuiScaledWidth();
@@ -253,6 +274,21 @@ final class ScreenInput {
     /** The centre of a widget. */
     static Point centre(AbstractWidget widget) {
         return new Point(widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0);
+    }
+
+    /**
+     * The point of cell ({@code row}, {@code column}) on Create's value board, from the board's own
+     * {@code getCoordinateOfValue}, checked with its own {@code getClosestCoordinate} (which a release there reads).
+     */
+    static Point valueBoardCell(ValueSettingsScreen screen, int row, int column) {
+        requireNoModifiers("value board lookup");
+        Vec2 coordinate = screen.getCoordinateOfValue(row, column);
+        Point point = new Point(coordinate.x, coordinate.y);
+        ValueSettings closest = screen.getClosestCoordinate((int) point.x(), (int) point.y());
+        if (closest.row() != row || closest.value() != column)
+            throw new VisualTestException("the value board's cell (" + row + ", " + column + ") is drawn at " + point
+                    + ", but the board reads (" + closest.row() + ", " + closest.value() + ") there");
+        return point;
     }
 
     /** The terminal's amount scroll input. */
