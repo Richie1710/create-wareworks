@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.3-beta] - 2026-12-28
+
 ### Fixed
 
 - The Stacker Crane item no longer shows smeared stripes and purple and black spots in the hand or on the ground. Five parts of its item model mapped a single texture row onto the whole face (issue #76).
@@ -2013,7 +2015,8 @@ First public alpha. Please back up your world before trying it.
 - Production station: patterns deliver ingredients to your own Create machines and collect the result
 - Ponder scenes, English and German translations
 
-[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.31.2-beta...HEAD
+[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.31.3-beta...HEAD
+[0.31.3-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.2-beta...v0.31.3-beta
 [0.31.2-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.1-beta...v0.31.2-beta
 [0.31.1-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.0-beta...v0.31.1-beta
 [0.31.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.30.0-beta...v0.31.0-beta
