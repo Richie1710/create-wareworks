@@ -554,6 +554,21 @@ public final class WareworksLang {
     public static final String GOGGLES_FLUID_OUTPUT_NO_FILTER = "gui.goggles.fluid_output_no_filter";
     /** A fluid output without a fitted Crane Fluid Tank: every pulse is a crane trip (issue #77). */
     public static final String GOGGLES_FLUID_OUTPUT_NO_STOCK = "gui.goggles.fluid_output_no_stock";
+    /** {@code "Stock tank: %1$s %2$s / %3$s mB"}: a fluid output's fitted stock tank (fluid, held, capacity). */
+    public static final String GOGGLES_FLUID_OUTPUT_STOCK = "gui.goggles.fluid_output_stock";
+    /** {@code "Stock tank: empty, %1$s mB"}: a fitted stock tank with no fluid and no filter to name (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_STOCK_EMPTY = "gui.goggles.fluid_output_stock_empty";
+    /** {@code "Taking %1$s back before %2$s comes"}: a fluid output after a filter change (old fluid, filter fluid). */
+    public static final String GOGGLES_FLUID_OUTPUT_RECLAIMING = "gui.goggles.fluid_output_reclaiming";
+    /** {@code "Taking %1$s back into storage"}: a fluid output without a filter that still holds fluid (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_RECLAIMING_UNFILTERED =
+            "gui.goggles.fluid_output_reclaiming_unfiltered";
+    /** Action bar text when a Crane Fluid Tank is used on a fluid output that already has one (issue #77). */
+    public static final String FLUID_OUTPUT_TANK_ALREADY_FITTED = "message.fluid_output_tank_already_fitted";
+    /** {@code "The tank holds %1$s; the filter asks for %2$s"}: a filled tank refused by a fluid output's filter. */
+    public static final String FLUID_OUTPUT_TANK_WRONG_FLUID = "message.fluid_output_tank_wrong_fluid";
+    /** {@code "No bucket holds %1$s, so this output cannot ask for it"}: a tank whose fluid cannot set the filter. */
+    public static final String FLUID_OUTPUT_TANK_UNUSABLE = "message.fluid_output_tank_unusable";
     /** {@code "Amount per pulse"}: label and board title of a fluid output's amount box (issue #77). */
     public static final String FLUID_OUTPUT_AMOUNT = "fluid_output.amount";
     /** Board row of single millibuckets on a fluid output's amount box (issue #77). */

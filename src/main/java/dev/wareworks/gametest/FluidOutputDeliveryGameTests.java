@@ -83,20 +83,20 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 public final class FluidOutputDeliveryGameTests {
     private static final int AISLE_Z = 3;
     private static final int RAILS = 6;
-    private static final int TIMEOUT_TICKS = 2400;
+    static final int TIMEOUT_TICKS = 2400;
     private static final int CHEST_SLOTS = 27;
 
-    private static final RackPosition OUTPUT = new RackPosition(3, 1, Side.RIGHT);
+    static final RackPosition OUTPUT = new RackPosition(3, 1, Side.RIGHT);
     private static final RackPosition OUTPUT_B = new RackPosition(2, 1, Side.RIGHT);
     private static final RackPosition STATION = new RackPosition(0, 0, Side.RIGHT);
     private static final RackPosition INPUT = new RackPosition(1, 0, Side.RIGHT);
-    private static final RackPosition KEEPER = new RackPosition(4, 0, Side.RIGHT);
+    static final RackPosition KEEPER = new RackPosition(4, 0, Side.RIGHT);
     private static final RackPosition TERMINAL = new RackPosition(5, 0, Side.RIGHT);
     private static final RackPosition FULL_A = new RackPosition(0, 0, Side.LEFT);
-    private static final RackPosition BAY = new RackPosition(1, 0, Side.LEFT);
+    static final RackPosition BAY = new RackPosition(1, 0, Side.LEFT);
     private static final RackPosition BUCKETS = new RackPosition(2, 0, Side.LEFT);
     private static final RackPosition FULL_B = new RackPosition(4, 0, Side.LEFT);
-    private static final RackPosition FAR_BAY = new RackPosition(5, 0, Side.LEFT);
+    static final RackPosition FAR_BAY = new RackPosition(5, 0, Side.LEFT);
 
     private static final FluidKey WATER = FluidKey.of(Fluids.WATER);
     private static final ItemKey WATER_BUCKET = ItemKey.of(Items.WATER_BUCKET);
@@ -221,7 +221,10 @@ public final class FluidOutputDeliveryGameTests {
                 .thenSucceed();
     }
 
-    /** As above up to the wait; then the filter changes, and the waiting crane pours its 500 mB back into the bay. */
+    /**
+     * As above up to the wait; then the filter changes, and the waiting crane pours its 500 mB back into the bay. The
+     * released tank's 4000 mB of water are no longer wanted either: a reclaim takes them back too (Task 7).
+     */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
     public static void waitingCraneReroutesWhenTheDemandEnds(GameTestHelper helper) {
         AisleFixture aisle = warehouse(helper, true, BAY);
@@ -235,10 +238,11 @@ public final class FluidOutputDeliveryGameTests {
                 .thenWaitUntil(() -> {
                     helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is free");
                     helper.assertTrue(aisle.dock().tank().isEmpty(), "with an empty tank");
-                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 7500, "the 500 mB came back");
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 11500,
+                            "the 500 mB and the released 4000 came back");
                 })
-                .thenExecute(() -> helper.assertValueEqual(output(aisle).released().millibuckets(), 4000,
-                        "the released tank kept its water"))
+                .thenExecute(() -> helper.assertTrue(output(aisle).released().isEmpty(),
+                        "the released water was reclaimed"))
                 .thenSucceed();
     }
 
@@ -619,6 +623,58 @@ public final class FluidOutputDeliveryGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * A stock tank is fitted into the output (Task 7, carried over from Task 6): the stock refill is a trip of the tank's
+     * room for the output's demand id, and it owes nothing in the pour ledger on any tick, so it never makes a terminal
+     * fill or a production tank line see less water. The stock ends full, nothing is pending or released.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void stockRefillOwesNothing(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        Census census = Census.watch(helper);
+        Delivers delivers = Delivers.on(helper, aisle::dock);
+        AtomicBoolean sawRefill = new AtomicBoolean();
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> aisle.dock().currentJob()
+                .filter(job -> job.type() == JobType.TANK_DELIVER).ifPresent(job -> {
+                    helper.assertValueEqual(controller.pourLedger().owedFluid(WATER), 0L, "a refill owes nothing");
+                    helper.assertValueEqual(controller.pourLedger().owedBy(job.requestId().orElseThrow()), 0L,
+                            "not even to its own line");
+                    sawRefill.set(true);
+                })));
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 8000))
+                .thenWaitUntil(() -> indexed(helper, aisle, 8000))
+                .thenExecute(() -> {
+                    census.start();
+                    FluidOutputBlockEntity output = output(aisle);
+                    helper.assertTrue(output.fitTank(WareworksItems.CRANE_FLUID_TANK.asStack(), null)
+                            .consumesAction(), "an empty tank is fitted");
+                    census.item(ItemKey.of(output.fittedTankItem()), 1);
+                    helper.assertTrue(output.stockFitted(), "the output has a stock tank");
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(output(aisle).stock().millibuckets(), 4000, "the stock is full");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");
+                    helper.assertTrue(aisle.dock().tank().isEmpty(), "with an empty tank");
+                })
+                .thenExecute(() -> {
+                    FluidOutputBlockEntity output = output(aisle);
+                    helper.assertTrue(sawRefill.get(), "the refill was seen");
+                    int total = 0;
+                    for (TransportJob<ItemKey, RackPosition> job : delivers.all()) {
+                        helper.assertValueEqual(job.requestId(), Optional.of(output.demandId()), "for the demand");
+                        total += job.plannedAmount();
+                    }
+                    helper.assertValueEqual(total, 4000, "4000 mB in all: " + delivers.all());
+                    helper.assertValueEqual(output.pendingMb(), 0, "nothing pending");
+                    helper.assertTrue(output.released().isEmpty(), "nothing released");
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 4000, "the bay lost 4000");
+                    helper.assertFalse(aisle.controller().hasFluidOutputWork(), "a full stock is no work");
+                })
+                .thenSucceed();
+    }
+
     // --- broken, no tank, save and load -------------------------------------------------------------------------------
 
     /**
@@ -832,7 +888,7 @@ public final class FluidOutputDeliveryGameTests {
     }
 
     /** Every {@code TANK_DELIVER} job the crane held, latest state by id. */
-    private static final class Delivers {
+    static final class Delivers {
         private final Map<UUID, TransportJob<ItemKey, RackPosition>> jobs = new LinkedHashMap<>();
 
         static Delivers on(GameTestHelper helper, Supplier<StackerCraneBlockEntity> crane) {
@@ -852,7 +908,7 @@ public final class FluidOutputDeliveryGameTests {
     }
 
     /** The item census and the fluid census, asserted on every tick once {@link #start()} took them. */
-    private static final class Census {
+    static final class Census {
         private final GameTestHelper helper;
         private Map<ItemKey, Long> items;
         private Map<FluidKey, Long> fluid;
@@ -913,7 +969,7 @@ public final class FluidOutputDeliveryGameTests {
     }
 
     /** A warehouse with a tank crane (or not), copper bays at {@code bays} and a water output at {@link #OUTPUT}. */
-    private static AisleFixture warehouse(GameTestHelper helper, boolean tank, RackPosition... bays) {
+    static AisleFixture warehouse(GameTestHelper helper, boolean tank, RackPosition... bays) {
         AisleFixture aisle = new AisleFixture(helper, AISLE_Z, RAILS);
         for (RackPosition bay : bays)
             helper.setBlock(aisle.rackPos(bay), WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
@@ -927,35 +983,35 @@ public final class FluidOutputDeliveryGameTests {
         return aisle;
     }
 
-    private static void ready(GameTestHelper helper, AisleFixture aisle) {
+    static void ready(GameTestHelper helper, AisleFixture aisle) {
         CraneTankPlanGameTests.ready(helper, aisle);
         helper.assertValueEqual(aisle.controller().fluidOutputStations().size(), 1, "the output joined");
         helper.assertTrue(aisle.controller().isLiveFluidDemand(output(aisle).demandId()), "its demand is live");
     }
 
-    private static void indexed(GameTestHelper helper, AisleFixture aisle, long mb) {
+    static void indexed(GameTestHelper helper, AisleFixture aisle, long mb) {
         helper.assertValueEqual(aisle.controller().availableFluid(WATER), mb, "the water is indexed");
     }
 
-    private static FluidOutputBlockEntity output(AisleFixture aisle) {
+    static FluidOutputBlockEntity output(AisleFixture aisle) {
         return aisle.fluidOutputAt(OUTPUT);
     }
 
     /** One rising redstone edge on the output. */
-    private static void pulse(AisleFixture aisle) {
+    static void pulse(AisleFixture aisle) {
         output(aisle).onRedstoneChanged(true);
     }
 
-    private static FluidBayBlockEntity bayAt(GameTestHelper helper, AisleFixture aisle, RackPosition rack) {
+    static FluidBayBlockEntity bayAt(GameTestHelper helper, AisleFixture aisle, RackPosition rack) {
         return CraneTankPlanGameTests.bayAt(helper, aisle, rack);
     }
 
-    private static void fillBay(GameTestHelper helper, AisleFixture aisle, RackPosition rack, int mb) {
+    static void fillBay(GameTestHelper helper, AisleFixture aisle, RackPosition rack, int mb) {
         CraneTankPlanGameTests.fill(helper, bayAt(helper, aisle, rack), Fluids.WATER, mb);
     }
 
     /** The crane has pumped: it carries {@code mb} of water on a delivery to the output. */
-    private static void carrying(GameTestHelper helper, AisleFixture aisle, int mb) {
+    static void carrying(GameTestHelper helper, AisleFixture aisle, int mb) {
         StackerCraneBlockEntity dock = aisle.dock();
         helper.assertTrue(dock.currentJob().filter(job -> job.type() == JobType.TANK_DELIVER && job.picked()
                 && job.heldAmount() == mb).isPresent() && dock.craneState().phase() == CranePhase.TRAVEL_TO_TARGET,
@@ -964,7 +1020,7 @@ public final class FluidOutputDeliveryGameTests {
     }
 
     /** The released tank holds {@code mb}, nothing is pending and the crane is idle with an empty tank. */
-    private static void delivered(GameTestHelper helper, AisleFixture aisle, int mb) {
+    static void delivered(GameTestHelper helper, AisleFixture aisle, int mb) {
         FluidOutputBlockEntity output = output(aisle);
         helper.assertValueEqual(output.released().millibuckets(), mb, "the released tank holds " + mb);
         helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");

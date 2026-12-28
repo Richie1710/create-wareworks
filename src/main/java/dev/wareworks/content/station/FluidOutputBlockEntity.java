@@ -12,6 +12,8 @@ import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseRegistry;
+import dev.wareworks.content.crane.CraneFluidTankItem;
+import dev.wareworks.content.crane.CraneTankContent;
 import dev.wareworks.content.fluid.CraneFluidPort;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.SingleFluidBuffer;
@@ -20,6 +22,7 @@ import dev.wareworks.core.port.FluidAmountSteps;
 import dev.wareworks.core.port.FluidOutputDemand;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
+import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -28,6 +31,10 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Containers;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.capabilities.Capabilities;
@@ -42,7 +49,7 @@ import net.neoforged.neoforge.items.wrapper.EmptyItemHandler;
  * redstone edge orders the amount set on its box ({@link FluidAmountBehaviour}) of the fluid its filter names
  * ({@link FluidOutputFilterBehaviour}); a crane with a Crane Fluid Tank pours it into the <b>released</b> tank, and the
  * player's pump draws it off on any face but the aisle. An optional <b>stock</b> tank (a Crane Fluid Tank fitted into
- * the output, Task 7) keeps fluid of the filter ready, so a pulse is served at once.
+ * the output with a click, taken out again with a wrench) keeps fluid of the filter ready, so a pulse is served at once.
  * <p>
  * <b>The buffers are the only truth.</b> The two tanks are {@link SingleFluidBuffer}s; the block keeps only what pulses
  * ordered and the released tank has not received yet ({@link #pendingMb()}). All arithmetic is the pure
@@ -53,7 +60,7 @@ import net.neoforged.neoforge.items.wrapper.EmptyItemHandler;
  * <p>
  * <b>The demand id.</b> The output orders under a saved {@link #demandId()}: a crane delivery carries it as its request,
  * and the warehouse's pour ledger names the output's line by it. Every change that lowers what the output wants (a
- * filter change; from Task 7 the stock tank taken out) renews it ({@link #renewDemand()}), which cancels every crane job
+ * filter change, the stock tank taken out) renews it ({@link #renewDemand()}), which cancels every crane job
  * working for the old one, so a carrying crane pours back into a bay rather than waiting here. The controller knows the
  * live ids ({@code WarehouseControllerBlockEntity#setFluidDemand}); the output registers its id when it loads.
  * <p>
@@ -65,7 +72,8 @@ import net.neoforged.neoforge.items.wrapper.EmptyItemHandler;
  * for; {@link #craneDrain} hands back fluid for a reclaim (released first, then stock) and refuses the current filter
  * fluid, so a reclaim planned before the filter was set back to that fluid picks nothing.
  * <p>
- * <b>Loss and copies.</b> Breaking the block loses the released tank with one log line naming fluid and millibuckets.
+ * <b>Loss and copies.</b> Breaking the block loses the released tank with one log line naming fluid and millibuckets; a fitted
+ * stock tank drops as one item keeping the stock's fluid.
  * {@link #clearContent()} empties both tanks and the pending pulses. Tanks, pending pulses and the demand id are read
  * only from a full save: a schematic print onto a standing output keeps them, and {@code writeSafe} carries only the
  * filter and the amount.
@@ -81,6 +89,8 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     public static final String DEMAND_TAG = "DemandId";
     /** Client packet only: whether a stock tank is fitted. */
     public static final String STOCK_FITTED_TAG = "StockFitted";
+    /** NBT key of the fitted Crane Fluid Tank (full saves only, written only while one is fitted). */
+    public static final String FITTED_TANK_TAG = "FittedTank";
     /** Client packet only: what crane trips carry to this output right now. */
     public static final String IN_FLIGHT_TAG = "InFlightMb";
     /** NBT key of the fluid goggle data in client packets. */
@@ -98,8 +108,11 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     /** Assigned in {@link #addBehaviours}: no initializer. */
     private FluidAmountBehaviour amount;
 
-    /** Whether a Crane Fluid Tank is fitted as the stock tank (Task 7 fits and takes it). */
-    private boolean stockFitted;
+    /**
+     * The Crane Fluid Tank fitted as the stock tank (count 1, without its fluid, which is {@link #stock}), or
+     * {@link ItemStack#EMPTY}. On clients a plain tank stands in for it while one is fitted.
+     */
+    private ItemStack fittedTank = ItemStack.EMPTY;
     private int pendingMb;
     private UUID demandId = UUID.randomUUID();
     /** True while the block itself moves fluid, so a tank's change callback does not settle in the middle of it. */
@@ -184,7 +197,16 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
 
     /** Whether a Crane Fluid Tank is fitted as the stock tank. */
     public boolean stockFitted() {
-        return stockFitted;
+        return !fittedTank.isEmpty();
+    }
+
+    /**
+     * The fitted Crane Fluid Tank as a plain item without its fluid (the fluid is the stock tank's, which a fluid census
+     * reads through the {@code null} view), or {@link ItemStack#EMPTY}: what an item census counts. Read it, never
+     * change it.
+     */
+    public ItemStack fittedTankItem() {
+        return fittedTank;
     }
 
     public FluidOutputFilterBehaviour filterBehaviour() {
@@ -218,7 +240,98 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     /** What the output holds and owes right now, read from its buffers. */
     public FluidOutputDemand.View<FluidKey> view() {
         return new FluidOutputDemand.View<>(pendingMb, filterFluid(), released.fluid(), released.millibuckets(),
-                stock.fluid(), stock.millibuckets(), stockFitted);
+                stock.fluid(), stock.millibuckets(), stockFitted());
+    }
+
+    /**
+     * The old fluid a reclaim trip takes back: the released tank's fluid when it is not the filter fluid, else
+     * the stock's; empty while nothing must go back.
+     */
+    public Optional<FluidKey> reclaimFluid() {
+        Optional<FluidKey> filterFluid = filterFluid();
+        if (!released.isEmpty() && !released.fluid().equals(filterFluid))
+            return released.fluid();
+        if (stockFitted() && !stock.isEmpty() && !stock.fluid().equals(filterFluid))
+            return stock.fluid();
+        return Optional.empty();
+    }
+
+    /** What the output holds of {@code fluid} in both tanks (the stock only while fitted). */
+    public int heldMb(FluidKey fluid) {
+        int held = released.fluid().filter(fluid::equals).isPresent() ? released.millibuckets() : 0;
+        if (stockFitted() && stock.fluid().filter(fluid::equals).isPresent())
+            held += stock.millibuckets();
+        return held;
+    }
+
+    // --- the stock tank -------------------------------------------------------------------------------------------
+
+    /**
+     * Why {@code tank} may not be fitted as the stock tank, or empty when it may: one is fitted already, it holds a
+     * fluid that is not the filter's, or (without a filter) a fluid the output cannot ask for. Runs on both sides; the
+     * client knows the filter and whether a tank is fitted.
+     */
+    public Optional<Component> tankRefusal(ItemStack tank) {
+        if (stockFitted())
+            return Optional.of(WareworksLang.translateDirect(WareworksLang.FLUID_OUTPUT_TANK_ALREADY_FITTED));
+        Optional<CraneTankContent> content = CraneFluidTankItem.content(tank);
+        if (content.isEmpty())
+            return Optional.empty();
+        Optional<FluidKey> fluid = content.get().fluidKey();
+        Component name = fluid.map(FluidKey::hoverName)
+                .orElseGet(() -> Component.literal(content.get().fluid().toString()));
+        Optional<FluidKey> filterFluid = filterFluid();
+        if (filterFluid.isPresent()) {
+            return fluid.equals(filterFluid) ? Optional.empty()
+                    : Optional.of(WareworksLang.translateDirect(WareworksLang.FLUID_OUTPUT_TANK_WRONG_FLUID, name,
+                            filterFluid.get().hoverName()));
+        }
+        return fluid.filter(FluidOutputFilterBehaviour::acceptsFluid).isPresent() ? Optional.empty()
+                : Optional.of(WareworksLang.translateDirect(WareworksLang.FLUID_OUTPUT_TANK_UNUSABLE, name));
+    }
+
+    /**
+     * Server: fits one item of {@code tank} as the stock tank ({@code CraneUpgrades#fit} checked the protection). Its
+     * fluid moves into the stock; without a filter that fluid sets the filter to its bucket. The fitted stack keeps no
+     * fluid itself, so no census counts the stock twice. The player's hand loses one item unless they have infinite
+     * materials.
+     *
+     * @return {@link InteractionResult#FAIL} when {@link #tankRefusal} refuses it (nothing changes), else
+     *         {@link InteractionResult#SUCCESS}
+     */
+    public InteractionResult fitTank(ItemStack tank, @Nullable Player player) {
+        if (level == null || level.isClientSide || !(tank.getItem() instanceof CraneFluidTankItem)
+                || tankRefusal(tank).isPresent())
+            return InteractionResult.FAIL;
+        Optional<CraneTankContent> content = CraneFluidTankItem.content(tank);
+        Optional<FluidKey> fluid = content.flatMap(CraneTankContent::fluidKey);
+        int mb = content.map(CraneTankContent::millibuckets).orElse(0);
+        fittedTank = CraneFluidTankItem.setContent(tank.copyWithCount(1), Optional.empty(), 0);
+        stock.set(fluid, mb);
+        if (player == null || !player.hasInfiniteMaterials())
+            tank.shrink(1);
+        // Without a filter the tank's fluid names it: the filter callback renews the demand as for any new filter.
+        if (fluid.isPresent() && mb > 0 && filterFluid().isEmpty())
+            filter.setFilter(new ItemStack(fluid.get().getFluid().getBucket()));
+        settle();
+        stateChanged();
+        return InteractionResult.SUCCESS;
+    }
+
+    /**
+     * Server: takes the fitted tank out as one item keeping the stock's fluid, or {@link ItemStack#EMPTY} without one.
+     * The output now wants less, so it orders under a fresh demand id ({@link #renewDemand()}): a crane carrying a
+     * refill pours it back into a bay. Pending pulses stay.
+     */
+    public ItemStack takeTank() {
+        if (fittedTank.isEmpty() || level == null || level.isClientSide)
+            return ItemStack.EMPTY;
+        ItemStack taken = CraneFluidTankItem.setContent(fittedTank.copy(), stock.fluid(), stock.millibuckets());
+        fittedTank = ItemStack.EMPTY;
+        stock.clear();
+        renewDemand();
+        stateChanged();
+        return taken;
     }
 
     /** Whether old fluid must go back into storage before anything moves ({@link FluidOutputDemand#needsReclaim}). */
@@ -257,7 +370,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         int drained;
         try {
             drained = released.drain(fluid, maxMb, simulate);
-            if (stockFitted && drained < maxMb)
+            if (stockFitted() && drained < maxMb)
                 drained += stock.drain(fluid, maxMb - drained, simulate);
         } finally {
             moving = false;
@@ -284,7 +397,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         int intoStock;
         try {
             intoReleased = released.fill(fluid, split.toReleased(), false);
-            intoStock = stockFitted ? stock.fill(fluid, split.toStock(), false) : 0;
+            intoStock = stockFitted() ? stock.fill(fluid, split.toStock(), false) : 0;
         } finally {
             moving = false;
         }
@@ -387,7 +500,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
 
     /**
      * Server: the filter changed or was cleared. The old pulses are dropped and the demand id renewed, so a crane
-     * carrying the old fluid pours it back into a bay; old fluid in the tanks then waits for a reclaim (Task 7).
+     * carrying the old fluid pours it back into a bay; old fluid in the tanks then waits for a reclaim trip.
      */
     private void onFilterChanged() {
         if (level == null || level.isClientSide || isRemoved())
@@ -436,7 +549,10 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
                     .ifPresent(controller -> controller.clearFluidDemand(demandId));
     }
 
-    /** Block broken or replaced (server): the released tank is lost with one log line, since a fluid has no drop form. */
+    /**
+     * Block broken or replaced (server): the released tank is lost with one log line, since a fluid has no drop form;
+     * a fitted stock tank drops as one item keeping the stock's fluid (a sneaking wrench has already taken it out).
+     */
     @Override
     public void destroy() {
         super.destroy();
@@ -447,14 +563,24 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
                 Wareworks.LOGGER.info("A fluid output at {} was broken holding {} mB of {} ready for pipes; a fluid "
                         + "has no drop form, so it is lost", worldPosition, released.millibuckets(), fluid));
         released.clear();
+        if (!fittedTank.isEmpty()) {
+            ItemStack dropped = CraneFluidTankItem.setContent(fittedTank.copy(), stock.fluid(), stock.millibuckets());
+            fittedTank = ItemStack.EMPTY;
+            stock.clear();
+            Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(), dropped);
+        }
     }
 
-    /** Commands and structure placement empty both tanks and the pending pulses, without a word. */
+    /**
+     * Commands and structure placement empty both tanks and the pending pulses, without a word; the fitted tank was
+     * copied or is deleted with the rest, so it must not drop either.
+     */
     @Override
     public void clearContent() {
         super.clearContent();
         released.clear();
         stock.clear();
+        fittedTank = ItemStack.EMPTY;
         pendingMb = 0;
         notifiedFluid = Optional.empty();
     }
@@ -490,7 +616,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
      * room for a pour. Worked out by the warehouse when asked; empty while nothing waits.
      */
     protected Optional<NoJobReason> waitReason() {
-        if (pendingMb == 0)
+        if (pendingMb == 0 && !needsReclaim())
             return Optional.empty();
         return controller().flatMap(controller -> controller.outputWaitReasonAt(worldPosition));
     }
@@ -521,9 +647,27 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
                     WareworksLang.number(pendingMb).style(ChatFormatting.GOLD),
                     WareworksLang.number(inFlightMb).style(ChatFormatting.GOLD)).style(ChatFormatting.GRAY)
                     .forGoggles(tooltip, 1);
-        if (!stockFitted)
+        if (!stockFitted()) {
             WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_NO_STOCK).style(ChatFormatting.GRAY)
                     .forGoggles(tooltip, 1);
+        } else {
+            Optional<FluidKey> stockFluid = stock.fluid().or(() -> filterFluid);
+            if (stockFluid.isPresent())
+                WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_STOCK, stockFluid.get().hoverName(),
+                        WareworksLang.number(stock.millibuckets()).style(ChatFormatting.GOLD),
+                        WareworksLang.number(STOCK_CAPACITY)).style(ChatFormatting.GRAY).forGoggles(tooltip, 1);
+            else
+                WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_STOCK_EMPTY,
+                        WareworksLang.number(STOCK_CAPACITY)).style(ChatFormatting.GRAY).forGoggles(tooltip, 1);
+        }
+        reclaimFluid().ifPresent(old -> {
+            if (filterFluid.isPresent())
+                WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_RECLAIMING, old.hoverName(),
+                        filterFluid.get().hoverName()).style(ChatFormatting.GOLD).forGoggles(tooltip, 1);
+            else
+                WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_RECLAIMING_UNFILTERED, old.hoverName())
+                        .style(ChatFormatting.GOLD).forGoggles(tooltip, 1);
+        });
         fluidSummary.waiting().ifPresent(reason -> WareworksLang.translate(WareworksLang.GOGGLES_FLUID_STATION_WAITING,
                 WareworksLang.translate(WareworksLang.noJobReasonKey(reason)).style(ChatFormatting.WHITE))
                 .style(ChatFormatting.GOLD).forGoggles(tooltip, 1));
@@ -545,7 +689,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         if (pendingMb > 0)
             tag.putInt(PENDING_TAG, pendingMb);
         if (clientPacket) {
-            tag.putBoolean(STOCK_FITTED_TAG, stockFitted);
+            tag.putBoolean(STOCK_FITTED_TAG, stockFitted());
             tag.putLong(IN_FLIGHT_TAG, inFlightMb);
             CompoundTag summary = new CompoundTag();
             fluidSummary.write(summary);
@@ -553,6 +697,8 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             return;
         }
         tag.putUUID(DEMAND_TAG, demandId);
+        if (!fittedTank.isEmpty())
+            tag.put(FITTED_TANK_TAG, fittedTank.save(registries));
     }
 
     @Override
@@ -562,7 +708,8 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             SingleFluidBuffer.loadInto(released, tag, RELEASED_TANK_TAG, registries);
             SingleFluidBuffer.loadInto(stock, tag, STOCK_TANK_TAG, registries);
             pendingMb = Math.max(0, tag.getInt(PENDING_TAG));
-            stockFitted = tag.getBoolean(STOCK_FITTED_TAG);
+            // The client needs only whether one is fitted: a plain tank stands in for the real stack.
+            fittedTank = tag.getBoolean(STOCK_FITTED_TAG) ? WareworksItems.CRANE_FLUID_TANK.asStack() : ItemStack.EMPTY;
             inFlightMb = Math.max(0L, tag.getLong(IN_FLIGHT_TAG));
             fluidSummary = FluidStationGoggleSummary.read(tag.getCompound(FLUID_SUMMARY_TAG));
             return;
@@ -583,6 +730,16 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     private void readFullSave(CompoundTag tag, HolderLookup.Provider registries) {
         SingleFluidBuffer.loadInto(released, tag, RELEASED_TANK_TAG, registries);
         SingleFluidBuffer.loadInto(stock, tag, STOCK_TANK_TAG, registries);
+        ItemStack loadedTank = tag.contains(FITTED_TANK_TAG)
+                ? ItemStack.parseOptional(registries, tag.getCompound(FITTED_TANK_TAG)) : ItemStack.EMPTY;
+        fittedTank = loadedTank.isEmpty() ? ItemStack.EMPTY
+                : CraneFluidTankItem.setContent(loadedTank.copyWithCount(1), Optional.empty(), 0);
+        if (fittedTank.isEmpty() && !stock.isEmpty()) {
+            Wareworks.LOGGER.warn("A fluid output at {} had {} mB of {} saved in a stock tank that is not fitted; it is "
+                    + "emptied", worldPosition, stock.millibuckets(), stock.fluid().orElse(null));
+            stock.clear();
+        }
+
         pendingMb = loadPending(tag.getInt(PENDING_TAG));
         notifiedFluid = released.fluid();
         if (tag.hasUUID(DEMAND_TAG)) {
@@ -629,7 +786,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         public int getTankCapacity(int tank) {
             return switch (tank) {
                 case 0 -> RELEASED_CAPACITY;
-                case 1 -> stockFitted ? STOCK_CAPACITY : 0;
+                case 1 -> stockFitted() ? STOCK_CAPACITY : 0;
                 default -> 0;
             };
         }

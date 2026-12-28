@@ -2,8 +2,12 @@ package dev.wareworks.content.station;
 
 import com.mojang.serialization.MapCodec;
 
+import dev.wareworks.content.crane.CraneUpgrades;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -77,6 +81,41 @@ public class FluidOutputBlock extends WarehouseStationBlock<FluidOutputBlockEnti
             return;
         level.setBlock(pos, state.setValue(POWERED, powered), Block.UPDATE_CLIENTS);
         withBlockEntityDo(level, pos, output -> output.onRedstoneChanged(powered));
+    }
+
+    /**
+     * A fitted stock tank comes out first ({@link CraneUpgrades#takeOut(FluidOutputBlockEntity, UseOnContext)}): any face
+     * of the wrench gives it to the player with the stock's fluid, and the output does not turn. Without one the wrench
+     * turns the output as on every station.
+     */
+    @Override
+    public InteractionResult onWrenched(BlockState state, UseOnContext context) {
+        if (context.getLevel().getBlockEntity(context.getClickedPos()) instanceof FluidOutputBlockEntity output
+                && output.stockFitted())
+            return CraneUpgrades.takeOut(output, context);
+        return super.onWrenched(state, context);
+    }
+
+    /**
+     * A sneaking wrench takes the output, as on every Create block. A fitted stock tank is taken out first (keeping the
+     * stock's fluid), so {@code destroy} finds nothing to drop, and once the output is gone it is given to the player:
+     * it comes back exactly once. When the output still stands afterwards (another mod cancelled the break event), the
+     * tank goes back in with its fluid instead.
+     */
+    @Override
+    public InteractionResult onSneakWrenched(BlockState state, UseOnContext context) {
+        Level level = context.getLevel();
+        BlockPos pos = context.getClickedPos();
+        if (level.isClientSide || !(level.getBlockEntity(pos) instanceof FluidOutputBlockEntity output)
+                || !output.stockFitted())
+            return super.onSneakWrenched(state, context);
+        ItemStack tank = output.takeTank();
+        InteractionResult result = super.onSneakWrenched(state, context);
+        if (level.getBlockEntity(pos) == output && !output.isRemoved())
+            output.fitTank(tank, null);
+        else
+            CraneUpgrades.giveBack(level, pos, tank, context.getPlayer());
+        return result;
     }
 
     @Override

@@ -47,9 +47,13 @@ class FluidStationTextWidthTest {
     private static final String BUFFER_EMPTY = "gui.goggles.fluid_buffer_empty";
     private static final String NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
     private static final String WAITING = "gui.goggles.fluid_station_waiting";
-    /** The reasons an output waits for: nothing in stock, no tank crane, no room at the output. */
+    /**
+     * The reasons an output waits for: nothing in stock, no tank crane, no room at the output, and (for a reclaim of old
+     * fluid) no bay that takes it.
+     */
     private static final List<String> OUTPUT_WAIT_REASONS = List.of("gui.goggles.no_job_reason.not_in_stock",
-            "gui.goggles.no_job_reason.no_tank_crane", "gui.goggles.no_job_reason.output_full");
+            "gui.goggles.no_job_reason.no_tank_crane", "gui.goggles.no_job_reason.output_full",
+            "gui.goggles.no_job_reason.warehouse_full");
     /** The widest pending amount at the default cap: four open requests of a full tank. */
     private static final String WIDEST_PENDING = "16,000";
     private static final String OUTPUT_HEADER = "gui.goggles.fluid_output";
@@ -58,6 +62,10 @@ class FluidStationTextWidthTest {
     private static final String OUTPUT_RELEASED = "gui.goggles.fluid_output_released";
     private static final String OUTPUT_NO_FILTER = "gui.goggles.fluid_output_no_filter";
     private static final String OUTPUT_NO_STOCK = "gui.goggles.fluid_output_no_stock";
+    private static final String OUTPUT_STOCK = "gui.goggles.fluid_output_stock";
+    private static final String OUTPUT_STOCK_EMPTY = "gui.goggles.fluid_output_stock_empty";
+    private static final String OUTPUT_RECLAIMING = "gui.goggles.fluid_output_reclaiming";
+    private static final String OUTPUT_RECLAIMING_UNFILTERED = "gui.goggles.fluid_output_reclaiming_unfiltered";
 
     @Test
     void intakeLinesFitTheGoggles() throws IOException {
@@ -105,6 +113,10 @@ class FluidStationTextWidthTest {
             rows.add(String.format(text(lang, OUTPUT_RELEASED, tooWide, code), fluid, WIDEST_AMOUNT, WIDEST_AMOUNT));
             rows.add(text(lang, OUTPUT_NO_FILTER, tooWide, code));
             rows.add(text(lang, OUTPUT_NO_STOCK, tooWide, code));
+            rows.add(String.format(text(lang, OUTPUT_STOCK, tooWide, code), fluid, WIDEST_AMOUNT, WIDEST_AMOUNT));
+            rows.add(String.format(text(lang, OUTPUT_STOCK_EMPTY, tooWide, code), WIDEST_AMOUNT));
+            rows.add(String.format(text(lang, OUTPUT_RECLAIMING, tooWide, code), fluid, fluid));
+            rows.add(String.format(text(lang, OUTPUT_RECLAIMING_UNFILTERED, tooWide, code), fluid));
             for (String reason : OUTPUT_WAIT_REASONS)
                 rows.add(String.format(text(lang, WAITING, tooWide, code), text(lang, reason, tooWide, code)));
             for (String row : rows) {
@@ -115,7 +127,7 @@ class FluidStationTextWidthTest {
                             GOGGLE_ROW));
             }
         }
-        assertTrue(measured >= 3 * 9 || !tooWide.isEmpty(), "too few texts were measured");
+        assertTrue(measured >= 3 * 14 || !tooWide.isEmpty(), "too few texts were measured");
         if (!tooWide.isEmpty())
             fail("These fluid output goggle rows do not fit; shorten them:\n  " + String.join("\n  ", tooWide));
     }
@@ -129,7 +141,8 @@ class FluidStationTextWidthTest {
                     present.add(key.substring(MOD.length()));
         }
         Set<String> measured = new TreeSet<>(List.of(HEADER, BUFFER, BUFFER_EMPTY, NO_BUCKET, WAITING, OUTPUT_HEADER,
-                OUTPUT_AMOUNT, OUTPUT_PENDING, OUTPUT_RELEASED, OUTPUT_NO_FILTER, OUTPUT_NO_STOCK));
+                OUTPUT_AMOUNT, OUTPUT_PENDING, OUTPUT_RELEASED, OUTPUT_NO_FILTER, OUTPUT_NO_STOCK, OUTPUT_STOCK,
+                OUTPUT_STOCK_EMPTY, OUTPUT_RECLAIMING, OUTPUT_RECLAIMING_UNFILTERED));
         assertTrue(!present.isEmpty(), "the generated lang has no fluid station goggle key; run ./gradlew runData");
         assertTrue(measured.containsAll(present), "fluid station goggle keys no width check covers: " + present);
     }

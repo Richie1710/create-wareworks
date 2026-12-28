@@ -309,6 +309,18 @@ public final class WareworksLangGen {
                 "Set a fluid filter: a bucket or another filled container");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_NO_STOCK),
                 "No stock tank: every pulse sends the crane");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_STOCK), "Stock tank: %1$s %2$s / %3$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_STOCK_EMPTY), "Stock tank: empty, %1$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_RECLAIMING),
+                "Taking %1$s back before %2$s comes");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_RECLAIMING_UNFILTERED),
+                "Taking %1$s back into storage");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_TANK_ALREADY_FITTED),
+                "This output already has a stock tank");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_TANK_WRONG_FLUID),
+                "The tank holds %1$s; the filter asks for %2$s");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_TANK_UNUSABLE),
+                "No bucket holds %1$s, so this output cannot ask for it");
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT), "Amount per pulse");
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_ONES), "\u00d71 mB");
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_QUARTERS), "\u00d725 mB");

@@ -1,11 +1,15 @@
 package dev.wareworks.content.crane;
 
+import java.util.Optional;
+
 import org.jetbrains.annotations.Nullable;
 
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.core.job.JobType;
 import dev.wareworks.util.WareworksLang;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -50,6 +54,9 @@ public final class CraneUpgrades {
         Level level = context.getLevel();
         BlockPos pos = context.getClickedPos();
         Player player = context.getPlayer();
+        if (player != null && stack.getItem() instanceof CraneFluidTankItem
+                && level.getBlockEntity(pos) instanceof FluidOutputBlockEntity output)
+            return fitStockTank(output, stack, context);
         if (player == null || !(level.getBlockEntity(pos) instanceof StackerCraneBlockEntity dock))
             return InteractionResult.PASS;
         boolean tank = stack.getItem() instanceof CraneFluidTankItem;
@@ -74,6 +81,64 @@ public final class CraneUpgrades {
             stack.shrink(1);
         level.playSound(null, pos, tank ? SoundEvents.COPPER_PLACE : SoundEvents.LANTERN_PLACE, SoundSource.BLOCKS,
                 1.0F, 1.0F);
+        return InteractionResult.SUCCESS;
+    }
+
+    /**
+     * A Crane Fluid Tank clicked on a fluid output (issue #77, ADR-094): it becomes the output's stock tank
+     * ({@link FluidOutputBlockEntity#fitTank}), after the same protection checks as on a dock. A second tank, a filled
+     * tank whose fluid is not the filter's, and (without a filter) a fluid the output cannot ask for are refused in the
+     * action bar ({@link FluidOutputBlockEntity#tankRefusal}), and the hand keeps the tank. The output's filter slot and
+     * amount box let the tank through ({@code bypassesInput}), so a click on them fits the tank too.
+     */
+    private static InteractionResult fitStockTank(FluidOutputBlockEntity output, ItemStack stack,
+            UseOnContext context) {
+        Level level = context.getLevel();
+        BlockPos pos = context.getClickedPos();
+        Player player = context.getPlayer();
+        Optional<Component> refusal = output.tankRefusal(stack);
+        if (refusal.isPresent())
+            return refuse(level, player, refusal.get());
+        if (level.isClientSide)
+            return InteractionResult.SUCCESS;
+        if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer))
+            return InteractionResult.FAIL;
+        if (!mayChange(serverPlayer, serverLevel, pos, context.getClickedFace(), stack)
+                || placeCancelled(serverPlayer, serverLevel, pos, context.getClickedFace()))
+            return refuse(level, player, WareworksLang.CRANE_BEACON_NOT_ALLOWED);
+        InteractionResult fitted = output.fitTank(stack, player);
+        if (fitted.consumesAction())
+            level.playSound(null, pos, SoundEvents.COPPER_PLACE, SoundSource.BLOCKS, 1.0F, 1.0F);
+        return fitted;
+    }
+
+    /**
+     * The wrench's click on a fluid output with a stock tank fitted ({@code FluidOutputBlock#onWrenched}): the tank
+     * comes out as one item keeping the stock's fluid ({@link FluidOutputBlockEntity#takeTank}), after the same checks
+     * as fitting it; the output does not turn. Unlike a dock's tank it comes out at any time: the output then orders
+     * under a fresh demand id, and a crane carrying a refill pours it back into a bay.
+     *
+     * @return {@link InteractionResult#PASS} without a stock tank (the wrench turns the output),
+     *         {@link InteractionResult#FAIL} when the protection keeps it
+     */
+    public static InteractionResult takeOut(FluidOutputBlockEntity output, UseOnContext context) {
+        Level level = output.getLevel();
+        if (level == null || !output.stockFitted())
+            return InteractionResult.PASS;
+        if (level.isClientSide)
+            return InteractionResult.SUCCESS;
+        BlockPos pos = output.getBlockPos();
+        Player player = context.getPlayer();
+        if (player != null) {
+            if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer))
+                return InteractionResult.FAIL;
+            Direction face = context.getClickedFace();
+            if (!mayChange(serverPlayer, serverLevel, pos, face, context.getItemInHand())
+                    || placeCancelled(serverPlayer, serverLevel, pos, face))
+                return refuse(level, player, WareworksLang.CRANE_BEACON_NOT_ALLOWED);
+        }
+        giveBack(level, pos, output.takeTank(), player);
+        level.playSound(null, pos, SoundEvents.COPPER_BREAK, SoundSource.BLOCKS, 1.0F, 1.0F);
         return InteractionResult.SUCCESS;
     }
 
@@ -171,8 +236,12 @@ public final class CraneUpgrades {
      * nothing). A Deployer's fake player is refused silently.
      */
     private static InteractionResult refuse(Level level, Player player, String relativeKey) {
+        return refuse(level, player, WareworksLang.translateDirect(relativeKey));
+    }
+
+    private static InteractionResult refuse(Level level, Player player, Component message) {
         if (!level.isClientSide && !(player instanceof FakePlayer))
-            player.displayClientMessage(WareworksLang.translateDirect(relativeKey), true);
+            player.displayClientMessage(message, true);
         return InteractionResult.FAIL;
     }
 }

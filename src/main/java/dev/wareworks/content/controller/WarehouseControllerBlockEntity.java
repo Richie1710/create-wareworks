@@ -4862,13 +4862,17 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * Why the pulses of the fluid output at {@code rack} wait for a crane (issue #77, ADR-094), worked out now rather
      * than from a planning run: {@code NO_TANK_CRANE} (no crane of the warehouse has a tank), {@code NOT_IN_STOCK} (the
-     * bays hold nothing more it may take) or {@code OUTPUT_FULL} (no room for a pour). Empty while nothing waits, while
-     * all of it is on its way, or while old fluid must go back first. Never part of {@link #lastPlanReason}.
+     * bays hold nothing more it may take) or {@code OUTPUT_FULL} (no room for a pour). Empty while nothing waits or
+     * while all of it is on its way. While old fluid must go back first, the reason is the reclaim's, as the last
+     * dispatch saw it ({@code WAREHOUSE_FULL}: no bay takes it, or {@code NO_TANK_CRANE}). Never part of
+     * {@link #lastPlanReason}.
      */
     public Optional<NoJobReason> outputWaitReason(RackPosition rack) {
         Objects.requireNonNull(rack, "rack");
         if (level == null || level.isClientSide || layout == null)
             return Optional.empty();
+        if (fluidOutputAt(rack).filter(FluidOutputBlockEntity::needsReclaim).isPresent())
+            return dispatch.fluidStationReason(rack);
         Optional<FluidOutputDemandAt> found = fluidOutputDemandAt(rack);
         if (found.isEmpty())
             return Optional.empty();
