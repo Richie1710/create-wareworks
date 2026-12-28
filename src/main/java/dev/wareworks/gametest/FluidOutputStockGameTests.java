@@ -27,6 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import com.simibubi.create.AllItems;
 import com.simibubi.create.content.schematics.requirement.ItemRequirement;
@@ -67,6 +68,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -315,6 +318,80 @@ public final class FluidOutputStockGameTests {
             helper.assertValueEqual(FluidCensus.take(helper), fluid, "the fluid census is unchanged");
             helper.succeed();
         });
+    }
+
+    /**
+     * The filter went from water to lava while the stock still holds 3000 mB of water (a reclaim is due), and a
+     * protection mod cancels the break of a sneaking wrench: the tank goes back in with its water although a fit of
+     * that tank would be refused, nothing reaches the player, and both censuses are unchanged.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void cancelledSneakWrenchKeepsTheTankWithOldStock(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, LONE);
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        helper.assertTrue(output.fitTank(CraneFluidTankItem.withContent(Optional.of(WATER), 3000), null)
+                .consumesAction(), "fitted with 3000 mB of water");
+        output.filterBehaviour().setFilter(new ItemStack(Items.LAVA_BUCKET));
+        helper.assertTrue(output.needsReclaim(), "the water must go back");
+        ClickingPlayer player = ClickingPlayer.at(helper, STAND);
+        player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.WRENCH.asStack());
+        player.setShiftKeyDown(true);
+        Map<ItemKey, Long> items = ItemCensus.take(helper, player);
+        Map<FluidKey, Long> fluid = FluidCensus.take(helper, items);
+        BlockPos protectedPos = output.getBlockPos();
+        Consumer<BlockEvent.BreakEvent> claim = event -> {
+            if (event.getPos().equals(protectedPos))
+                event.setCanceled(true);
+        };
+        NeoForge.EVENT_BUS.addListener(BlockEvent.BreakEvent.class, claim);
+        InteractionResult result;
+        try {
+            result = click(helper, player, topHit(output));
+        } finally {
+            NeoForge.EVENT_BUS.unregister(claim);
+        }
+        helper.assertTrue(result.consumesAction(), "the wrench answers: " + result);
+        helper.assertBlockPresent(WareworksBlocks.FLUID_OUTPUT.get(), LONE);
+        helper.assertTrue(helper.getLevel().getBlockEntity(protectedPos) == output, "the same output stands");
+        helper.assertTrue(output.stockFitted(), "the tank is back in");
+        helper.assertValueEqual(output.stock().fluid(), Optional.of(WATER), "the stock holds the old water");
+        helper.assertValueEqual(output.stock().millibuckets(), 3000, "all 3000 mB of it");
+        helper.assertValueEqual(output.filterFluid(), Optional.of(LAVA), "the filter stays lava");
+        helper.assertTrue(output.needsReclaim(), "the water still waits for its reclaim");
+        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++)
+            helper.assertFalse(WareworksItems.CRANE_FLUID_TANK.isIn(player.getInventory().getItem(slot)),
+                    "the player got no tank");
+        ItemCensus.assertEquals(helper, items, "after the cancelled break", player);
+        helper.assertValueEqual(FluidCensus.take(helper, ItemCensus.take(helper, player)), fluid,
+                "the fluid census is unchanged");
+        helper.succeed();
+    }
+
+    /**
+     * No filter, 1000 mB of water in the released tank; a lava tank of 4000 mB is fitted (the filter becomes lava) and
+     * a pulse comes while the water waits for its reclaim. The reclaim's last drain serves the pulse from the stock at
+     * once: 1000 mB of lava in the released tank, nothing pending, 3000 left in the stock, no fluid made or lost.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void pulseDuringReclaimIsServedWhenTheReclaimEnds(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, LONE);
+        output.released().set(Optional.of(WATER), 1000);
+        helper.assertTrue(output.fitTank(CraneFluidTankItem.withContent(Optional.of(LAVA), 4000), null)
+                .consumesAction(), "fitted with 4000 mB of lava");
+        helper.assertValueEqual(output.filterFluid(), Optional.of(LAVA), "the tank set the filter");
+        helper.assertTrue(output.needsReclaim(), "the water must go back");
+        output.onRedstoneChanged(true);
+        helper.assertValueEqual(output.pendingMb(), 1000, "the pulse is counted");
+        helper.assertValueEqual(output.released().fluid(), Optional.of(WATER), "nothing moves during the reclaim");
+        helper.assertValueEqual(output.craneDrain(WATER, 600, false), 600, "a first reclaim drain");
+        helper.assertValueEqual(output.pendingMb(), 1000, "still pending while water is left");
+        helper.assertValueEqual(output.craneDrain(WATER, 1000, false), 400, "the last reclaim drain");
+        helper.assertFalse(output.needsReclaim(), "the reclaim is over");
+        helper.assertValueEqual(output.released().fluid(), Optional.of(LAVA), "the pulse was served from the stock");
+        helper.assertValueEqual(output.released().millibuckets(), 1000, "all 1000 mB of it");
+        helper.assertValueEqual(output.pendingMb(), 0, "nothing pending");
+        helper.assertValueEqual(output.stock().millibuckets(), 3000, "3000 mB of lava left in the stock");
+        helper.succeed();
     }
 
     /**

@@ -334,6 +334,21 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         return taken;
     }
 
+    /**
+     * Server: puts back a tank {@link #takeTank()} just took out (a sneaking wrench whose break another mod cancelled).
+     * Unlike {@link #fitTank} it refuses nothing, shrinks nothing and leaves the filter alone: the stock gets exactly
+     * the item's fluid again, even old fluid that a reclaim still has to take back, so nothing is lost.
+     */
+    void restoreTank(ItemStack tank) {
+        if (level == null || level.isClientSide || !(tank.getItem() instanceof CraneFluidTankItem))
+            return;
+        Optional<CraneTankContent> content = CraneFluidTankItem.content(tank);
+        fittedTank = CraneFluidTankItem.setContent(tank.copyWithCount(1), Optional.empty(), 0);
+        stock.set(content.flatMap(CraneTankContent::fluidKey), content.map(CraneTankContent::millibuckets).orElse(0));
+        renewDemand();
+        stateChanged();
+    }
+
     /** Whether old fluid must go back into storage before anything moves ({@link FluidOutputDemand#needsReclaim}). */
     public boolean needsReclaim() {
         return FluidOutputDemand.needsReclaim(view());
@@ -375,8 +390,11 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         } finally {
             moving = false;
         }
-        if (!simulate && drained > 0)
+        if (!simulate && drained > 0) {
+            // The last reclaim drain ends the reclaim: pulses counted meanwhile are served from the stock at once.
+            settle();
             stateChanged();
+        }
         return drained;
     }
 

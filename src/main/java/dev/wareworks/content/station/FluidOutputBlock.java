@@ -100,7 +100,8 @@ public class FluidOutputBlock extends WarehouseStationBlock<FluidOutputBlockEnti
      * A sneaking wrench takes the output, as on every Create block. A fitted stock tank is taken out first (keeping the
      * stock's fluid), so {@code destroy} finds nothing to drop, and once the output is gone it is given to the player:
      * it comes back exactly once. When the output still stands afterwards (another mod cancelled the break event), the
-     * tank goes back in with its fluid instead.
+     * tank goes back in with its fluid instead, unchecked ({@link FluidOutputBlockEntity#restoreTank}): old fluid still
+     * waiting for a reclaim would fail {@code fitTank}'s check and be lost.
      */
     @Override
     public InteractionResult onSneakWrenched(BlockState state, UseOnContext context) {
@@ -112,7 +113,7 @@ public class FluidOutputBlock extends WarehouseStationBlock<FluidOutputBlockEnti
         ItemStack tank = output.takeTank();
         InteractionResult result = super.onSneakWrenched(state, context);
         if (level.getBlockEntity(pos) == output && !output.isRemoved())
-            output.fitTank(tank, null);
+            output.restoreTank(tank);
         else
             CraneUpgrades.giveBack(level, pos, tank, context.getPlayer());
         return result;
