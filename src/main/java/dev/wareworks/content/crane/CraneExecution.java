@@ -20,12 +20,11 @@ import dev.wareworks.content.controller.WarehouseLayout;
 import dev.wareworks.content.crane.head.HandlingHead;
 import dev.wareworks.content.crane.head.TransferContext;
 import dev.wareworks.content.crane.head.TransferContexts;
+import dev.wareworks.content.fluid.CraneFluidPort;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
-import dev.wareworks.content.station.WarehouseProductionBlockEntity;
-import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.BranchGeometry;
 import dev.wareworks.core.address.NetworkGeometry;
 import dev.wareworks.core.address.RackPosition;
@@ -46,6 +45,7 @@ import dev.wareworks.core.crane.TankFillAnimation;
 import dev.wareworks.core.crane.ThroughputWindow;
 import dev.wareworks.core.job.CraneKinematics;
 import dev.wareworks.core.job.CraneSpeeds;
+import dev.wareworks.core.job.IntakeTrip;
 import dev.wareworks.core.job.JobType;
 import dev.wareworks.core.job.RerouteTarget;
 import dev.wareworks.core.job.TransportJob;
@@ -826,8 +826,9 @@ final class CraneExecution {
     // --- pour trips (issue #70, ADR-093) --------------------------------------------------------------------------
 
     /**
-     * The <b>pump</b> of a pour trip at its fluid bay, in the {@code PICK} phase's last tick: exactly the planned
-     * millibuckets of the line's fluid move from the bay into the crane's tank, or nothing does (all or nothing).
+     * The <b>pump</b> of a tank trip at its source, in the {@code PICK} phase's last tick: for a pour or a delivery
+     * exactly the planned millibuckets of the job's fluid move from the bay into the crane's tank, or nothing does (all
+     * or nothing); a collect or a reclaim takes what its intake or output holds up to the planned ceiling ({@link #pump}).
      * <p>
      * The bay's own ungated {@code FluidBayBlockEntity#drain} is simulated first and must offer exactly the planned amount
      * of exactly the line's fluid, and the tank must have room for it ({@link CraneTank#room} is 0 while it holds another
@@ -843,7 +844,7 @@ final class CraneExecution {
             return;
         }
         TransferContexts.Resolution source = TransferContexts.resolve(level, crane.warehouse(), pick.source(),
-                job.sourceKind());
+                job.sourceKind(), job);
         switch (source.status()) {
             case UNLOADED -> {
                 // No answer: the machine repeats the pump in the next unpaused tick.
@@ -875,27 +876,47 @@ final class CraneExecution {
         return Math.min(amount, tank.millibuckets());
     }
 
-    private int pump(Level level, BlockPos bayPos, TransportJob<ItemKey, RackPosition> job, int amount) {
+    /**
+     * The pump itself, through the source's {@link CraneFluidPort} (issue #77, ADR-094).
+     * <p>
+     * A {@link JobType#POUR} and a {@link JobType#TANK_DELIVER} pump from a fluid bay <b>all or nothing</b>: the port
+     * must offer exactly the planned amount, because the pour ledger booked exactly that much at the bay
+     * ({@code PourLedger#reservedAtBay}), and a partial pump would leave the ledger and the bay disagreeing. A
+     * {@link JobType#TANK_COLLECT} and a {@link JobType#TANK_RECLAIM} take what is there up to the planned ceiling and
+     * the tank's room ({@link IntakeTrip#pumpAmount}): a pipe may still be filling the intake, and the rest is the next
+     * trip's. Either way the port is simulated first; a real drain that contradicts its simulation in the same tick is
+     * given back and the pump moves nothing.
+     */
+    private int pump(Level level, BlockPos sourcePos, TransportJob<ItemKey, RackPosition> job, int amount) {
         Optional<FluidKey> fluid = fluidOf(job);
-        if (amount < 1 || fluid.isEmpty() || !(level.getBlockEntity(bayPos) instanceof FluidBayBlockEntity bay))
+        if (amount < 1 || fluid.isEmpty() || !(level.getBlockEntity(sourcePos) instanceof CraneFluidPort port))
             return 0;
         CraneTank tank = crane.tank();
-        if (tank.room(fluid.get()) < amount)
-            return 0;
-        FluidStack offered = bay.drain(amount, true);
-        if (offered.getAmount() != amount || !fluid.get().matches(offered))
-            return 0;
-        FluidStack drained = bay.drain(amount, false);
-        if (drained.getAmount() != amount || !fluid.get().matches(drained)) {
-            // The bay contradicted its own simulation in the same tick: give back what it handed out, move nothing.
-            if (!drained.isEmpty())
-                bay.fill(drained, false);
-            LOGGER.warn("Fluid bay at {} offered {} mB of {} but drained {}; the crane at {} pumped nothing", bayPos,
-                    amount, fluid.get(), drained, crane.getBlockPos());
+        boolean partial = job.type() == JobType.TANK_COLLECT || job.type() == JobType.TANK_RECLAIM;
+        int wanted;
+        if (partial) {
+            wanted = IntakeTrip.pumpAmount(port.craneDrain(fluid.get(), amount, true), amount,
+                    tank.room(fluid.get()));
+            if (wanted < 1)
+                return 0;
+        } else {
+            if (tank.room(fluid.get()) < amount)
+                return 0;
+            if (port.craneDrain(fluid.get(), amount, true) != amount)
+                return 0;
+            wanted = amount;
+        }
+        int drained = port.craneDrain(fluid.get(), wanted, false);
+        if (drained != wanted) {
+            // The port contradicted its own simulation in the same tick: give back what it handed out, move nothing.
+            if (drained > 0)
+                port.cranePour(fluid.get(), drained, false);
+            LOGGER.warn("Fluid bay at {} offered {} mB of {} but drained {}; the crane at {} pumped nothing", sourcePos,
+                    wanted, fluid.get(), drained, crane.getBlockPos());
             return 0;
         }
-        crane.setTankContent(fluid, tank.millibuckets() + amount);
-        return amount;
+        crane.setTankContent(fluid, tank.millibuckets() + wanted);
+        return wanted;
     }
 
     /**
@@ -917,7 +938,7 @@ final class CraneExecution {
             return;
         }
         TransferContexts.Resolution resolution = TransferContexts.resolve(level, crane.warehouse(), drop.target(),
-                job.targetKind());
+                job.targetKind(), job);
         switch (resolution.status()) {
             case UNLOADED -> {
                 // No answer: the machine repeats the pour in the next unpaused tick.
@@ -957,7 +978,7 @@ final class CraneExecution {
                 || crane.tank().millibuckets() < held)
             return;
         TransferContexts.Resolution resolution = TransferContexts.resolve(level, crane.warehouse(), job.get().target(),
-                job.get().targetKind());
+                job.get().targetKind(), job.get());
         if (resolution.status() != TransferContexts.Status.AVAILABLE)
             return;
         pourPreviewMb = simulatePour(level, resolution.context().orElseThrow().position(), fluid.get(), held);
@@ -966,25 +987,20 @@ final class CraneExecution {
 
     /** What {@link #pour} would move now, without moving anything. */
     private static int simulatePour(Level level, BlockPos targetPos, FluidKey fluid, int held) {
-        BlockEntity target = level.getBlockEntity(targetPos);
-        if (target instanceof WarehouseProductionBlockEntity station)
-            return Math.max(0, Math.min(held, station.pourIntoTank(fluid, held, true)));
-        if (target instanceof FluidBayBlockEntity bay)
-            return Math.max(0, Math.min(held, bay.fill(fluid.toStack(held), true)));
-        return 0;
+        if (!(level.getBlockEntity(targetPos) instanceof CraneFluidPort port))
+            return 0;
+        return Math.max(0, Math.min(held, port.cranePour(fluid, held, true)));
     }
 
+    /**
+     * The pour through the target's {@link CraneFluidPort} (issue #77): a station's compartment, a fluid output, or a
+     * fluid bay after a reroute. What fits by simulation is poured; a partial pour is allowed.
+     */
     private static int pour(Level level, BlockPos targetPos, FluidKey fluid, int held) {
-        BlockEntity target = level.getBlockEntity(targetPos);
-        if (target instanceof WarehouseProductionBlockEntity station) {
-            int fits = station.pourIntoTank(fluid, held, true);
-            return fits > 0 ? Math.min(fits, station.pourIntoTank(fluid, fits, false)) : 0;
-        }
-        if (target instanceof FluidBayBlockEntity bay) {
-            int fits = Math.min(held, bay.fill(fluid.toStack(held), true));
-            return fits > 0 ? Math.min(fits, bay.fill(fluid.toStack(fits), false)) : 0;
-        }
-        return 0;
+        if (!(level.getBlockEntity(targetPos) instanceof CraneFluidPort port))
+            return 0;
+        int fits = Math.min(held, port.cranePour(fluid, held, true));
+        return fits > 0 ? Math.max(0, Math.min(fits, port.cranePour(fluid, fits, false))) : 0;
     }
 
     /** The fluid a pour trip carries: the one its key, the fluid's filled bucket, holds. */
@@ -1221,14 +1237,14 @@ final class CraneExecution {
             case TRAVEL_TO_SOURCE, EXTEND_SOURCE, PICK -> {
                 if (job.picked())
                     return;
-                if (isMissing(level, warehouse, routes, from, fromX, job.source(), job.sourceKind()))
+                if (isMissing(level, warehouse, routes, from, fromX, job.source(), job.sourceKind(), job))
                     apply(level, CraneEvent.sourceMissing());
-                else if (isMissing(level, warehouse, routes, from, fromX, job.target(), job.targetKind()))
+                else if (isMissing(level, warehouse, routes, from, fromX, job.target(), job.targetKind(), job))
                     apply(level, CraneEvent.targetMissing());
             }
             case TRAVEL_TO_TARGET, EXTEND_TARGET, WAITING_FOR_TARGET -> {
                 if (job.heldAmount() > 0
-                        && isMissing(level, warehouse, routes, from, fromX, job.target(), job.targetKind()))
+                        && isMissing(level, warehouse, routes, from, fromX, job.target(), job.targetKind(), job))
                     apply(level, CraneEvent.targetMissing());
             }
             default -> {
@@ -1239,13 +1255,15 @@ final class CraneExecution {
 
     /**
      * Whether a stop is gone, of the wrong kind, or on rails the machine standing at {@code (from, fromX)} can no
-     * longer drive to.
+     * longer drive to. A fluid output that is the job's target is also missing once it no longer accepts the job's
+     * delivery ({@code TransferContexts#ofFluidStation}, issue #77), so a crane waiting there reroutes into a bay.
      */
     private static boolean isMissing(Level level, WarehouseLayout warehouse, RouteTable routes, int from, double fromX,
-            RackPosition rack, LocationKind kind) {
+            RackPosition rack, LocationKind kind, TransportJob<ItemKey, RackPosition> job) {
         if (!routes.canDrive(from, fromX, rack.branch(), rack.x()))
             return true;
-        return TransferContexts.resolve(level, warehouse, rack, kind).status() == TransferContexts.Status.MISSING;
+        return TransferContexts.resolve(level, warehouse, rack, kind, job).status()
+                == TransferContexts.Status.MISSING;
     }
 
     /**
