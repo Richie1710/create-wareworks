@@ -162,6 +162,21 @@ public final class FluidContainers {
     }
 
     /**
+     * Whether {@code fluid} travels through its own bucket <b>exactly</b> (issue #77, ADR-094): the fluid has a bucket
+     * item, and that bucket's contents are this very key. A crane job names a fluid by its filled bucket (ADR-093), so a
+     * fluid without one (Create's tea, a potion) and a fluid with data components a plain bucket does not carry could
+     * be taken in but never named again: the fluid intake refuses both at the pipe, and the fluid output's filter
+     * refuses them too.
+     */
+    public static boolean roundTripsThroughBucket(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        net.minecraft.world.item.Item bucket = fluid.getFluid().getBucket();
+        if (bucket == net.minecraft.world.item.Items.AIR)
+            return false;
+        return contents(ItemKey.of(bucket)).map(Contents::fluid).filter(fluid::equals).isPresent();
+    }
+
+    /**
      * Whether one item of {@code stack} is a fluid container <b>at all</b>, filled or empty: an item that answers
      * {@code Capabilities.FluidHandler.ITEM}.
      * <p>

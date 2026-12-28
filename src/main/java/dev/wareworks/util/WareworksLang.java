@@ -532,6 +532,16 @@ public final class WareworksLang {
     public static final String GOGGLES_WAREHOUSE_TERMINAL = "gui.goggles.warehouse_terminal";
     /** {@code "Warehouse Production:"}: goggle header of a warehouse production station. */
     public static final String GOGGLES_WAREHOUSE_PRODUCTION = "gui.goggles.warehouse_production";
+    /** {@code "Fluid Intake:"}: goggle header of a fluid intake (issue #77). */
+    public static final String GOGGLES_FLUID_INTAKE = "gui.goggles.fluid_intake";
+    /** {@code "Buffer: %1$s %2$s / %3$s mB"}: a fluid station's tank (fluid, held, capacity; issue #77). */
+    public static final String GOGGLES_FLUID_BUFFER = "gui.goggles.fluid_buffer";
+    /** {@code "Buffer: empty"}: a fluid station's empty tank (issue #77). */
+    public static final String GOGGLES_FLUID_BUFFER_EMPTY = "gui.goggles.fluid_buffer_empty";
+    /** {@code "Refused at the pipe: %1$s has no bucket"}: a fluid the intake cannot take (issue #77). */
+    public static final String GOGGLES_FLUID_INTAKE_NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
+    /** {@code "Waiting: %1$s"}: why a fluid station waits for a crane, with a {@link #noJobReasonKey} (issue #77). */
+    public static final String GOGGLES_FLUID_STATION_WAITING = "gui.goggles.fluid_station_waiting";
     /** {@code "Patterns: %1$s"}: complete patterns of a production station. */
     public static final String GOGGLES_PRODUCTION_PATTERNS = "gui.goggles.production_patterns";
     /** {@code "No patterns set"}: a production station nothing can be ordered from yet. */

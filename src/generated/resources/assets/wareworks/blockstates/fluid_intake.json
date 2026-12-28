@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "wareworks:block/fluid_intake/block",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "wareworks:block/fluid_intake/block"
+    },
+    "facing=south": {
+      "model": "wareworks:block/fluid_intake/block",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "wareworks:block/fluid_intake/block",
+      "y": 270
+    }
+  }
+}

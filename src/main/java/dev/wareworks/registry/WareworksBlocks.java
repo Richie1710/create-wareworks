@@ -23,6 +23,7 @@ import dev.wareworks.content.selector.RecipeSelectorBlock;
 import dev.wareworks.content.selector.RecipeSelectorBlockItem;
 import dev.wareworks.content.station.WarehouseCrafterFeederBlock;
 import dev.wareworks.content.station.WarehouseHomePointBlock;
+import dev.wareworks.content.station.FluidIntakeBlock;
 import dev.wareworks.content.station.WarehouseInputBlock;
 import dev.wareworks.content.station.WarehouseOutputBlock;
 import dev.wareworks.content.station.WarehouseProductionBlock;
@@ -266,6 +267,24 @@ public final class WareworksBlocks {
                     .transform(WareworksTags.relocationProtected())
                     .transform(DisplaySource.displaySource(WareworksDisplaySources.FILTERED_STOCK))
                     .blockstate(WareworksBlockStateGen.warehousePortBlockProvider())
+                    .item()
+                    .transform(ModelGen.customItemModel("_", "block"))
+                    .register();
+
+    /**
+     * Fluid intake (issue #77, ADR-094): the fluid counterpart of the warehouse input. Horizontal blockstate over the
+     * hand-made {@code models/block/fluid_intake/block.json} (authored with the aisle opening facing north, a pipe stub on
+     * the back). Copper like the fluid bays. Does not conduct redstone, like the other stations. Protected from
+     * contraptions; drops itself.
+     */
+    public static final BlockEntry<FluidIntakeBlock> FLUID_INTAKE =
+            REGISTRATE.block("fluid_intake", FluidIntakeBlock::new)
+                    .initialProperties(SharedProperties::copperMetal)
+                    .properties(p -> p.mapColor(MapColor.COLOR_ORANGE).sound(SoundType.COPPER)
+                            .isRedstoneConductor((state, level, pos) -> false))
+                    .transform(TagGen.pickaxeOnly())
+                    .transform(WareworksTags.relocationProtected())
+                    .blockstate(BlockStateGen.horizontalBlockProvider(true))
                     .item()
                     .transform(ModelGen.customItemModel("_", "block"))
                     .register();

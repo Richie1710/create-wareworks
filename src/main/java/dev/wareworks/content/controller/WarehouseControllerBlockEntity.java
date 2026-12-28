@@ -944,6 +944,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         return membership.records(LocationKind.OUTPUT);
     }
 
+    /** The fluid intake records of this aisle (issue #77, ADR-094). */
+    public List<LocationRecord> fluidInputStations() {
+        return membership.records(LocationKind.FLUID_INPUT);
+    }
+
+    /** The fluid output records of this aisle (issue #77, ADR-094). */
+    public List<LocationRecord> fluidOutputStations() {
+        return membership.records(LocationKind.FLUID_OUTPUT);
+    }
+
     /** The kind of the member recorded at {@code rack}. */
     Optional<LocationKind> kindAt(RackPosition rack) {
         return membership.kindAt(rack);

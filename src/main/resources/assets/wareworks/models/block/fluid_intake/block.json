@@ -1,0 +1,645 @@
+{
+	"credit": "Made with Blockbench",
+	"parent": "block/block",
+	"textures": {
+		"casing": "create:block/copper_casing",
+		"tank": "create:block/fluid_tank",
+		"hole": "create:block/chute_hole",
+		"pipe": "create:block/pipes",
+		"particle": "create:block/copper_casing"
+	},
+	"elements": [
+		{
+			"name": "body",
+			"from": [
+				0,
+				0,
+				3
+			],
+			"to": [
+				16,
+				16,
+				13
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#hole"
+				},
+				"south": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#casing"
+				},
+				"east": {
+					"uv": [
+						3,
+						0,
+						13,
+						16
+					],
+					"texture": "#tank",
+					"cullface": "east"
+				},
+				"west": {
+					"uv": [
+						3,
+						0,
+						13,
+						16
+					],
+					"texture": "#tank",
+					"cullface": "west"
+				},
+				"up": {
+					"uv": [
+						0,
+						3,
+						16,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "up"
+				},
+				"down": {
+					"uv": [
+						0,
+						3,
+						16,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "down"
+				}
+			}
+		},
+		{
+			"name": "aisle_frame_top",
+			"from": [
+				0,
+				13,
+				0
+			],
+			"to": [
+				16,
+				16,
+				3
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#casing",
+					"cullface": "north"
+				},
+				"east": {
+					"uv": [
+						13,
+						0,
+						16,
+						3
+					],
+					"texture": "#casing",
+					"cullface": "east"
+				},
+				"west": {
+					"uv": [
+						0,
+						0,
+						3,
+						3
+					],
+					"texture": "#casing",
+					"cullface": "west"
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#casing",
+					"cullface": "up"
+				},
+				"down": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#hole"
+				}
+			}
+		},
+		{
+			"name": "aisle_frame_bottom",
+			"from": [
+				0,
+				0,
+				0
+			],
+			"to": [
+				16,
+				3,
+				3
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#casing",
+					"cullface": "north"
+				},
+				"east": {
+					"uv": [
+						13,
+						13,
+						16,
+						16
+					],
+					"texture": "#casing",
+					"cullface": "east"
+				},
+				"west": {
+					"uv": [
+						0,
+						13,
+						3,
+						16
+					],
+					"texture": "#casing",
+					"cullface": "west"
+				},
+				"down": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#casing",
+					"cullface": "down"
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#hole"
+				}
+			}
+		},
+		{
+			"name": "aisle_frame_west",
+			"from": [
+				0,
+				3,
+				0
+			],
+			"to": [
+				3,
+				13,
+				3
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						13,
+						3,
+						16,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "north"
+				},
+				"west": {
+					"uv": [
+						0,
+						3,
+						3,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "west"
+				},
+				"east": {
+					"uv": [
+						13,
+						3,
+						16,
+						13
+					],
+					"texture": "#hole"
+				}
+			}
+		},
+		{
+			"name": "aisle_frame_east",
+			"from": [
+				13,
+				3,
+				0
+			],
+			"to": [
+				16,
+				13,
+				3
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						3,
+						3,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "north"
+				},
+				"east": {
+					"uv": [
+						13,
+						3,
+						16,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "east"
+				},
+				"west": {
+					"uv": [
+						0,
+						3,
+						3,
+						13
+					],
+					"texture": "#hole"
+				}
+			}
+		},
+		{
+			"name": "back_frame_top",
+			"from": [
+				0,
+				13,
+				13
+			],
+			"to": [
+				16,
+				16,
+				16
+			],
+			"faces": {
+				"south": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#casing",
+					"cullface": "south"
+				},
+				"east": {
+					"uv": [
+						0,
+						0,
+						3,
+						3
+					],
+					"texture": "#casing",
+					"cullface": "east"
+				},
+				"west": {
+					"uv": [
+						13,
+						0,
+						16,
+						3
+					],
+					"texture": "#casing",
+					"cullface": "west"
+				},
+				"up": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#casing",
+					"cullface": "up"
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#hole"
+				}
+			}
+		},
+		{
+			"name": "back_frame_bottom",
+			"from": [
+				0,
+				0,
+				13
+			],
+			"to": [
+				16,
+				3,
+				16
+			],
+			"faces": {
+				"south": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#casing",
+					"cullface": "south"
+				},
+				"east": {
+					"uv": [
+						0,
+						13,
+						3,
+						16
+					],
+					"texture": "#casing",
+					"cullface": "east"
+				},
+				"west": {
+					"uv": [
+						13,
+						13,
+						16,
+						16
+					],
+					"texture": "#casing",
+					"cullface": "west"
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#casing",
+					"cullface": "down"
+				},
+				"up": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#hole"
+				}
+			}
+		},
+		{
+			"name": "back_frame_west",
+			"from": [
+				0,
+				3,
+				13
+			],
+			"to": [
+				3,
+				13,
+				16
+			],
+			"faces": {
+				"south": {
+					"uv": [
+						0,
+						3,
+						3,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "south"
+				},
+				"west": {
+					"uv": [
+						13,
+						3,
+						16,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "west"
+				},
+				"east": {
+					"uv": [
+						0,
+						3,
+						3,
+						13
+					],
+					"texture": "#hole"
+				}
+			}
+		},
+		{
+			"name": "back_frame_east",
+			"from": [
+				13,
+				3,
+				13
+			],
+			"to": [
+				16,
+				13,
+				16
+			],
+			"faces": {
+				"south": {
+					"uv": [
+						13,
+						3,
+						16,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "south"
+				},
+				"east": {
+					"uv": [
+						0,
+						3,
+						3,
+						13
+					],
+					"texture": "#casing",
+					"cullface": "east"
+				},
+				"west": {
+					"uv": [
+						13,
+						3,
+						16,
+						13
+					],
+					"texture": "#hole"
+				}
+			}
+		},
+		{
+			"name": "pipe_neck",
+			"from": [
+				4,
+				4,
+				13
+			],
+			"to": [
+				12,
+				12,
+				14
+			],
+			"faces": {
+				"east": {
+					"uv": [
+						0,
+						6,
+						4,
+						8
+					],
+					"rotation": 90,
+					"texture": "#pipe"
+				},
+				"west": {
+					"uv": [
+						0,
+						8,
+						4,
+						6
+					],
+					"rotation": 90,
+					"texture": "#pipe"
+				},
+				"up": {
+					"uv": [
+						0,
+						8,
+						4,
+						6
+					],
+					"rotation": 180,
+					"texture": "#pipe"
+				},
+				"down": {
+					"uv": [
+						0,
+						6,
+						4,
+						8
+					],
+					"rotation": 180,
+					"texture": "#pipe"
+				}
+			}
+		},
+		{
+			"name": "pipe_rim",
+			"from": [
+				3,
+				3,
+				14
+			],
+			"to": [
+				13,
+				13,
+				16
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						11,
+						11,
+						16,
+						16
+					],
+					"texture": "#pipe"
+				},
+				"east": {
+					"uv": [
+						9.5,
+						16,
+						10.5,
+						11
+					],
+					"texture": "#pipe"
+				},
+				"south": {
+					"uv": [
+						11,
+						11,
+						16,
+						16
+					],
+					"texture": "#pipe",
+					"cullface": "south"
+				},
+				"west": {
+					"uv": [
+						10.5,
+						11,
+						9.5,
+						16
+					],
+					"texture": "#pipe"
+				},
+				"up": {
+					"uv": [
+						9.5,
+						16,
+						10.5,
+						11
+					],
+					"rotation": 270,
+					"texture": "#pipe"
+				},
+				"down": {
+					"uv": [
+						10.5,
+						11,
+						9.5,
+						16
+					],
+					"rotation": 270,
+					"texture": "#pipe"
+				}
+			}
+		}
+	]
+}

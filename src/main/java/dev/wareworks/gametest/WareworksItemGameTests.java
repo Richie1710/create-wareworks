@@ -444,6 +444,8 @@ public final class WareworksItemGameTests {
                 // other kind of goods, and there is deliberately no wooden and no andesite one.
                 WareworksBlocks.FLUID_BAY_COPPER.asItem(), WareworksBlocks.FLUID_BAY_BRASS.asItem(),
                 WareworksBlocks.WAREHOUSE_INPUT.asItem(), WareworksBlocks.WAREHOUSE_OUTPUT.asItem(),
+                // The fluid intake right after the item ports (issue #77): the same station for fluid.
+                WareworksBlocks.FLUID_INTAKE.asItem(),
                 WareworksBlocks.WAREHOUSE_TERMINAL.asItem(), WareworksBlocks.WAREHOUSE_PRODUCTION.asItem(),
                 // The crafter feeder directly after the station whose machine it is (issue #34).
                 WareworksBlocks.WAREHOUSE_CRAFTER_FEEDER.asItem(),
@@ -547,6 +549,9 @@ public final class WareworksItemGameTests {
                 new ExpectedRecipe(WareworksBlocks.WAREHOUSE_OUTPUT, RecipeType.CRAFTING, ONE,
                         List.of(IngredientSpec.of(ANDESITE_CASING), IngredientSpec.ofTag(BRASS_NUGGETS),
                                 IngredientSpec.of(ANDESITE_FUNNEL), IngredientSpec.ofTag(BRASS_NUGGETS))),
+                // The fluid intake (issue #77): a fluid tank over a copper casing, unlocked by the copper fluid bay.
+                new ExpectedRecipe(WareworksBlocks.FLUID_INTAKE, RecipeType.CRAFTING, ONE,
+                        List.of(IngredientSpec.of(FLUID_TANK), IngredientSpec.of(COPPER_CASING))),
                 new ExpectedRecipe(WareworksBlocks.WAREHOUSE_TERMINAL, RecipeType.CRAFTING, ONE,
                         List.of(IngredientSpec.of(NIXIE_TUBE), IngredientSpec.of(NIXIE_TUBE),
                                 IngredientSpec.of(ELECTRON_TUBE), IngredientSpec.of(BRASS_CASING),
