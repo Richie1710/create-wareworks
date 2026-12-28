@@ -22,6 +22,7 @@ import dev.wareworks.content.handtruck.HandTruckPallet;
 import dev.wareworks.content.handtruck.HandTruckSpill;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.remote.WarehouseRemoteItem;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseStationBlockEntity;
 import dev.wareworks.content.storage.PalletEntity;
 import dev.wareworks.core.inventory.InventorySnapshot;
@@ -105,6 +106,10 @@ final class ItemCensus {
                 InventorySnapshot<ItemKey> buffer = station.bufferedItems();
                 for (ItemKey key : buffer.keys())
                     add(counts, key, buffer.count(key));
+                // A fluid output's fitted stock tank (issue #77) is a plain item, like a dock's: its fluid is the
+                // output's stock tank, which FluidCensus reads through the output's null view.
+                if (station instanceof FluidOutputBlockEntity output)
+                    add(counts, output.fittedTankItem());
             } else if (be instanceof StackerCraneBlockEntity crane) {
                 for (HeldItems.Entry entry : crane.heldItems().entries())
                     add(counts, entry.key(), entry.count());

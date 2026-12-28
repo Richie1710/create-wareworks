@@ -9933,6 +9933,137 @@ travel in the item.
 `StationTankGameTests`, `CraneTankJobGameTests`; visual scenarios `cranetank`, `poses`, `cranedoor`, `ponder`,
 `tooltips`, `blocks`, `fluidpattern` (bucket route unchanged); `runRobustnessTest` phase "tank in flight".
 
+### ADR-094 — Fluid Intake and Fluid Output: fluid in and out of the warehouse without a bucket (amends ADR-093 D3 and D11, ADR-073) ([issue #77](https://github.com/Richie1710/create-wareworks/issues/77))
+
+*Context:* since ADR-093 a crane with a Crane Fluid Tank carries millibuckets, but only from a Fluid Bay into a
+production station's tank. Fluid came into the warehouse only through a pipe on a bay's back or as a bucket at a
+Warehouse Input, and left it only as a filled bucket (terminal, ADR-073) or through a station. Issue #77 asked for
+fluid in and out without buckets; the owner had metallurgy chains in mind (molten metals stored, mixed into an alloy,
+the alloy stored again and cast on a redstone clock). Facts read before the design: the planners treat every
+`LocationKind` they know as an item place; a station block entity has no ticker; Create 6.0.10 has no wheel stepping
+on value boxes (`ScrollValueHandler` only animates the wrench cog, values are set on `ValueSettingsScreen`); Create's
+`ValueSettingsInputHandler` cancels a right-click as soon as a box's `testHit` hits.
+
+*Options:* reuse `INPUT`/`OUTPUT` with a fluid flag (every item planner, the port modes, the arm targets and the
+package rules would have to learn to skip it: dropped, for the reasons ADR-024 gave for PRODUCTION); let the crane fill
+from or pour into a Create Fluid Tank beside the rack wall (no place for a filter, an amount or a pulse: dropped);
+`POUR` with a station target that happens to be an output (its line belongs to a production order, which an output
+has none of: dropped); **two station kinds of their own, three job types and one port interface** (chosen).
+
+*Decision:*
+
+* **D1 Two kinds, not a reuse.** `LocationKind.FLUID_INPUT` (Fluid Intake, `fluid_intake`) and
+  `LocationKind.FLUID_OUTPUT` (Fluid Output, `fluid_output`) stand in the rack wall facing the aisle with the half arm
+  stroke of an output (ADR-072). No item planner knows them, so no store, request, collect, relocation, package or arm
+  rule ever reaches them; only the tank route does. Neither block has an item capability (`EmptyItemHandler`), both
+  are relocation protected. "Intake port" stays the name of the terminal's aisle side (ADR-022); the block is the
+  Fluid **Intake**, and docs and lang never call it a port.
+* **D2 Three job types.** `TANK_COLLECT` (FLUID_INPUT to STORAGE), `TANK_DELIVER` (STORAGE to FLUID_OUTPUT, a bay as
+  the reroute) and `TANK_RECLAIM` (FLUID_OUTPUT to STORAGE), all `JobType#carriesFluid`, all only for cranes with a
+  tank, saved as nothing but their `Type` name. On a downgrade `JobType.byName` drops such a job and the fluid in the
+  crane's tank becomes an ordinary tank return (ADR-093 D7). Goggles and the Display Link's crane status say "Taking in
+  <fluid> <mB>" for a collect or reclaim and "Pouring" for a delivery (`WareworksLang#tankJobKey`).
+* **D3 One port for pump and pour.** `content.fluid.CraneFluidPort` (`craneDrain`, `cranePour`, `wantsFluid`,
+  `acceptsDelivery(requestId, fluid)`) is implemented by the Fluid Bay, the production station, the intake and the
+  output, and `CraneExecution` pumps and pours only through it, never through an `instanceof` per class. The bay drains
+  only while it holds exactly that fluid; a station never gives fluid back; the intake gives its buffer; the output
+  gives only fluid that is not its filter's (a reclaim) and takes only its filter fluid. `POUR` and `TANK_DELIVER` pump
+  all or nothing as before; a collect or reclaim takes `IntakeTrip#pumpAmount`. The bay pump and the station pour are
+  unchanged (amends ADR-093 D3 only by adding implementers).
+* **D4 The intake.** A 4000 mB buffer (`SingleFluidBuffer`, saved as `IntakeTank`) for one fluid at a time, filled
+  only from outside on every face but the aisle; another fluid is refused while it is not empty (`fill` answers 0,
+  the pipe stalls), and an empty buffer forgets its fluid. A collect is planned only for a crane **the planner left
+  without a job** (`CraneDispatch#collectIntakeFluid`, also after the no-work and back-off returns), so a pipe that
+  never stops cannot hold a crane against requests, supplies or deliveries; an intake with a tracked collect or
+  reclaim is skipped, so two cranes never collect one intake. The trip's **ceiling** is `min(4000, the crane tank's
+  room for the fluid, the target bay's room net of InboundFluid, the keeper headroom for the fluid)`; at the pump the
+  crane takes what is present up to that ceiling, so what flowed in during the trip comes along and the rest is the
+  next trip. The bay is chosen as for a tank return (`tankReturnBays`, `InboundFluid`, priority, dedication). With no
+  bay or no headroom the intake waits with a reason in its goggles (`WAREHOUSE_FULL`, `AT_MAXIMUM`, `NO_TANK_CRANE`,
+  kept per station in `fluidStationReasons`, never in the aisle's `lastReason` or its back-off) and a 100-tick retry;
+  `contentChanged` of the intake clears the retry, so no per-tick scan is needed. A keeper maximum counts the fluid
+  cranes are bringing (planned and picked collects and reclaims, rerouted pours and deliveries into bays).
+* **D5 The output.** A Create fluid filter (a bucket or another filled container, `FluidContainers`), an amount per
+  pulse (`AmountMb`, 1..4000, default 1000), a **released tank** of 4000 mB that pipes only drain (every face but the
+  aisle), and an optional **stock tank** of 4000 mB of the filter fluid, there only while a Crane Fluid Tank is fitted
+  (right-click; a filled tank must hold the filter fluid, or sets the filter when none is set; a wrench takes it out
+  with its stock, breaking drops it with its stock). Each **rising** redstone edge adds the amount to `PendingMb`
+  (saved), capped at `maxOpenRequestsPerOutput × AmountMb`; a placed powered output is no pulse. A pulse first moves
+  stock into the released tank inside the block (the only block-internal move), and when the player's pump frees room
+  while `PendingMb > 0` the block moves more across at once (`settle`). The arithmetic is the pure calculator
+  `core.port.FluidOutputDemand` over a view read from both buffers; the block keeps only `PendingMb`. While
+  `needsReclaim()` (a fluid in either tank that is not the filter's, or no filter while one holds fluid) nothing moves
+  towards the pipes, so an old fluid never reaches them.
+* **D6 The demand id and live demands.** Each output saves a `DemandId` (UUID), the request id of its deliveries and
+  the id of its `PourLedger` line. Every change that lowers what an output wants (filter changed or cleared, stock
+  tank taken out, block broken) gives it a fresh id and cancels the old one (`CraneDispatch#onOwnersCancelled`), so a
+  carrying crane is rerouted into a bay (`planPourReroute`) and never waits at an output that no longer wants its
+  fluid. The controller keeps an unsaved map `liveFluidDemands` (id to rack position), written by the output on load,
+  on renewal and on removal and rebuilt from the loaded `FLUID_OUTPUT` members; `hasOpenJobOwner` answers it, so a
+  `TANK_DELIVER` that poured part of its load keeps its request and waits at a full output while the player is still
+  draining. A crane never waits for an output that cannot take its fluid: resolving a `FLUID_OUTPUT` target (and the
+  repair of a waiting crane) answers `MISSING` unless `acceptsDelivery` holds (the job's request is the current id,
+  the fluid is the filter's, no reclaim is needed, and there is room or pending left), which also covers a crane that
+  was unloaded while the id changed.
+* **D7 What an output owes the ledgers.** Only the released part is a promise: the output's `PourLedger` line is its
+  `PendingMb`, so `availableFluid`, `netBayFluid` and the fill supply see it and nothing is promised twice (amends
+  ADR-073: a terminal fill, a production tank line and an output compete for one stock). The keeper reserve is applied
+  to the stock net of what the other lines owe (`fluidAvailableToLine`), and outputs of one fluid rank in member order,
+  so a second output waits with `NOT_IN_STOCK` instead of starving the first. The **stock refill** is a separate,
+  last-priority need sized by what is available net of everything owed; it owes nothing in `PourLedger`, so a stock
+  tank waiting for water never makes a bucket request or a tank line see 0 available. A delivery is
+  `TankTrip.size(output room net of inbound, pending minus in flight, bay fluid)`, capped by the tank's room.
+* **D8 Filter change and reclaim.** A filter change drops the pending pulses (they were for the old fluid) and renews
+  the id; released and stock fluid of the old kind go back by `TANK_RECLAIM` into a bay (its ceiling passes no keeper
+  maximum, as the tank return does: fluid leaving an output is never held there by a maximum), and only then does the
+  new fluid come. `craneDrain` refuses the current filter fluid, so a reclaim planned before a second change picks
+  nothing. Pulses counted during a reclaim are served once it ends.
+* **D9 Fluids that round-trip through a bucket.** The intake's pipe and the output's filter accept a fluid only if
+  its bucket exists and that bucket names exactly the fluid back (`FluidContainers#roundTripsThroughBucket`); a fluid
+  without a bucket (`create:tea`) or with data components a plain bucket does not carry is refused, and the intake's
+  goggles name it. Job keys stay filled-bucket `ItemKey`s (ADR-093), and without the rule such a fluid would be
+  collected as nothing and replanned for ever.
+* **D10 Boxes on the block, tank and wrench past them.** The filter box sits on every face but the bottom and the aisle
+  at 5.5 px, the amount box (`FluidAmountBehaviour`, a `ScrollValueBehaviour` with its own board) above it at 12 px,
+  visible without a wrench, as on the Warehouse Output. Both behaviours answer `bypassesInput` for a Crane Fluid Tank
+  and for wrenches, so `ValueSettingsInputHandler` skips them and the item's own `useOn` fits or takes the tank (a
+  `canShortInteract` would be too late).
+* **D11 Unchanged (amends ADR-093 D11).** Cranes without a tank, the bucket route, `POUR` to stations, terminal fills,
+  the Ender Recipe Selector (`FLUID_FAR`), the Stock Keeper's `RestockOutcome.FLUID_PATTERN` and old worlds are
+  unchanged; a pipe on a bay's back stays exempt from keeper maxima. ADR-093 D11's "a tank crane never refills a
+  bay" now has exactly two exceptions: an intake's collect and an output's reclaim.
+* **Deviations from the spec** (`docs/internal/specs/2026-12-28-fluid-intake-output-design.md`, local), each a
+  decision taken while planning:
+  * **The value board instead of wheel steps of 1, 10 and 250 (spec §3.2).** Create 6.0.10 has no wheel stepping on
+    value boxes. Holding use on the amount box opens Create's value board with three rows of 40 columns
+    (`core.port.FluidAmountSteps`): "×1 mB" (1 to 40 mB exact), "×25 mB" (25 to 1000 in steps of 25) and "×100 mB"
+    (100 to 4000 in steps of 100); inside the board the wheel moves one column and Shift one milestone. The default
+    1000 is row 2, column 10. The value is saved as `AmountMb`, not Create's `ScrollValue`.
+  * **The boxes on the player's faces, not "auf der Front" (spec §3.2).** The station's front is its aisle face, which
+    the crane's arm enters and a player in a rack wall cannot reach, so filter and amount sit on the other faces as on
+    the Warehouse Output. A pipe on one face covers that face's boxes; the other faces still work.
+  * **The `fluidio` scenario sets 750 mB after the spec's 1000 mB act.** It pulses at the default 1000 first, as
+    spec §5 asks, and then sets 750 on the board to prove the board.
+  * **The owner's test world's chocolate leaves the Basin through its spout into an Item Drain**, not by a pump on the
+    Basin: Create's Basin capability lets a pump drain its input tanks too, which would pull the milk out.
+
+*Consequences:* fluid is first-class warehouse goods: pipe, intake, crane, bay, crane, output, pipe, with no bucket.
+A Create-only chain (milk in, chocolate mixed, chocolate stored and cast on a pulse timer) runs on its own, and any
+mod's fluid with a bucket (Metalwork, Metallurgy) works the same with no compat code. Fluid is always in exactly one of
+a Fluid Bay, a crane tank, an intake buffer, an output's released or stock tank, a Crane Fluid Tank item or the
+player's machine; breaking an intake or an output loses its buffer or released tank with one `INFO` line naming fluid
+and mB, and the stock leaves inside the dropped tank. Network version 35 to 36. Later steps (spec §7): fluid at the
+terminal or a fluid terminal of its own (the owner has not decided), fluids without a bucket, patterns with a fluid
+result.
+
+*Tests:* JUnit `JobTypeTest`, `IntakeTripTest`, `FluidOutputDemandTest`, `FluidAmountStepsTest`, `JobPlannerPourTest`,
+`PourLedgerTest`, `InboundFluidTest`, `ReservationLedgerTest`, `TransportJobTest`, `AisleMembershipTest`,
+`LocationKindStrokeTest`, `FluidStationTextWidthTest`, `LangConsistencyTest` (Spanish added), `CraneModelLayoutTest`,
+`ModelUvTest`, `ItemTooltipLengthTest`; GameTests `CraneFluidPortGameTests`, `FluidIntakeGameTests`,
+`FluidIntakeCollectGameTests`, `FluidOutputGameTests`, `FluidOutputDeliveryGameTests`, `FluidOutputStockGameTests`;
+visual scenarios `fluidio`, `fluidworld` (the owner's playable test world), `blocks`, `tooltips`, `ponder`;
+`runRobustnessTest` phase "fluid in and out in flight".
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).
@@ -10066,6 +10197,17 @@ travel in the item.
   (fluid, components, mB). The `PourLedger`, the compartment claims and the pattern-edit grace marks are derived or
   transient and never saved. Clients get the tank's fluid and mB in the dock packet, the pour amount of a `DROP` phase
   and both compartments in the station packet; network version 35.
+* The **Fluid Intake and Fluid Output** (issue #77, ADR-094) add keys to their own block entities and no field to a
+  crane job. The intake saves its buffer under `IntakeTank` (`{Fluid, Amount}`); the output saves `ReleasedTank` and
+  `StockTank` (`{Fluid, Amount}`), the fitted tank item under `FittedTank` (a plain tank, full saves only, written only
+  while fitted), `AmountMb` (only while it is not 1000), `PendingMb` (only above 0; a load clamps it to
+  `maxOpenRequestsPerOutput × 4000` with one warn line) and `DemandId` (full saves only), beside Create's `Filter`.
+  An unknown fluid loads as empty with one warn line, amounts are clamped. A schematic print carries the filter and
+  the amount, never fluid, a tank or pulses, and a print on a standing block leaves its fluid alone. Crane jobs save
+  only the new `Type` names (`TANK_COLLECT`, `TANK_DELIVER`, `TANK_RECLAIM`); an older build drops such a job and the
+  tank's fluid becomes a tank return. `PourLedger`, `InboundFluid`, the controller's `liveFluidDemands`, the intake
+  retry marks and the per-station reasons are rebuilt and never saved. Clients get the buffers, the stock flag, the
+  amount in flight and a goggle summary in the station packets; network version 36.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules

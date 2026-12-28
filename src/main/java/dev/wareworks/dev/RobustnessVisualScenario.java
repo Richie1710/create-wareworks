@@ -46,6 +46,10 @@ import dev.wareworks.content.station.TerminalPreferences;
 import dev.wareworks.content.station.TerminalRequestOutcome;
 import dev.wareworks.content.station.WarehouseOptimizerBlock;
 import dev.wareworks.content.station.WarehouseOptimizerBlockEntity;
+import dev.wareworks.content.station.FluidIntakeBlock;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
+import dev.wareworks.content.station.FluidOutputBlock;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlock;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseInputBlock;
@@ -85,6 +89,7 @@ import dev.wareworks.core.optimizer.OptimizerOrders;
 import dev.wareworks.core.job.RequestKind;
 import dev.wareworks.core.job.RequestQueue;
 import dev.wareworks.core.job.RetrievalRequest;
+import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.stock.StockAccess;
 import dev.wareworks.core.port.DoorState;
 import dev.wareworks.core.terminal.RequestAcknowledgement;
@@ -110,9 +115,11 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.entity.CrafterBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.entity.SignText;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -403,6 +410,8 @@ public final class RobustnessVisualScenario implements VisualScenario {
     private volatile int bayBroken;
     /** 1 while the fluid phase's own production station stands ({@link #FLUID_STATION}), else 0. */
     private volatile int extraStations;
+    /** Storage locations a phase added and left standing: the water bay of the fluid io phase (issue #77). */
+    private volatile int extraStorage;
 
     /** The fluid census every step is asserted against, in millibuckets per fluid ({@link SceneFluidCensus}). */
     private volatile Map<FluidKey, Long> expectedFluid = Map.of();
@@ -481,6 +490,8 @@ public final class RobustnessVisualScenario implements VisualScenario {
         fluidSupplyInFlight(script);
         // Right after it, on the same rack position: the tank route of the same lava pattern (issue #70, ADR-093).
         tankInFlight(script);
+        // Right after it: the tank route of the Fluid Intake and the Fluid Output (issue #77, ADR-094).
+        fluidIoInFlight(script);
         brokenBlocks(script);
 
         script.client("robustness: every step passed",
@@ -1439,6 +1450,442 @@ public final class RobustnessVisualScenario implements VisualScenario {
         expectedFluid = SceneFluidCensus.plus(expectedFluid, BAY_FLUID, -TANK_PHASE_MB);
         census(server, "the player's machine drained the lava out of the station's back");
         refill(server, context, List.of(FLUID_PRODUCT.toStack(1)));
+    }
+
+    // --- fluid in and out in flight (issue #77, ADR-094) -----------------------------------------------------------
+
+    /** The fluid intake of the phase: a free rack position above the storage row. */
+    private static final RackPosition IO_INTAKE = RackPosition.of(2, 1, Side.RIGHT);
+    /** The copper bay the intake is emptied into and the output is served from, dedicated to water. */
+    private static final RackPosition IO_BAY = RackPosition.of(3, 1, Side.RIGHT);
+    /** The fluid output of the phase; its lever stands on top of it. */
+    private static final RackPosition IO_OUTPUT = RackPosition.of(6, 1, Side.RIGHT);
+    private static final FluidKey IO_FLUID = FluidKey.of(Fluids.WATER);
+    private static final ItemKey IO_BUCKET = ItemKey.of(Items.WATER_BUCKET);
+    /** What the harness pipes into the intake: less than its buffer, so one trip takes it all. */
+    private static final int IO_INTAKE_MB = 3 * FluidType.BUCKET_VOLUME;
+    /** The output's amount per pulse: its default. */
+    private static final int IO_PULSE_MB = FluidType.BUCKET_VOLUME;
+
+    /** The collect job the crane carried when the motor stopped. */
+    private volatile UUID ioCollectJob;
+    /** The first delivery job the crane carried when the motor stopped. */
+    private volatile UUID ioDeliverJob;
+    /** The output's demand id, which no interruption may change. */
+    private volatile UUID ioDemand;
+    /** Every delivery job to the phase's output the per-tick watch has seen. */
+    private final Set<UUID> ioDeliveries = Collections.synchronizedSet(new HashSet<>());
+    private volatile ServerTickWatch ioWatch;
+    /** Where the per-tick watch finds the dock (it gets only the server). */
+    private volatile BlockPos ioDockPos;
+
+    /**
+     * <b>Fluid on its way from a Fluid Intake into a bay and from a bay into a Fluid Output survives a chunk round trip
+     * and a save, quit and rejoin, and a pulse the output counted while no crane could serve it is neither lost nor
+     * served twice</b> (issue #77, ADR-094). Crane 1 gets a Crane Fluid Tank again; an intake, a copper bay dedicated to
+     * water and an output (filter water bucket, the default 1000 mB per pulse, a lever on top) join the aisle. The
+     * harness pipes 3000 mB of water into the intake's back face; once the crane holds the {@code TANK_COLLECT} pick the
+     * motor stops, the aisle unloads and loads again and the world is saved, left and joined again, each time with the
+     * same job and the same millibuckets in the tank and both censuses exact. The trip lands in the bay. A lever pulse
+     * then orders 1000 mB; the picked {@code TANK_DELIVER} goes through the same two interruptions and lands in the
+     * released tank. With the motor stopped a second pulse is counted ({@code PendingMb} 1000, no job), survives a save,
+     * quit and rejoin as it was, and once the motor runs it is served by exactly one more delivery, while a check on
+     * every server tick fails on a third. The harness drains the released tank through a real face, both blocks are
+     * broken empty (no loss) and the tank comes out of the crane empty. The bay stays as storage.
+     */
+    private void fluidIoInFlight(VisualScript script) {
+        script.server("robustness: fit a Crane Fluid Tank and place a fluid intake, a water bay and a fluid output",
+                        (server, context) -> {
+                            census(server, "before the fluid intake and output phase");
+                            StackerCraneBlockEntity crane = crane(server, context);
+                            if (crane.hasTank())
+                                throw new VisualTestException("the crane already has a tank before the fluid io phase");
+                            crane.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                            expected = SceneItemCensus.plus(expected, tankItemKey(), 1);
+                            ServerLevel level = server.overworld();
+                            BranchLayout layout = layout(context.origin());
+                            level.setBlockAndUpdate(layout.rackPos(IO_INTAKE), WareworksBlocks.FLUID_INTAKE
+                                    .getDefaultState().setValue(FluidIntakeBlock.FACING,
+                                            layout.sideDirection(IO_INTAKE.side()).getOpposite()));
+                            level.setBlockAndUpdate(layout.rackPos(IO_OUTPUT), WareworksBlocks.FLUID_OUTPUT
+                                    .getDefaultState().setValue(FluidOutputBlock.FACING,
+                                            layout.sideDirection(IO_OUTPUT.side()).getOpposite()));
+                            BlockPos bay = layout.rackPos(IO_BAY);
+                            level.setBlockAndUpdate(bay, WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                                    .setValue(FluidBayBlock.FACING, layout.sideDirection(IO_BAY.side())));
+                            FluidBayBlockEntity bayBe = WareworksBlockEntityTypes.FLUID_BAY.getNullable(level, bay);
+                            if (bayBe == null || !bayBe.setStoreFilter(IO_BUCKET.toStack(1)))
+                                throw new VisualTestException("the water bay at " + bay + " refused its filter");
+                            extraStorage = 1;
+                            level.setBlockAndUpdate(ioLeverPos(context), Blocks.LEVER.defaultBlockState()
+                                    .setValue(LeverBlock.FACE, AttachFace.FLOOR)
+                                    .setValue(LeverBlock.FACING, layout.sideDirection(IO_OUTPUT.side()))
+                                    .setValue(LeverBlock.POWERED, false));
+                            FluidOutputBlockEntity output = ioOutput(server, context);
+                            if (!output.filterBehaviour().setFilter(IO_BUCKET.toStack(1))
+                                    || !output.filterFluid().equals(Optional.of(IO_FLUID))
+                                    || output.amountMb() != IO_PULSE_MB || output.pendingMb() != 0)
+                                throw new VisualTestException("the fluid output did not take the water filter: filter "
+                                        + output.filterFluid() + ", amount " + output.amountMb() + ", pending "
+                                        + output.pendingMb());
+                            ioDemand = output.demandId();
+                        })
+                .serverUntil("robustness: wait until the controller knows the intake, the output and the water bay",
+                        (server, context) -> {
+                            WarehouseControllerBlockEntity controller = controller(server, context);
+                            return controller.fluidInputStations().size() == 1
+                                    && controller.fluidOutputStations().size() == 1 && sceneReady(server, context)
+                                    && controller.isLiveFluidDemand(ioOutput(server, context).demandId());
+                        }, JOB_TIMEOUT_TICKS)
+                .server("robustness: census with the fluid stations in place", (server, context) -> {
+                    ioDemand = ioOutput(server, context).demandId();
+                    census(server, "the tank is fitted and the fluid stations are in place");
+                })
+                .server("robustness: a pipe fills the intake through its back face", this::pipeIntoTheIntake)
+                .serverUntil("robustness: wait until the crane's tank holds the intake's water, then stop the motor",
+                        this::stopWhenCollectCarries, JOB_TIMEOUT_TICKS)
+                .server("robustness: the crane pumped the intake empty; move the camera far away", (server, context) -> {
+                    census(server, "the crane pumped the intake's water into its tank");
+                    dockBeforeUnload = crane(server, context);
+                    moveAway(server, context);
+                })
+                .serverUntil("robustness: wait until the aisle chunks with the collect trip really unload",
+                        this::dockUnloaded, UNLOAD_TIMEOUT_TICKS)
+                .waitTicks(UNLOADED_TICKS)
+                .server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle is loaded again", this::sceneLoaded, CHUNK_TIMEOUT_TICKS)
+                .server("robustness: check that the collect trip was read from the save again", (server, context) -> {
+                    assertDockWasReloaded(server, context);
+                    requireIoTrip(server, context, JobType.TANK_COLLECT, ioCollectJob, IO_INTAKE_MB,
+                            "after the chunk round trip");
+                    census(server, "chunk unload and reload while intake water was in the crane's tank");
+                })
+                .server("robustness: save the world while the intake's water is in the crane's tank",
+                        (server, context) -> {
+                            requireIoTrip(server, context, JobType.TANK_COLLECT, ioCollectJob, IO_INTAKE_MB,
+                                    "before the save");
+                            server.saveEverything(true, true, true);
+                        });
+        VisualWorld.reload(script, worldProfile());
+        script.server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle is loaded after the reload", this::sceneLoaded,
+                        CHUNK_TIMEOUT_TICKS)
+                .server("robustness: check that the collect trip came back after the rejoin", (server, context) -> {
+                    requireIoTrip(server, context, JobType.TANK_COLLECT, ioCollectJob, IO_INTAKE_MB,
+                            "after save, quit and rejoin");
+                    census(server, "save, quit and rejoin while intake water was in the crane's tank");
+                })
+                .server("robustness: start the motor again", this::powerOn)
+                .serverUntil("robustness: wait until the intake's water is in the bay",
+                        (server, context) -> ioBay(server, context).millibuckets() == IO_INTAKE_MB
+                                && crane(server, context).tank().isEmpty() && craneIdleAndEmpty(server, context),
+                        JOB_TIMEOUT_TICKS)
+                .server("robustness: census with the intake's water in the bay", (server, context) -> {
+                    census(server, "the collect trip landed in the bay");
+                    LOGGER.info(PREFIX + "robustness: PASS the crane's tank carried {} mB from the fluid intake into a "
+                            + "bay after a chunk round trip and a rejoin, census {}, fluid {} mB", IO_INTAKE_MB,
+                            SceneItemCensus.describe(expected), SceneFluidCensus.describe(expectedFluid));
+                })
+                .server("robustness: a lever pulse orders 1000 mB at the fluid output",
+                        (server, context) -> pulseTheOutput(server, context, IO_PULSE_MB))
+                .serverUntil("robustness: wait until the crane's tank holds the delivery, then stop the motor",
+                        this::stopWhenDeliverCarries, JOB_TIMEOUT_TICKS)
+                .server("robustness: the crane pumped the delivery; move the camera far away", (server, context) -> {
+                    census(server, "the crane pumped the output's water into its tank");
+                    dockBeforeUnload = crane(server, context);
+                    moveAway(server, context);
+                })
+                .serverUntil("robustness: wait until the aisle chunks with the delivery really unload",
+                        this::dockUnloaded, UNLOAD_TIMEOUT_TICKS)
+                .waitTicks(UNLOADED_TICKS)
+                .server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle is loaded again", this::sceneLoaded, CHUNK_TIMEOUT_TICKS)
+                .server("robustness: check that the delivery was read from the save again", (server, context) -> {
+                    assertDockWasReloaded(server, context);
+                    requireDelivery(server, context, "after the chunk round trip");
+                    census(server, "chunk unload and reload while a delivery was in the crane's tank");
+                })
+                .server("robustness: save the world while the delivery is in the crane's tank", (server, context) -> {
+                    requireDelivery(server, context, "before the save");
+                    server.saveEverything(true, true, true);
+                });
+        VisualWorld.reload(script, worldProfile());
+        script.server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle is loaded after the reload", this::sceneLoaded,
+                        CHUNK_TIMEOUT_TICKS)
+                .server("robustness: check that the delivery came back after the rejoin", (server, context) -> {
+                    requireDelivery(server, context, "after save, quit and rejoin");
+                    census(server, "save, quit and rejoin while a delivery was in the crane's tank");
+                })
+                .server("robustness: start the motor again", this::powerOn)
+                .serverUntil("robustness: wait until the delivery is in the output's released tank",
+                        (server, context) -> {
+                            FluidOutputBlockEntity output = ioOutput(server, context);
+                            return output.released().millibuckets() == IO_PULSE_MB && output.pendingMb() == 0
+                                    && crane(server, context).tank().isEmpty() && craneIdleAndEmpty(server, context);
+                        }, JOB_TIMEOUT_TICKS)
+                .server("robustness: census with the delivery in the output", (server, context) -> {
+                    census(server, "the delivery landed in the output's released tank");
+                    LOGGER.info(PREFIX + "robustness: PASS the crane's tank delivered {} mB into the fluid output after "
+                            + "a chunk round trip and a rejoin, census {}, fluid {} mB", IO_PULSE_MB,
+                            SceneItemCensus.describe(expected), SceneFluidCensus.describe(expectedFluid));
+                })
+                .server("robustness: stop the motor, watch every tick for a third delivery, and pulse once more",
+                        (server, context) -> {
+                            motor(server.overworld(), context.origin()).generatedSpeed.setValue(0);
+                            ioDeliveries.clear();
+                            ioDeliveries.add(ioDeliverJob);
+                            ioDockPos = context.origin();
+                            ioWatch = ServerTickWatch.start("robustness", this::watchDeliveries);
+                            pulseTheOutput(server, context, IO_PULSE_MB);
+                            requireWaitingPulse(server, context, "right after the pulse with the motor stopped");
+                        })
+                .waitTicks(UNLOADED_TICKS)
+                .server("robustness: the pulse is still waiting; save the world", (server, context) -> {
+                    requireIoWatch().check();
+                    requireWaitingPulse(server, context, "before the save");
+                    census(server, "a pulse waits while the motor is stopped");
+                    requireIoWatch().pause(true);
+                    server.saveEverything(true, true, true);
+                });
+        VisualWorld.reload(script, worldProfile());
+        script.server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle is loaded after the reload", this::sceneLoaded,
+                        CHUNK_TIMEOUT_TICKS)
+                .server("robustness: the pulse came back as it was", (server, context) -> {
+                    requireIoWatch().pause(false);
+                    requireWaitingPulse(server, context, "after save, quit and rejoin");
+                    census(server, "save, quit and rejoin while a pulse waited");
+                })
+                .server("robustness: start the motor again", this::powerOn)
+                .serverUntil("robustness: wait until the waiting pulse is served",
+                        (server, context) -> {
+                            requireIoWatch().check();
+                            FluidOutputBlockEntity output = ioOutput(server, context);
+                            return output.released().millibuckets() == 2 * IO_PULSE_MB && output.pendingMb() == 0
+                                    && crane(server, context).tank().isEmpty() && craneIdleAndEmpty(server, context);
+                        }, JOB_TIMEOUT_TICKS)
+                .server("robustness: the waiting pulse was served by exactly one delivery", (server, context) -> {
+                    requireIoWatch().check();
+                    if (ioDeliveries.size() != 2)
+                        throw new VisualTestException("the two pulses were served by " + ioDeliveries.size()
+                                + " deliveries, not two: " + ioDeliveries);
+                    census(server, "the waiting pulse was served after the rejoin");
+                    LOGGER.info(PREFIX + "robustness: PASS a pulse counted while the motor stopped survived a rejoin "
+                            + "and was served by exactly one delivery of {} mB", IO_PULSE_MB);
+                })
+                .server("robustness: the player's pump drains the released tank through the output's back",
+                        this::drainTheOutput)
+                .server("robustness: break the fluid intake and the fluid output empty", (server, context) -> {
+                    requireIoWatch().check();
+                    ServerLevel level = server.overworld();
+                    BranchLayout layout = layout(context.origin());
+                    if (ioIntake(server, context).hasFluid())
+                        throw new VisualTestException("the fluid intake is not empty before it is broken");
+                    // The lever first, so it never pops off as an item when the output under it goes.
+                    level.setBlockAndUpdate(ioLeverPos(context), Blocks.AIR.defaultBlockState());
+                    level.destroyBlock(layout.rackPos(IO_INTAKE), false);
+                    level.destroyBlock(layout.rackPos(IO_OUTPUT), false);
+                })
+                .serverUntil("robustness: wait until the controller forgot the fluid stations",
+                        (server, context) -> controller(server, context).fluidInputStations().isEmpty()
+                                && controller(server, context).fluidOutputStations().isEmpty()
+                                && !controller(server, context).isLiveFluidDemand(ioDemand)
+                                && sceneReady(server, context), JOB_TIMEOUT_TICKS)
+                .server("robustness: census with the fluid stations gone (nothing lost)", (server, context) -> {
+                    ServerTickWatch watch = requireIoWatch();
+                    watch.check();
+                    watch.stop();
+                    ioWatch = null;
+                    census(server, "the empty fluid intake and output were broken");
+                })
+                .server("robustness: take the tank out of the crane empty", (server, context) -> {
+                    StackerCraneBlockEntity crane = crane(server, context);
+                    ItemStack taken = crane.fluidTankItemWithContent();
+                    if (taken.isEmpty() || !crane.tank().isEmpty() || CraneFluidTankItem.content(taken).isPresent())
+                        throw new VisualTestException("the crane's tank is not empty at the end of the fluid io "
+                                + "phase: " + crane.tank().millibuckets() + " mB of " + crane.tank().fluid());
+                    crane.setFluidTankItem(ItemStack.EMPTY);
+                    expected = SceneItemCensus.plus(expected, tankItemKey(), -1);
+                    census(server, "the fluid io phase ended, its stations and the empty tank are gone");
+                });
+    }
+
+    /** A pipe at the intake's back face: the fill-only view a real pipe sees takes all of it. */
+    private void pipeIntoTheIntake(MinecraftServer server, VisualContext context) {
+        FluidIntakeBlockEntity intake = ioIntake(server, context);
+        Direction back = intake.facing().getOpposite();
+        IFluidHandler face = server.overworld().getCapability(Capabilities.FluidHandler.BLOCK, intake.getBlockPos(),
+                back);
+        if (face == null)
+            throw new VisualTestException("the fluid intake offers no fluid handler at its back (" + back + ")");
+        int filled = face.fill(IO_FLUID.toStack(IO_INTAKE_MB), IFluidHandler.FluidAction.EXECUTE);
+        if (filled != IO_INTAKE_MB || intake.buffer().millibuckets() != IO_INTAKE_MB)
+            throw new VisualTestException("the intake's back took " + filled + " of " + IO_INTAKE_MB + " mB");
+        expectedFluid = SceneFluidCensus.plus(expectedFluid, IO_FLUID, IO_INTAKE_MB);
+        census(server, "a pipe filled the fluid intake");
+    }
+
+    /** One rising and one falling edge of the lever on the output; only the rising one orders. */
+    private void pulseTheOutput(MinecraftServer server, VisualContext context, int expectedRise) {
+        ServerLevel level = server.overworld();
+        BlockPos lever = ioLeverPos(context);
+        FluidOutputBlockEntity output = ioOutput(server, context);
+        int before = output.pendingMb();
+        BlockState state = level.getBlockState(lever);
+        if (!(state.getBlock() instanceof LeverBlock leverBlock) || state.getValue(LeverBlock.POWERED))
+            throw new VisualTestException("the lever on the fluid output is missing or already on: " + state);
+        leverBlock.pull(state, level, lever, null);
+        int risen = output.pendingMb() - before;
+        BlockState on = level.getBlockState(lever);
+        ((LeverBlock) on.getBlock()).pull(on, level, lever, null);
+        if (risen != expectedRise || output.pendingMb() != before + expectedRise)
+            throw new VisualTestException("the lever pulse added " + risen + " mB to the output's pending demand, not "
+                    + expectedRise + " (now " + output.pendingMb() + ")");
+        LOGGER.info(PREFIX + "robustness: a lever pulse ordered {} mB at the fluid output (pending {} mB)", risen,
+                output.pendingMb());
+    }
+
+    /** Whether the crane carries a picked job of {@code type} with {@code mb} of water in its tank and nothing else. */
+    private boolean ioCarries(MinecraftServer server, VisualContext context, JobType type, int mb) {
+        StackerCraneBlockEntity crane = crane(server, context);
+        return crane.currentJob().filter(job -> job.type() == type && job.picked()).isPresent()
+                && crane.tank().millibuckets() == mb && crane.tank().fluid().equals(Optional.of(IO_FLUID))
+                && crane.heldItems().isEmpty();
+    }
+
+    private boolean stopWhenCollectCarries(MinecraftServer server, VisualContext context) {
+        if (!ioCarries(server, context, JobType.TANK_COLLECT, IO_INTAKE_MB))
+            return false;
+        motor(server.overworld(), context.origin()).generatedSpeed.setValue(0);
+        StackerCraneBlockEntity crane = crane(server, context);
+        ioCollectJob = crane.currentJob().orElseThrow().id();
+        if (ioIntake(server, context).hasFluid())
+            throw new VisualTestException("the collect left water in the intake");
+        LOGGER.info(PREFIX + "robustness: the crane's tank holds {} mB of intake water on collect job {} ({}); the motor "
+                + "stops", crane.tank().millibuckets(), ioCollectJob, crane.craneState().phase());
+        return true;
+    }
+
+    private boolean stopWhenDeliverCarries(MinecraftServer server, VisualContext context) {
+        if (!ioCarries(server, context, JobType.TANK_DELIVER, IO_PULSE_MB))
+            return false;
+        motor(server.overworld(), context.origin()).generatedSpeed.setValue(0);
+        StackerCraneBlockEntity crane = crane(server, context);
+        TransportJob<ItemKey, RackPosition> job = crane.currentJob().orElseThrow();
+        if (!job.target().equals(IO_OUTPUT) || !job.requestId().equals(Optional.of(ioDemand)))
+            throw new VisualTestException("the delivery is not for the phase's output and demand: " + job);
+        ioDeliverJob = job.id();
+        LOGGER.info(PREFIX + "robustness: the crane's tank holds {} mB on delivery job {} ({}); the motor stops",
+                crane.tank().millibuckets(), ioDeliverJob, crane.craneState().phase());
+        return true;
+    }
+
+    /** The crane carries the same millibuckets on the same job of {@code type}. */
+    private void requireIoTrip(MinecraftServer server, VisualContext context, JobType type, UUID jobId, int mb,
+                               String when) {
+        StackerCraneBlockEntity crane = crane(server, context);
+        if (!ioCarries(server, context, type, mb) || !crane.currentJob().map(job -> job.id().equals(jobId)).orElse(false))
+            throw new VisualTestException(when + " the crane does not carry " + mb + " mB of water on " + type + " job "
+                    + jobId + ": " + crane.tank().millibuckets() + " mB of " + crane.tank().fluid() + ", job "
+                    + crane.currentJob());
+        LOGGER.info(PREFIX + "robustness: PASS {} the crane carries {} mB of water on {} job {}", when, mb, type, jobId);
+    }
+
+    /** The delivery is the same, and the output still waits for it under the same demand id. */
+    private void requireDelivery(MinecraftServer server, VisualContext context, String when) {
+        requireIoTrip(server, context, JobType.TANK_DELIVER, ioDeliverJob, IO_PULSE_MB, when);
+        FluidOutputBlockEntity output = ioOutput(server, context);
+        if (output.pendingMb() != IO_PULSE_MB || !output.demandId().equals(ioDemand) || !output.released().isEmpty())
+            throw new VisualTestException(when + " the output does not wait for the delivery: pending "
+                    + output.pendingMb() + ", demand " + output.demandId() + " (was " + ioDemand + "), released "
+                    + output.released().millibuckets());
+    }
+
+    /** A pulse waits: pending 1000, the same demand, no job on the crane and none in flight for the output. */
+    private void requireWaitingPulse(MinecraftServer server, VisualContext context, String when) {
+        FluidOutputBlockEntity output = ioOutput(server, context);
+        StackerCraneBlockEntity crane = crane(server, context);
+        long inFlight = controller(server, context).pourLedger().inFlight(ioDemand);
+        if (output.pendingMb() != IO_PULSE_MB || !output.demandId().equals(ioDemand)
+                || output.released().millibuckets() != IO_PULSE_MB || crane.currentJob().isPresent() || inFlight != 0)
+            throw new VisualTestException(when + " the pulse does not wait as it should: pending " + output.pendingMb()
+                    + ", demand " + output.demandId() + " (was " + ioDemand + "), released "
+                    + output.released().millibuckets() + ", crane job " + crane.currentJob() + ", in flight "
+                    + inFlight);
+        LOGGER.info(PREFIX + "robustness: PASS {} the output waits with {} mB pending and no delivery job", when,
+                output.pendingMb());
+    }
+
+    /** On every server tick: records each delivery to the phase's output and fails on a third one. */
+    private void watchDeliveries(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        BlockPos dock = ioDockPos;
+        if (dock == null || !level.isLoaded(dock))
+            return;
+        StackerCraneBlockEntity crane = WareworksBlockEntityTypes.STACKER_CRANE.getNullable(level, dock);
+        if (crane == null)
+            return;
+        crane.currentJob().filter(job -> job.type() == JobType.TANK_DELIVER && job.target().equals(IO_OUTPUT))
+                .ifPresent(job -> {
+                    ioDeliveries.add(job.id());
+                    if (ioDeliveries.size() > 2)
+                        throw new VisualTestException("a third delivery to the fluid output was planned: "
+                                + ioDeliveries);
+                });
+    }
+
+    private ServerTickWatch requireIoWatch() {
+        ServerTickWatch running = ioWatch;
+        if (running == null)
+            throw new VisualTestException("the fluid io phase's per-tick watch is not running");
+        return running;
+    }
+
+    private static BlockPos ioLeverPos(VisualContext context) {
+        return layout(context.origin()).rackPos(IO_OUTPUT).above();
+    }
+
+    private static FluidIntakeBlockEntity ioIntake(MinecraftServer server, VisualContext context) {
+        BlockPos pos = layout(context.origin()).rackPos(IO_INTAKE);
+        FluidIntakeBlockEntity intake = WareworksBlockEntityTypes.FLUID_INTAKE.getNullable(server.overworld(), pos);
+        if (intake == null)
+            throw new VisualTestException("the fluid intake at " + pos + " is gone");
+        return intake;
+    }
+
+    private static FluidOutputBlockEntity ioOutput(MinecraftServer server, VisualContext context) {
+        BlockPos pos = layout(context.origin()).rackPos(IO_OUTPUT);
+        FluidOutputBlockEntity output = WareworksBlockEntityTypes.FLUID_OUTPUT.getNullable(server.overworld(), pos);
+        if (output == null)
+            throw new VisualTestException("the fluid output at " + pos + " is gone");
+        return output;
+    }
+
+    private static FluidBayBlockEntity ioBay(MinecraftServer server, VisualContext context) {
+        BlockPos pos = layout(context.origin()).rackPos(IO_BAY);
+        FluidBayBlockEntity bay = WareworksBlockEntityTypes.FLUID_BAY.getNullable(server.overworld(), pos);
+        if (bay == null)
+            throw new VisualTestException("the water bay at " + pos + " is gone");
+        return bay;
+    }
+
+    /** The player's pump: the output's back face drains the whole released tank; the water leaves the census. */
+    private void drainTheOutput(MinecraftServer server, VisualContext context) {
+        requireIoWatch().check();
+        FluidOutputBlockEntity output = ioOutput(server, context);
+        Direction back = output.facing().getOpposite();
+        IFluidHandler face = server.overworld().getCapability(Capabilities.FluidHandler.BLOCK, output.getBlockPos(),
+                back);
+        if (face == null)
+            throw new VisualTestException("the fluid output offers no fluid handler at its back (" + back + ")");
+        int all = 2 * IO_PULSE_MB;
+        FluidStack drained = face.drain(all, IFluidHandler.FluidAction.EXECUTE);
+        if (drained.getAmount() != all || !IO_FLUID.matches(drained) || !output.released().isEmpty())
+            throw new VisualTestException("the output's back gave " + drained.getAmount() + " mB of "
+                    + drained.getFluid() + ", released empty " + output.released().isEmpty());
+        expectedFluid = SceneFluidCensus.plus(expectedFluid, IO_FLUID, -all);
+        census(server, "the player's pump drained the fluid output's released tank");
     }
 
     // --- merge mode (issue #57, ADR-088) -----------------------------------------------------------------------------
@@ -2489,7 +2936,7 @@ public final class RobustnessVisualScenario implements VisualScenario {
         WarehouseControllerBlockEntity controller = WareworksBlockEntityTypes.WAREHOUSE_CONTROLLER.getNullable(level,
                 dock.relative(AISLE.getOpposite()));
         StackerCraneBlockEntity crane = WareworksBlockEntityTypes.STACKER_CRANE.getNullable(level, dock);
-        int storage = (RAILS - STORAGE_FIRST_POSITION + 1) * Side.values().length - bayBroken;
+        int storage = (RAILS - STORAGE_FIRST_POSITION + 1) * Side.values().length - bayBroken + extraStorage;
         return controller != null && crane != null && controller.status() == ControllerStatus.READY
                 && !controller.isMembershipDirty() && controller.pendingSnapshotCount() == 0
                 // The input and the one the feeder's Crafter outputs into (issue #34).

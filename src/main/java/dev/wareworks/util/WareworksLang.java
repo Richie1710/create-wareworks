@@ -532,6 +532,51 @@ public final class WareworksLang {
     public static final String GOGGLES_WAREHOUSE_TERMINAL = "gui.goggles.warehouse_terminal";
     /** {@code "Warehouse Production:"}: goggle header of a warehouse production station. */
     public static final String GOGGLES_WAREHOUSE_PRODUCTION = "gui.goggles.warehouse_production";
+    /** {@code "Fluid Intake:"}: goggle header of a fluid intake (issue #77). */
+    public static final String GOGGLES_FLUID_INTAKE = "gui.goggles.fluid_intake";
+    /** {@code "Buffer: %1$s %2$s / %3$s mB"}: a fluid station's tank (fluid, held, capacity; issue #77). */
+    public static final String GOGGLES_FLUID_BUFFER = "gui.goggles.fluid_buffer";
+    /** {@code "Buffer: empty"}: a fluid station's empty tank (issue #77). */
+    public static final String GOGGLES_FLUID_BUFFER_EMPTY = "gui.goggles.fluid_buffer_empty";
+    /** {@code "Refused at the pipe: %1$s has no bucket"}: a fluid the intake cannot take (issue #77). */
+    public static final String GOGGLES_FLUID_INTAKE_NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
+    /** {@code "Waiting: %1$s"}: why a fluid station waits for a crane, with a {@link #noJobReasonKey} (issue #77). */
+    public static final String GOGGLES_FLUID_STATION_WAITING = "gui.goggles.fluid_station_waiting";
+    /** {@code "Fluid Output:"}: goggle header of a fluid output (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT = "gui.goggles.fluid_output";
+    /** {@code "Per pulse: %1$s mB"}: what one redstone pulse at a fluid output orders (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_AMOUNT = "gui.goggles.fluid_output_amount";
+    /** {@code "Ordered: %1$s mB, on its way: %2$s mB"}: a fluid output's pending pulses and the crane trips for them. */
+    public static final String GOGGLES_FLUID_OUTPUT_PENDING = "gui.goggles.fluid_output_pending";
+    /** {@code "Ready for pipes: %1$s %2$s / %3$s mB"}: a fluid output's released tank (fluid, held, capacity). */
+    public static final String GOGGLES_FLUID_OUTPUT_RELEASED = "gui.goggles.fluid_output_released";
+    /** A fluid output without a filter: it orders nothing (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_NO_FILTER = "gui.goggles.fluid_output_no_filter";
+    /** A fluid output without a fitted Crane Fluid Tank: every pulse is a crane trip (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_NO_STOCK = "gui.goggles.fluid_output_no_stock";
+    /** {@code "Stock tank: %1$s %2$s / %3$s mB"}: a fluid output's fitted stock tank (fluid, held, capacity). */
+    public static final String GOGGLES_FLUID_OUTPUT_STOCK = "gui.goggles.fluid_output_stock";
+    /** {@code "Stock tank: empty, %1$s mB"}: a fitted stock tank with no fluid and no filter to name (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_STOCK_EMPTY = "gui.goggles.fluid_output_stock_empty";
+    /** {@code "Taking %1$s back before %2$s comes"}: a fluid output after a filter change (old fluid, filter fluid). */
+    public static final String GOGGLES_FLUID_OUTPUT_RECLAIMING = "gui.goggles.fluid_output_reclaiming";
+    /** {@code "Taking %1$s back into storage"}: a fluid output without a filter that still holds fluid (issue #77). */
+    public static final String GOGGLES_FLUID_OUTPUT_RECLAIMING_UNFILTERED =
+            "gui.goggles.fluid_output_reclaiming_unfiltered";
+    /** Action bar text when a Crane Fluid Tank is used on a fluid output that already has one (issue #77). */
+    public static final String FLUID_OUTPUT_TANK_ALREADY_FITTED = "message.fluid_output_tank_already_fitted";
+    /** {@code "The tank holds %1$s; the filter asks for %2$s"}: a filled tank refused by a fluid output's filter. */
+    public static final String FLUID_OUTPUT_TANK_WRONG_FLUID = "message.fluid_output_tank_wrong_fluid";
+    /** {@code "No bucket holds %1$s, so this output cannot ask for it"}: a tank whose fluid cannot set the filter. */
+    public static final String FLUID_OUTPUT_TANK_UNUSABLE = "message.fluid_output_tank_unusable";
+    /** {@code "Amount per pulse"}: label and board title of a fluid output's amount box (issue #77). */
+    public static final String FLUID_OUTPUT_AMOUNT = "fluid_output.amount";
+    /** Board row of single millibuckets on a fluid output's amount box (issue #77). */
+    public static final String FLUID_OUTPUT_AMOUNT_ROW_ONES = "fluid_output.amount_row_ones";
+    /** Board row of steps of 25 mB on a fluid output's amount box (issue #77). */
+    public static final String FLUID_OUTPUT_AMOUNT_ROW_QUARTERS = "fluid_output.amount_row_quarters";
+    /** Board row of steps of 100 mB on a fluid output's amount box (issue #77). */
+    public static final String FLUID_OUTPUT_AMOUNT_ROW_HUNDREDS = "fluid_output.amount_row_hundreds";
     /** {@code "Patterns: %1$s"}: complete patterns of a production station. */
     public static final String GOGGLES_PRODUCTION_PATTERNS = "gui.goggles.production_patterns";
     /** {@code "No patterns set"}: a production station nothing can be ordered from yet. */
@@ -1205,6 +1250,11 @@ public final class WareworksLang {
      * production station (issue #70, ADR-093). The first argument is the fluid's name, not its bucket's.
      */
     public static final String GOGGLES_CRANE_JOB_POUR = "gui.goggles.crane_job.pour";
+    /**
+     * {@code "Taking in %1$s %2$s mB"}: fluid in the crane's tank taken in at a fluid intake or back from a fluid output,
+     * on its way into a fluid bay (issue #77, ADR-094). The first argument is the fluid's name, not its bucket's.
+     */
+    public static final String GOGGLES_CRANE_JOB_TAKE_IN = "gui.goggles.crane_job.take_in";
     /** {@code "From %1$s to %2$s"}: source and target address of a job. */
     public static final String GOGGLES_CRANE_ROUTE = "gui.goggles.crane_route";
     /** {@code "Holding:"}: header of the handling head listing. */
@@ -2501,7 +2551,7 @@ public final class WareworksLang {
             case STORE -> targetKind == LocationKind.OUTPUT ? GOGGLES_CRANE_JOB_HAND_OVER : GOGGLES_CRANE_JOB_STORE;
             case RETRIEVE, SUPPLY -> GOGGLES_CRANE_JOB_RETRIEVE;
             case FILL -> GOGGLES_CRANE_JOB_FILL;
-            case POUR -> GOGGLES_CRANE_JOB_POUR;
+            case POUR, TANK_DELIVER, TANK_COLLECT, TANK_RECLAIM -> tankJobKey(type);
             case RELOCATE -> GOGGLES_CRANE_JOB_RELOCATE;
         };
         return translate(key, craneJobName(type, item), number(amount).style(ChatFormatting.GOLD))
@@ -2509,11 +2559,20 @@ public final class WareworksLang {
     }
 
     /**
+     * The row key of a tank trip (issue #70, #77): "Taking in" for fluid on its way into a bay from a fluid intake or a
+     * fluid output, "Pouring" for fluid on its way to a production station or a fluid output.
+     */
+    public static String tankJobKey(JobType type) {
+        return type == JobType.TANK_COLLECT || type == JobType.TANK_RECLAIM ? GOGGLES_CRANE_JOB_TAKE_IN
+                : GOGGLES_CRANE_JOB_POUR;
+    }
+
+    /**
      * What a crane job carries, by name: the item's generic name, but for a pour trip the fluid's (issue #70): a pour's
      * key is its line's filled bucket, while the tank holds the fluid itself.
      */
     public static Component craneJobName(JobType type, Item item) {
-        return type == JobType.POUR && item instanceof BucketItem bucket
+        return type.carriesFluid() && item instanceof BucketItem bucket
                 ? bucket.content.getFluidType().getDescription() : item.getDescription();
     }
 

@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "C": { "item": "create:copper_casing" },
+    "N": { "tag": "c:nuggets/brass" },
+    "T": { "item": "create:fluid_tank" }
+  },
+  "pattern": [
+    " C ",
+    "NTN"
+  ],
+  "result": { "count": 1, "id": "wareworks:fluid_output" }
+}

@@ -10,28 +10,30 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
 ## A. First launch
 
 1. The creative tab **"Create: Wareworks"** appears after Create's palettes tab, its icon is the stacker crane, and it
-   lists exactly **twenty-eight** items in building order: stacker crane, warehouse rail, **crane door sill, crane
+   lists exactly **thirty-two** items in building order: stacker crane, warehouse rail, **crane door sill, crane
    door**, warehouse controller, warehouse interface, **wooden rack bay, andesite rack bay, brass rack bay**, **copper
-   fluid bay, brass fluid bay**, warehouse input, warehouse output, warehouse terminal, warehouse production station,
+   fluid bay, brass fluid bay**, warehouse input, warehouse output, **fluid intake, fluid output**, warehouse terminal,
+   warehouse production station,
    **warehouse crafter feeder**, **recipe selector, ender recipe selector**, warehouse stock keeper, **warehouse
    optimizer**, warehouse home point, **schematicannon requester**, **list desk**, then the items that are no blocks:
-   the **andesite and brass rack upgrade kits**, the **brass fluid bay upgrade kit**, the **hand truck** and the
-   **warehouse remote**.
+   the **andesite and brass rack upgrade kits**, the **brass fluid bay upgrade kit**, the **crane beacon**, the **crane
+   fluid tank**, the **hand truck** and the **warehouse remote**.
    The crane door's two blocks stand directly after the rail, the three rack bays directly after the interface, weakest
-   first, the two fluid bays directly after them, weakest first again, the crafter feeder and both recipe selectors
+   first, the two fluid bays directly after them, weakest first again, the fluid intake and output directly after the
+   item input and output, the crafter feeder and both recipe selectors
    directly after the station they serve, the optimizer directly after the stock keeper, the requester, the one block
    that serves a machine outside the warehouse, after the home point, and the list desk, which needs no warehouse at
    all, as the last block.
    (`WareworksItemGameTests#creativeTabOrderAndIcon` pins that list; read it from there if the two ever disagree.)
 2. Every item icon shows its own model, no missing-texture checkerboard: the crane icon shows the rail bed with a
    miniature crane, the controller icon its display, the rail icon is readable (not a thin line at the slot's bottom).
-3. Holding Shift on each of the **twenty-eight** items shows a short Create-style description (issue #22): one sentence what
+3. Holding Shift on each of the **thirty-two** items shows a short Create-style description (issue #22): one sentence what
    the block is, at most one note the Ponder scenes do not show; the stacker crane and the crafter feeder additionally
    show their stress impact. At **2560x1440 or 5120x1440 with the automatic GUI scale**, in English and in German, hover
    each bay, the terminal, the output, the crane and the crafter feeder (the tallest tooltip of all) in the **bottom row
    of your inventory**: the item name at the top of the Shift tooltip is on screen. **Does each one tell you what the
    block is for without reading like a telegram?**
-4. JEI/EMI shows **twenty-eight** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
+4. JEI/EMI shows **thirty-two** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
    shows a **brass hand** beside its precision mechanism, rails come out **4** at a time and include a **shaft**, the
    terminal takes a **precision mechanism** (not a funnel) like the controller, the output takes two **brass nuggets**
    the input does not, and the home point stays at the andesite tier (a rose quartz lamp over an andesite casing between
@@ -41,8 +43,10 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
    and the crafter feeder is one column: a precision mechanism over a brass casing over a vanilla Crafter, the hand
    truck is a shaft over andesite alloy over a cogwheel, an iron sheet and a cogwheel, and the warehouse remote is a
    Create Transmitter over an ender pearl between two brass sheets, with a third brass sheet below, and the list desk
-   is three wooden slabs of any wood over a Create **clipboard** over an andesite casing. In the **vanilla recipe book**
-   the other **twenty-seven** appear once you hold one of their ingredients — the terminal shows up with a precision
+   is three wooden slabs of any wood over a Create **clipboard** over an andesite casing, the fluid intake is a Create
+   **fluid tank** over a copper casing and the fluid output a copper casing over a fluid tank between two brass nuggets.
+   In the **vanilla recipe book** the other **thirty-one** appear once you hold one of their ingredients (the fluid
+   intake and fluid output instead once you hold a copper fluid bay) — the terminal shows up with a precision
    mechanism, the output with a brass nugget, the optimizer with a brass hand, the requester with an empty schematic,
    the remote with an ender pearl and the list desk with a clipboard — while the stacker crane never does, because
    mechanical crafting has no recipe-book category (Create's own mechanical crafting recipes behave the same).
@@ -4422,3 +4426,51 @@ you get tired of waiting, and put it back before judging check 160.
      Pattern". **Does the tank scene show fitting, pumping at the bay, pouring at the station, the pump and pipe to the
      Basin and the Wrench, and does the fluid pattern scene start with the short layout? Is every text readable in
      German and Spanish?**
+
+## CH. Fluid Intake and Fluid Output ([issue #77](https://github.com/Richie1710/create-wareworks/issues/77))
+
+> Two rack-wall stations take fluid in and hand it out without buckets, served by cranes with a Crane Fluid Tank
+> (ADR-094, `docs/warehouse-system.md` §3.13.2, `docs/stacker-crane.md` §6.4). `IntakeTripTest`,
+> `FluidOutputDemandTest`, `FluidAmountStepsTest`, `PourLedgerTest` and `FluidStationTextWidthTest` check the rules,
+> `FluidIntakeGameTests`, `FluidIntakeCollectGameTests`, `FluidOutputGameTests`, `FluidOutputDeliveryGameTests`,
+> `FluidOutputStockGameTests` and `CraneFluidPortGameTests` the server side with both censuses, the `fluidio` scenario
+> real clicks, pumps and the value board, the `fluidworld` scenario the owner's chain, and `runRobustnessTest` a collect
+> and a delivery across a chunk round trip and a save, quit and rejoin. What only eyes and hands can judge is below.
+
+569. **The look of both blocks.** Place a Fluid Intake and a Fluid Output in a rack wall facing the aisle, in daylight
+     and at night. **Do they read as fluid stations of the warehouse (copper casing, a tank, the intake's pipe neck at
+     the back, the output's nozzle), match the input and output beside them, and show no missing texture, no
+     z-fighting and no gap at any face?** Look from the aisle and from behind the rack wall.
+570. **A pipe on each face.** Put a pipe with a Mechanical Pump on each face of an intake in turn: back, bottom, left,
+     right and top. **Does each one fill it, and does a pipe on the aisle face not connect?** The same on an output:
+     **every face but the aisle drains it, and nothing can be piped into it.** With a pipe on one face of the output,
+     **are the filter and amount boxes on the other faces still easy to reach?**
+571. **The value board.** Hold use on the output's amount box. **Does Create's board open with the rows "×1 mB", "×25
+     mB" and "×100 mB", is 1000 easy to find (row 2, column 10), does the wheel inside the board step one column and
+     Shift one milestone, and does the box show the chosen amount afterwards?** Set 1, 250, 750 and 4000 and pulse once
+     each: **the goggles' "Per pulse" and what arrives match.** Is the board fine in place of wheel steps of 1, 10 and
+     250 the issue asked for?
+572. **Filter, tank and wrench.** Click the output's filter box with a water bucket, then with a Crane Fluid Tank, then
+     with a Wrench. **The bucket sets the filter; the tank is fitted as the stock (not made the filter); the Wrench takes
+     the tank out with its fluid (its tooltip says "Holds: ...").** A filled tank of another fluid is refused in the
+     action bar.
+573. **A fluid from another mod with a bucket.** With a mod that adds a fluid with a bucket, pipe it into an intake and
+     use its bucket as an output's filter. **Is it stored in a bay and handed out like water, with readable names in the
+     goggles?** A fluid without a bucket (Create's builder's tea from a Mixer, or a mod's) is refused at the
+     intake's pipe and the goggles name it.
+574. **Molten metal, if Create: Metalwork or Metallurgy is installed.** Pipe a molten metal from its melter into an
+     intake and pulse an output into a casting mould or basin. **Does the metal go in and out like water, with nothing
+     lost or duplicated (compare the bay's level before and after), and does the chain run on a pulse timer by itself?**
+575. **Two fluids at one intake.** Pump water into an intake, then connect a lava pump too. **Does the lava wait in its
+     pipe until the crane has emptied the intake, and then go in, never mixed?** Do the goggles say what waits?
+576. **A filter change.** Pulse an output for water with a stock tank fitted, then set lava. **Does the crane take the
+     water back into storage before lava comes, and do the goggles say "Taking Water back before Lava comes"?** Pulses
+     sent before the change are dropped.
+577. **The owner's test world.** Copy `run/visual/saves/wareworks_fluid_world` into `run/saves`, start `runClient` and
+     open **"Wareworks Fluid World"**. Read the signs. **Does milk flow into intake A and into a bay, does output B feed
+     the Basin on its pulse timer, does chocolate come out of the Basin into intake C and its bay, and does output D's
+     tank fill with chocolate on its own?** Flip the levers: B's and D's timers pause and the milk pump stops. Is anything
+     confusing or ugly enough to change before a release?
+578. **The Ponder scenes.** Hold W on the Fluid Intake and on the Fluid Output. **Do the scenes show the pipe, the crane
+     emptying the intake, one fluid at a time and the keeper maximum, and the filter, the value board, the pulse, the
+     pump into the Basin, the stock tank and the filter change? Is every text readable in German and Spanish?**

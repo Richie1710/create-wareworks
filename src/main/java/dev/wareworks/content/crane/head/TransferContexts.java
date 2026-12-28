@@ -3,6 +3,7 @@ package dev.wareworks.content.crane.head;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
@@ -11,6 +12,7 @@ import dev.wareworks.content.controller.BranchLayout;
 import dev.wareworks.content.controller.StorageMember;
 import dev.wareworks.content.controller.WarehouseLayout;
 import dev.wareworks.content.controller.WarehouseMember;
+import dev.wareworks.content.fluid.CraneFluidPort;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ComponentMeanings;
@@ -20,6 +22,7 @@ import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.storage.FluidBayTier;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.util.LogThrottle;
@@ -101,9 +104,20 @@ public final class TransferContexts {
      * source-or-target-missing ladder is what handles it.
      */
     public static Resolution resolve(Level level, WarehouseLayout warehouse, RackPosition rack, LocationKind kind) {
+        return resolve(level, warehouse, rack, kind, null);
+    }
+
+    /**
+     * {@link #resolve(Level, WarehouseLayout, RackPosition, LocationKind)} for a stop of {@code job} (issue #77): a
+     * fluid output that is the job's <b>target</b> must also still accept the job's delivery
+     * ({@link #ofFluidStation}). Every other kind resolves exactly as without a job.
+     */
+    public static Resolution resolve(Level level, WarehouseLayout warehouse, RackPosition rack, LocationKind kind,
+            @Nullable TransportJob<ItemKey, RackPosition> job) {
         Objects.requireNonNull(warehouse, "warehouse");
         Objects.requireNonNull(rack, "rack");
-        return warehouse.branchOf(rack).map(branch -> resolve(level, branch, rack, kind)).orElse(Resolution.MISSING);
+        return warehouse.branchOf(rack).map(branch -> resolve(level, branch, rack, kind, job))
+                .orElse(Resolution.MISSING);
     }
 
     /**
@@ -116,6 +130,15 @@ public final class TransferContexts {
      * {@link #resolve(Level, WarehouseLayout, RackPosition, LocationKind)} instead.
      */
     public static Resolution resolve(Level level, BranchLayout layout, RackPosition rack, LocationKind kind) {
+        return resolve(level, layout, rack, kind, null);
+    }
+
+    /**
+     * {@link #resolve(Level, BranchLayout, RackPosition, LocationKind)} for a stop of {@code job} (issue #77): see
+     * {@link #resolve(Level, WarehouseLayout, RackPosition, LocationKind, TransportJob)}.
+     */
+    public static Resolution resolve(Level level, BranchLayout layout, RackPosition rack, LocationKind kind,
+            @Nullable TransportJob<ItemKey, RackPosition> job) {
         Objects.requireNonNull(level, "level");
         Objects.requireNonNull(layout, "layout");
         Objects.requireNonNull(rack, "rack");
@@ -167,6 +190,9 @@ public final class TransferContexts {
             // as a source or a target (M15, M21, issue #46): a crane that somehow asked for one is told the member is
             // not there, which is exactly true.
             case KEEPER, HOME, OPTIMIZER -> Resolution.MISSING;
+            // The fluid intake and the fluid output (issue #77, ADR-094) hold no items: the crane only pumps and pours
+            // there, through the station's CraneFluidPort.
+            case FLUID_INPUT, FLUID_OUTPUT -> ofFluidStation(level, pos, job);
         };
     }
 
@@ -204,6 +230,47 @@ public final class TransferContexts {
      */
     public static TransferContext ofFluidBay(Level level, BlockPos position, FluidBayBlockEntity bay) {
         return new FluidBayContext(level, position.immutable(), bay);
+    }
+
+    /**
+     * The context of a <b>fluid station</b> (issue #77, ADR-094): a fluid intake or a fluid output, whose one real
+     * operation is the crane's pump or pour through its {@link CraneFluidPort}. It holds no items, so every item
+     * operation of the context refuses.
+     * <p>
+     * {@link Status#UNLOADED} while {@code pos} is not loaded; {@link Status#MISSING} unless the block there is a live
+     * {@link WarehouseMember} of kind {@link LocationKind#FLUID_INPUT} or {@link LocationKind#FLUID_OUTPUT} that is a
+     * {@code CraneFluidPort}. Whether the member is aligned with its aisle is {@link #resolve}'s check, made before this
+     * is called.
+     * <p>
+     * For a fluid output that is the <b>target</b> of {@code job} (a delivery, {@code job.targetKind()} is
+     * {@code FLUID_OUTPUT}) the port must also still accept the job's delivery
+     * ({@link CraneFluidPort#acceptsDelivery}): a delivery without a request or of no fluid, or one the output no longer
+     * wants, is {@link Status#MISSING}, which the crane answers like any vanished target and reroutes its fluid into a
+     * bay instead of waiting at an output that will never take it. The waiting crane's location check asks through the
+     * same call, so it reroutes as soon as the output stops wanting the fluid.
+     *
+     * @param job the job the stop belongs to, or {@code null} for a question about the location alone
+     */
+    public static Resolution ofFluidStation(Level level, BlockPos pos,
+            @Nullable TransportJob<ItemKey, RackPosition> job) {
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(pos, "pos");
+        if (!level.isLoaded(pos))
+            return Resolution.UNLOADED;
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        if (!(blockEntity instanceof WarehouseMember member) || blockEntity.isRemoved()
+                || !(blockEntity instanceof CraneFluidPort port))
+            return Resolution.MISSING;
+        LocationKind kind = member.locationKind();
+        if (kind != LocationKind.FLUID_INPUT && kind != LocationKind.FLUID_OUTPUT)
+            return Resolution.MISSING;
+        if (kind == LocationKind.FLUID_OUTPUT && job != null && job.targetKind() == LocationKind.FLUID_OUTPUT) {
+            Optional<FluidKey> fluid = FluidContainers.contents(job.key()).map(FluidContainers.Contents::fluid);
+            if (fluid.isEmpty() || job.requestId().isEmpty()
+                    || !port.acceptsDelivery(job.requestId().get(), fluid.get()))
+                return Resolution.MISSING;
+        }
+        return Resolution.available(new FluidStationContext(level, pos.immutable(), kind));
     }
 
     /** An input station context (extract and put back). */
@@ -737,6 +804,38 @@ public final class TransferContexts {
             if (amount <= 0)
                 return 0;
             return accepted(amount, station.insert(key.toStack(amount), true));
+        }
+
+        @Override
+        public void spill(ItemStack stack) {
+            spillAt(level, position, stack);
+        }
+    }
+
+    /**
+     * A fluid intake or fluid output ({@link #ofFluidStation}): the crane only pumps and pours here, through the
+     * station's {@link CraneFluidPort}, so every item operation refuses. Nothing is ever taken out, and an item offered
+     * is handed back untouched; one that reached the context anyway is spilled at the station, never voided.
+     */
+    private record FluidStationContext(Level level, BlockPos position, LocationKind kind) implements TransferContext {
+        @Override
+        public ItemStack extract(ItemKey key, int maxAmount, boolean simulate) {
+            return ItemStack.EMPTY;
+        }
+
+        @Override
+        public ItemStack insert(ItemStack stack, boolean simulate) {
+            return stack;
+        }
+
+        @Override
+        public int simulateExtract(ItemKey key, int maxAmount) {
+            return 0;
+        }
+
+        @Override
+        public int simulateInsert(ItemKey key, int amount) {
+            return 0;
         }
 
         @Override

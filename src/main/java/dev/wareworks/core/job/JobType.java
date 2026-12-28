@@ -98,7 +98,27 @@ public enum JobType {
      * relocated item to leave the warehouse through an output or a port. Before the pick it reserves stock at its
      * source <b>and</b> room at its target ({@code ReservationLedger#reservationsFor}).
      */
-    RELOCATE(LocationKind.STORAGE, LocationKind.STORAGE, LocationKind.STORAGE, Set.of(LocationKind.STORAGE));
+    RELOCATE(LocationKind.STORAGE, LocationKind.STORAGE, LocationKind.STORAGE, Set.of(LocationKind.STORAGE)),
+    /**
+     * Fluid intake → fluid bay in the crane's <b>fluid tank</b> (issue #77, ADR-094): one <b>collect trip</b>. The crane
+     * pumps what the intake's buffer holds of the job's fluid, up to the planned ceiling, and pours it into a matching
+     * fluid bay. Amounts are millibuckets; nobody asked for the fluid, so it carries no request id, and its only allowed
+     * target is a {@link LocationKind#STORAGE} bay.
+     */
+    TANK_COLLECT(LocationKind.FLUID_INPUT, LocationKind.STORAGE, LocationKind.STORAGE, Set.of(LocationKind.STORAGE)),
+    /**
+     * Fluid bay → fluid output in the crane's <b>fluid tank</b> (issue #77, ADR-094): one <b>delivery trip</b>. Its
+     * request id is the output's demand id, and the crane waits at an output that is full right now, like a
+     * {@link #POUR} at a station. Its leftovers go back into a fluid bay.
+     */
+    TANK_DELIVER(LocationKind.STORAGE, LocationKind.FLUID_OUTPUT, LocationKind.STORAGE,
+            Set.of(LocationKind.FLUID_OUTPUT, LocationKind.STORAGE)),
+    /**
+     * Fluid output → fluid bay in the crane's <b>fluid tank</b> (issue #77, ADR-094): one <b>reclaim trip</b>. Fluid an
+     * output holds that is no longer its filter fluid goes back into storage. Like {@link #TANK_COLLECT} it serves nobody
+     * and may only drop at a bay.
+     */
+    TANK_RECLAIM(LocationKind.FLUID_OUTPUT, LocationKind.STORAGE, LocationKind.STORAGE, Set.of(LocationKind.STORAGE));
 
     private final LocationKind sourceKind;
     private final LocationKind plannedTargetKind;
@@ -149,7 +169,7 @@ public enum JobType {
      * somebody is the shorter and the more stable one, and adding a type must not silently make it a request carrier.
      */
     public boolean mayCarryRequestId() {
-        return this == RETRIEVE || this == SUPPLY || this == FILL || this == POUR;
+        return this == RETRIEVE || this == SUPPLY || this == FILL || this == POUR || this == TANK_DELIVER;
     }
 
     /**
@@ -170,19 +190,22 @@ public enum JobType {
      * <p>
      * True exactly for the types that deliver on somebody's behalf, {@link #RETRIEVE}, {@link #SUPPLY} and {@link #FILL}
      * (a filled container is waited with like a retrieve, M31), and {@link #POUR}
-     * (a station compartment that is full now is waited at, issue #70): waiting is right when somebody is waiting for the items. A {@link #STORE} into an accepting port must not park the crane in
-     * front of a full overflow (M17), and a {@link #COLLECT} never has a delivery target at all.
+     * (a station compartment that is full now is waited at, issue #70), and {@link #TANK_DELIVER} (a fluid output the
+     * player is still draining, issue #77): waiting is right when somebody is waiting for the items. A {@link #STORE}
+     * into an accepting port must not park the crane in front of a full overflow (M17), and a {@link #COLLECT} never has
+     * a delivery target at all.
      */
     public boolean waitsAtAFullTarget() {
-        return this == RETRIEVE || this == SUPPLY || this == FILL || this == POUR;
+        return this == RETRIEVE || this == SUPPLY || this == FILL || this == POUR || this == TANK_DELIVER;
     }
 
     /**
      * Whether a job of this type carries <b>fluid in the crane's tank</b> rather than items in the handling head, so its
-     * amounts are millibuckets (issue #70, ADR-093). True only for {@link #POUR}.
+     * amounts are millibuckets (issue #70, ADR-093). True for {@link #POUR} and the three tank trips of issue #77
+     * ({@link #TANK_COLLECT}, {@link #TANK_DELIVER}, {@link #TANK_RECLAIM}).
      */
     public boolean carriesFluid() {
-        return this == POUR;
+        return this == POUR || this == TANK_COLLECT || this == TANK_DELIVER || this == TANK_RECLAIM;
     }
 
     /**

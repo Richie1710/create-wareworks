@@ -18,6 +18,7 @@ import dev.wareworks.content.controller.AisleAssignment;
 import dev.wareworks.content.controller.LocationReservationSummary;
 import dev.wareworks.content.controller.StorageMember;
 import dev.wareworks.content.controller.WarehouseRegistry;
+import dev.wareworks.content.fluid.CraneFluidPort;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidDedication;
 import dev.wareworks.content.fluid.FluidKey;
@@ -122,7 +123,8 @@ import net.neoforged.neoforge.items.IItemHandler;
  * ({@link FluidBayBlock#attack}).
  */
 public class FluidBayBlockEntity extends SmartBlockEntity
-        implements StorageMember, Clearable, IHaveGoggleInformation, GoggleObservers.Observable, TierChangeable {
+        implements StorageMember, Clearable, IHaveGoggleInformation, GoggleObservers.Observable, TierChangeable,
+        CraneFluidPort {
     /** Client-packet key of the aisle assignment: the address, "misaligned" or "not part of an aisle". */
     public static final String ASSIGNMENT_TAG = "AisleAssignment";
     /** Client-packet key of this bay's reservations; absent while nothing is reserved, as at a rack bay. */
@@ -257,6 +259,38 @@ public class FluidBayBlockEntity extends SmartBlockEntity
     public FluidStack drain(int millibuckets, boolean simulate) {
         return handler.drain(millibuckets,
                 simulate ? IFluidHandler.FluidAction.SIMULATE : IFluidHandler.FluidAction.EXECUTE);
+    }
+
+    /**
+     * {@link CraneFluidPort}: the crane pumps through the bay's own ungated {@link #drain}, and only while the bay holds
+     * exactly {@code fluid}. A real drain that hands out anything else (it contradicted its own simulation) is filled
+     * back at once and answers 0, so nothing leaves the bay that the crane did not ask for.
+     */
+    @Override
+    public int craneDrain(FluidKey fluid, int maxMb, boolean simulate) {
+        if (maxMb < 1)
+            return 0;
+        FluidStack offered = drain(maxMb, true);
+        if (offered.isEmpty() || !fluid.matches(offered))
+            return 0;
+        if (simulate)
+            return Math.min(maxMb, offered.getAmount());
+        FluidStack drained = drain(Math.min(maxMb, offered.getAmount()), false);
+        if (drained.isEmpty())
+            return 0;
+        if (!fluid.matches(drained)) {
+            fill(drained, false);
+            return 0;
+        }
+        return drained.getAmount();
+    }
+
+    /** {@link CraneFluidPort}: the crane pours through the bay's own ungated {@link #fill}. */
+    @Override
+    public int cranePour(FluidKey fluid, int mb, boolean simulate) {
+        if (mb < 1)
+            return 0;
+        return Math.max(0, Math.min(mb, fill(fluid.toStack(mb), simulate)));
     }
 
     /**

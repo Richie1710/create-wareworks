@@ -42,6 +42,7 @@ import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.packagemode.PackageRuleKeys;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.HomePointStatus;
 import dev.wareworks.content.station.PackageHandover;
 import dev.wareworks.content.selector.RecipeSlip;
@@ -96,6 +97,7 @@ import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.optimizer.OptimizerOrder;
 import dev.wareworks.core.optimizer.OptimizerOrders;
 import dev.wareworks.core.optimizer.RelocationStock;
+import dev.wareworks.core.port.FluidOutputDemand;
 import dev.wareworks.core.port.PortDirection;
 import dev.wareworks.core.port.PortRedstone;
 import dev.wareworks.core.port.PortSettings;
@@ -546,6 +548,18 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     private Optional<RackPosition> servingHomePoint = Optional.empty();
     /**
+     * The live demand ids of this warehouse's fluid outputs and where they stand (issue #77, ADR-094). Not saved: each
+     * output registers its saved id when it loads ({@link #setFluidDemand}).
+     */
+    private final Map<UUID, RackPosition> liveFluidDemands = new HashMap<>();
+    /**
+     * Whether {@link #liveFluidDemands} is still to be rebuilt from the loaded fluid output members (issue #77): an
+     * output that loaded before this controller could not register itself. Done once on the first tick after a load.
+     */
+    private boolean fluidDemandsRebuildPending = true;
+    /** GameTests only: fluid outputs treated as unloaded ({@link #setFluidOutputUnloadedForTest}). Always empty in play. */
+    private final Set<RackPosition> fluidOutputsUnloadedForTest = new HashSet<>();
+    /**
      * The <b>world positions</b> of the home points this controller last wrote a lamp to, so it can switch them off
      * again — including the ones whose aisle a player has just broken away.
      * <p>
@@ -944,6 +958,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         return membership.records(LocationKind.OUTPUT);
     }
 
+    /** The fluid intake records of this aisle (issue #77, ADR-094). */
+    public List<LocationRecord> fluidInputStations() {
+        return membership.records(LocationKind.FLUID_INPUT);
+    }
+
+    /** The fluid output records of this aisle (issue #77, ADR-094). */
+    public List<LocationRecord> fluidOutputStations() {
+        return membership.records(LocationKind.FLUID_OUTPUT);
+    }
+
     /** The kind of the member recorded at {@code rack}. */
     Optional<LocationKind> kindAt(RackPosition rack) {
         return membership.kindAt(rack);
@@ -1303,6 +1327,68 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             pendingSnapshots.addUrgent(rack);
         else if (kind == LocationKind.OUTPUT && ports.at(rack).isCollecting())
             pendingCollections.addUrgent(rack);
+        else if (kind == LocationKind.FLUID_INPUT || kind == LocationKind.FLUID_OUTPUT)
+            dispatch.onFluidStationChanged(rack); // asked again at the next dispatch (issue #77)
+    }
+
+    /**
+     * Why the fluid in the fluid intake at {@code rack} waits for a crane (issue #77, ADR-094), as the last dispatch saw
+     * it: {@code WAREHOUSE_FULL} (no fluid bay takes it), {@code AT_MAXIMUM} (a stock keeper's maximum) or
+     * {@code NO_TANK_CRANE}. Server knowledge, never saved; one map lookup.
+     */
+    public Optional<NoJobReason> intakeWaitReason(RackPosition rack) {
+        Objects.requireNonNull(rack, "rack");
+        return dispatch.fluidStationReason(rack);
+    }
+
+    /** {@link #intakeWaitReason(RackPosition)} for the intake at world position {@code pos}. */
+    public Optional<NoJobReason> intakeWaitReasonAt(BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        if (layout == null)
+            return Optional.empty();
+        return rackAt(pos).flatMap(dispatch::fluidStationReason);
+    }
+
+    /**
+     * Server: the fluid output at {@code rack} now orders under {@code now} instead of {@code old} (issue #77, ADR-094).
+     * Every change that lowers what an output wants (a filter change, the stock tank taken out) gives it a fresh demand
+     * id: the old one is no longer live, and a crane job working for it is cancelled, so a carrying crane pours its
+     * fluid back into a bay instead of waiting at an output that no longer wants it. {@code old == null} registers an
+     * output that has just loaded. The map is unsaved: every output registers itself again when it loads.
+     */
+    public void setFluidDemand(@Nullable UUID old, UUID now, RackPosition rack) {
+        Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(rack, "rack");
+        if (old != null && !old.equals(now))
+            clearFluidDemand(old);
+        liveFluidDemands.values().removeIf(rack::equals);
+        liveFluidDemands.put(now, rack);
+    }
+
+    /** {@link #setFluidDemand} for the output at world position {@code pos}; only cancels {@code old} off the aisle. */
+    public void setFluidDemandAt(@Nullable UUID old, UUID now, BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        Optional<RackPosition> rack = rackAt(pos);
+        if (rack.isPresent()) {
+            setFluidDemand(old, now, rack.get());
+        } else if (old != null && !old.equals(now)) {
+            clearFluidDemand(old);
+        }
+    }
+
+    /**
+     * Server: the fluid output demand {@code id} is over (the output was broken, or its id renewed): it is no longer
+     * live, and a crane job working for it is cancelled ({@code CraneDispatch#onOwnersCancelled}).
+     */
+    public void clearFluidDemand(UUID id) {
+        Objects.requireNonNull(id, "id");
+        liveFluidDemands.remove(id);
+        dispatch.onOwnersCancelled(Set.of(id));
+    }
+
+    /** Whether {@code id} is the current demand id of a fluid output of this warehouse (issue #77). */
+    public boolean isLiveFluidDemand(UUID id) {
+        return liveFluidDemands.containsKey(id);
     }
 
     /**
@@ -2140,7 +2226,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     public boolean hasOpenJobOwner(UUID id) {
         Objects.requireNonNull(id, "id");
-        return requests.get(id).isPresent() || productionOrders.hasOpenLine(id);
+        // A fluid output's live demand id (issue #77, ADR-094): a delivery that poured only part of its fluid into a full
+        // released tank stays attached and waits, as a retrieve does at a full output.
+        return requests.get(id).isPresent() || productionOrders.hasOpenLine(id) || liveFluidDemands.containsKey(id);
     }
 
     /**
@@ -2565,6 +2653,20 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             setChanged();
         }
         return added;
+    }
+
+    /**
+     * GameTests only (issue #77): this controller treats the fluid output at {@code rack} as one whose chunk is not loaded
+     * ({@code unloaded}) or as loaded again. A GameTest cannot unload its own area (vanilla force-loads it), and a block
+     * entity taken out of the level is made again by the next lookup, so this is the one way to see what an unloaded
+     * output leaves in the ledgers. Unsaved.
+     */
+    public void setFluidOutputUnloadedForTest(RackPosition rack, boolean unloaded) {
+        Objects.requireNonNull(rack, "rack");
+        if (unloaded)
+            fluidOutputsUnloadedForTest.add(rack);
+        else
+            fluidOutputsUnloadedForTest.remove(rack);
     }
 
     /** GameTests only (issue #55): the fluid supply a click of a player plans with. */
@@ -4572,18 +4674,260 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * empty ledger after one pass over its orders.
      */
     public PourLedger<ItemKey, FluidKey, RackPosition> pourLedger() {
-        if (layout == null || level == null || level.isClientSide || !productionOrders.hasOpenTankLine())
+        boolean tankLines = productionOrders.hasOpenTankLine();
+        // A warehouse without production still owes its fluid outputs' pulses (issue #77, ADR-094).
+        if (layout == null || level == null || level.isClientSide || !tankLines && membership.fluidOutputs() == 0)
             return PourLedger.of(List.of(), List.of());
         List<PourLedger.Line<ItemKey, FluidKey, RackPosition>> lines = new ArrayList<>();
-        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
-            for (SupplyLine<ItemKey> line : order.lines()) {
-                if (!line.isTank() || line.isComplete())
-                    continue;
-                tankFluidOf(line).ifPresent(fluid -> lines.add(new PourLedger.Line<>(line.id(), line.key(), fluid,
-                        order.station(), line.remaining())));
+        if (tankLines) {
+            for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+                for (SupplyLine<ItemKey> line : order.lines()) {
+                    if (!line.isTank() || line.isComplete())
+                        continue;
+                    tankFluidOf(line).ifPresent(fluid -> lines.add(new PourLedger.Line<>(line.id(), line.key(), fluid,
+                            order.station(), line.remaining())));
+                }
             }
         }
+        // One line per loaded fluid output that may take its filter fluid, owing only its pending pulses: the stock refill
+        // owes nothing. A line of 0 still counts the trips on their way for the output's demand id, refills included.
+        for (FluidOutputDemandAt output : loadedFluidOutputs()) {
+            if (!output.output().needsReclaim())
+                lines.add(new PourLedger.Line<>(output.output().demandId(), output.key(), output.fluid(),
+                        output.rack(), output.output().pendingMb()));
+        }
         return PourLedger.of(lines, dispatch.trackedJobs());
+    }
+
+    // --- fluid outputs (issue #77, ADR-094) -------------------------------------------------------------------------
+
+    /**
+     * A loaded fluid output of this aisle with a filter whose fluid round-trips through its bucket.
+     *
+     * @param output the block entity
+     * @param rack   its rack position
+     * @param fluid  its filter fluid
+     * @param key    that fluid's filled bucket, the key of its crane jobs (ADR-093)
+     */
+    private record FluidOutputDemandAt(FluidOutputBlockEntity output, RackPosition rack, FluidKey fluid, ItemKey key) {
+    }
+
+    /** The loaded fluid outputs of this aisle with a usable filter; a walk over the fluid output records only. */
+    private List<FluidOutputDemandAt> loadedFluidOutputs() {
+        if (membership.fluidOutputs() == 0)
+            return List.of();
+        List<FluidOutputDemandAt> outputs = new ArrayList<>();
+        for (LocationRecord record : fluidOutputStations())
+            fluidOutputDemandAt(record.position()).ifPresent(outputs::add);
+        return outputs;
+    }
+
+    private Optional<FluidOutputDemandAt> fluidOutputDemandAt(RackPosition rack) {
+        Optional<FluidOutputBlockEntity> output = fluidOutputAt(rack);
+        if (output.isEmpty())
+            return Optional.empty();
+        Optional<FluidKey> fluid = output.get().filterFluid();
+        if (fluid.isEmpty())
+            return Optional.empty();
+        ItemKey key = CraneDispatch.bucketKeyOf(fluid.get());
+        return key == null ? Optional.empty()
+                : Optional.of(new FluidOutputDemandAt(output.get(), rack, fluid.get(), key));
+    }
+
+    /** The loaded fluid output recorded at {@code rack}, if it is one. */
+    Optional<FluidOutputBlockEntity> fluidOutputAt(RackPosition rack) {
+        if (level == null || layout == null || membership.kindAt(rack).orElse(null) != LocationKind.FLUID_OUTPUT
+                || !fluidOutputsUnloadedForTest.isEmpty() && fluidOutputsUnloadedForTest.contains(rack))
+            return Optional.empty();
+        BlockPos pos = layout.rackPos(rack);
+        if (!level.isLoaded(pos))
+            return Optional.empty();
+        return level.getBlockEntity(pos) instanceof FluidOutputBlockEntity output && !output.isRemoved()
+                ? Optional.of(output) : Optional.empty();
+    }
+
+    /**
+     * What the fluid outputs ask the cranes for (issue #77, ADR-094), for the planner after {@link #supplyNeeds}: at most
+     * one need per loaded output with a filter and no old fluid to hand back, its id the output's demand id and its key
+     * the filter fluid's bucket, on the tank route.
+     * <ul>
+     * <li>A <b>released need</b> while pulses wait: {@code min(pending, }{@link #fluidAvailableToLine}{@code )}, so a
+     * stock keeper's reserve holds back an output exactly as it holds back any other automation.</li>
+     * <li>A <b>stock refill</b> while a stock tank is fitted and no pulse waits: {@code min(stock room, what is left of
+     * the fluid after everything owed)}. All refills come after all released needs, so they are planned last of all,
+     * and they owe nothing in the {@link #pourLedger}.</li>
+     * </ul>
+     * Both use the demand id, so the trips on their way for it ({@link PourLedger#inFlight}) cover both kinds. Empty
+     * without a fluid output; one walk over the fluid output records otherwise.
+     */
+    public List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> fluidOutputNeeds() {
+        if (level == null || level.isClientSide || layout == null || membership.fluidOutputs() == 0)
+            return List.of();
+        List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> released = new ArrayList<>();
+        List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> refills = new ArrayList<>();
+        FillLedger<ItemKey, FluidKey, RackPosition> fills = null;
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = null;
+        List<FluidOutputDemandAt> outputs = loadedFluidOutputs();
+        for (FluidOutputDemandAt output : outputs) {
+            FluidOutputDemand.View<FluidKey> view = output.output().view();
+            if (FluidOutputDemand.needsReclaim(view))
+                continue;
+            long wanted = view.pendingMb() > 0 ? FluidOutputDemand.releasedDemandMb(view)
+                    : FluidOutputDemand.stockRefillMb(view);
+            if (wanted < 1)
+                continue;
+            if (fills == null) {
+                fills = fillLedger();
+                pours = pourLedger();
+            }
+            UUID demand = output.output().demandId();
+            // A released need yields only to the outputs ranked before it; a refill yields to every output.
+            long laterOwed = view.pendingMb() > 0 ? owedByLaterOutputs(output.fluid(), demand, pours, outputs) : 0L;
+            long remaining = Math.min(wanted, fluidAvailableToLine(output.fluid(), demand, fills, pours, laterOwed));
+            if (remaining < 1)
+                continue;
+            PlannerInput.SupplyNeed<ItemKey, RackPosition> need = PlannerInput.SupplyNeed.forFluidOutput(demand,
+                    output.key(), (int) Math.min(Integer.MAX_VALUE, remaining), output.rack());
+            (view.pendingMb() > 0 ? released : refills).add(need);
+        }
+        if (refills.isEmpty())
+            return List.copyOf(released);
+        released.addAll(refills);
+        return List.copyOf(released);
+    }
+
+    /**
+     * Whether a fluid output still has work for a crane (issue #77): one of {@link #fluidOutputNeeds} is not all on its
+     * way yet and its output has room for a pour. A need whose trips are all in flight, or whose output is full and never
+     * drained, is no work, so such a warehouse idles and backs off like any other.
+     */
+    public boolean hasFluidOutputWork() {
+        List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> needs = fluidOutputNeeds();
+        if (needs.isEmpty())
+            return false;
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
+        for (PlannerInput.SupplyNeed<ItemKey, RackPosition> need : needs) {
+            if (need.remaining() - pours.inFlight(need.id()) < 1)
+                continue;
+            Optional<FluidOutputDemandAt> output = fluidOutputDemandAt(need.station());
+            if (output.isPresent() && fluidOutputRoom(need.station(), output.get().fluid(), pours) >= 1)
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * Millibuckets of {@code fluid} pour line {@code lineId} may take out of storage in all (issue #77, ADR-094): the
+     * bays' fluid plus what the cranes already hold for this line, less what every <b>other</b> fill and pour line still
+     * owes, and then the stock keeper's reserve for {@link StockAccess#AUTOMATION}. The reserve is applied to that net
+     * amount before any clamp, so a reserve of 400 over 1000 mB leaves exactly 600 to the line. Never negative.
+     * <p>
+     * Fluid outputs rank among themselves in {@link #fluidOutputStations()} order: the pulses of an output yield only to
+     * the outputs of the same fluid ranked before it, never to those after it, so two outputs that share too little
+     * fluid do not both wait for each other (the first is served, the second takes what is left). A stock refill yields
+     * to every output.
+     */
+    public long fluidAvailableToLine(FluidKey fluid, UUID lineId) {
+        Objects.requireNonNull(fluid, "fluid");
+        Objects.requireNonNull(lineId, "lineId");
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
+        return fluidAvailableToLine(fluid, lineId, fillLedger(), pours,
+                owedByLaterOutputs(fluid, lineId, pours, loadedFluidOutputs()));
+    }
+
+    /**
+     * What the outputs of {@code fluid} ranked after output line {@code lineId} still owe (issue #77): their owed fluid
+     * does not count against that line. 0 when {@code lineId} is no output among {@code outputs}.
+     */
+    private static long owedByLaterOutputs(FluidKey fluid, UUID lineId, PourLedger<ItemKey, FluidKey, RackPosition> pours,
+            List<FluidOutputDemandAt> outputs) {
+        long later = 0L;
+        boolean seen = false;
+        for (FluidOutputDemandAt output : outputs) {
+            if (!seen)
+                seen = output.output().demandId().equals(lineId);
+            else if (output.fluid().equals(fluid))
+                later += pours.owedBy(output.output().demandId());
+        }
+        return later;
+    }
+
+    private long fluidAvailableToLine(FluidKey fluid, UUID lineId, FillLedger<ItemKey, FluidKey, RackPosition> fills,
+            PourLedger<ItemKey, FluidKey, RackPosition> pours, long laterOutputsOwed) {
+        long owedByOthers = fills.owedFluid(fluid) + pours.owedFluid(fluid) - pours.owedBy(lineId) - laterOutputsOwed;
+        long net = fluidStock.count(fluid) + pours.heldFor(lineId) - owedByOthers;
+        return fluidStockRules().availableTo(StockAccess.AUTOMATION, fluid, Math.max(0L, net));
+    }
+
+    /**
+     * Why the pulses of the fluid output at {@code rack} wait for a crane (issue #77, ADR-094), worked out now rather
+     * than from a planning run: {@code NO_TANK_CRANE} (no crane of the warehouse has a tank), {@code NOT_IN_STOCK} (the
+     * bays hold nothing more it may take) or {@code OUTPUT_FULL} (no room for a pour). Empty while nothing waits or
+     * while all of it is on its way. While old fluid must go back first, the reason is the reclaim's, as the last
+     * dispatch saw it ({@code WAREHOUSE_FULL}: no bay takes it, or {@code NO_TANK_CRANE}). Never part of
+     * {@link #lastPlanReason}.
+     */
+    public Optional<NoJobReason> outputWaitReason(RackPosition rack) {
+        Objects.requireNonNull(rack, "rack");
+        if (level == null || level.isClientSide || layout == null)
+            return Optional.empty();
+        if (fluidOutputAt(rack).filter(FluidOutputBlockEntity::needsReclaim).isPresent())
+            return dispatch.fluidStationReason(rack);
+        Optional<FluidOutputDemandAt> found = fluidOutputDemandAt(rack);
+        if (found.isEmpty())
+            return Optional.empty();
+        FluidOutputDemandAt output = found.get();
+        FluidOutputDemand.View<FluidKey> view = output.output().view();
+        if (view.pendingMb() < 1 || FluidOutputDemand.needsReclaim(view))
+            return Optional.empty();
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
+        UUID demand = output.output().demandId();
+        long inFlight = pours.inFlight(demand);
+        if (view.pendingMb() - inFlight < 1)
+            return Optional.empty();
+        if (!hasTankCrane())
+            return Optional.of(NoJobReason.NO_TANK_CRANE);
+        long available = fluidAvailableToLine(output.fluid(), demand, fillLedger(), pours,
+                owedByLaterOutputs(output.fluid(), demand, pours, loadedFluidOutputs()));
+        if (Math.min(view.pendingMb(), available) - inFlight < 1)
+            return Optional.of(NoJobReason.NOT_IN_STOCK);
+        if (FluidOutputDemand.pourRoom(view) - pours.inboundAt(rack, output.fluid()) < 1)
+            return Optional.of(NoJobReason.OUTPUT_FULL);
+        return Optional.empty();
+    }
+
+    /** {@link #outputWaitReason(RackPosition)} for the output at world position {@code pos}. */
+    public Optional<NoJobReason> outputWaitReasonAt(BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        if (layout == null)
+            return Optional.empty();
+        return rackAt(pos).flatMap(this::outputWaitReason);
+    }
+
+    /**
+     * The room a pour of {@code fluid} finds in the fluid output at {@code rack} (issue #77): its
+     * {@link FluidOutputDemand#pourRoom} less the pours already on their way to it; 0 for another fluid, while old fluid
+     * must go back first, or for an output that is not loaded.
+     */
+    private long fluidOutputRoom(RackPosition rack, FluidKey fluid, PourLedger<ItemKey, FluidKey, RackPosition> pours) {
+        Optional<FluidOutputBlockEntity> output = fluidOutputAt(rack);
+        if (output.isEmpty() || output.get().filterFluid().filter(fluid::equals).isEmpty())
+            return 0L;
+        FluidOutputDemand.View<FluidKey> view = output.get().view();
+        if (FluidOutputDemand.needsReclaim(view))
+            return 0L;
+        return Math.max(0L, FluidOutputDemand.pourRoom(view) - pours.inboundAt(rack, fluid));
+    }
+
+    /** Registers the demand id of every loaded fluid output member; one walk over the fluid output records. */
+    private void rebuildFluidDemands() {
+        if (level == null || level.isClientSide || membership.fluidOutputs() == 0)
+            return;
+        for (LocationRecord record : fluidOutputStations())
+            fluidOutputAt(record.position()).ifPresent(output -> {
+                liveFluidDemands.values().removeIf(record.position()::equals);
+                liveFluidDemands.put(output.demandId(), record.position());
+            });
     }
 
     /**
@@ -4659,6 +5003,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         Objects.requireNonNull(station, "station");
         Objects.requireNonNull(fluid, "fluid");
         Objects.requireNonNull(pours, "pours");
+        if (membership.kindAt(station).orElse(null) == LocationKind.FLUID_OUTPUT)
+            return fluidOutputRoom(station, fluid, pours);
         Optional<WarehouseProductionBlockEntity> found = productionStationAt(station);
         if (found.isEmpty())
             return 0L;
@@ -5280,7 +5626,47 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * reservation ledger, which holds the jobs of one crane, and asked only for a fluid a rule governs.
      */
     long inboundFluid(FluidKey fluid) {
-        return inboundFluid(fluid, dispatch.reservations().reservations());
+        return inboundFluid(fluid, dispatch.reservations().reservations()) + tankTripsInbound(fluid, null);
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the tracked tank trips are bringing into a fluid bay (issue #77): every intake collect
+     * and output reclaim (planned: its ceiling; picked: what it holds), and every pour or delivery a reroute pointed at a
+     * bay after its pump. Fluid jobs reserve nothing in the ledger, so without this a stock keeper's maximum would be
+     * overshot by fluid in the cranes. Only into {@code rack} when it is given.
+     */
+    private long tankTripsInbound(FluidKey fluid, @Nullable RackPosition rack) {
+        long inbound = 0L;
+        for (TransportJob<ItemKey, RackPosition> job : dispatch.trackedJobs()) {
+            if (!job.type().carriesFluid() || job.targetKind() != LocationKind.STORAGE)
+                continue;
+            boolean intoBay = switch (job.type()) {
+                case TANK_COLLECT, TANK_RECLAIM -> true;
+                case POUR, TANK_DELIVER -> job.picked();
+                default -> false;
+            };
+            if (!intoBay || rack != null && !job.target().equals(rack) || !takesFluidContainers(job.target()))
+                continue;
+            Optional<FluidContainers.Contents> contents = FluidContainers.contents(job.key());
+            if (contents.isPresent() && contents.get().fluid().equals(fluid))
+                inbound += job.picked() ? job.heldAmount() : job.plannedAmount();
+        }
+        return inbound;
+    }
+
+    /**
+     * Millibuckets of {@code fluid} a stock keeper's maximum still lets into the bays (issue #77, ADR-094): the rule's
+     * headroom over what the bays hold and what is on its way into one ({@link #inboundFluid}), {@link Long#MAX_VALUE}
+     * for a fluid no maximum caps. What bounds an intake collect trip; a reclaim is never held to it.
+     */
+    public long fluidKeeperHeadroom(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (fluidStockRules().isEmpty())
+            return Long.MAX_VALUE;
+        Optional<StockRule<FluidKey>> rule = fluidStockRules().ruleFor(fluid);
+        if (rule.isEmpty() || !rule.get().hasMaximum())
+            return Long.MAX_VALUE;
+        return Math.max(0L, rule.get().headroom(fluidStock.count(fluid), inboundFluid(fluid), 0L));
     }
 
     /** {@link #inboundFluid(FluidKey)} over {@code reservations}, which may be those of one location. */
@@ -5313,7 +5699,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (contents.isEmpty())
             return 0L;
         FluidKey fluid = contents.get().fluid();
-        return fluidStock.countAt(fluid, rack) + inboundFluid(fluid, dispatch.reservations().reservationsAt(rack));
+        return fluidStock.countAt(fluid, rack) + inboundFluid(fluid, dispatch.reservations().reservationsAt(rack))
+                + tankTripsInbound(fluid, rack);
     }
 
     /**
@@ -7158,6 +7545,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             selectors.invalidate(); // an order that handed something over is engaged now (ADR-085)
             setChanged();
         }
+        // A delivery into a fluid output (issue #77) credits nothing here: the output's own pour accounted it against its
+        // pending pulses (FluidOutputBlockEntity#cranePour).
         dispatch.track(job);
         dispatch.rememberJob(crane, job);
         if (job.targetKind() == LocationKind.STORAGE)
@@ -7327,11 +7716,18 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             evaluateChunkKeep(now);
         if (layout == null)
             return;
-        if (membership.isDirty())
+        if (membership.isDirty()) {
             processMembership(layout);
+            // A fluid output that loaded before it was a member could not register its demand id (issue #77).
+            fluidDemandsRebuildPending = true;
+        }
         if (stockRulesRefreshPending) {
             stockRulesRefreshPending = false;
             refreshAllStockRules();
+        }
+        if (fluidDemandsRebuildPending) {
+            fluidDemandsRebuildPending = false;
+            rebuildFluidDemands();
         }
         // After the membership pass, so a home point placed in this very tick is already a member when it is judged.
         if (homePointsRefreshPending) {

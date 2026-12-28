@@ -160,6 +160,36 @@ public record TransportJob<K, L>(UUID id, JobType type, L source, L target, Loca
     }
 
     /**
+     * A new <b>intake collect trip</b> (issue #77, ADR-094): pump up to {@code ceilingMb} of the fluid named by
+     * {@code key} out of the buffer of the fluid intake at {@code intake} into the crane's tank and pour it into the
+     * fluid bay at {@code bay}. Nobody asked for it, so it carries no request id.
+     */
+    public static <K, L> TransportJob<K, L> tankCollect(UUID id, L intake, L bay, K key, int ceilingMb) {
+        return new TransportJob<>(id, JobType.TANK_COLLECT, intake, bay, LocationKind.STORAGE, key, ceilingMb,
+                Optional.empty(), false, 0, 0);
+    }
+
+    /**
+     * A new <b>output delivery trip</b> (issue #77, ADR-094): pump {@code millibuckets} out of the fluid bay at
+     * {@code bay} and pour them into the fluid output at {@code output}, serving the output's demand {@code demand}.
+     */
+    public static <K, L> TransportJob<K, L> tankDeliver(UUID id, L bay, L output, K key, int millibuckets,
+            UUID demand) {
+        Objects.requireNonNull(demand, "demand");
+        return new TransportJob<>(id, JobType.TANK_DELIVER, bay, output, LocationKind.FLUID_OUTPUT, key, millibuckets,
+                Optional.of(demand), false, 0, 0);
+    }
+
+    /**
+     * A new <b>output reclaim trip</b> (issue #77, ADR-094): pump up to {@code ceilingMb} of fluid the fluid output at
+     * {@code output} no longer wants back into the fluid bay at {@code bay}. It serves nobody.
+     */
+    public static <K, L> TransportJob<K, L> tankReclaim(UUID id, L output, L bay, K key, int ceilingMb) {
+        return new TransportJob<>(id, JobType.TANK_RECLAIM, output, bay, LocationKind.STORAGE, key, ceilingMb,
+                Optional.empty(), false, 0, 0);
+    }
+
+    /**
      * Whether this is a {@link #tankReturn tank return trip} that has not picked yet: a pour whose target is a fluid bay
      * before the pump. A pour to a station gets a bay target only by a reroute, which comes after its pump.
      */

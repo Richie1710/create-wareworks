@@ -612,10 +612,14 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
      * @param route     how a fluid line reaches the station (issue #70, ADR-093): {@link FluidRoute#BUCKET} by fill
      *                  trips, {@link FluidRoute#TANK} by pour trips, and then {@code remaining} is in millibuckets.
      *                  Always {@code BUCKET} for an item ingredient
+     * @param fluidOutput whether this is the demand of a <b>fluid output</b> (issue #77, ADR-094) rather than a
+     *                  production line: {@code id} is then the output's demand id, {@code station} the output, and the
+     *                  trip is a {@code TANK_DELIVER} instead of a {@code POUR}. Only a tank-route fluid need may be one
      * @param <K>       item key type
      * @param <L>       location type
      */
-    public record SupplyNeed<K, L>(UUID id, K key, int remaining, L station, boolean fluid, FluidRoute route) {
+    public record SupplyNeed<K, L>(UUID id, K key, int remaining, L station, boolean fluid, FluidRoute route,
+            boolean fluidOutput) {
         public SupplyNeed {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(key, "key");
@@ -625,6 +629,18 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
                 throw new IllegalArgumentException("remaining must be at least 1: " + remaining);
             if (route == FluidRoute.TANK && !fluid)
                 throw new IllegalArgumentException("only a fluid line can take the tank route");
+            if (fluidOutput && route != FluidRoute.TANK)
+                throw new IllegalArgumentException("a fluid output is served on the tank route only");
+        }
+
+        /** A production line (issue #70): every supply need before issue #77. */
+        public SupplyNeed(UUID id, K key, int remaining, L station, boolean fluid, FluidRoute route) {
+            this(id, key, remaining, station, fluid, route, false);
+        }
+
+        /** The demand of a fluid output (issue #77): served by {@code TANK_DELIVER} trips in millibuckets. */
+        public static <K, L> SupplyNeed<K, L> forFluidOutput(UUID demand, K key, int remainingMb, L output) {
+            return new SupplyNeed<>(demand, key, remainingMb, output, true, FluidRoute.TANK, true);
         }
 
         /** An item ingredient, or a fluid line on the bucket route: what every supply need was before issue #70. */

@@ -27,6 +27,7 @@ import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseRegistry;
+import dev.wareworks.content.fluid.CraneFluidPort;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ExtractOnlyItemHandler;
 import dev.wareworks.content.item.ItemKey;
@@ -96,7 +97,8 @@ import net.neoforged.neoforge.items.IItemHandler;
  * <b>No ticker, no redstone.</b> Patterns are edited in the screen ({@link #openScreen}), and the station only reacts
  * to insertions, extractions, goggle observation and lifecycle events like every other station.
  */
-public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBlockEntity implements IInteractionChecker {
+public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBlockEntity
+        implements IInteractionChecker, CraneFluidPort {
     /** NBT key of the goggle data that is specific to this station (client packets only). */
     public static final String PRODUCTION_SUMMARY_TAG = "ProductionSummary";
     /** NBT key of {@link #feederLaid}. */
@@ -250,6 +252,21 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             sendData();
         }
         return poured;
+    }
+
+    /**
+     * {@link CraneFluidPort}: a station <b>never</b> gives fluid back to a crane (ADR-093 D3). What its compartments hold
+     * is the player's machine's to draw, and leftovers stay for the next order of that fluid.
+     */
+    @Override
+    public int craneDrain(FluidKey fluid, int maxMb, boolean simulate) {
+        return 0;
+    }
+
+    /** {@link CraneFluidPort}: the crane pours into the compartment of {@code fluid} ({@link #pourIntoTank}). */
+    @Override
+    public int cranePour(FluidKey fluid, int mb, boolean simulate) {
+        return Math.max(0, Math.min(mb, pourIntoTank(fluid, mb, simulate)));
     }
 
     /** What the tank holds of {@code fluid}: leftovers a new order of that fluid may use first. */

@@ -65,6 +65,8 @@ public final class PourLedger<K, F, L> {
     private final Map<L, Set<F>> inboundFluids = new HashMap<>();
     private final Map<UUID, Long> inFlight = new HashMap<>();
     private final Map<F, Long> owedFluid = new HashMap<>();
+    private final Map<UUID, Long> held = new HashMap<>();
+    private final Map<UUID, Long> owedBy = new HashMap<>();
 
     private PourLedger() {
     }
@@ -73,27 +75,33 @@ public final class PourLedger<K, F, L> {
      * The ledger of {@code lines} and the jobs the cranes carry.
      *
      * @param lines the open tank lines of the warehouse
-     * @param jobs  the jobs the dispatch tracks; only {@code POUR} jobs that serve one of {@code lines} count
+     * @param jobs  the jobs the dispatch tracks; only {@code POUR} and {@code TANK_DELIVER} jobs that serve one of
+     *              {@code lines} count, except that a {@code TANK_DELIVER} that has not pumped yet keeps its bay fluid
+     *              reserved even while its line is missing (its fluid output's chunk is unloaded, issue #77)
      */
     public static <K, F, L> PourLedger<K, F, L> of(Collection<Line<K, F, L>> lines,
             Collection<? extends TransportJob<K, L>> jobs) {
         Objects.requireNonNull(lines, "lines");
         Objects.requireNonNull(jobs, "jobs");
         PourLedger<K, F, L> ledger = new PourLedger<>();
-        if (lines.isEmpty())
-            return ledger;
         Map<UUID, Line<K, F, L>> byId = new HashMap<>();
         for (Line<K, F, L> line : lines) {
             if (line != null)
                 byId.put(line.id(), line);
         }
-        Map<UUID, Long> held = new HashMap<>();
+        Map<UUID, Long> held = ledger.held;
         for (TransportJob<K, L> job : jobs) {
-            if (job == null || job.type() != JobType.POUR || job.requestId().isEmpty())
+            if (job == null || job.requestId().isEmpty()
+                    || job.type() != JobType.POUR && job.type() != JobType.TANK_DELIVER)
                 continue;
             Line<K, F, L> line = byId.get(job.requestId().get());
-            if (line == null)
+            if (line == null) {
+                // A delivery to a fluid output whose chunk is unloaded has no line this run (issue #77), but the bay
+                // fluid it will pump stays promised: without this, another trip could be planned on the same fluid.
+                if (job.type() == JobType.TANK_DELIVER && !job.picked())
+                    ledger.reservedAtBay.merge(job.source(), (long) job.plannedAmount(), Long::sum);
                 continue;
+            }
             long carried = job.picked() ? job.heldAmount() : job.plannedAmount();
             if (!job.picked())
                 ledger.reservedAtBay.merge(job.source(), (long) job.plannedAmount(), Long::sum);
@@ -109,8 +117,10 @@ public final class PourLedger<K, F, L> {
         }
         for (Line<K, F, L> line : byId.values()) {
             long owed = Math.max(0L, line.remainingMb() - held.getOrDefault(line.id(), 0L));
-            if (owed > 0)
+            if (owed > 0) {
                 ledger.owedFluid.merge(line.fluid(), owed, Long::sum);
+                ledger.owedBy.merge(line.id(), owed, Long::sum);
+            }
         }
         return ledger;
     }
@@ -135,6 +145,19 @@ public final class PourLedger<K, F, L> {
     /** Millibuckets on their way to the station for tank line {@code line}: planned, or in a crane's tank. */
     public long inFlight(UUID line) {
         return inFlight.getOrDefault(Objects.requireNonNull(line, "line"), 0L);
+    }
+
+    /**
+     * Millibuckets the cranes' tanks hold for line {@code line} on their way to its station: pumped, not poured yet
+     * (issue #77). Part of {@link #inFlight}; it has left the bays, so the fluid index no longer counts it.
+     */
+    public long heldFor(UUID line) {
+        return held.getOrDefault(Objects.requireNonNull(line, "line"), 0L);
+    }
+
+    /** Millibuckets line {@code line} alone still needs out of the bays: its share of {@link #owedFluid}. */
+    public long owedBy(UUID line) {
+        return owedBy.getOrDefault(Objects.requireNonNull(line, "line"), 0L);
     }
 
     /**

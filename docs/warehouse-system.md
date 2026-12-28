@@ -8328,6 +8328,58 @@ funnel, no Item Drain, no way back for an empty bucket.
 * **Unchanged.** Terminal fluid orders (§3.9.6), the Ender Recipe Selector (`FLUID_FAR`) and the Stock Keeper (fluid
   patterns are still not restocked automatically) work as before; a tank crane never refills a bay.
 
+#### 3.13.2 Fluid in and out without a bucket: Fluid Intake and Fluid Output ([issue #77](https://github.com/Richie1710/create-wareworks/issues/77), M43, ADR-094)
+
+Two stations of their own in the rack wall, facing the aisle like an input and an output, with the half arm stroke of
+an output. Their kinds (`FLUID_INPUT`, `FLUID_OUTPUT`) are unknown to every item planner; only cranes with a Crane
+Fluid Tank serve them. Neither has an item capability. Every face but the aisle connects to pipes.
+
+* **Fluid Intake** (`content.station.FluidIntakeBlockEntity`). A buffer of 4000 mB, one fluid at a time, filled only
+  from outside. Another fluid is refused while the buffer is not empty and waits in its pipe; an empty buffer forgets
+  its fluid. Only a fluid whose bucket names it back exactly is taken (`FluidContainers#roundTripsThroughBucket`):
+  `create:tea` (no bucket) and a fluid with data components are refused, and the goggles say "Refused at the pipe: <fluid>
+  has no bucket".
+  * **Collect trips** (`TANK_COLLECT`) are planned for a tank crane the planner left without a job, after requests,
+    supplies and output deliveries, so an endless pipe never holds a crane. An intake with a collect already on its
+    way is skipped. The trip's ceiling is `min(4000, the tank's room, the bay's room net of what other cranes bring,
+    the keeper headroom for the fluid)`; at the pump the crane takes everything present up to it, so what flowed in
+    meanwhile comes along and the rest is the next trip. A buffer refilled with another fluid before the crane arrives
+    gives nothing (a zero pick, no mixing).
+  * **The bay** is chosen as for a tank return (§3.13.1): a bay of the fluid or an empty bay that takes it, by room,
+    priority and dedication. With none, or with a Stock Keeper's maximum reached (counting the fluid cranes are
+    bringing), the intake waits, says why in its goggles (warehouse full, at its maximum, no crane with a fluid tank)
+    and is asked again after 100 ticks or as soon as its content changes. These reasons are the station's own; they
+    never back off the aisle's item work.
+  * Breaking the intake loses its buffer with one `INFO` log line naming fluid and mB. A crane on its way aborts.
+* **Fluid Output** (`content.station.FluidOutputBlockEntity`). A Create fluid filter (a bucket or another filled
+  container), an **amount per pulse** of 1 to 4000 mB (default 1000), a **released tank** of 4000 mB that pipes can
+  only drain, and an optional **stock tank** of 4000 mB.
+  * **Amount.** Holding use on the small box above the filter opens Create's value board: rows "×1 mB" (1 to 40),
+    "×25 mB" (25 to 1000) and "×100 mB" (100 to 4000), 40 columns each. Both boxes sit on every face but the bottom
+    and the aisle; a Crane Fluid Tank or a wrench in hand passes them by.
+  * **Pulses.** Each rising redstone edge adds the amount to the output's pending millibuckets, at most
+    `maxOpenRequestsPerOutput × amount`; a pulse already counted is kept when the amount or the config changes later.
+    A tank crane pours bay fluid into the released tank (`TANK_DELIVER`), each trip
+    `min(4000, the released tank's room net of inbound, pending minus in flight, the bay's fluid)`. A full released
+    tank makes the crane wait (`WAITING_FOR_TARGET`) while the player drains it. Its goggles show "Ordered: <mB>, on
+    its way: <mB>", "Ready for pipes: ..." and a wait reason (not in stock, output full, no crane with a fluid tank).
+  * **Stock.** A Crane Fluid Tank right-clicked onto the output becomes its stock tank (a filled one must hold the
+    filter fluid, or sets the filter when none is set). The crane keeps it full of the filter fluid at the lowest
+    priority, and a pulse is served from it at once, inside the block; when the player drains the released tank while
+    pulses wait, more moves across. A wrench takes the tank out with its stock, breaking drops it with its stock, and
+    a schematic carries no tank.
+  * **Promises.** The output's pending millibuckets are a line in `PourLedger` (id = the output's saved `DemandId`),
+    so a terminal fill, a production tank line and an output never promise the same millibucket twice; the keeper's
+    reserve holds them back; two outputs of one fluid share in member order. The stock refill owes nothing and takes
+    only what is left.
+  * **Filter change.** The pending pulses are dropped and the output gets a new `DemandId`; a crane carrying the old
+    fluid is rerouted into a bay; what is left of the old fluid in the released and stock tanks goes back by
+    `TANK_RECLAIM` (no keeper maximum holds it), and only then does the new fluid come. The same holds for a cleared
+    filter, a stock tank taken out and a broken output. Breaking the output loses its released tank with one `INFO`
+    line; the stock leaves inside the dropped tank.
+* **Unchanged.** Cranes without a tank never see these stations; a pipe on a bay's back is still exempt from keeper
+  maxima; the bucket route, station pours and terminal fills work as before.
+
 ### 3.14 List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59), M40, ADR-091)
 
 A block of its own (`content.listdesk.ListDeskBlock`, `ListDeskBlockEntity`) that writes a list of items and amounts

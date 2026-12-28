@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fluid Intake and Fluid Output: fluid in and out of the warehouse without a bucket
+  ([issue #77](https://github.com/Richie1710/create-wareworks/issues/77)).** Two new stations for the rack wall, served
+  by cranes with a Crane Fluid Tank. Pipe any fluid that has a bucket into a **Fluid Intake** (4000 mB, one fluid at a
+  time; another fluid waits in its pipe until the intake is empty) and a tank crane pumps out everything that is there
+  and pours it into a Fluid Bay of that fluid. A **Fluid Output** takes a bucket or another filled container as its
+  filter and an amount per pulse (1 to 4000 mB, 1000 at first, set on Create's value board by holding use on the small
+  box); each redstone pulse orders that amount, a tank crane pours it in, and your pump draws it off on any face but the
+  aisle. Pulses add up to `maxOpenRequestsPerOutput` and survive a save. A Crane Fluid Tank right-clicked onto an
+  output keeps a 4000 mB stock of the filter fluid, so a pulse is served at once; a Wrench takes it out with its fluid.
+  Changing the filter drops the waiting pulses, and the crane takes the old fluid back into storage before the new one
+  comes. Terminal fluid orders, production tank lines and outputs never promise the same fluid twice, a Stock Keeper's
+  maximum holds an intake back and its reserve holds an output back. Goggles say what each station holds and why it
+  waits; a crane collecting says "Taking in". Breaking an intake or an output loses its buffer or ready fluid (logged);
+  a fitted tank drops with its stock. Recipes: Fluid Tank over Copper Casing (intake); Copper Casing over a Fluid Tank
+  between two brass nuggets (output). Two Ponder scenes, tooltips and English, German and Spanish texts.
+
 ## [0.31.3-beta] - 2026-12-28
 
 ### Fixed

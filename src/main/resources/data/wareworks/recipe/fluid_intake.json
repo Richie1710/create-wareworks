@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "C": { "item": "create:copper_casing" },
+    "T": { "item": "create:fluid_tank" }
+  },
+  "pattern": [
+    "T",
+    "C"
+  ],
+  "result": { "count": 1, "id": "wareworks:fluid_intake" }
+}

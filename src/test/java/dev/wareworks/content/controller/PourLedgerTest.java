@@ -126,4 +126,76 @@ class PourLedgerTest {
                 "poured");
         assertEquals(Set.of(), PourLedger.of(lines, List.of()).inboundFluids(STATION), "a line alone claims nothing");
     }
+
+    private static final String OUTPUT = "output";
+    private static final UUID DEMAND = new UUID(0L, 4L);
+
+    private static PourLedger.Line<String, String, String> outputLine(int remainingMb) {
+        return new PourLedger.Line<>(DEMAND, WATER_BUCKET, WATER, OUTPUT, remainingMb);
+    }
+
+    private static TransportJob<String, String> deliver(String bay, int mb) {
+        return TransportJob.tankDeliver(UUID.randomUUID(), bay, OUTPUT, WATER_BUCKET, mb, DEMAND);
+    }
+
+    /** A delivery to a fluid output (issue #77) is booked exactly like a pour to a station. */
+    @Test
+    void deliverTripsCountLikePours() {
+        TransportJob<String, String> planned = deliver(BAY, 600);
+        PourLedger<String, String, String> before = PourLedger.of(List.of(outputLine(1000)), List.of(planned));
+        assertEquals(600L, before.reservedAtBay(BAY), "reserved at the bay before the pump");
+        assertEquals(600L, before.inboundAt(OUTPUT, WATER), "inbound to the output");
+        assertEquals(600L, before.inFlight(DEMAND));
+        assertEquals(1000L, before.owedFluid(WATER), "nothing in a tank yet");
+        PourLedger<String, String, String> after = PourLedger.of(List.of(outputLine(1000)),
+                List.of(planned.withPicked(600)));
+        assertEquals(0L, after.reservedAtBay(BAY));
+        assertEquals(600L, after.inboundAt(OUTPUT, WATER));
+        assertEquals(600L, after.inFlight(DEMAND));
+        assertEquals(400L, after.owedFluid(WATER), "the bays still owe what no tank holds");
+    }
+
+    /** An output whose chunk is unloaded has no line, but its planned delivery still holds its bay fluid. */
+    @Test
+    void unpickedDeliverWithoutALineStillReservesItsBay() {
+        PourLedger<String, String, String> ledger = PourLedger.of(List.of(), List.of(deliver(BAY, 700)));
+        assertEquals(700L, ledger.reservedAtBay(BAY));
+        assertEquals(0L, ledger.inFlight(DEMAND), "no line: nothing in flight");
+        assertEquals(0L, ledger.inboundAt(OUTPUT, WATER), "no line: nothing inbound");
+        PourLedger<String, String, String> picked = PourLedger.of(List.of(), List.of(deliver(BAY, 700).withPicked(700)));
+        assertEquals(0L, picked.reservedAtBay(BAY), "pumped: the bay no longer holds it");
+        PourLedger<String, String, String> pour = PourLedger.of(List.of(),
+                List.of(pour(WATER_LINE, BAY, WATER_BUCKET, 500)));
+        assertEquals(0L, pour.reservedAtBay(BAY), "a pour without its line stays skipped, as before");
+    }
+
+    @Test
+    void collectAndReclaimTripsAreIgnored() {
+        PourLedger<String, String, String> ledger = PourLedger.of(List.of(outputLine(1000)),
+                List.of(TransportJob.tankCollect(UUID.randomUUID(), "intake", BAY, WATER_BUCKET, 2000),
+                        TransportJob.tankReclaim(UUID.randomUUID(), OUTPUT, BAY, WATER_BUCKET, 2000)));
+        assertEquals(0L, ledger.reservedAtBay(BAY));
+        assertEquals(0L, ledger.inboundAt(OUTPUT, WATER));
+        assertEquals(0L, ledger.inFlight(DEMAND));
+        assertEquals(1000L, ledger.owedFluid(WATER));
+    }
+
+    /** Each line's own share (issue #77): what its picked trips hold and what it alone still owes the bays. */
+    @Test
+    void heldAndOwedArePerLine() {
+        PourLedger<String, String, String> ledger = PourLedger.of(List.of(outputLine(1000), waterLine(600)),
+                List.of(deliver(BAY, 600).withPicked(600), deliver(BAY, 300),
+                        pour(WATER_LINE, BAY, WATER_BUCKET, 200)));
+        assertEquals(600L, ledger.heldFor(DEMAND), "only the picked delivery is held");
+        assertEquals(400L, ledger.owedBy(DEMAND), "1000 less the 600 held");
+        assertEquals(0L, ledger.heldFor(WATER_LINE), "the pour has not pumped");
+        assertEquals(600L, ledger.owedBy(WATER_LINE));
+        assertEquals(1000L, ledger.owedFluid(WATER), "the two shares together");
+        PourLedger<String, String, String> idle = PourLedger.of(List.of(outputLine(0)),
+                List.of(deliver(BAY, 500).withPicked(500)));
+        assertEquals(500L, idle.inFlight(DEMAND), "a line of 0 still counts its trips (a stock refill)");
+        assertEquals(500L, idle.heldFor(DEMAND));
+        assertEquals(0L, idle.owedBy(DEMAND), "and owes nothing");
+        assertEquals(0L, idle.owedFluid(WATER));
+    }
 }

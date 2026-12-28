@@ -27,7 +27,11 @@ public enum RackProbe {
     /** An aligned warehouse home point ({@code docs/stacker-crane.md} §4.7, M21). */
     HOME(LocationKind.HOME),
     /** An aligned warehouse optimizer (issue #46, ADR-079). */
-    OPTIMIZER(LocationKind.OPTIMIZER);
+    OPTIMIZER(LocationKind.OPTIMIZER),
+    /** An aligned fluid intake (issue #77, ADR-094). */
+    FLUID_INPUT(LocationKind.FLUID_INPUT),
+    /** An aligned fluid output (issue #77, ADR-094). */
+    FLUID_OUTPUT(LocationKind.FLUID_OUTPUT);
 
     private final LocationKind kind;
 
@@ -50,6 +54,8 @@ public enum RackProbe {
             case KEEPER -> KEEPER;
             case HOME -> HOME;
             case OPTIMIZER -> OPTIMIZER;
+            case FLUID_INPUT -> FLUID_INPUT;
+            case FLUID_OUTPUT -> FLUID_OUTPUT;
         };
     }
 }

@@ -1,6 +1,7 @@
 package dev.wareworks.registry;
 
 import com.simibubi.create.content.kinetics.base.ShaftRenderer;
+import com.simibubi.create.foundation.blockEntity.renderer.SmartBlockEntityRenderer;
 import com.simibubi.create.content.kinetics.base.SingleAxisRotatingVisual;
 import com.simibubi.create.foundation.data.CreateRegistrate;
 import com.tterrag.registrate.util.entry.BlockEntityEntry;
@@ -21,6 +22,8 @@ import dev.wareworks.content.listdesk.ListDeskBlockEntity;
 import dev.wareworks.content.requester.SchematicannonRequesterBlockEntity;
 import dev.wareworks.content.station.WarehouseCrafterFeederBlockEntity;
 import dev.wareworks.content.station.WarehouseHomePointBlockEntity;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
@@ -143,6 +146,22 @@ public final class WareworksBlockEntityTypes {
             .blockEntity("warehouse_output", WarehouseOutputBlockEntity::new)
             .validBlocks(WareworksBlocks.WAREHOUSE_OUTPUT)
             .renderer(() -> WarehouseOutputRenderer::new)
+            .register();
+
+    /** Fluid intake (issue #77): no renderer (static block model); fluid capability only, fill-only on the pipe faces. */
+    public static final BlockEntityEntry<FluidIntakeBlockEntity> FLUID_INTAKE = REGISTRATE
+            .blockEntity("fluid_intake", FluidIntakeBlockEntity::new)
+            .validBlocks(WareworksBlocks.FLUID_INTAKE)
+            .register();
+
+    /**
+     * Fluid output (issue #77): Create's plain {@code SmartBlockEntityRenderer}, which draws the filter item and the
+     * amount on their value boxes; fluid capability only, drain-only on the pipe faces and only from the released tank.
+     */
+    public static final BlockEntityEntry<FluidOutputBlockEntity> FLUID_OUTPUT = REGISTRATE
+            .blockEntity("fluid_output", FluidOutputBlockEntity::new)
+            .validBlocks(WareworksBlocks.FLUID_OUTPUT)
+            .renderer(() -> SmartBlockEntityRenderer::new)
             .register();
 
     /**

@@ -5,6 +5,8 @@ import java.util.function.Consumer;
 
 import dev.wareworks.compat.computercraft.ComputerCraftCompat;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
@@ -61,6 +63,14 @@ import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
  * follows {@code core.production.StationTankFaces}, seen from the aisle; the station invalidates its capabilities when
  * it is rotated, since its views are per face.
  * <p>
+ * <b>The fluid intake registers a fluid handler and no item handler at all</b> (issue #77, ADR-094): its buffer's
+ * <b>fill-only</b> view on every face but the aisle, a read-only view for a {@code null} query (so a fluid census sees
+ * it and nothing drains it) and nothing at the aisle. It invalidates its capabilities when it is rotated.
+ * <p>
+ * <b>The fluid output registers a fluid handler and no item handler either</b> (issue #77): its released tank's
+ * <b>drain-only</b> view on every face but the aisle (a pipe never reaches the stock tank), a read-only view over the
+ * released and the stock tank for a {@code null} query, and nothing at the aisle.
+ * <p>
  * <b>The stacker crane dock registers a read-only fluid handler for a {@code null} query only</b> (issue #70,
  * ADR-093), while a Crane Fluid Tank is fitted: a fluid census sees the crane's tank through it, and no pipe ever does,
  * because a pipe asks with a real face. It fills nothing and drains nothing; only the crane moves its fluid.
@@ -82,6 +92,8 @@ public final class WareworksCapabilities {
             WarehouseOutputBlockEntity::registerCapabilities,
             WarehouseTerminalBlockEntity::registerCapabilities,
             WarehouseProductionBlockEntity::registerCapabilities,
+            FluidIntakeBlockEntity::registerCapabilities,
+            FluidOutputBlockEntity::registerCapabilities,
             RackBayBlockEntity::registerCapabilities,
             FluidBayBlockEntity::registerCapabilities,
             StackerCraneBlockEntity::registerCapabilities,

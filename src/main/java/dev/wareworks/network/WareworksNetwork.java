@@ -274,8 +274,13 @@ public final class WareworksNetwork {
      * with a new data component ({@code wareworks:crane_tank_content}) that an older client does not know, the dock's
      * {@code Upgrades} list may hold a tank beside the beacon, and its client packet may carry the tank's fluid
      * ({@code CraneTank}).
+     * <p>
+     * <b>{@code "36"} is the fluid intake and fluid output</b> (issue #77, ADR-094): new blocks
+     * ({@code wareworks:fluid_intake}, {@code wareworks:fluid_output}) that an older client does not know, whose client
+     * packets carry new tags (the intake's {@code IntakeTank} and {@code FluidGoggleSummary}), and three new crane job
+     * types an older build drops.
      */
-    public static final String VERSION = "35";
+    public static final String VERSION = "36";
 
     private WareworksNetwork() {
     }

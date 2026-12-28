@@ -33,6 +33,8 @@ class LangConsistencyTest {
     private static final Path GENERATED_EN_US = Path.of("src/generated/resources/assets/wareworks/lang/en_us.json");
     private static final Path HAND_WRITTEN_DE_DE = Path.of("src/main/resources/assets/wareworks/lang/de_de.json");
     private static final Path HAND_WRITTEN_EN_US = Path.of("src/main/resources/assets/wareworks/lang/en_us.json");
+    /** Spanish is hand-written as well (issue #77 made its completeness a checked rule rather than a habit). */
+    private static final Path HAND_WRITTEN_ES_ES = Path.of("src/main/resources/assets/wareworks/lang/es_es.json");
 
     private static final Pattern STRING = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"");
     /**
@@ -106,6 +108,29 @@ class LangConsistencyTest {
 
         assertTrue(missing.isEmpty(), "de_de.json lacks translations for " + missing);
         assertTrue(stale.isEmpty(), "de_de.json has keys that are not generated for en_us: " + stale);
+    }
+
+    /** Spanish covers exactly the generated keys too, so a new key cannot ship untranslated in one language only. */
+    @Test
+    void spanishCoversExactlyTheGeneratedKeys() throws IOException {
+        Map<String, String> english = readFlatJson(GENERATED_EN_US);
+        Map<String, String> spanish = readFlatJson(HAND_WRITTEN_ES_ES);
+        Set<String> missing = new TreeSet<>(english.keySet());
+        missing.removeAll(spanish.keySet());
+        Set<String> stale = new TreeSet<>(spanish.keySet());
+        stale.removeAll(english.keySet());
+        assertTrue(missing.isEmpty(), "es_es.json lacks translations for " + missing);
+        assertTrue(stale.isEmpty(), "es_es.json has keys that are not generated for en_us: " + stale);
+    }
+
+    @Test
+    void spanishPlaceholdersMatch() throws IOException {
+        Map<String, String> english = readFlatJson(GENERATED_EN_US);
+        Map<String, String> spanish = readFlatJson(HAND_WRITTEN_ES_ES);
+        english.forEach((key, value) -> {
+            if (spanish.containsKey(key))
+                assertEquals(placeholders(value), placeholders(spanish.get(key)), "placeholders of " + key + " (es_es)");
+        });
     }
 
     @Test
@@ -183,7 +208,8 @@ class LangConsistencyTest {
      */
     @Test
     void everyPercentSignIsAFormatMinecraftAccepts() throws IOException {
-        for (Map.Entry<String, Path> lang : Map.of("en_us", GENERATED_EN_US, "de_de", HAND_WRITTEN_DE_DE).entrySet()) {
+        for (Map.Entry<String, Path> lang : Map.of("en_us", GENERATED_EN_US, "de_de", HAND_WRITTEN_DE_DE, "es_es",
+                HAND_WRITTEN_ES_ES).entrySet()) {
             Map<String, String> texts = readFlatJson(lang.getValue());
             assertFalse(texts.isEmpty(), lang.getKey() + " was not parsed");
             texts.forEach((key, value) -> {

@@ -611,4 +611,21 @@ class ReservationLedgerTest {
         ledger.track(picked.plusDelivered(28));
         assertTrue(ledger.isEmpty(), "put down: nothing is held for it any more");
     }
+
+    /** The tank trips of issue #77 reserve no items either, planned or picked. */
+    @Test
+    void tankJobsReserveNoItems() {
+        List<TransportJob<String, String>> jobs = List.of(
+                TransportJob.tankCollect(JOB1, "intake", "bay", "water_bucket", 2000),
+                TransportJob.tankDeliver(JOB2, "bay", "output", "water_bucket", 1000, REQ1),
+                TransportJob.tankReclaim(JOB3, "output", "bay", "water_bucket", 4000));
+        for (TransportJob<String, String> job : jobs) {
+            assertEquals(List.of(), ReservationLedger.reservationsFor(job), job.type() + " planned");
+            assertEquals(List.of(), ReservationLedger.reservationsFor(job.withPicked(500)), job.type() + " picked");
+            ledger.track(job);
+            ledger.track(job.withPicked(500));
+        }
+        assertTrue(ledger.isEmpty());
+        assertEquals(0, ledger.committedToRequest(REQ1));
+    }
 }

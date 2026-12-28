@@ -291,6 +291,40 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_WAREHOUSE_OUTPUT), "Warehouse Output:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_WAREHOUSE_TERMINAL), "Warehouse Terminal:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_WAREHOUSE_PRODUCTION), "Warehouse Production:");
+        // Issue #77: the fluid intake's goggles.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_INTAKE), "Fluid Intake:");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_BUFFER), "Buffer: %1$s %2$s / %3$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_BUFFER_EMPTY), "Buffer: empty");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_INTAKE_NO_BUCKET),
+                "Refused at the pipe: %1$s has no bucket");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_STATION_WAITING), "Waiting: %1$s");
+        // Issue #77: the fluid output's goggles and its amount box.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT), "Fluid Output:");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_AMOUNT), "Per pulse: %1$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_PENDING),
+                "Ordered: %1$s mB, on its way: %2$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_RELEASED),
+                "Ready for pipes: %1$s %2$s / %3$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_NO_FILTER),
+                "Set a fluid filter: a bucket or another filled container");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_NO_STOCK),
+                "No stock tank: every pulse sends the crane");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_STOCK), "Stock tank: %1$s %2$s / %3$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_STOCK_EMPTY), "Stock tank: empty, %1$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_RECLAIMING),
+                "Taking %1$s back before %2$s comes");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_RECLAIMING_UNFILTERED),
+                "Taking %1$s back into storage");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_TANK_ALREADY_FITTED),
+                "This output already has a stock tank");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_TANK_WRONG_FLUID),
+                "The tank holds %1$s; the filter asks for %2$s");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_TANK_UNUSABLE),
+                "No bucket holds %1$s, so this output cannot ask for it");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT), "Amount per pulse");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_ONES), "\u00d71 mB");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_QUARTERS), "\u00d725 mB");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_HUNDREDS), "\u00d7100 mB");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_PATTERNS), "Patterns: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_NO_PATTERNS), "No patterns set");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_ORDERS), "Production orders: %1$s");
@@ -777,6 +811,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_FILL), "Filling %1$s x%2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_RELOCATE), "Relocating %1$s x%2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_POUR), "Pouring %1$s %2$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_JOB_TAKE_IN), "Taking in %1$s %2$s mB");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_ROUTE), "From %1$s to %2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_HOLDING), "Holding:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_CRANE_HEAD_EMPTY), "Grabber empty");
@@ -1580,6 +1615,28 @@ public final class WareworksLangGen {
         tooltip(lang, "block.wareworks.warehouse_output",
                 "Hands out _items_ on a _redstone_ signal or takes the warehouse's _overflow_. Works with _funnels_ "
                         + "and _Mechanical Arms_.");
+
+        // Issue #77: the fluid intake, the fluid counterpart of the warehouse input.
+        tooltip(lang, "block.wareworks.fluid_intake",
+                "Where _fluid_ enters the warehouse without a bucket. Stands in the rack wall like an _input_.",
+                "When pumped into",
+                "Takes any fluid with a _bucket_ from a _pipe_ on any side but the aisle, up to _4000 mB_.",
+                "When a tank crane passes",
+                "A crane with a _Crane Fluid Tank_ pumps it empty into a _Fluid Bay_ of that fluid.",
+                "One fluid at a time",
+                "Another fluid waits in its _pipe_ until the intake is empty.");
+
+        // Issue #77: the fluid output, the fluid counterpart of the warehouse output.
+        tooltip(lang, "block.wareworks.fluid_output",
+                "Where _fluid_ leaves the warehouse without a bucket. Stands in the rack wall like an _output_.",
+                "When powered",
+                "Each _redstone pulse_ orders the set amount; a tank crane pours it in for a _pump_ to draw off.",
+                "Filter",
+                "A _bucket_ or another filled container names the fluid.",
+                "Amount",
+                "Hold use on the small box to set _1 to 4000 mB_ per pulse.",
+                "With a Crane Fluid Tank",
+                "Fitted in, it keeps a _stock_ of the fluid, so a pulse is served at once.");
 
         tooltip(lang, "block.wareworks.warehouse_terminal",
                 "Orders _items_ from the connected _warehouse_. Works with _funnels_ and _Mechanical Arms_.",

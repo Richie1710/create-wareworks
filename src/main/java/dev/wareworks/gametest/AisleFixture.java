@@ -21,6 +21,10 @@ import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.WarehouseRailBlock;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.FluidIntakeBlock;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
+import dev.wareworks.content.station.FluidOutputBlock;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseDeliveryStationBlockEntity;
 import dev.wareworks.content.station.WarehouseHomePointBlock;
 import dev.wareworks.content.station.WarehouseHomePointBlockEntity;
@@ -215,6 +219,18 @@ final class AisleFixture {
                 .setValue(WarehouseProductionBlock.FACING, relative.sideDirection(rack.side()).getOpposite()));
     }
 
+    /** An aligned fluid intake at {@code rack}: its opening looks into the aisle, like an input (issue #77). */
+    void fluidIntake(RackPosition rack) {
+        helper.setBlock(rackPos(rack), WareworksBlocks.FLUID_INTAKE.getDefaultState()
+                .setValue(FluidIntakeBlock.FACING, relative.sideDirection(rack.side()).getOpposite()));
+    }
+
+    /** An aligned fluid output at {@code rack}: its opening looks into the aisle, like an output (issue #77). */
+    void fluidOutput(RackPosition rack) {
+        helper.setBlock(rackPos(rack), WareworksBlocks.FLUID_OUTPUT.getDefaultState()
+                .setValue(FluidOutputBlock.FACING, relative.sideDirection(rack.side()).getOpposite()));
+    }
+
     /**
      * An aligned warehouse stock keeper at {@code rack}: its panel looks into the aisle, like an input or an output
      * ({@code docs/warehouse-system.md} §3.6). It holds the aisle's stock rules and no items at all.
@@ -332,6 +348,22 @@ final class AisleFixture {
                 absoluteRackPos(rack));
         if (be == null)
             helper.fail("missing warehouse production block entity", rackPos(rack));
+        return be;
+    }
+
+    FluidIntakeBlockEntity fluidIntakeAt(RackPosition rack) {
+        FluidIntakeBlockEntity be = WareworksBlockEntityTypes.FLUID_INTAKE.getNullable(helper.getLevel(),
+                absoluteRackPos(rack));
+        if (be == null)
+            helper.fail("missing fluid intake block entity", rackPos(rack));
+        return be;
+    }
+
+    FluidOutputBlockEntity fluidOutputAt(RackPosition rack) {
+        FluidOutputBlockEntity be = WareworksBlockEntityTypes.FLUID_OUTPUT.getNullable(helper.getLevel(),
+                absoluteRackPos(rack));
+        if (be == null)
+            helper.fail("missing fluid output block entity", rackPos(rack));
         return be;
     }
 

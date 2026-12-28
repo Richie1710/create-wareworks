@@ -69,8 +69,8 @@ public class CraneStatusDisplaySource extends DisplaySource {
      * the dock goggles' own words ({@link WareworksLang#craneJob}, issue #70).
      */
     public static MutableComponent jobLine(CraneJobSummary job) {
-        if (job.type() == JobType.POUR)
-            return WareworksLang.translateDirect(WareworksLang.GOGGLES_CRANE_JOB_POUR,
+        if (job.type().carriesFluid())
+            return WareworksLang.translateDirect(WareworksLang.tankJobKey(job.type()),
                     WareworksLang.craneJobName(job.type(), job.item()), WareworksLang.number(job.amount()));
         return WareworksLang.translateDirect(WareworksLang.DISPLAY_CRANE_LINE_JOB, job.item().getDescription(),
                 WareworksLang.number(job.amount()));
@@ -166,9 +166,11 @@ public class CraneStatusDisplaySource extends DisplaySource {
             // A fluid request on its way (M31, issue #21): neither storing nor retrieving, so it says what it does.
             case FILL -> WareworksLang.DISPLAY_CRANE_FILLING;
             // Fluid in the crane's tank on its way to a production station (issue #70).
-            case POUR -> WareworksLang.DISPLAY_CRANE_POURING;
+            case POUR, TANK_DELIVER -> WareworksLang.DISPLAY_CRANE_POURING;
             // Stock a Warehouse Optimizer moves up to a better place (issue #46): it stays in the warehouse.
             case RELOCATE -> WareworksLang.DISPLAY_CRANE_RELOCATING;
+            // Fluid taken in at a fluid intake or back from a fluid output (issue #77): fetched into the warehouse.
+            case TANK_COLLECT, TANK_RECLAIM -> WareworksLang.DISPLAY_CRANE_COLLECTING;
         };
     }
 
