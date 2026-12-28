@@ -11,6 +11,7 @@ import dev.wareworks.client.ponder.scenes.CraneTankScenes;
 import dev.wareworks.client.ponder.scenes.CrafterFeederScenes;
 import dev.wareworks.client.ponder.scenes.FluidBayScenes;
 import dev.wareworks.client.ponder.scenes.FluidPatternScenes;
+import dev.wareworks.client.ponder.scenes.FluidStationScenes;
 import dev.wareworks.client.ponder.scenes.HandTruckScenes;
 import dev.wareworks.client.ponder.scenes.ListDeskScenes;
 import dev.wareworks.client.ponder.scenes.NetworkScenes;
@@ -76,6 +77,9 @@ import net.minecraft.resources.ResourceLocation;
  *   <tr><td>crane_door_sill, crane_door</td><td>crane_door/overview</td></tr>
  *   <tr><td>list_desk</td><td>list_desk/overview</td></tr>
  *   <tr><td>crane_beacon</td><td>crane_beacon/lights</td></tr>
+ *   <tr><td>crane_fluid_tank</td><td>crane_fluid_tank/tank</td></tr>
+ *   <tr><td>fluid_intake</td><td>fluid_intake/overview</td></tr>
+ *   <tr><td>fluid_output</td><td>fluid_output/overview</td></tr>
  * </table>
  */
 public final class WareworksPonderScenes {
@@ -301,6 +305,16 @@ public final class WareworksPonderScenes {
         // short layout first and needs no second scene, and the crane's own scenes stay as they were.
         scenes.forComponents(WareworksItems.CRANE_FLUID_TANK)
                 .addStoryBoard("crane_fluid_tank/tank", CraneTankScenes::tank,
+                        WareworksPonderTags.WAREHOUSE, AllCreatePonderTags.FLUIDS);
+
+        // The two fluid stations (issue #77, ADR-094), registered last so no scene of any other block moves (ADR-016).
+        // Each belongs to its own block alone: the Crane Fluid Tank's scene already shows the tank, and each station's
+        // story (the pipe in, the pulse out) is its own.
+        scenes.forComponents(WareworksBlocks.FLUID_INTAKE)
+                .addStoryBoard("fluid_intake/overview", FluidStationScenes::intake,
+                        WareworksPonderTags.WAREHOUSE, AllCreatePonderTags.FLUIDS);
+        scenes.forComponents(WareworksBlocks.FLUID_OUTPUT)
+                .addStoryBoard("fluid_output/overview", FluidStationScenes::output,
                         WareworksPonderTags.WAREHOUSE, AllCreatePonderTags.FLUIDS);
     }
 }

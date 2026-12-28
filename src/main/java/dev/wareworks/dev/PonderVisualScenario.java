@@ -107,6 +107,9 @@ public final class PonderVisualScenario implements VisualScenario {
             // third direction, which the production station shows as well, and M26 the package door. M27 (issue #18,
             // second half) adds ordering to a door, which the terminal shows as well.
             new Subject("output", WareworksBlocks.WAREHOUSE_OUTPUT, 6),
+            // Issue #77: the two fluid stations, each with its one scene of its own.
+            new Subject("fluid-intake", WareworksBlocks.FLUID_INTAKE, 1),
+            new Subject("fluid-output", WareworksBlocks.FLUID_OUTPUT, 1),
             // M20 (issue #4) adds the chain, which both of these blocks show: the plan is made by a click at a
             // terminal and run at the stations.
             // M30 (issue #21) adds the fluid bay scene to the terminal as well: a player holding a stocked

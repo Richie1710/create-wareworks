@@ -53,6 +53,9 @@ public final class WareworksPonderTags {
                 .add(WareworksBlocks.WAREHOUSE_INTERFACE)
                 .add(WareworksBlocks.WAREHOUSE_INPUT)
                 .add(WareworksBlocks.WAREHOUSE_OUTPUT)
+                // The two fluid stations (issue #77) stand beside the item ports they mirror.
+                .add(WareworksBlocks.FLUID_INTAKE)
+                .add(WareworksBlocks.FLUID_OUTPUT)
                 .add(WareworksBlocks.WAREHOUSE_TERMINAL)
                 .add(WareworksBlocks.WAREHOUSE_PRODUCTION)
                 // The Crafter Feeder is the production station's machine (issue #34), so it stands beside it.
@@ -78,7 +81,10 @@ public final class WareworksPonderTags {
                 .add(WareworksBlocks.FLUID_BAY_COPPER)
                 .add(WareworksBlocks.FLUID_BAY_BRASS)
                 // The Crane Fluid Tank (issue #70) carries fluid from a bay to a station, where Create's pumps take it.
-                .add(WareworksItems.CRANE_FLUID_TANK);
+                .add(WareworksItems.CRANE_FLUID_TANK)
+                // The fluid stations (issue #77) are where Create's pipes and pumps meet the warehouse.
+                .add(WareworksBlocks.FLUID_INTAKE)
+                .add(WareworksBlocks.FLUID_OUTPUT);
 
         // The dock is a kinetic appliance: it consumes rotational force and its speed depends on the RPM.
         entries.addToTag(AllCreatePonderTags.KINETIC_APPLIANCES)

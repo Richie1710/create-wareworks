@@ -72,6 +72,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.Fluid;
@@ -91,7 +92,8 @@ import net.neoforged.neoforge.fluids.FluidStack;
  * <b>stopped</b> lamp burning, since issue #34 the Crafter Feeder in all six facings, each with the shaft axis a
  * placement gives it, since ADR-085 the Recipe Selector and the Ender Recipe Selector (each facing north, and every
  * facing of both models checked against the block's shape on the client), and since issue #45 the Schematicannon
- * Requester in all six facings with a Warehouse Remote standing in its cradle. The warehouse terminal is the one
+ * Requester in all six facings with a Warehouse Remote standing in its cradle, and since issue #77 the Fluid Intake and
+ * the Fluid Output after the ports (aisle openings to the front). The warehouse terminal is the one
  * exhibit whose front is <b>not</b> its aisle side: since ADR-022 a player stands at its screen and the crane loads it
  * through the opposite face, so the front camera sees the screen and the back camera sees the arm port.
  * <p>
@@ -125,7 +127,10 @@ public final class BlocksVisualScenario implements VisualScenario {
     private static final int SCREEN_TIMEOUT_TICKS = 100;
     /** Ticks with the screen open before the shot, so item icons and the background have rendered. */
     private static final int SCREEN_SETTLE_TICKS = 10;
-    /** A four-row chest: since the List Desk (issue #59) the twenty-eight items no longer fit three rows. */
+    /**
+     * A four-row chest: since the List Desk (issue #59) the twenty-eight items no longer fit three rows; since the two
+     * fluid stations (issue #77) it holds thirty-two.
+     */
     private static final int CHEST_SLOTS = 36;
     /** Rows of {@link #CHEST_SLOTS}. */
     private static final int CHEST_ROWS = 4;
@@ -411,6 +416,12 @@ public final class BlocksVisualScenario implements VisualScenario {
                         || !port.setPortRank(PortSettings.COLLECT_RANK))
                     throw new VisualTestException("the collecting port exhibit could not be configured at " + pos);
             }),
+            // The two fluid stations (issue #77) face the aisle like the ports, so their openings look at the front
+            // camera and the back camera sees the pipe side.
+            new Exhibit("fluid_intake", (level, pos) -> level.setBlockAndUpdate(pos, WareworksBlocks.FLUID_INTAKE
+                    .getDefaultState().setValue(HorizontalDirectionalBlock.FACING, Direction.SOUTH))),
+            new Exhibit("fluid_output", (level, pos) -> level.setBlockAndUpdate(pos, WareworksBlocks.FLUID_OUTPUT
+                    .getDefaultState().setValue(HorizontalDirectionalBlock.FACING, Direction.SOUTH))),
             // The terminal's FACING is its intake port, and its screen sits opposite (display = back, the default), so a
             // port towards -Z turns the screen towards the front camera: the side a player reads (ADR-022).
             new Exhibit(TERMINAL_LABEL, (level, pos) -> level.setBlockAndUpdate(pos, WareworksBlocks.WAREHOUSE_TERMINAL
@@ -1320,6 +1331,8 @@ public final class BlocksVisualScenario implements VisualScenario {
                 // The two fluid bays follow the item ones, weakest first (M30, issue #21).
                 WareworksBlocks.FLUID_BAY_COPPER.asItem(), WareworksBlocks.FLUID_BAY_BRASS.asItem(),
                 WareworksBlocks.WAREHOUSE_INPUT.asItem(), WareworksBlocks.WAREHOUSE_OUTPUT.asItem(),
+                // The two fluid stations right after the warehouse output (issue #77).
+                WareworksBlocks.FLUID_INTAKE.asItem(), WareworksBlocks.FLUID_OUTPUT.asItem(),
                 WareworksBlocks.WAREHOUSE_TERMINAL.asItem(), WareworksBlocks.WAREHOUSE_PRODUCTION.asItem(),
                 // The Crafter Feeder directly after the station whose machine it is (issue #34).
                 WareworksBlocks.WAREHOUSE_CRAFTER_FEEDER.asItem(),
