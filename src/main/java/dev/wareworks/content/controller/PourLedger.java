@@ -65,6 +65,8 @@ public final class PourLedger<K, F, L> {
     private final Map<L, Set<F>> inboundFluids = new HashMap<>();
     private final Map<UUID, Long> inFlight = new HashMap<>();
     private final Map<F, Long> owedFluid = new HashMap<>();
+    private final Map<UUID, Long> held = new HashMap<>();
+    private final Map<UUID, Long> owedBy = new HashMap<>();
 
     private PourLedger() {
     }
@@ -87,7 +89,7 @@ public final class PourLedger<K, F, L> {
             if (line != null)
                 byId.put(line.id(), line);
         }
-        Map<UUID, Long> held = new HashMap<>();
+        Map<UUID, Long> held = ledger.held;
         for (TransportJob<K, L> job : jobs) {
             if (job == null || job.requestId().isEmpty()
                     || job.type() != JobType.POUR && job.type() != JobType.TANK_DELIVER)
@@ -115,8 +117,10 @@ public final class PourLedger<K, F, L> {
         }
         for (Line<K, F, L> line : byId.values()) {
             long owed = Math.max(0L, line.remainingMb() - held.getOrDefault(line.id(), 0L));
-            if (owed > 0)
+            if (owed > 0) {
                 ledger.owedFluid.merge(line.fluid(), owed, Long::sum);
+                ledger.owedBy.merge(line.id(), owed, Long::sum);
+            }
         }
         return ledger;
     }
@@ -141,6 +145,19 @@ public final class PourLedger<K, F, L> {
     /** Millibuckets on their way to the station for tank line {@code line}: planned, or in a crane's tank. */
     public long inFlight(UUID line) {
         return inFlight.getOrDefault(Objects.requireNonNull(line, "line"), 0L);
+    }
+
+    /**
+     * Millibuckets the cranes' tanks hold for line {@code line} on their way to its station: pumped, not poured yet
+     * (issue #77). Part of {@link #inFlight}; it has left the bays, so the fluid index no longer counts it.
+     */
+    public long heldFor(UUID line) {
+        return held.getOrDefault(Objects.requireNonNull(line, "line"), 0L);
+    }
+
+    /** Millibuckets line {@code line} alone still needs out of the bays: its share of {@link #owedFluid}. */
+    public long owedBy(UUID line) {
+        return owedBy.getOrDefault(Objects.requireNonNull(line, "line"), 0L);
     }
 
     /**

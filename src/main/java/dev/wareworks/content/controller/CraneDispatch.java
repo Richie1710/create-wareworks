@@ -758,7 +758,7 @@ final class CraneDispatch {
 
     /** The filled bucket that names {@code fluid} in a crane job (ADR-093), or {@code null} when none round-trips. */
     @Nullable
-    private static ItemKey bucketKeyOf(FluidKey fluid) {
+    static ItemKey bucketKeyOf(FluidKey fluid) {
         net.minecraft.world.item.Item bucket = fluid.getFluid().getBucket();
         if (bucket == net.minecraft.world.item.Items.AIR)
             return null;
@@ -1309,7 +1309,7 @@ final class CraneDispatch {
      */
     private boolean hasWork(Level level, WarehouseLayout layout, List<RackPosition> collectSources) {
         if (controller.openRequestCount() > 0 || !controller.supplyNeeds().isEmpty()
-                || controller.hasPendingRelocation())
+                || controller.hasPendingRelocation() || !controller.fluidOutputNeeds().isEmpty())
             return true;
         for (LocationRecord input : controller.inputStations()) {
             BlockPos pos = layout.rackPos(input.position());
@@ -1326,8 +1326,20 @@ final class CraneDispatch {
      * places an overflow fills, and it re-arms the back-off itself when it is planned beside a full input.
      */
     private boolean hasBackoffWork() {
+        // A fluid output's delivery takes fluid out of storage (issue #77): a full warehouse must not hide it.
         return controller.openRequestCount() > 0 || !controller.supplyNeeds().isEmpty()
-                || controller.hasPendingRelocation();
+                || controller.hasPendingRelocation() || !controller.fluidOutputNeeds().isEmpty();
+    }
+
+    /** The production lines, then the fluid outputs' needs (issue #77): the planner's supply list. */
+    private List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> supplies() {
+        List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> production = controller.supplyNeeds();
+        List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> outputs = controller.fluidOutputNeeds();
+        if (outputs.isEmpty())
+            return production;
+        List<PlannerInput.SupplyNeed<ItemKey, RackPosition>> all = new ArrayList<>(production);
+        all.addAll(outputs);
+        return all;
     }
 
     private PlannerInput.Builder<ItemKey, RackPosition> input(Level level, WarehouseLayout layout,
@@ -1369,7 +1381,9 @@ final class CraneDispatch {
                 .carryLimit(InventoryGrabber::carryLimitFor)
                 .itemType(ItemKey::getItem)
                 .requests(openRequests(layout))
-                .supplies(controller.supplyNeeds())
+                // The fluid outputs' deliveries after the production lines, and their stock refills last of all (issue
+                // #77, ADR-094): the planner serves supply needs in list order.
+                .supplies(supplies())
                 .storageLocations(storageLocations())
                 .inputs(positions(controller.inputStations()))
                 .outputs(rerouteOutputs())

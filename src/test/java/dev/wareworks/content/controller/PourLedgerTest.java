@@ -179,4 +179,23 @@ class PourLedgerTest {
         assertEquals(0L, ledger.inFlight(DEMAND));
         assertEquals(1000L, ledger.owedFluid(WATER));
     }
+
+    /** Each line's own share (issue #77): what its picked trips hold and what it alone still owes the bays. */
+    @Test
+    void heldAndOwedArePerLine() {
+        PourLedger<String, String, String> ledger = PourLedger.of(List.of(outputLine(1000), waterLine(600)),
+                List.of(deliver(BAY, 600).withPicked(600), deliver(BAY, 300),
+                        pour(WATER_LINE, BAY, WATER_BUCKET, 200)));
+        assertEquals(600L, ledger.heldFor(DEMAND), "only the picked delivery is held");
+        assertEquals(400L, ledger.owedBy(DEMAND), "1000 less the 600 held");
+        assertEquals(0L, ledger.heldFor(WATER_LINE), "the pour has not pumped");
+        assertEquals(600L, ledger.owedBy(WATER_LINE));
+        assertEquals(1000L, ledger.owedFluid(WATER), "the two shares together");
+        PourLedger<String, String, String> idle = PourLedger.of(List.of(outputLine(0)),
+                List.of(deliver(BAY, 500).withPicked(500)));
+        assertEquals(500L, idle.inFlight(DEMAND), "a line of 0 still counts its trips (a stock refill)");
+        assertEquals(500L, idle.heldFor(DEMAND));
+        assertEquals(0L, idle.owedBy(DEMAND), "and owes nothing");
+        assertEquals(0L, idle.owedFluid(WATER));
+    }
 }

@@ -485,9 +485,14 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         super.onGoggleObserved();
     }
 
-    /** Why the output's pulses wait for a crane; the planning of Task 6 answers it. Empty for now. */
+    /**
+     * Why the output's pulses wait for a crane (issue #77): no crane with a tank, nothing in stock it may take, or no
+     * room for a pour. Worked out by the warehouse when asked; empty while nothing waits.
+     */
     protected Optional<NoJobReason> waitReason() {
-        return Optional.empty();
+        if (pendingMb == 0)
+            return Optional.empty();
+        return controller().flatMap(controller -> controller.outputWaitReasonAt(worldPosition));
     }
 
     @Override
