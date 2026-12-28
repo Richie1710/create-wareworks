@@ -106,6 +106,12 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     private boolean moving;
     /** The fluid the warehouse was last told the released tank holds: only a change notifies. */
     private Optional<FluidKey> notifiedFluid = Optional.empty();
+    /**
+     * The filter fluid the pulses and the demand id belong to. Create runs the filter callback on every accepted set,
+     * the same bucket clicked again or a clipboard paste of the same filter included; only a set that really changes
+     * this fluid drops the pulses ({@link #applyFilterFluid()}).
+     */
+    private Optional<FluidKey> appliedFilterFluid = Optional.empty();
     /** Server: what crane trips carry here as of the last goggle look; client: as synced. */
     private long inFlightMb;
     private FluidStationGoggleSummary fluidSummary = FluidStationGoggleSummary.NONE;
@@ -149,7 +155,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         amount = new FluidAmountBehaviour(this, FluidAmountValueBox.amount());
         behaviours.add(amount);
         filter = new FluidOutputFilterBehaviour(this, FluidAmountValueBox.filter());
-        filter.withCallback(stack -> onFilterChanged());
+        filter.withCallback(stack -> applyFilterFluid());
         behaviours.add(filter);
     }
 
@@ -368,11 +374,23 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     // --- the demand -----------------------------------------------------------------------------------------------
 
     /**
+     * The filter was set (by a click, a clipboard paste or a load): only a different fluid, a cleared filter included,
+     * counts as a filter change. Setting the same fluid again keeps the pulses and the demand.
+     */
+    private void applyFilterFluid() {
+        Optional<FluidKey> now = filterFluid();
+        boolean changed = !now.equals(appliedFilterFluid);
+        appliedFilterFluid = now;
+        if (changed)
+            onFilterChanged();
+    }
+
+    /**
      * Server: the filter changed or was cleared. The old pulses are dropped and the demand id renewed, so a crane
      * carrying the old fluid pours it back into a bay; old fluid in the tanks then waits for a reclaim (Task 7).
      */
     private void onFilterChanged() {
-        if (level == null || level.isClientSide)
+        if (level == null || level.isClientSide || isRemoved())
             return;
         pendingMb = 0;
         renewDemand();
@@ -546,8 +564,18 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         }
         // A tag that is no full save is a schematic print landing on an output that is already standing (isFullSave):
         // it carries only the filter and the amount, and must not empty the tanks, drop pulses or end the live demand.
-        if (!isFullSave(tag))
-            return;
+        if (isFullSave(tag))
+            readFullSave(tag, registries);
+        // Create's FilteringBehaviour#read sets the filter without its callback. On a standing output (a print or a
+        // data merge with another filter, or a print without one) that is a filter change all the same; on a chunk
+        // load or a fresh block entity the level is not set yet and the loaded filter is simply the applied one.
+        if (level instanceof ServerLevel && !isRemoved())
+            applyFilterFluid();
+        else
+            appliedFilterFluid = filterFluid();
+    }
+
+    private void readFullSave(CompoundTag tag, HolderLookup.Provider registries) {
         SingleFluidBuffer.loadInto(released, tag, RELEASED_TANK_TAG, registries);
         SingleFluidBuffer.loadInto(stock, tag, STOCK_TANK_TAG, registries);
         pendingMb = loadPending(tag.getInt(PENDING_TAG));

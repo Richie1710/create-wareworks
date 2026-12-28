@@ -344,6 +344,51 @@ public final class FluidOutputGameTests {
     }
 
     /**
+     * Create runs the filter callback on every accepted set. Clicking the same water bucket into the slot again (or
+     * pasting the same filter from a clipboard) is no filter change: the waiting pulses and the demand id stay, so no
+     * delivery under way is cancelled.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void sameFilterAgainKeepsPulses(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.onRedstoneChanged(true);
+        output.onRedstoneChanged(true);
+        helper.assertValueEqual(output.pendingMb(), 2000, "two buckets pending");
+        UUID demand = output.demandId();
+        helper.assertTrue(output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET)), "the set is accepted");
+        helper.assertValueEqual(output.pendingMb(), 2000, "the same filter again keeps the pulses");
+        helper.assertValueEqual(output.demandId(), demand, "and the demand id");
+        helper.assertTrue(output.filterBehaviour().setFilter(new ItemStack(Items.LAVA_BUCKET)), "lava is accepted");
+        helper.assertValueEqual(output.pendingMb(), 0, "another fluid drops the pulses");
+        helper.assertFalse(output.demandId().equals(demand), "and renews the demand id");
+        helper.succeed();
+    }
+
+    /**
+     * Create's {@code FilteringBehaviour#read} sets the filter without the callback. A print onto a standing output
+     * with the same filter keeps its pulses ({@code schematicPrintKeepsTheOutput}); a print without a filter clears it
+     * and counts as a filter change: the pulses for the old fluid are dropped and the demand id renewed.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void printWithoutAFilterDropsThePulses(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.onRedstoneChanged(true);
+        helper.assertValueEqual(output.pendingMb(), 1000, "one bucket pending");
+        UUID demand = output.demandId();
+        CompoundTag safe = new CompoundTag();
+        output.writeSafe(safe, registries);
+        safe.remove("Filter");
+        output.loadWithComponents(safe, registries);
+        helper.assertValueEqual(output.filterFluid(), Optional.empty(), "the print cleared the filter");
+        helper.assertValueEqual(output.pendingMb(), 0, "and dropped the pulses");
+        helper.assertFalse(output.demandId().equals(demand), "and renewed the demand id");
+        helper.succeed();
+    }
+
+    /**
      * A schematic print hands a standing output only the safe settings tag (filter and amount): its tanks, pending
      * pulses and demand id stay. {@code clearContent} then empties the tanks and the pending pulses.
      */
