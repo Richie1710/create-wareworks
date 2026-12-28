@@ -76,8 +76,10 @@ public final class CraneRosters {
             case SUPPLY -> CraneRoster.Activity.SUPPLYING;
             case COLLECT -> CraneRoster.Activity.COLLECTING;
             case FILL -> CraneRoster.Activity.FILLING;
-            case POUR -> CraneRoster.Activity.POURING;
+            case POUR, TANK_DELIVER -> CraneRoster.Activity.POURING;
             case RELOCATE -> CraneRoster.Activity.RELOCATING;
+            // Fluid taken in at a fluid intake or back from a fluid output on its way into a bay (issue #77).
+            case TANK_COLLECT, TANK_RECLAIM -> CraneRoster.Activity.COLLECTING;
         };
     }
 }

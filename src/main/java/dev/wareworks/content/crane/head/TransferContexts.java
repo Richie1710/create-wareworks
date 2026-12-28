@@ -167,6 +167,9 @@ public final class TransferContexts {
             // as a source or a target (M15, M21, issue #46): a crane that somehow asked for one is told the member is
             // not there, which is exactly true.
             case KEEPER, HOME, OPTIMIZER -> Resolution.MISSING;
+            // The fluid intake and the fluid output (issue #77) get their fluid context in the next step; until then no
+            // job of theirs exists, and a crane that asked for one is told the member is not there.
+            case FLUID_INPUT, FLUID_OUTPUT -> Resolution.MISSING;
         };
     }
 

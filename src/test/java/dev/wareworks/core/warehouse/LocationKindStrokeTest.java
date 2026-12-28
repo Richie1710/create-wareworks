@@ -39,4 +39,24 @@ class LocationKindStrokeTest {
         assertEquals(TravelTimeModel.FULL_EXTENSION, LocationKind.FULL_STROKE);
         assertEquals(CranePose.EXTENDED, LocationKind.FULL_STROKE);
     }
+
+    /** The fluid intake and the fluid output (issue #77) are solid stations like the production station. */
+    @Test
+    void fluidStationsTakeTheStationStroke() {
+        assertEquals(0.5, LocationKind.FLUID_INPUT.armStroke());
+        assertEquals(0.5, LocationKind.FLUID_OUTPUT.armStroke());
+        assertTrue(LocationKind.FLUID_INPUT.isStation());
+        assertTrue(LocationKind.FLUID_OUTPUT.isStation());
+    }
+
+    /** A crane delivers to a fluid output on somebody's behalf, never to a fluid intake (issue #77). */
+    @Test
+    void onlyTheOutputIsADeliveryTarget() {
+        assertTrue(LocationKind.FLUID_OUTPUT.isDeliveryTarget());
+        org.junit.jupiter.api.Assertions.assertFalse(LocationKind.FLUID_INPUT.isDeliveryTarget());
+        org.junit.jupiter.api.Assertions.assertFalse(LocationKind.FLUID_INPUT.facesAwayFromAisle());
+        org.junit.jupiter.api.Assertions.assertFalse(LocationKind.FLUID_OUTPUT.facesAwayFromAisle());
+        assertEquals(RackProbe.FLUID_INPUT, RackProbe.member(LocationKind.FLUID_INPUT));
+        assertEquals(RackProbe.FLUID_OUTPUT, RackProbe.member(LocationKind.FLUID_OUTPUT));
+    }
 }

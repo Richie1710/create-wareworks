@@ -50,10 +50,11 @@ public final class InboundFluid<F, L> {
             long amount = job.picked() ? job.heldAmount() : job.plannedAmount();
             if (amount <= 0L)
                 continue;
-            // A pour counts millibuckets already, every other job counts containers.
+            // A tank trip (a pour, or a collect, delivery or reclaim of issue #77) counts millibuckets already, every
+            // other job counts containers.
             contents.apply(job.key()).ifPresent(held -> result.inbound
                     .computeIfAbsent(job.target(), target -> new HashMap<>())
-                    .merge(held.fluid(), job.type() == JobType.POUR ? amount : amount * held.millibuckets(), Long::sum));
+                    .merge(held.fluid(), job.type().carriesFluid() ? amount : amount * held.millibuckets(), Long::sum));
         }
         return result;
     }

@@ -388,7 +388,8 @@ class TransportJobTest {
         assertThrows(NullPointerException.class, () -> TransportJob.pour(JOB, "bay", "station", "water_bucket", 750,
                 null));
         for (JobType type : JobType.values())
-            assertEquals(type == JobType.POUR, type.carriesFluid(), type + " carries fluid");
+            assertEquals(type == JobType.POUR || type.name().startsWith("TANK_"), type.carriesFluid(),
+                    type + " carries fluid (the pour and the tank trips of issue #77)");
     }
 
     /** Final review fix: fluid in a free crane's tank goes back into a bay on a trip that pumps nothing. */
@@ -405,5 +406,64 @@ class TransportJobTest {
         assertFalse(TransportJob.pour(JOB, "bay", "station", "water_bucket", 750, REQUEST).isTankReturn());
         assertFalse(TransportJob.pour(JOB, "bay", "station", "water_bucket", 750, REQUEST).withPicked(750)
                 .withTarget("bay-b", LocationKind.STORAGE).isTankReturn(), "a rerouted pour has pumped already");
+    }
+
+    /** An intake collect trip (issue #77) goes from a fluid intake into storage only and serves nobody. */
+    @Test
+    void tankCollectGoesFromAnIntakeIntoStorageOnly() {
+        TransportJob<String, String> collect = TransportJob.tankCollect(JOB, "intake", "bay", "water_bucket", 2500);
+        assertEquals(JobType.TANK_COLLECT, collect.type());
+        assertEquals(LocationKind.FLUID_INPUT, collect.sourceKind());
+        assertEquals(LocationKind.STORAGE, collect.targetKind());
+        assertEquals(2500, collect.plannedAmount());
+        assertTrue(collect.requestId().isEmpty());
+        assertFalse(collect.isTankReturn());
+        assertThrows(IllegalArgumentException.class, () -> collect.withTarget("port", LocationKind.OUTPUT));
+        assertThrows(IllegalArgumentException.class, () -> collect.withTarget("out", LocationKind.FLUID_OUTPUT));
+        assertThrows(IllegalArgumentException.class, () -> new TransportJob<>(JOB, JobType.TANK_COLLECT, "intake",
+                "bay", LocationKind.STORAGE, "water_bucket", 2500, Optional.of(REQUEST), false, 0, 0),
+                "a collect trip serves nobody");
+        assertEquals(1200, collect.withPicked(1200).heldAmount(), "a partial pick is allowed");
+    }
+
+    /** A delivery trip (issue #77) carries the output's demand id and may fall back into a bay. */
+    @Test
+    void tankDeliverCarriesTheDemandAndFallsBackToStorage() {
+        TransportJob<String, String> deliver = TransportJob.tankDeliver(JOB, "bay", "output", "water_bucket", 1000,
+                REQUEST);
+        assertEquals(JobType.TANK_DELIVER, deliver.type());
+        assertEquals(LocationKind.STORAGE, deliver.sourceKind());
+        assertEquals(LocationKind.FLUID_OUTPUT, deliver.targetKind());
+        assertEquals(Optional.of(REQUEST), deliver.requestId());
+        TransportJob<String, String> back = deliver.withPicked(1000).withTarget("other_bay", LocationKind.STORAGE);
+        assertEquals(LocationKind.STORAGE, back.targetKind());
+        assertEquals(Optional.of(REQUEST), back.requestId(), "a reroute keeps the request until it is detached");
+        assertThrows(IllegalArgumentException.class, () -> deliver.withTarget("port", LocationKind.OUTPUT));
+        assertThrows(NullPointerException.class,
+                () -> TransportJob.tankDeliver(JOB, "bay", "output", "water_bucket", 1000, null));
+        assertFalse(deliver.isTankReturn());
+    }
+
+    /** A reclaim trip (issue #77) takes fluid out of a fluid output and may only drop it into a bay. */
+    @Test
+    void tankReclaimLeavesAnOutputForStorage() {
+        TransportJob<String, String> reclaim = TransportJob.tankReclaim(JOB, "output", "bay", "lava_bucket", 4000);
+        assertEquals(JobType.TANK_RECLAIM, reclaim.type());
+        assertEquals(LocationKind.FLUID_OUTPUT, reclaim.sourceKind());
+        assertEquals(LocationKind.STORAGE, reclaim.targetKind());
+        assertTrue(reclaim.requestId().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> reclaim.withTarget("output", LocationKind.FLUID_OUTPUT));
+        assertFalse(reclaim.isTankReturn());
+    }
+
+    /** Only a POUR into a bay before its pump is a tank return; the tank trips of issue #77 never are. */
+    @Test
+    void onlyPourIsATankReturn() {
+        assertTrue(TransportJob.tankReturn(JOB, "bay", "lava_bucket", 750).isTankReturn());
+        assertFalse(TransportJob.pour(JOB, "bay", "station", "lava_bucket", 750, REQUEST).isTankReturn());
+        assertFalse(TransportJob.tankCollect(JOB, "intake", "bay", "lava_bucket", 750).isTankReturn());
+        assertFalse(TransportJob.tankReclaim(JOB, "output", "bay", "lava_bucket", 750).isTankReturn());
+        assertFalse(TransportJob.tankDeliver(JOB, "bay", "output", "lava_bucket", 750, REQUEST)
+                .withPicked(750).withTarget("bay", LocationKind.STORAGE).isTankReturn());
     }
 }

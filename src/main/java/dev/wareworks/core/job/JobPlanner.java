@@ -535,8 +535,9 @@ public final class JobPlanner<K, L> {
      */
     public Optional<RerouteTarget<L>> planReroute(PlannerInput<K, L> input, K key, int amount, JobType type,
             @Nullable L failedTarget) {
-        // A pour's fluid is never an item to put down somewhere (issue #70): planPourReroute is its only reroute.
-        if (type == JobType.POUR)
+        // A pour's fluid is never an item to put down somewhere (issue #70): planPourReroute is its only reroute. The
+        // same holds for every tank trip of issue #77.
+        if (type.carriesFluid())
             return Optional.empty();
         Optional<RerouteTarget<L>> keeping = planRerouteKeepingItem(input, key, amount, type, failedTarget);
         if (keeping.isPresent() || type == JobType.RELOCATE)
@@ -645,8 +646,8 @@ public final class JobPlanner<K, L> {
                     .or(() -> selectStation(input, inputsByRule(input, key, false), LocationKind.INPUT, key,
                             amount, failedTarget,
                             new Budget(input.liveSimulationBudget()), true).map(Selection::target));
-            // Fluid in a crane's tank is no item (issue #70): it goes back into a bay through planPourReroute only.
-            case POUR -> Optional.empty();
+            // Fluid in a crane's tank is no item (issue #70, #77): it goes back into a bay through planPourReroute only.
+            case POUR, TANK_COLLECT, TANK_DELIVER, TANK_RECLAIM -> Optional.empty();
         };
     }
 
@@ -676,7 +677,7 @@ public final class JobPlanner<K, L> {
                     input.craneY(), budget, true).map(Selection::target);
             case RETRIEVE, FILL -> selectStation(input, withoutPorts(input, input.outputs()), LocationKind.OUTPUT, key,
                     amount, failedTarget, budget, true).map(Selection::target);
-            case SUPPLY, COLLECT, RELOCATE, POUR -> Optional.empty();
+            case SUPPLY, COLLECT, RELOCATE, POUR, TANK_COLLECT, TANK_DELIVER, TANK_RECLAIM -> Optional.empty();
         };
     }
 
@@ -823,8 +824,11 @@ public final class JobPlanner<K, L> {
             reasons.add(NoJobReason.NOT_IN_STOCK);
             return Optional.empty();
         }
-        TransportJob<K, L> job = TransportJob.pour(newId(), best.bay().bay(), station, supply.key(), size,
-                supply.id());
+        // A fluid output's demand (issue #77, ADR-094) is the same trip into a FLUID_OUTPUT: a TANK_DELIVER whose request
+        // is the output's demand id.
+        TransportJob<K, L> job = supply.fluidOutput()
+                ? TransportJob.tankDeliver(newId(), best.bay().bay(), station, supply.key(), size, supply.id())
+                : TransportJob.pour(newId(), best.bay().bay(), station, supply.key(), size, supply.id());
         return Optional.of(new PlannedJob<>(job, tripTicks(input, job)));
     }
 
@@ -834,15 +838,18 @@ public final class JobPlanner<K, L> {
      * {@code failedTarget} excluded, ties broken by index order. A pour is never rerouted through the item ladder of
      * {@link #planReroute}: fluid goes back into a bay or the crane holds it.
      *
+     * <p>
+     * Every tank trip of issue #77 ({@link JobType#carriesFluid()}) is rerouted the same way.
+     *
      * @return the bay as a {@link LocationKind#STORAGE} target, or empty (hold the fluid)
-     * @throws IllegalArgumentException if {@code job} is no pour or {@code millibuckets < 1}
+     * @throws IllegalArgumentException if {@code job} carries no fluid or {@code millibuckets < 1}
      */
     public Optional<RerouteTarget<L>> planPourReroute(PlannerInput<K, L> input, TransportJob<K, L> job,
             @Nullable L failedTarget, int millibuckets) {
         Objects.requireNonNull(input, "input");
         Objects.requireNonNull(job, "job");
-        if (job.type() != JobType.POUR)
-            throw new IllegalArgumentException("job " + job.id() + " is a " + job.type() + " job, not a pour");
+        if (!job.type().carriesFluid())
+            throw new IllegalArgumentException("job " + job.id() + " is a " + job.type() + " job, not a tank trip");
         if (millibuckets < 1)
             throw new IllegalArgumentException("millibuckets must be at least 1: " + millibuckets);
         RerouteTarget<L> best = null;

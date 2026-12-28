@@ -58,7 +58,24 @@ public enum LocationKind {
      * reason: a player builds it into a rack like every other station, and the controller finds it through the ordinary
      * membership probe. Its rack position is what the controller keys the optimizer's order by.
      */
-    OPTIMIZER(false, LocationKind.FULL_STROKE);
+    OPTIMIZER(false, LocationKind.FULL_STROKE),
+    /**
+     * A fluid intake: a rack-wall station that takes one fluid from the player's pipes into a buffer, which a crane with
+     * a fluid tank pumps empty into a matching fluid bay (issue #77, ADR-094).
+     * <p>
+     * A kind of its own rather than an {@link #INPUT}, for ADR-024's reason: every item planner walks the inputs, and
+     * none of them may ever plan an item job at a block that holds only fluid. It is a station (a crane empties its
+     * buffer) but no delivery target: nothing is ever brought to it.
+     */
+    FLUID_INPUT(false, LocationKind.STATION_STROKE),
+    /**
+     * A fluid output: a rack-wall station with a fluid filter and an amount per redstone pulse, which a crane with a
+     * fluid tank pours into and the player's pump draws off (issue #77, ADR-094).
+     * <p>
+     * A kind of its own rather than an {@link #OUTPUT}, so no retrieval request, port mode or item leftover can ever end
+     * there. It is a delivery target: a crane waits at a full output while the player is still draining it.
+     */
+    FLUID_OUTPUT(false, LocationKind.STATION_STROKE);
 
     /**
      * The arm's full stroke: the grabber reaches one whole block into the member. It equals
@@ -117,7 +134,7 @@ public enum LocationKind {
      * issue #46).
      */
     public boolean isStation() {
-        return this == INPUT || this == OUTPUT || this == PRODUCTION;
+        return this == INPUT || this == OUTPUT || this == PRODUCTION || this == FLUID_INPUT || this == FLUID_OUTPUT;
     }
 
     /**
@@ -128,7 +145,7 @@ public enum LocationKind {
      * {@code docs/warehouse-system.md} §7.4).
      */
     public boolean isDeliveryTarget() {
-        return this == OUTPUT || this == PRODUCTION;
+        return this == OUTPUT || this == PRODUCTION || this == FLUID_OUTPUT;
     }
 
     /** The kind with the given save name, or empty for {@code null} or unknown names. */

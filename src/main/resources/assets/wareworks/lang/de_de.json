@@ -278,6 +278,7 @@
   "wareworks.gui.goggles.crane_job.collect": "Holt ab: %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.fill": "Füllt ab: %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.pour": "Gießt: %1$s %2$s mB",
+  "wareworks.gui.goggles.crane_job.take_in": "Nimmt auf: %1$s %2$s mB",
   "wareworks.gui.goggles.crane_job.hand_over": "Gibt ab: %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.relocate": "Lagert um: %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.retrieve": "Lagert aus: %1$s x%2$s",

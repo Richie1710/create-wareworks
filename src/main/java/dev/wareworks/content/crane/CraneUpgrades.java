@@ -96,7 +96,7 @@ public final class CraneUpgrades {
             return InteractionResult.SUCCESS;
         BlockPos pos = dock.getBlockPos();
         Player player = context.getPlayer();
-        boolean tankBusy = dock.hasTank() && dock.currentJob().filter(job -> job.type() == JobType.POUR).isPresent();
+        boolean tankBusy = dock.hasTank() && dock.currentJob().filter(job -> job.type().carriesFluid()).isPresent();
         boolean tankFirst = dock.tankComesOutFirst();
         boolean takeTank = dock.hasTank() && !tankBusy && (tankFirst || dock.beacon().isEmpty());
         boolean takeBeacon = !takeTank && !dock.beacon().isEmpty();

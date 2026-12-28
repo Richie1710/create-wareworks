@@ -62,4 +62,13 @@ class InboundFluidTest {
         assertEquals(8000L, inbound.roomFor(BAY, true, "water", 8000L));
         assertEquals(8000L, inbound.roomFor("station", true, "water", 8000L));
     }
+
+    /** An intake collect trip (issue #77) counts millibuckets into its bay: its ceiling, then what it holds. */
+    @Test
+    void tankCollectCountsMillibucketsIntoItsBay() {
+        TransportJob<String, String> collect = TransportJob.tankCollect(UUID.randomUUID(), "intake", BAY,
+                "water_bucket", 2500);
+        assertEquals(5500L, of(collect).roomFor(BAY, false, "water", 8000L), "the planned ceiling");
+        assertEquals(6800L, of(collect.withPicked(1200)).roomFor(BAY, false, "water", 8000L), "what it holds");
+    }
 }

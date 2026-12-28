@@ -212,8 +212,9 @@ public final class ReservationLedger<K, L> implements ReservationView<K, L> {
     public static <K, L> List<Reservation<K, L>> reservationsFor(TransportJob<K, L> job) {
         Objects.requireNonNull(job, "job");
         // A pour trip carries millibuckets in the crane's tank, not items (issue #70, ADR-093): its fluid is booked by
-        // the pour ledger, so it reserves no item stock, room or transit in any stage.
-        if (job.type() == JobType.POUR)
+        // the pour ledger, so it reserves no item stock, room or transit in any stage. The same holds for every tank trip
+        // of issue #77 (collect, deliver, reclaim).
+        if (job.type().carriesFluid())
             return List.of();
         if (!job.picked()) {
             // Retrieve and supply both take items out of storage, so both reserve stock at their source; a store and a

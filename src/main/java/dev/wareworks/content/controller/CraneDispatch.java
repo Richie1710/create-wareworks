@@ -851,7 +851,7 @@ final class CraneDispatch {
         List<CraneChoice.Offer> offers = new ArrayList<>(free.size());
         for (FreeCrane candidate : free) {
             boolean eligible = candidate.reach().test(job.source()) && candidate.reach().test(job.target())
-                    && (job.type() != JobType.POUR || tankRoom(candidate.crane(), job.key()) >= job.plannedAmount());
+                    && (!job.type().carriesFluid() || tankRoom(candidate.crane(), job.key()) >= job.plannedAmount());
             CranePose pose = candidate.pose();
             RackPosition source = job.source();
             long ticks = travelCost(routes, candidate.speeds()).travelTicks(pose.branch(), pose.x(), pose.y(),
@@ -1807,8 +1807,9 @@ final class CraneDispatch {
         // puts it in HOLDING with its items, where the crane's own recovery picks it up (M21 review fix, ADR-033).
         if (!isOnTheWarehouse(layout, dock.craneState().pose()))
             return Optional.empty();
-        // A pour's fluid goes back into a bay or the crane holds it (issue #70, ADR-093): never the item ladder.
-        if (job.type() == JobType.POUR)
+        // A pour's fluid goes back into a bay or the crane holds it (issue #70, ADR-093): never the item ladder. The
+        // same for every tank trip of issue #77.
+        if (job.type().carriesFluid())
             return planPourReroute(level, layout, dock, job, failedTarget, amount);
         ledger.releaseJob(job.id());
         try {

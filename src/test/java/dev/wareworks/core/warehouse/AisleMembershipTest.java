@@ -356,4 +356,31 @@ class AisleMembershipTest {
         assertThrows(UnsupportedOperationException.class, () -> membership.records().clear());
         assertThrows(UnsupportedOperationException.class, () -> membership.misalignedPositions().clear());
     }
+
+    /** A fluid intake and a fluid output (issue #77) join and leave like every station, with counters of their own. */
+    @Test
+    void fluidStationsJoinAndLeave() {
+        FakeAisle aisle = standardAisle().set(FREE_3R, RackProbe.FLUID_INPUT).set(STORAGE_2R, RackProbe.FLUID_OUTPUT);
+        AisleMembership membership = scanned(aisle);
+        assertEquals(1, membership.fluidIntakes());
+        assertEquals(1, membership.fluidOutputs());
+        assertEquals(Optional.of(LocationKind.FLUID_INPUT), membership.kindAt(FREE_3R));
+        assertEquals(Optional.of(LocationKind.FLUID_OUTPUT), membership.kindAt(STORAGE_2R));
+        assertEquals(List.of(LocationRecord.of(FREE_3R, LocationKind.FLUID_INPUT)),
+                membership.records(LocationKind.FLUID_INPUT));
+
+        aisle.set(FREE_3R, RackProbe.EMPTY).set(STORAGE_2R, RackProbe.EMPTY);
+        membership.markDirty(FREE_3R);
+        membership.markDirty(STORAGE_2R);
+        MembershipChanges changes = membership.reconcile(GEOMETRY, aisle);
+        assertEquals(2, changes.removed().size());
+        assertEquals(0, membership.fluidIntakes());
+        assertEquals(0, membership.fluidOutputs());
+        assertEquals(Optional.empty(), membership.kindAt(FREE_3R));
+
+        membership.restore(List.of(LocationRecord.of(FREE_3R, LocationKind.FLUID_INPUT)), List.of());
+        assertEquals(1, membership.fluidIntakes(), "restored from a save");
+        membership.clear();
+        assertEquals(0, membership.fluidIntakes());
+    }
 }

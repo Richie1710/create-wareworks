@@ -316,6 +316,7 @@
   "wareworks.gui.goggles.crane_job.relocate": "Relocating %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.retrieve": "Retrieving %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.store": "Storing %1$s x%2$s",
+  "wareworks.gui.goggles.crane_job.take_in": "Taking in %1$s %2$s mB",
   "wareworks.gui.goggles.crane_mast_served": "Levels from %1$s up are served by the other cranes",
   "wareworks.gui.goggles.crane_number": "Crane %1$s of %2$s",
   "wareworks.gui.goggles.crane_on_aisle": "On aisle %1$s at position %2$s",

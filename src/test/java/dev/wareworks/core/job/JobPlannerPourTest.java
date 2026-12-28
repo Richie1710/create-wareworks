@@ -310,4 +310,65 @@ class JobPlannerPourTest {
         assertFalse(planner.planReroute(input().storageLocations(List.of(RACK)).build(), WATER_BUCKET, 750,
                 JobType.POUR, STATION).isPresent());
     }
+
+    // --- fluid outputs (issue #77, ADR-094) -------------------------------------------------------------------------
+
+    private static final RackPosition OUTPUT = RackPosition.of(5, 0, Side.LEFT);
+
+    private static PlannerInput.SupplyNeed<String, RackPosition> outputNeed(long demand, int millibuckets) {
+        return PlannerInput.SupplyNeed.forFluidOutput(id(demand), WATER_BUCKET, millibuckets, OUTPUT);
+    }
+
+    @Test
+    void fluidOutputNeedPlansADeliverTrip() {
+        stationRoom = 4000;
+        bays.add(new PlannerInput.TankBay<>(BAY, 8000));
+        TransportJob<String, RackPosition> job = plan(outputNeed(9, 1000)).job().orElseThrow().job();
+        assertEquals(JobType.TANK_DELIVER, job.type());
+        assertEquals(BAY, job.source());
+        assertEquals(OUTPUT, job.target());
+        assertEquals(LocationKind.FLUID_OUTPUT, job.targetKind());
+        assertEquals(1000, job.plannedAmount());
+        assertEquals(Optional.of(id(9)), job.requestId(), "the request is the output's demand id");
+        assertTrue(outputNeed(9, 1000).poured());
+        assertTrue(outputNeed(9, 1000).fluidOutput());
+    }
+
+    @Test
+    void deliverSizeHonoursInFlight() {
+        stationRoom = 4000;
+        bays.add(new PlannerInput.TankBay<>(BAY, 8000));
+        inFlight.put(id(9), 2000L);
+        assertEquals(1000, plan(outputNeed(9, 3000)).job().orElseThrow().job().plannedAmount());
+    }
+
+    @Test
+    void deliverRerouteGoesToABayWithRoomForAll() {
+        returnBays.add(new PlannerInput.TankBay<>(NEAR_BAY, 500));
+        returnBays.add(new PlannerInput.TankBay<>(FAR_BAY, 4000));
+        TransportJob<String, RackPosition> carrying = TransportJob.tankDeliver(id(61), BAY, OUTPUT, WATER_BUCKET, 750,
+                id(9)).withPicked(750);
+        RerouteTarget<RackPosition> target = planner.planPourReroute(input().build(), carrying, OUTPUT, 750)
+                .orElseThrow();
+        assertEquals(FAR_BAY, target.location(), "the near bay has no room for all of it");
+        assertEquals(LocationKind.STORAGE, target.kind());
+        assertEquals(750, target.amount());
+        TransportJob<String, RackPosition> reclaim = TransportJob.tankReclaim(id(62), OUTPUT, BAY, WATER_BUCKET, 750)
+                .withPicked(300);
+        assertEquals(NEAR_BAY, planner.planPourReroute(input().build(), reclaim, BAY, 300).orElseThrow().location(),
+                "a reclaim is rerouted the same way");
+    }
+
+    @Test
+    void productionNeedStillPlansAPour() {
+        stationRoom = 4000;
+        bays.add(new PlannerInput.TankBay<>(BAY, 8000));
+        TransportJob<String, RackPosition> job = plan(tankLine(1, 1000)).job().orElseThrow().job();
+        assertEquals(JobType.POUR, job.type());
+        assertEquals(LocationKind.PRODUCTION, job.targetKind());
+        assertFalse(tankLine(1, 1000).fluidOutput());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new PlannerInput.SupplyNeed<>(id(3), WATER_BUCKET, 1, OUTPUT, true, FluidRoute.BUCKET, true),
+                "a fluid output is served on the tank route only");
+    }
 }

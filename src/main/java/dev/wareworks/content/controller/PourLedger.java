@@ -73,15 +73,15 @@ public final class PourLedger<K, F, L> {
      * The ledger of {@code lines} and the jobs the cranes carry.
      *
      * @param lines the open tank lines of the warehouse
-     * @param jobs  the jobs the dispatch tracks; only {@code POUR} jobs that serve one of {@code lines} count
+     * @param jobs  the jobs the dispatch tracks; only {@code POUR} and {@code TANK_DELIVER} jobs that serve one of
+     *              {@code lines} count, except that a {@code TANK_DELIVER} that has not pumped yet keeps its bay fluid
+     *              reserved even while its line is missing (its fluid output's chunk is unloaded, issue #77)
      */
     public static <K, F, L> PourLedger<K, F, L> of(Collection<Line<K, F, L>> lines,
             Collection<? extends TransportJob<K, L>> jobs) {
         Objects.requireNonNull(lines, "lines");
         Objects.requireNonNull(jobs, "jobs");
         PourLedger<K, F, L> ledger = new PourLedger<>();
-        if (lines.isEmpty())
-            return ledger;
         Map<UUID, Line<K, F, L>> byId = new HashMap<>();
         for (Line<K, F, L> line : lines) {
             if (line != null)
@@ -89,11 +89,17 @@ public final class PourLedger<K, F, L> {
         }
         Map<UUID, Long> held = new HashMap<>();
         for (TransportJob<K, L> job : jobs) {
-            if (job == null || job.type() != JobType.POUR || job.requestId().isEmpty())
+            if (job == null || job.requestId().isEmpty()
+                    || job.type() != JobType.POUR && job.type() != JobType.TANK_DELIVER)
                 continue;
             Line<K, F, L> line = byId.get(job.requestId().get());
-            if (line == null)
+            if (line == null) {
+                // A delivery to a fluid output whose chunk is unloaded has no line this run (issue #77), but the bay
+                // fluid it will pump stays promised: without this, another trip could be planned on the same fluid.
+                if (job.type() == JobType.TANK_DELIVER && !job.picked())
+                    ledger.reservedAtBay.merge(job.source(), (long) job.plannedAmount(), Long::sum);
                 continue;
+            }
             long carried = job.picked() ? job.heldAmount() : job.plannedAmount();
             if (!job.picked())
                 ledger.reservedAtBay.merge(job.source(), (long) job.plannedAmount(), Long::sum);

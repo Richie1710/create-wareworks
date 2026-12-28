@@ -298,6 +298,7 @@
   "wareworks.gui.goggles.crane_job.collect": "Recogiendo %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.fill": "Llenando %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.pour": "Vertiendo %1$s %2$s mB",
+  "wareworks.gui.goggles.crane_job.take_in": "Recogiendo %1$s %2$s mB",
   "wareworks.gui.goggles.crane_job.hand_over": "Entregando %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.relocate": "Reubicando %1$s x%2$s",
   "wareworks.gui.goggles.crane_job.retrieve": "Recuperando %1$s x%2$s",

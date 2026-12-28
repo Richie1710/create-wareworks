@@ -1205,6 +1205,11 @@ public final class WareworksLang {
      * production station (issue #70, ADR-093). The first argument is the fluid's name, not its bucket's.
      */
     public static final String GOGGLES_CRANE_JOB_POUR = "gui.goggles.crane_job.pour";
+    /**
+     * {@code "Taking in %1$s %2$s mB"}: fluid in the crane's tank taken in at a fluid intake or back from a fluid output,
+     * on its way into a fluid bay (issue #77, ADR-094). The first argument is the fluid's name, not its bucket's.
+     */
+    public static final String GOGGLES_CRANE_JOB_TAKE_IN = "gui.goggles.crane_job.take_in";
     /** {@code "From %1$s to %2$s"}: source and target address of a job. */
     public static final String GOGGLES_CRANE_ROUTE = "gui.goggles.crane_route";
     /** {@code "Holding:"}: header of the handling head listing. */
@@ -2501,7 +2506,7 @@ public final class WareworksLang {
             case STORE -> targetKind == LocationKind.OUTPUT ? GOGGLES_CRANE_JOB_HAND_OVER : GOGGLES_CRANE_JOB_STORE;
             case RETRIEVE, SUPPLY -> GOGGLES_CRANE_JOB_RETRIEVE;
             case FILL -> GOGGLES_CRANE_JOB_FILL;
-            case POUR -> GOGGLES_CRANE_JOB_POUR;
+            case POUR, TANK_DELIVER, TANK_COLLECT, TANK_RECLAIM -> tankJobKey(type);
             case RELOCATE -> GOGGLES_CRANE_JOB_RELOCATE;
         };
         return translate(key, craneJobName(type, item), number(amount).style(ChatFormatting.GOLD))
@@ -2509,11 +2514,20 @@ public final class WareworksLang {
     }
 
     /**
+     * The row key of a tank trip (issue #70, #77): "Taking in" for fluid on its way into a bay from a fluid intake or a
+     * fluid output, "Pouring" for fluid on its way to a production station or a fluid output.
+     */
+    public static String tankJobKey(JobType type) {
+        return type == JobType.TANK_COLLECT || type == JobType.TANK_RECLAIM ? GOGGLES_CRANE_JOB_TAKE_IN
+                : GOGGLES_CRANE_JOB_POUR;
+    }
+
+    /**
      * What a crane job carries, by name: the item's generic name, but for a pour trip the fluid's (issue #70): a pour's
      * key is its line's filled bucket, while the tank holds the fluid itself.
      */
     public static Component craneJobName(JobType type, Item item) {
-        return type == JobType.POUR && item instanceof BucketItem bucket
+        return type.carriesFluid() && item instanceof BucketItem bucket
                 ? bucket.content.getFluidType().getDescription() : item.getDescription();
     }
 

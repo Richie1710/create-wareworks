@@ -53,6 +53,8 @@ public final class AisleMembership {
     private int keepers;
     private int homePoints;
     private int optimizers;
+    private int fluidIntakes;
+    private int fluidOutputs;
     private boolean fullScanPending;
     private boolean dropUnverified;
     @Nullable
@@ -187,7 +189,7 @@ public final class AisleMembership {
                 removeMember(position, removed);
                 misaligned.add(position);
             }
-            case STORAGE, INPUT, OUTPUT, PRODUCTION, KEEPER, HOME, OPTIMIZER -> {
+            case STORAGE, INPUT, OUTPUT, PRODUCTION, KEEPER, HOME, OPTIMIZER, FLUID_INPUT, FLUID_OUTPUT -> {
                 misaligned.remove(position);
                 LocationKind kind = result.kind().orElseThrow();
                 LocationKind existing = members.get(position);
@@ -218,6 +220,8 @@ public final class AisleMembership {
             case KEEPER -> keepers++;
             case HOME -> homePoints++;
             case OPTIMIZER -> optimizers++;
+            case FLUID_INPUT -> fluidIntakes++;
+            case FLUID_OUTPUT -> fluidOutputs++;
             // Not exhaustiveness-checked (a switch statement, not an expression): a kind added later would keep a
             // counter at 0 for ever, and a count of 0 is what switches whole features off.
             default -> throw new IllegalStateException("unhandled location kind: " + kind);
@@ -236,6 +240,8 @@ public final class AisleMembership {
             case KEEPER -> keepers--;
             case HOME -> homePoints--;
             case OPTIMIZER -> optimizers--;
+            case FLUID_INPUT -> fluidIntakes--;
+            case FLUID_OUTPUT -> fluidOutputs--;
             // See addMember: the compiler does not demand every kind here either.
             default -> throw new IllegalStateException("unhandled location kind: " + kind);
         }
@@ -285,6 +291,8 @@ public final class AisleMembership {
         keepers = 0;
         homePoints = 0;
         optimizers = 0;
+        fluidIntakes = 0;
+        fluidOutputs = 0;
         fullScanPending = false;
         dropUnverified = false;
         roundRobinCursor = null;
@@ -359,6 +367,16 @@ public final class AisleMembership {
     /** Aligned warehouse optimizers (issue #46, ADR-079). */
     public int optimizerCount() {
         return optimizers;
+    }
+
+    /** Aligned fluid intakes (issue #77, ADR-094). */
+    public int fluidIntakes() {
+        return fluidIntakes;
+    }
+
+    /** Aligned fluid outputs (issue #77, ADR-094). */
+    public int fluidOutputs() {
+        return fluidOutputs;
     }
 
     public int misalignedCount() {
