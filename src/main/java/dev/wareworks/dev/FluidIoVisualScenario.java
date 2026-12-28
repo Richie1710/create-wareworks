@@ -3,6 +3,7 @@ package dev.wareworks.dev;
 import static dev.wareworks.dev.VisualTestHarness.LOGGER;
 import static dev.wareworks.dev.VisualTestHarness.PREFIX;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.simibubi.create.AllBlockEntityTypes;
 import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllFluids;
 import com.simibubi.create.AllItems;
 import com.simibubi.create.content.kinetics.base.HorizontalKineticBlock;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
@@ -91,7 +93,8 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
  * to 750 on Create's value board and one more pulse brings exactly 750 (act b). A second Crane Fluid Tank fitted into
  * the output becomes its stock and is filled to 4000; a pulse is then served from the stock in the very tick of the
  * lever's edge (act c). A lava bucket clicked into the filter makes the crane take the water back into the bay before
- * lava fills the stock (act d), and a wrench takes the tank out with its lava (act e).
+ * lava fills the stock (act d), and a wrench takes the tank out with its lava (act e). Last, with the ledger stopped,
+ * the output's faces must draw the filter fluid's name, Chocolate and Schokolade, and nothing without a filter (act f).
  * <p>
  * Every step a player takes is a real click: the tanks with {@link RealClicks} (the second one on the filter slot, which
  * the tank bypasses), the water and the lava bucket on the filter slot, the lever, the wrench, and the amount: use held on
@@ -193,6 +196,17 @@ public final class FluidIoVisualScenario implements VisualScenario {
     private static final CameraView OUTPUT_GOGGLES = CameraView.of("goggles-output", 3.6, 2.0, -5.0, 2.0, 1.15,
             -5.85);
 
+    /**
+     * Above the output's top face from the south, where the name reads upright: the crosshair rests on the face's
+     * south edge, outside both value boxes' hit spheres, so Create shows the amount box with its number and highlights
+     * neither box.
+     */
+    private static final CameraView OUTPUT_LABEL = CameraView.of("output-label", 1.5, 3.25, -4.45, 1.5, 2.0, -5.06);
+    /** The client frames the label check waits for after its draw record was cleared. */
+    private static final int LABEL_DRAW_TICKS = 5;
+    private static final String CHOCOLATE_EN = "Chocolate";
+    private static final String CHOCOLATE_DE = "Schokolade";
+
     /** A moment the per-tick watch freezes the ticks at. */
     private enum Moment {
         NONE, COLLECT_PUMPING, COLLECT_CARRYING, COLLECT_POURING, DELIVER_POURING, STOCK_FILLING, RECLAIM
@@ -268,7 +282,9 @@ public final class FluidIoVisualScenario implements VisualScenario {
         stockAct(script);
         reclaimAct(script);
         takeOutAct(script);
-        script.server(TAG + "stop the per-tick ledger and check the run saw every trip", this::finishLedger)
+        script.server(TAG + "stop the per-tick ledger and check the run saw every trip", this::finishLedger);
+        labelAct(script);
+        script
                 .client(TAG + "every check passed", context -> LOGGER.info(PREFIX + TAG + "ALL CHECKS PASSED in "
                         + "English and German (a pump filled the fluid intake, a crane with a Crane Fluid Tank "
                         + "emptied it into a water bay in {} trips, a lever pulse at the default brought {} mB to a "
@@ -276,7 +292,8 @@ public final class FluidIoVisualScenario implements VisualScenario {
                         + "that, a fitted stock tank filled to {} mB served a pulse in the tick of the edge, a lava "
                         + "filter made the crane take the water back ({} reclaim trips) before lava filled the stock, "
                         + "the wrench took the tank out with its lava; item and fluid ledger exact on every tick, no "
-                        + "FILL job, nothing in the head; intake and output goggles in English and German)",
+                        + "FILL job, nothing in the head; intake and output goggles in English and German; the "
+                        + "filter fluid's name drawn under the amount on every player face, Chocolate and Schokolade)",
                         collectJobs.size(), FIRST_PULSE_MB, SECOND_AMOUNT_MB, STOCK_MB, reclaimJobs.size()));
     }
 
@@ -739,6 +756,81 @@ public final class FluidIoVisualScenario implements VisualScenario {
                 });
         GoggleShots.reach(script, NAME, 0.0);
         script.shotFrom(AT_OUTPUT, "fluidio-takeout");
+    }
+
+    // --- act f: the filter fluid's name on the faces ----------------------------------------------------------------
+
+    /**
+     * The follow-up to issue #77 (ADR-094 amendment): the owner could not tell a chocolate bucket from the dark top
+     * panel, so every player face draws the filter fluid's name under the amount. Runs after the ledger stopped: the
+     * lever on the top face is taken away so the face is seen whole, the filter is cleared (no label may be drawn) and
+     * set to chocolate on the server; then the renderer's own draw record must hold the game's name on exactly the
+     * faces with the boxes, in English and in German.
+     */
+    private void labelAct(VisualScript script) {
+        RequesterVisualScenario.selectHotbar(script, HOTBAR_EMPTY, "an empty hand", ItemStack::isEmpty);
+        script.server(TAG + "take the lever off the top face and clear the output's filter", (server, context) -> {
+                    ServerLevel level = server.overworld();
+                    level.setBlock(context.origin().offset(LEVER), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    output(level, context.origin()).filterBehaviour().setFilter(ItemStack.EMPTY);
+                })
+                .until(TAG + "the client sees the output without a filter",
+                        context -> clientOutput(context).filterFluid().isEmpty(), SYNC_TIMEOUT_TICKS)
+                .camera(OUTPUT_LABEL)
+                .client(TAG + "clear what the output's label drew", context -> clientOutput(context).forgetDrawnLabels())
+                .waitTicks(LABEL_DRAW_TICKS)
+                .client(TAG + "CHECK no label without a filter", context -> {
+                    FluidOutputBlockEntity output = clientOutput(context);
+                    for (Direction face : Direction.values())
+                        if (output.drawnLabel(face) != null)
+                            throw new VisualTestException("without a filter the output drew '"
+                                    + output.drawnLabel(face) + "' on its " + face + " face");
+                    LOGGER.info(PREFIX + TAG + "CHECK PASS without a filter the output draws no fluid name");
+                })
+                .server(TAG + "set the output's filter to a chocolate bucket", (server, context) -> {
+                    ItemStack bucket = new ItemStack(AllFluids.CHOCOLATE.get().getBucket());
+                    if (!output(server.overworld(), context.origin()).filterBehaviour().setFilter(bucket))
+                        throw new VisualTestException("the output refused a chocolate bucket as its filter");
+                })
+                .until(TAG + "the client sees the chocolate filter",
+                        context -> clientOutput(context).filterFluid().isPresent(), SYNC_TIMEOUT_TICKS);
+        GoggleShots.reach(script, NAME, GoggleShots.vanillaReach());
+        labelShot(script, "fluidio-output-label", "en_us", CHOCOLATE_EN);
+        language.switchTo(script, TAG, "de_de");
+        labelShot(script, "fluidio-output-label-de", "de_de", CHOCOLATE_DE);
+        language.switchTo(script, TAG, "en_us");
+        GoggleShots.reach(script, NAME, 0.0);
+        script.client(TAG + "stop recording the output's labels", context -> clientOutput(context).stopDrawnLabels());
+    }
+
+    /** Checks that the renderer drew {@code expected} on every player face and nowhere else, then shoots the top face. */
+    private static void labelShot(VisualScript script, String label, String code, String expected) {
+        script.camera(OUTPUT_LABEL)
+                .client(TAG + "clear what the output's label drew", context -> clientOutput(context).forgetDrawnLabels())
+                .waitTicks(LABEL_DRAW_TICKS)
+                .client(TAG + "CHECK the output drew '" + expected + "' on its player faces", context -> {
+                    FluidOutputBlockEntity output = clientOutput(context);
+                    String name = output.filterFluid().map(fluid -> fluid.hoverName().getString()).orElse("");
+                    if (!name.equals(expected))
+                        throw new VisualTestException("in " + code + " the filter fluid is called '" + name
+                                + "', expected '" + expected + "'");
+                    BlockState state = output.getBlockState();
+                    List<Direction> drawn = new ArrayList<>();
+                    for (Direction face : Direction.values()) {
+                        String text = output.drawnLabel(face);
+                        boolean player = FluidAmountValueBox.isPlayerFace(state, face);
+                        if (player != expected.equals(text) || (!player && text != null))
+                            throw new VisualTestException("in " + code + " the output drew '" + text + "' on its "
+                                    + face + " face (a player face: " + player + ")");
+                        if (player)
+                            drawn.add(face);
+                    }
+                    if (!drawn.contains(Direction.UP))
+                        throw new VisualTestException("the top face drew no label");
+                    LOGGER.info(PREFIX + TAG + "CHECK PASS in {} the output drew '{}' on its faces {} and none on {} "
+                            + "or the bottom", code, expected, drawn, output.facing());
+                })
+                .shot(label);
     }
 
     // --- clicks --------------------------------------------------------------------------------------------------------

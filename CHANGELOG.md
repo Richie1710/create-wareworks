@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   time; another fluid waits in its pipe until the intake is empty) and a tank crane pumps out everything that is there
   and pours it into a Fluid Bay of that fluid. A **Fluid Output** takes a bucket or another filled container as its
   filter and an amount per pulse (1 to 4000 mB, 1000 at first, set on Create's value board by holding use on the small
-  box); each redstone pulse orders that amount, a tank crane pours it in, and your pump draws it off on any face but the
+  box), and each of its faces shows the filter fluid's name under the amount; each redstone pulse orders that amount, a tank crane pours it in, and your pump draws it off on any face but the
   aisle. Pulses add up to `maxOpenRequestsPerOutput` and survive a save. A Crane Fluid Tank right-clicked onto an
   output keeps a 4000 mB stock of the filter fluid, so a pulse is served at once; a Wrench takes it out with its fluid.
   Changing the filter drops the waiting pulses, and the crane takes the old fluid back into storage before the new one
