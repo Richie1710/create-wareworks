@@ -14,6 +14,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsScreen;
 import com.simibubi.create.foundation.gui.widget.IconButton;
 import com.simibubi.create.foundation.gui.widget.ScrollInput;
 
+import dev.wareworks.client.gui.FluidFillingScreen;
 import dev.wareworks.client.gui.ListDeskScreen;
 import dev.wareworks.client.gui.TerminalCraftPanel;
 import dev.wareworks.client.gui.TerminalListTable;
@@ -1082,6 +1083,36 @@ final class ScreenInput {
      * The centre of the List Desk's amount field, checked with the screen's own hit test. The field is drawn only while
      * an entry is selected, and a click on a hidden field does nothing, so a hidden one fails here.
      */
+    /**
+     * The centre of fluid cell {@code index} (of the fluids the search lets through) in a fluid filling station's
+     * screen (ADR-095), checked against the screen's own hit test; no slot and not the search field lie under it.
+     */
+    static Point fillingFluidCell(FluidFillingScreen screen, int index) {
+        Rect2i area = screen.cellArea(index).orElseThrow(() -> new VisualTestException("the filling station shows no "
+                + "fluid cell " + index + " (fluids " + screen.shownFluids().size() + ", scroll " + screen.scroll()
+                + ")"));
+        Point point = centre(area);
+        int hit = screen.cellAt(point.x(), point.y());
+        if (hit != index)
+            throw new VisualTestException("the filling station's hit test puts " + point + " on cell " + hit
+                    + ", not on fluid " + index);
+        if (screen.searchBox().isMouseOver(point.x(), point.y()))
+            throw new VisualTestException("the search field also claims fluid cell " + index + " at " + point);
+        requireNoSlot(screen, point, "fluid cell " + index);
+        return point;
+    }
+
+    /** The centre of a fluid filling station's search field (ADR-095); no slot and no fluid cell lie under it. */
+    static Point fillingSearch(FluidFillingScreen screen) {
+        Point point = centre(screen.searchBox());
+        if (!screen.searchBox().isMouseOver(point.x(), point.y()))
+            throw new VisualTestException("the filling station's search field does not claim its own centre " + point);
+        if (screen.cellAt(point.x(), point.y()) != -1)
+            throw new VisualTestException("a fluid cell also claims the search field at " + point);
+        requireNoSlot(screen, point, "the search field");
+        return point;
+    }
+
     static Point listDeskAmountField(ListDeskScreen screen) {
         if (screen.selected() == ListDeskScreen.NO_CELL)
             throw new VisualTestException("the List Desk selects no entry, so it draws no amount field");

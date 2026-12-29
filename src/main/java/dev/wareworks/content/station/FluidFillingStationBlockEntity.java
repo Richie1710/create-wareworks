@@ -1,6 +1,9 @@
 package dev.wareworks.content.station;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,18 +21,27 @@ import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemHandlerSnapshots;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.item.ItemTypeSummaries;
+import dev.wareworks.content.station.FluidFillingScreenState.Status;
 import dev.wareworks.core.inventory.InventorySnapshot;
+import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.port.FillingQueue;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.util.WareworksLang;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.Containers;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -85,6 +97,8 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     public static final String DEMAND_TAG = "DemandId";
     /** NBT key of the last fill (client packet only). */
     public static final String LAST_FILL_TAG = "LastFill";
+    /** NBT key of the queue and the status line in client packets (goggles). */
+    public static final String FILL_SUMMARY_TAG = "FillSummary";
     private static final String INPUT_TAG = "Input";
     private static final String OUTPUT_TAG = "Output";
 
@@ -99,6 +113,10 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     /** True while the station itself moves items between its slots, so a slot change does not recompute midway. */
     private boolean moving;
     private FillRecord lastFill = FillRecord.NONE;
+    /** Server: the status as of the last goggle look; client: as synced. */
+    private Status shownStatus = Status.WAITING;
+    /** Server: what crane trips carried here as of the last goggle look; client: as synced. */
+    private long inFlightMb;
 
     /**
      * One real pour as the client draws it: {@code count} containers filled from {@code startGameTime} on.
@@ -426,10 +444,17 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         setChanged();
         if (moving)
             return;
-        int before = queue.demandMb();
+        FillingQueue before = queue;
         recomputeQueue();
-        if (queue.demandMb() != before)
+        if (queue.demandMb() != before.demandMb())
             stateChanged();
+        else if (!queue.equals(before) && level != null && !level.isClientSide)
+            sendData(); // the goggles show the containers waiting
+    }
+
+    /** A stack of a slot changed in place (a menu merge grows the stack it holds): the queue follows it. */
+    void slotsTouched() {
+        onSlotsChanged();
     }
 
     /** Saved, synced and told to the warehouse. */
@@ -461,13 +486,113 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         return WarehouseRegistry.findController(level, worldPosition);
     }
 
+    /**
+     * The controller of the warehouse this station is a <b>member</b> of (server): {@link WarehouseRegistry#findController}
+     * alone also answers for a station at a rack position that faces away from the aisle.
+     */
+    public Optional<WarehouseControllerBlockEntity> memberController() {
+        return controller().filter(controller -> controller.locationAt(worldPosition)
+                .map(record -> record.kind() == LocationKind.FLUID_OUTPUT).orElse(false));
+    }
+
+    // --- screen ---------------------------------------------------------------------------------------------------
+
+    /**
+     * Opens the station's screen for {@code player} (server). The extra data carries the block position, so the client
+     * finds the block entity behind it.
+     *
+     * @return whether a screen was opened
+     */
+    public boolean openScreen(ServerPlayer player) {
+        Objects.requireNonNull(player, "player");
+        if (level == null || level.isClientSide || isRemoved())
+            return false;
+        MenuProvider provider = new SimpleMenuProvider(
+                (id, inventory, owner) -> FluidFillingMenu.create(id, inventory, this),
+                getBlockState().getBlock().getName());
+        return player.openMenu(provider, extra -> extra.writeBlockPos(worldPosition)).isPresent();
+    }
+
+    /** Whether {@code player} may use this station, by vanilla's container rule; asked every tick by the menu. */
+    @Override
+    public boolean canPlayerUse(Player player) {
+        Objects.requireNonNull(player, "player");
+        return !isRemoved() && Container.stillValidBlockEntity(this, player);
+    }
+
+    /**
+     * Server: what the status line of the screen and the goggles says now, the most pressing first: no warehouse, no
+     * fluid, no container, containers the fluid cannot fill, a full output, then the warehouse's own reason why the
+     * fluid waits ({@code WarehouseControllerBlockEntity#outputWaitReason}), else a trip on its way or a crane to come.
+     */
+    public Status status() {
+        Optional<WarehouseControllerBlockEntity> controller = memberController();
+        if (controller.isEmpty())
+            return Status.NO_WAREHOUSE;
+        return status(controller.get());
+    }
+
+    private Status status(WarehouseControllerBlockEntity controller) {
+        if (selected.isEmpty())
+            return Status.NO_FLUID;
+        if (slots.getStackInSlot(INPUT).isEmpty())
+            return Status.NO_CONTAINER;
+        if (!queue.fillableContainer())
+            return Status.UNFILLABLE;
+        if (queue.outputRoom() < 1)
+            return Status.OUTPUT_FULL;
+        Optional<NoJobReason> reason = controller.outputWaitReasonAt(worldPosition);
+        if (reason.isPresent()) {
+            switch (reason.get()) {
+                case NO_TANK_CRANE:
+                    return Status.NO_TANK_CRANE;
+                case NOT_IN_STOCK:
+                    return Status.NOT_IN_STOCK;
+                case OUTPUT_FULL:
+                    return Status.OUTPUT_FULL;
+                default:
+                    break;
+            }
+        }
+        return controller.pourLedger().inFlight(demandId) > 0 ? Status.ON_ITS_WAY : Status.WAITING;
+    }
+
+    /**
+     * Server: what the screen shows now: one row per fluid in the warehouse's stock that a crane can carry, with what
+     * the bays hold of it and what this station may still take, and the status line. One walk over the fluid stock's
+     * totals; asked by an open screen's push only, never per tick.
+     */
+    public FluidFillingScreenState screenState() {
+        Optional<WarehouseControllerBlockEntity> found = memberController();
+        if (found.isEmpty())
+            return new FluidFillingScreenState(List.of(), Status.NO_WAREHOUSE, 0L);
+        WarehouseControllerBlockEntity controller = found.get();
+        List<FluidKey> fluids = new ArrayList<>();
+        Map<FluidKey, Long> totals = controller.fluidStockIndex().totals();
+        for (Map.Entry<FluidKey, Long> entry : totals.entrySet()) {
+            if (entry.getValue() > 0 && FluidOutputFilterBehaviour.acceptsFluid(entry.getKey()))
+                fluids.add(entry.getKey());
+        }
+        fluids.sort(FluidKey.ORDER);
+        if (fluids.size() > FluidFillingScreenState.MAX_ROWS)
+            fluids = fluids.subList(0, FluidFillingScreenState.MAX_ROWS);
+        Map<FluidKey, Long> available = controller.fluidAvailableToLine(fluids, demandId);
+        List<FluidFillingScreenState.Row> rows = new ArrayList<>(fluids.size());
+        for (FluidKey fluid : fluids)
+            rows.add(new FluidFillingScreenState.Row(fluid, totals.getOrDefault(fluid, 0L),
+                    available.getOrDefault(fluid, 0L)));
+        return new FluidFillingScreenState(rows, status(controller), controller.pourLedger().inFlight(demandId));
+    }
+
     // --- lifecycle ------------------------------------------------------------------------------------------------
 
     /** Registers the saved demand id with the warehouse, so a delivery for it counts as live after a reload. */
     @Override
     public void onLoad() {
         super.onLoad();
-        recomputeQueue();
+        // The client knows the queue only from the packet; its slots are never filled.
+        if (level != null && !level.isClientSide)
+            recomputeQueue();
         if (level instanceof ServerLevel)
             controller().ifPresent(c -> c.setFluidDemandAt(null, demandId, worldPosition));
     }
@@ -533,6 +658,57 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         return WareworksLang.GOGGLES_FLUID_FILLING_STATION;
     }
 
+    /** The status as of the last goggle look (server) or sync (client). */
+    public Status shownStatus() {
+        return shownStatus;
+    }
+
+    /** What crane trips carry here, as of the last goggle look (server) or sync (client). */
+    public long inFlightMb() {
+        return inFlightMb;
+    }
+
+    @Override
+    public void onGoggleObserved() {
+        if (level == null || level.isClientSide || isVirtual() || isRemoved())
+            return;
+        Status next = status();
+        long carried = memberController().map(c -> c.pourLedger().inFlight(demandId)).orElse(0L);
+        if (next != shownStatus || carried != inFlightMb) {
+            shownStatus = next;
+            inFlightMb = carried;
+            markSummaryDirty();
+        }
+        super.onGoggleObserved();
+    }
+
+    /** The selected fluid, the containers waiting and their need, the next trip, what is on its way and the status. */
+    @Override
+    protected void addStationGoggleLines(List<Component> tooltip, StationGoggleSummary shown) {
+        if (selected.isPresent())
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_FILLING_FLUID,
+                    selected.get().hoverName().copy().withStyle(ChatFormatting.WHITE)).style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip, 1);
+        else
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_FILLING_NO_FLUID).style(ChatFormatting.GOLD)
+                    .forGoggles(tooltip, 1);
+        if (queue.count() > 0 && queue.fillableContainer())
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_FILLING_WAITING,
+                    WareworksLang.number(queue.count()).style(ChatFormatting.GOLD),
+                    WareworksLang.number(queue.needMb()).style(ChatFormatting.GOLD)).style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip, 1);
+        if (queue.demandMb() > 0)
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_FILLING_TRIP,
+                    WareworksLang.number(queue.demandMb()).style(ChatFormatting.GOLD),
+                    WareworksLang.number(inFlightMb).style(ChatFormatting.GOLD)).style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip, 1);
+        if (shownStatus.problem() || shownStatus == Status.NO_CONTAINER)
+            WareworksLang.translate(WareworksLang.fluidFillingStatusKey(shownStatus),
+                    selected.map(FluidKey::hoverName).orElse(Component.empty()),
+                    WareworksLang.number(inFlightMb))
+                    .style(shownStatus.problem() ? ChatFormatting.RED : ChatFormatting.GRAY).forGoggles(tooltip, 1);
+    }
+
     // --- persistence and sync -------------------------------------------------------------------------------------
 
     @Override
@@ -542,6 +718,13 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         if (clientPacket) {
             if (lastFill.count() > 0)
                 tag.put(LAST_FILL_TAG, lastFill.save(registries));
+            CompoundTag fill = new CompoundTag();
+            fill.putInt("Need", queue.needMb());
+            fill.putInt("Count", queue.count());
+            fill.putInt("Room", queue.outputRoom());
+            fill.putString("Status", shownStatus.name());
+            fill.putLong("InFlight", inFlightMb);
+            tag.put(FILL_SUMMARY_TAG, fill);
             return;
         }
         CompoundTag slotsTag = new CompoundTag();
@@ -571,6 +754,11 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         if (clientPacket) {
             selected = FluidKey.loadFrom(tag, SELECTED_TAG, registries);
             lastFill = FillRecord.load(tag.getCompound(LAST_FILL_TAG), registries);
+            CompoundTag fill = tag.getCompound(FILL_SUMMARY_TAG);
+            queue = new FillingQueue(fill.getInt("Need"), Math.max(0, fill.getInt("Count")),
+                    Math.max(0, fill.getInt("Room")));
+            shownStatus = Status.byName(fill.getString("Status")).orElse(Status.WAITING);
+            inFlightMb = Math.max(0L, fill.getLong("InFlight"));
             return;
         }
         if (isFullSave(tag)) {
@@ -617,7 +805,7 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     // --- item handlers --------------------------------------------------------------------------------------------
 
     /** The two slots: the input takes only fillable containers, the output holds up to {@value #OUTPUT_LIMIT}. */
-    private final class Slots extends ItemStackHandler {
+    private final class Slots extends ItemStackHandler implements FluidFillingMenu.Touchable {
         Slots() {
             super(2);
         }
@@ -640,6 +828,11 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         @Override
         protected void onContentsChanged(int slot) {
             onSlotsChanged();
+        }
+
+        @Override
+        public void touched() {
+            slotsTouched();
         }
     }
 

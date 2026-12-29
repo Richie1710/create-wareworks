@@ -17,6 +17,8 @@ import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.FluidFillingMenu;
+import dev.wareworks.content.station.FluidFillingScreenState;
 import dev.wareworks.content.station.FluidFillingStationBlock;
 import dev.wareworks.content.station.FluidFillingStationBlockEntity;
 import dev.wareworks.content.storage.FluidBayBlock;
@@ -25,25 +27,33 @@ import dev.wareworks.core.address.Side;
 import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.warehouse.LocationKind;
+import dev.wareworks.network.FluidFillingSelectPayload;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -76,6 +86,8 @@ public final class FluidFillingStationGameTests {
     private static final RackPosition STATION = new RackPosition(3, 1, Side.RIGHT);
     private static final RackPosition BAY = new RackPosition(1, 0, Side.LEFT);
     private static final RackPosition BAY_2 = new RackPosition(5, 0, Side.LEFT);
+    private static final RackPosition BAY_3 = new RackPosition(3, 0, Side.LEFT);
+    private static final double MOVED_AWAY = 16.0;
 
     private static final FluidKey WATER = FluidKey.of(Fluids.WATER);
     private static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
@@ -579,6 +591,182 @@ public final class FluidFillingStationGameTests {
     }
 
     // --- helpers ------------------------------------------------------------------------------------------------------
+
+    // --- the screen (Task 4) ------------------------------------------------------------------------------------------
+
+    /**
+     * The select payload is resolved against the menu the player really has open: water is selected, a fluid without a
+     * bucket (tea) is refused, another menu id, no player, another player's menu and a closed menu do nothing, a player
+     * out of reach is refused, an empty fluid clears the selection, the budget is eight selections a tick, and a
+     * payload with an empty stack decodes as "clear" instead of throwing. Without a warehouse the screen says so.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void selectPacketIsValidated(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        Player player = playerAt(helper);
+        FluidKey tea = FluidKey.of(new FluidStack(AllFluids.TEA.get().getSource(), 1000));
+        FluidFillingMenu[] menu = {openMenu(player, station)};
+        helper.startSequence().thenExecute(() -> {
+            int id = menu[0].containerId;
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(player, id, Optional.of(WATER)), Optional.of(true),
+                    "water is selected");
+            helper.assertValueEqual(station.selectedFluid(), Optional.of(WATER), "the station fills with water");
+            UUID demand = station.demandId();
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(player, id, Optional.of(tea)), Optional.of(false),
+                    "tea has no bucket and is refused");
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(player, id + 1, Optional.of(LAVA)),
+                    Optional.empty(), "another menu id does nothing");
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(null, id, Optional.of(LAVA)), Optional.empty(),
+                    "no player does nothing");
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(playerAt(helper), id, Optional.of(LAVA)),
+                    Optional.empty(), "another player's menu does nothing");
+            helper.assertValueEqual(station.selectedFluid(), Optional.of(WATER), "water is still selected");
+            helper.assertValueEqual(station.demandId(), demand, "and the demand is the same");
+            helper.assertValueEqual(station.screenState().status(), FluidFillingScreenState.Status.NO_WAREHOUSE,
+                    "a lone station says it is no member of a warehouse");
+            helper.assertTrue(station.screenState().rows().isEmpty(), "and lists no fluid");
+            player.containerMenu = player.inventoryMenu;
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(player, id, Optional.of(LAVA)), Optional.empty(),
+                    "a closed menu does nothing");
+            menu[0] = openMenu(player, station);
+            Vec3 away = Vec3.atCenterOf(helper.absolutePos(LONE)).add(MOVED_AWAY, 0.0, 0.0);
+            player.moveTo(away.x, away.y, away.z);
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(player, menu[0].containerId, Optional.of(LAVA)),
+                    Optional.of(false), "out of reach is refused");
+            Vec3 back = Vec3.atCenterOf(helper.absolutePos(LONE));
+            player.moveTo(back.x, back.y, back.z);
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(player, menu[0].containerId, Optional.empty()),
+                    Optional.of(true), "an empty fluid clears the selection");
+            helper.assertTrue(station.selectedFluid().isEmpty(), "nothing is selected");
+            helper.assertFalse(station.demandId().equals(demand), "the old demand is over");
+            assertSelectPayloadDecodesAnEmptyStack(helper);
+        }).thenIdle(1).thenExecute(() -> {
+            int id = menu[0].containerId;
+            for (int i = 0; i < FluidFillingMenu.MAX_SELECTIONS_PER_TICK; i++)
+                helper.assertTrue(FluidFillingMenu.submitSelect(player, id, Optional.of(i % 2 == 0 ? LAVA : WATER))
+                        .isPresent(), "selection " + i + " is answered");
+            helper.assertValueEqual(FluidFillingMenu.submitSelect(player, id, Optional.of(LAVA)), Optional.empty(),
+                    "the ninth selection in a tick is dropped");
+            helper.assertValueEqual(station.selectedFluid(), Optional.of(WATER), "the eighth stands");
+        }).thenSucceed();
+    }
+
+    /**
+     * The menu's slots: a shift-click moves a container the station takes from the inventory into the input and leaves
+     * stone where it is, and the output's 16 water buckets leave one per move (a shift-click, a number-key swap into
+     * an empty hotbar slot) and never into a filled hotbar slot, so no oversized stack reaches the player.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void menuSlotsMoveOneStackAtATime(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        Player player = playerAt(helper);
+        FluidFillingMenu menu = openMenu(player, station);
+        int firstPlayerSlot = 2;
+        player.getInventory().setItem(9, new ItemStack(Items.BUCKET, 3));
+        player.getInventory().setItem(10, new ItemStack(Items.STONE, 5));
+        menu.quickMoveStack(player, firstPlayerSlot);
+        helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).getCount(), 3,
+                "three buckets went into the input");
+        helper.assertTrue(player.getInventory().getItem(9).isEmpty(), "and left the inventory");
+        helper.assertValueEqual(station.queue().count(), 3, "the queue counts them");
+        menu.quickMoveStack(player, firstPlayerSlot + 1);
+        helper.assertValueEqual(player.getInventory().getItem(10).getCount(), 5, "stone stays in the inventory");
+
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.OUTPUT, new ItemStack(Items.WATER_BUCKET, 16));
+        ItemStack moved = menu.quickMoveStack(player, FluidFillingMenu.OUTPUT_SLOT);
+        helper.assertValueEqual(moved.getCount(), 1, "a shift-click moves one water bucket");
+        helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT).getCount(), 15,
+                "fifteen are left");
+        player.getInventory().setItem(0, ItemStack.EMPTY);
+        menu.clicked(FluidFillingMenu.OUTPUT_SLOT, 0, ClickType.SWAP, player);
+        helper.assertValueEqual(player.getInventory().getItem(0).getCount(), 1, "a swap takes one into the hotbar");
+        helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT).getCount(), 14,
+                "fourteen are left");
+        menu.clicked(FluidFillingMenu.OUTPUT_SLOT, 0, ClickType.SWAP, player);
+        helper.assertValueEqual(player.getInventory().getItem(0).getCount(), 1, "a filled hotbar slot takes none");
+        helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT).getCount(), 14,
+                "fourteen stay");
+        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
+            ItemStack stack = player.getInventory().getItem(slot);
+            helper.assertTrue(stack.getCount() <= stack.getMaxStackSize(), "no oversized stack in slot " + slot);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Three bays of 500 mB water hold 1500 together, but a bucket's trip comes out of one bay: no trip, the reason is
+     * {@code NOT_IN_STOCK}, no work is kept awake, and the screen lists 1500 mB of water and says the same.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void baysEachBelowOneContainerAreNotInStock(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY, BAY_2, BAY_3);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    fillBay(helper, aisle, BAY, 500);
+                    fillBay(helper, aisle, BAY_2, 500);
+                    fillBay(helper, aisle, BAY_3, 500);
+                })
+                .thenWaitUntil(() -> indexed(helper, aisle, 1500))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().outputWaitReason(STATION),
+                        Optional.of(NoJobReason.NOT_IN_STOCK), "the station waits for stock"))
+                .thenExecuteAfter(200, () -> {
+                    helper.assertValueEqual(delivers.count(), 0, "no trip: " + delivers.all());
+                    helper.assertTrue(aisle.controller().fluidOutputNeeds().isEmpty(), "no need is planned");
+                    helper.assertFalse(aisle.controller().hasFluidOutputWork(), "and no work kept awake");
+                    FluidFillingScreenState state = station(aisle).screenState();
+                    helper.assertValueEqual(state.status(), FluidFillingScreenState.Status.NOT_IN_STOCK,
+                            "the screen names the reason");
+                    helper.assertValueEqual(state.rowOf(WATER).map(FluidFillingScreenState.Row::storedMb),
+                            Optional.of(1500L), "and lists the water the bays hold");
+                    for (RackPosition bay : new RackPosition[] {BAY, BAY_2, BAY_3})
+                        helper.assertValueEqual(bayAt(helper, aisle, bay).millibuckets(), 500, "bay " + bay);
+                })
+                .thenSucceed();
+    }
+
+    private static void assertSelectPayloadDecodesAnEmptyStack(GameTestHelper helper) {
+        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
+                helper.getLevel().registryAccess());
+        try {
+            FluidFillingSelectPayload.STREAM_CODEC.encode(buffer, new FluidFillingSelectPayload(7, Optional.of(WATER)));
+            FluidFillingSelectPayload read = FluidFillingSelectPayload.STREAM_CODEC.decode(buffer);
+            helper.assertValueEqual(read.containerId(), 7, "the menu id");
+            helper.assertValueEqual(read.fluid(), Optional.of(WATER), "water reads as water");
+            helper.assertValueEqual(buffer.readableBytes(), 0, "and reads the whole buffer");
+            buffer.clear();
+            buffer.writeVarInt(7);
+            FluidStack.OPTIONAL_STREAM_CODEC.encode(buffer, FluidStack.EMPTY);
+            FluidFillingSelectPayload empty = FluidFillingSelectPayload.STREAM_CODEC.decode(buffer);
+            helper.assertTrue(empty.fluid().isEmpty(), "an empty stack reads as a cleared selection");
+            helper.assertValueEqual(buffer.readableBytes(), 0, "and reads the whole buffer too");
+        } finally {
+            buffer.release();
+        }
+    }
+
+    private static Player playerAt(GameTestHelper helper) {
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        Vec3 center = Vec3.atCenterOf(helper.absolutePos(LONE));
+        player.moveTo(center.x, center.y, center.z);
+        return player;
+    }
+
+    /** The menu a player has open, as {@code FluidFillingStationBlockEntity#openScreen} builds it on the server. */
+    private static FluidFillingMenu openMenu(Player player, FluidFillingStationBlockEntity station) {
+        FluidFillingMenu menu = FluidFillingMenu.create(player.containerMenu.containerId + 1, player.getInventory(),
+                station);
+        player.containerMenu = menu;
+        return menu;
+    }
 
     private static FluidFillingStationBlockEntity place(GameTestHelper helper, Direction facing) {
         Clearable.tryClear(helper.getLevel().getBlockEntity(helper.absolutePos(LONE)));

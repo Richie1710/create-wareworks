@@ -3,6 +3,7 @@ package dev.wareworks.network;
 import java.util.Optional;
 
 import dev.wareworks.content.listdesk.ListDeskMenu;
+import dev.wareworks.content.station.FluidFillingMenu;
 import dev.wareworks.content.station.OptimizerMenu;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.StockKeeperMenu;
@@ -279,8 +280,13 @@ public final class WareworksNetwork {
      * ({@code wareworks:fluid_intake}, {@code wareworks:fluid_output}) that an older client does not know, whose client
      * packets carry new tags (the intake's {@code IntakeTank} and {@code FluidGoggleSummary}), and three new crane job
      * types an older build drops.
+     * <p>
+     * <b>{@code "37"} is the fluid filling station</b> (ADR-095): a new block ({@code wareworks:fluid_filling_station})
+     * and menu type an older client does not know, whose client packet carries new tags ({@code Selected},
+     * {@code LastFill}, {@code FillSummary}), and two new payloads: {@link FluidFillingSelectPayload} (client → server)
+     * and {@link FluidFillingRowsPayload} (server → client).
      */
-    public static final String VERSION = "36";
+    public static final String VERSION = "37";
 
     private WareworksNetwork() {
     }
@@ -356,6 +362,10 @@ public final class WareworksNetwork {
                 WareworksNetwork::onListDeskAction);
         registrar.playToClient(ListDeskStatePayload.TYPE, ListDeskStatePayload.STREAM_CODEC,
                 WareworksNetwork::onListDeskState);
+        registrar.playToServer(FluidFillingSelectPayload.TYPE, FluidFillingSelectPayload.STREAM_CODEC,
+                WareworksNetwork::onFluidFillingSelect);
+        registrar.playToClient(FluidFillingRowsPayload.TYPE, FluidFillingRowsPayload.STREAM_CODEC,
+                WareworksNetwork::onFluidFillingRows);
     }
 
     // --- server --------------------------------------------------------------------------------------------------
@@ -580,6 +590,14 @@ public final class WareworksNetwork {
                 payload.index(), payload.key(), payload.seen(), payload.amount()));
     }
 
+    /**
+     * A player clicked a fluid cell in their open fluid filling station screen (ADR-095): the station selects that
+     * fluid, or clears its selection for an empty one. Resolved against the menu the player really has open.
+     */
+    private static void onFluidFillingSelect(FluidFillingSelectPayload payload, IPayloadContext context) {
+        FluidFillingMenu.submitSelect(context.player(), payload.containerId(), payload.fluid());
+    }
+
     // --- client --------------------------------------------------------------------------------------------------
 
     private static void onTerminalStock(TerminalStockPayload payload, IPayloadContext context) {
@@ -683,6 +701,11 @@ public final class WareworksNetwork {
     private static void onOptimizerScreen(OptimizerScreenPayload payload, IPayloadContext context) {
         if (FMLEnvironment.dist.isClient())
             dev.wareworks.client.gui.OptimizerScreenUpdates.onState(payload);
+    }
+
+    private static void onFluidFillingRows(FluidFillingRowsPayload payload, IPayloadContext context) {
+        if (FMLEnvironment.dist.isClient())
+            dev.wareworks.client.gui.FluidFillingScreenUpdates.onState(payload);
     }
 
     private static void onListDeskState(ListDeskStatePayload payload, IPayloadContext context) {

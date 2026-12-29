@@ -1,6 +1,7 @@
 package dev.wareworks.content.controller;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -4799,6 +4800,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             remaining -= remaining % portion;
             if (remaining < 1)
                 continue;
+            // And one trip comes out of one bay: bays that each hold less than one container are no source.
+            if (portion > 1 && largestBayHolding(output.fluid()) < portion)
+                continue;
             PlannerInput.SupplyNeed<ItemKey, RackPosition> need = PlannerInput.SupplyNeed.forFluidOutput(demand,
                     output.key(), (int) Math.min(Integer.MAX_VALUE, remaining), output.rack(), portion);
             (pending > 0 ? released : refills).add(need);
@@ -4846,6 +4850,37 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
         return fluidAvailableToLine(fluid, lineId, fillLedger(), pours,
                 owedByLaterOutputs(fluid, lineId, pours, loadedFluidOutputs()));
+    }
+
+    /**
+     * {@link #fluidAvailableToLine(FluidKey, UUID)} for several fluids at once, with the ledgers built once: what a fluid
+     * filling station's screen shows per fluid (ADR-095). Asked by an open screen's push only, never per tick.
+     */
+    public Map<FluidKey, Long> fluidAvailableToLine(Collection<FluidKey> fluids, UUID lineId) {
+        Objects.requireNonNull(fluids, "fluids");
+        Objects.requireNonNull(lineId, "lineId");
+        if (fluids.isEmpty())
+            return Map.of();
+        FillLedger<ItemKey, FluidKey, RackPosition> fills = fillLedger();
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
+        List<FluidOutputDemandAt> outputs = loadedFluidOutputs();
+        Map<FluidKey, Long> available = new HashMap<>();
+        for (FluidKey fluid : fluids)
+            available.put(fluid, fluidAvailableToLine(fluid, lineId, fills, pours,
+                    owedByLaterOutputs(fluid, lineId, pours, outputs)));
+        return available;
+    }
+
+    /**
+     * The most one fluid bay of this warehouse holds of {@code fluid} (ADR-095): a filling station's trip comes out of
+     * one bay, so bays that each hold less than one container's need are no source for it, however much they hold
+     * together. A walk over the bays holding the fluid only.
+     */
+    private long largestBayHolding(FluidKey fluid) {
+        long largest = 0L;
+        for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
+            largest = Math.max(largest, entry.count());
+        return largest;
     }
 
     /**
@@ -4903,7 +4938,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         long available = fluidAvailableToLine(output.fluid(), demand, fillLedger(), pours,
                 owedByLaterOutputs(output.fluid(), demand, pours, loadedFluidOutputs()));
         // Less than one container's need for a filling station (ADR-095) is as good as nothing.
-        if (Math.min(pending, available) - inFlight < Math.max(1, output.output().portionMb()))
+        int portion = Math.max(1, output.output().portionMb());
+        if (Math.min(pending, available) - inFlight < portion)
+            return Optional.of(NoJobReason.NOT_IN_STOCK);
+        if (portion > 1 && largestBayHolding(output.fluid()) < portion)
             return Optional.of(NoJobReason.NOT_IN_STOCK);
         if (output.output().pourRoomMb() - pours.inboundAt(rack, output.fluid()) < 1)
             return Optional.of(NoJobReason.OUTPUT_FULL);
