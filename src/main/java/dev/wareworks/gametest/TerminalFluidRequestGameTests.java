@@ -818,6 +818,104 @@ public final class TerminalFluidRequestGameTests {
     }
 
     /**
+     * 2500 mB of lava in the bay (an intake lands 250 mB per run, so half buckets are normal), eight empty buckets:
+     * 5000 mB asked fills two buckets from stock, and the 500 mB no stock bucket takes share a made bucket, so three
+     * buckets of lava are made and all five buckets served. 5200 mB asked serves the same five; the 200 mB left are
+     * smaller than any bucket, not short of containers (six buckets were still on the shelves).
+     * <p>
+     * <b>Teeth:</b> size the made fluid from what the bays lack alone. 5000 mB then serves four buckets and blames the
+     * containers.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void stockRestSharesAMadeContainer(GameTestHelper helper) {
+        int stockMb = 5 * BUCKET_MB / 2;
+        AisleFixture aisle = makerWarehouse(helper, stockMb, 8, 0, false, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    FluidQuestion<ItemKey, FluidKey> question = asked(helper, aisle, 5 * BUCKET_MB,
+                            FluidAcknowledgement.NONE);
+                    helper.assertValueEqual(question.servedMb(), 5L * BUCKET_MB, "all five buckets are served");
+                    helper.assertValueEqual(question.portions(), List.of(new ContainerPlan.Portion<>(BUCKET,
+                            LAVA_BUCKET, BUCKET_MB, 2)), "two from stock");
+                    helper.assertValueEqual(question.makeFluid(), Optional.of(FluidQuestion.FluidMake.of(List.of(
+                            new ContainerPlan.Portion<>(BUCKET, LAVA_BUCKET, BUCKET_MB, 3)), 0)),
+                            "3000 mB made into three more buckets, the stock rest among them");
+                    helper.assertValueEqual(question.shortfall(), ContainerPlan.Shortfall.NONE, "nothing is short");
+
+                    FluidQuestion<ItemKey, FluidKey> odd = asked(helper, aisle, 5 * BUCKET_MB + 200,
+                            FluidAcknowledgement.NONE);
+                    helper.assertValueEqual(odd.servedMb(), 5L * BUCKET_MB, "five buckets again");
+                    helper.assertValueEqual(odd.makeFluidMb(), 3L * BUCKET_MB, "three of them made");
+                    helper.assertValueEqual(odd.shortfall(), ContainerPlan.Shortfall.NO_CONTAINER_FITS,
+                            "the rest fits no bucket");
+                    helper.assertValueEqual(odd.unservedMb(), 200L, "200 mB are left");
+                    helper.assertValueEqual(odd.smallestStep(), BUCKET_MB, "against a bucket");
+                    retire(helper, aisle, bayAt(helper, aisle), FluidCensus.of(LAVA, (long) stockMb));
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * 2500 mB of lava, no empty bucket, iron for five and the bucket pattern: 5000 mB asked. The container offer makes
+     * two buckets for the stock lava; the 500 mB of it no bucket of the offer takes share the made fluid's buckets, so
+     * 3000 mB are made into three more buckets of the offer's kind (one chain makes all five) and all 5000 mB served.
+     * <p>
+     * <b>Teeth:</b> size the made fluid from what the bays lack alone. Only two buckets are then made with 2000 mB, and
+     * 4000 mB served for want of containers.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void madeFluidSharesTheOffersContainers(GameTestHelper helper) {
+        int stockMb = 5 * BUCKET_MB / 2;
+        AisleFixture aisle = makerWarehouse(helper, stockMb, 0, 5 * IRON_PER_BUCKET, true, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    FluidQuestion<ItemKey, FluidKey> question = asked(helper, aisle, 5 * BUCKET_MB,
+                            FluidAcknowledgement.NONE);
+                    helper.assertTrue(question.portions().isEmpty(), "no bucket in stock");
+                    helper.assertValueEqual(question.make(), Optional.of(new FluidQuestion.MakeOffer<>(BUCKET,
+                            LAVA_BUCKET, BUCKET_MB, 2)), "two buckets made for the stock lava");
+                    helper.assertValueEqual(question.makeFluid(), Optional.of(FluidQuestion.FluidMake.of(List.of(
+                            new ContainerPlan.Portion<>(BUCKET, LAVA_BUCKET, BUCKET_MB, 3)), 3)),
+                            "3000 mB made into three more made buckets");
+                    helper.assertValueEqual(question.servedMb(), 5L * BUCKET_MB, "all of it is served");
+                    helper.assertValueEqual(question.shortfall(), ContainerPlan.Shortfall.NONE, "nothing is short");
+                    retire(helper, aisle, bayAt(helper, aisle), FluidCensus.of(LAVA, (long) stockMb));
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * 1000 mB of lava, all of it promised to an accepted fill: the cell still shows the stored lava, so it says that
+     * open requests promised all of it ({@code ALL_PROMISED}), flagged makeable, and not "none in stock".
+     * <p>
+     * <b>Teeth:</b> mark every producible fluid with nothing left to promise {@code MAKEABLE}.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void promisedProducibleFluidStaysAllPromised(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, BUCKET_MB, 4, 0, false, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    FluidQuestion<ItemKey, FluidKey> question = asked(helper, aisle, BUCKET_MB,
+                            FluidAcknowledgement.NONE);
+                    helper.assertTrue(question.makeFluid().isEmpty(), "the bay serves it");
+                    helper.assertValueEqual(resolved(helper, aisle, BUCKET_MB, question.acknowledgement()).granted(),
+                            1, "one bucket is promised");
+                    List<TerminalFluids.Row> rows = aisle.controller().terminalFluidRows();
+                    helper.assertValueEqual(rows.size(), 1, "one lava cell");
+                    TerminalFluids.Row row = rows.getFirst();
+                    helper.assertValueEqual(row.storedMb(), (long) BUCKET_MB, "the lava is still stored");
+                    helper.assertValueEqual(row.availableMb(), 0L, "and all of it promised");
+                    helper.assertValueEqual(row.state(), FluidRowState.ALL_PROMISED, "so the cell says so");
+                    helper.assertTrue(row.makeableFluid(), "and that more can be made");
+                    retire(helper, aisle, bayAt(helper, aisle), FluidCensus.of(LAVA, (long) BUCKET_MB));
+                })
+                .thenSucceed();
+    }
+
+    /**
      * While the made lava lands for an accepted fill, a Fluid Output pulsed for lava gets none of it: the fill ledger
      * holds it for the fill. The output's released tank stays empty and no tank delivery is planned until both buckets
      * are filled; its pulse still waits afterwards.

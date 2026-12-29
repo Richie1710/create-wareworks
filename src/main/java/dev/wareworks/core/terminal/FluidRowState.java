@@ -18,8 +18,9 @@ public enum FluidRowState {
     /** The bays hold the fluid, and open requests have promised all of it. */
     ALL_PROMISED,
     /**
-     * Nothing of the fluid is left to promise (or the bays hold none at all), but a production pattern of the aisle makes
-     * it (issue #82, ADR-096): the cell stays on screen at 0 mB, and a click offers to have it made.
+     * The bays hold none of the fluid, but a production pattern of the aisle makes it (issue #82, ADR-096): the cell
+     * stays on screen at 0 mB, and a click offers to have it made. Fluid in the bays that open requests promised in full
+     * stays {@link #ALL_PROMISED}, with the cell's makeable flag.
      */
     MAKEABLE;
 

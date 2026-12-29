@@ -125,6 +125,30 @@ class FluidQuestionTest {
     }
 
     @Test
+    void unservedRestOfMadeFluidReachesPastTheBays() {
+        // 2500 mB in the bays, 5200 asked: 2 buckets from stock, 3 made (500 of the stock rest shares the made ones),
+        // 200 mB left that no bucket is small enough for.
+        FluidQuestion<String, String> asked = new FluidQuestion<>("lava", 5_200, 5_000, List.of(
+                new ContainerPlan.Portion<>("bucket", "lava_bucket", 1000, 2)), Optional.empty(), 5, 1,
+                ContainerPlan.Shortfall.NO_CONTAINER_FITS, 2_500, 8, 1000, 9, 0, 0, List.of(), Optional.of(
+                FluidQuestion.FluidMake.of(List.of(new ContainerPlan.Portion<>("bucket", "lava_bucket", 1000, 3)),
+                        0)));
+        assertEquals(200, asked.unservedMb(), "the rest is measured against the asked amount");
+        FluidQuestion<String, String> stockOnly = new FluidQuestion<>("lava", 5_200, 2_000, List.of(
+                new ContainerPlan.Portion<>("bucket", "lava_bucket", 1000, 2)), Optional.empty(), 2, 1,
+                ContainerPlan.Shortfall.NO_CONTAINER_FITS, 2_500, 8, 1000, 9, 0, 0, List.of());
+        assertEquals(500, stockOnly.unservedMb(), "without made fluid only against the bays");
+    }
+
+    @Test
+    void madeFluidTakesTheOffersContainerKind() {
+        FluidQuestion.MakeOffer<String> bottles = new FluidQuestion.MakeOffer<>("bottle", "water_bottle", 250, 2);
+        assertEquals(Optional.of(new ContainerPlan.Row<>("bottle", "water_bottle", 250, 0L)), bottles.rowFor(4_500),
+                "the made fluid goes into the offer's bottles, whatever larger kind a pattern makes");
+        assertEquals(Optional.empty(), bottles.rowFor(200), "a rest smaller than a bottle takes none");
+    }
+
+    @Test
     void oldAcknowledgementCoversNoFluidMake() {
         FluidQuestion<String, String> asked = withMake(3_000, 0, 2);
         FluidAcknowledgement old = new FluidAcknowledgement(true, asked.servedMb(), asked.portionCounts(),

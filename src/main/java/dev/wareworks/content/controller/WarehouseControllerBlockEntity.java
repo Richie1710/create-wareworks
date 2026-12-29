@@ -5553,7 +5553,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             boolean makeableFluid = makeableFluids.contains(fluid);
             FluidRowState state;
             if (available <= 0L) {
-                state = makeableFluid ? FluidRowState.MAKEABLE : FluidRowState.ALL_PROMISED;
+                // MAKEABLE says "none in stock": with fluid in the bays that open requests promised, the cell stays
+                // ALL_PROMISED and its tooltip adds that a pattern makes more.
+                state = makeableFluid && stored <= 0L ? FluidRowState.MAKEABLE : FluidRowState.ALL_PROMISED;
             } else if (containers.isEmpty()) {
                 if (producible == null)
                     producible = producibleKeys();
@@ -5638,10 +5640,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      *
      * @param make            the fluid make, empty when nothing can be made and held
      * @param lacksContainers whether containers (stocked and made) bound it to less than the bays lack, rather than the
-     *                        fluid chain
+     *                        fluid chain or a rest no container is small enough for
+     * @param fluidBound      whether the fluid chain promised less than the containers would hold
      */
-    private record MadeFluid(Optional<FluidQuestion.FluidMake<ItemKey>> make, boolean lacksContainers) {
-        static final MadeFluid NONE = new MadeFluid(Optional.empty(), false);
+    private record MadeFluid(Optional<FluidQuestion.FluidMake<ItemKey>> make, boolean lacksContainers,
+                             boolean fluidBound) {
+        static final MadeFluid NONE = new MadeFluid(Optional.empty(), false, false);
+
+        static MadeFluid noContainer() {
+            return new MadeFluid(Optional.empty(), true, false);
+        }
     }
 
     /**
@@ -5692,8 +5700,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (served >= plan.askedMb()) {
             shortfall = ContainerPlan.Shortfall.NONE;
         } else if (makeFluid.isPresent() || made.lacksContainers()) {
-            // What could be made is all that is offered: the containers or the fluid chain bound it.
-            shortfall = !made.lacksContainers() ? ContainerPlan.Shortfall.NOT_ENOUGH_FLUID
+            // What could be made is all that is offered: the fluid chain, the containers or a rest smaller than any
+            // container bound it.
+            shortfall = made.fluidBound() ? ContainerPlan.Shortfall.NOT_ENOUGH_FLUID
+                    : !made.lacksContainers() ? ContainerPlan.Shortfall.NO_CONTAINER_FITS
                     : plan.containersInStock() == 0L && make.isEmpty() && makeFluid.isEmpty()
                     ? ContainerPlan.Shortfall.NO_CONTAINERS : ContainerPlan.Shortfall.NOT_ENOUGH_CONTAINERS;
         } else {
@@ -5722,9 +5732,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         StockRules<FluidKey> fluidRules = fluidStockRules();
         long fluidFromReserve = fluidRules.fromReserve(fluid, fluidAvailable, fromStock);
         long fluidReserved = fluidFromReserve > 0L ? fluidRules.heldBack(fluid, fluidAvailable) : 0L;
+        // The smallest container a click fills: of the racks, or of the made fluid's containers when the racks have none.
+        int smallestStep = plan.smallestStep();
+        for (ContainerPlan.Portion<ItemKey> portion : makeFluid.map(FluidQuestion.FluidMake::portions)
+                .orElse(List.of()))
+            smallestStep = smallestStep == 0 ? portion.capacityMb() : Math.min(smallestStep, portion.capacityMb());
         FluidQuestion<ItemKey, FluidKey> question = new FluidQuestion<>(fluid, plan.askedMb(), served,
                 plan.portions(), make, trips, perTrip, shortfall, fluidAvailable, plan.containersInStock(),
-                plan.smallestStep(), stationSlots, fluidFromReserve, fluidReserved, reserves, makeFluid);
+                smallestStep, stationSlots, fluidFromReserve, fluidReserved, reserves, makeFluid);
         return new FillMeasure(question, makePlan, made.lacksContainers() && makeFluid.isEmpty());
     }
 
@@ -5732,32 +5747,44 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * The fluid a player's request would have made first, because the bays hold less than was asked for (issue #82,
      * ADR-096, plan P7). Side-effect free.
      * <p>
-     * The made fluid is sized in <b>whole containers</b>: first the empty containers the stock portions left
-     * ({@code rows} less {@code plan}'s portions), then, for what they cannot hold, {@code k} containers a pattern makes
-     * ({@link #makeableContainer}) — the same container kind as the container offer {@code make}, when there is one, so
-     * one chain makes both. Both chains are then checked together against <b>one</b> snapshot ({@link SequentialPlans}):
-     * the container chain for {@code c0 + k} first (the container offer keeps its share), then the fluid chain. When
-     * either promises less, the made fluid shrinks to the largest whole-container amount both promise, and is checked
-     * once more; when that still falls short, nothing is made.
+     * The made fluid is sized in <b>whole containers</b> for what the bays lack plus the stock fluid that no stock
+     * portion takes (less than one container of it, which only shares a container with made fluid): first the empty
+     * containers the stock portions left ({@code rows} less {@code plan}'s portions), then, for what they cannot hold,
+     * {@code k} containers a pattern makes ({@link #makeableContainer}). With a container offer {@code make} those are
+     * of the offer's container kind, so one chain makes both. The fluid made is exactly what its containers hold; the
+     * stock rest it covers stays in the bays. Both chains are then checked together against <b>one</b> snapshot
+     * ({@link SequentialPlans}): the container chain for {@code c0 + k} first (the container offer keeps its share),
+     * then the fluid chain. When either promises less, the made fluid shrinks to the largest whole-container amount
+     * both promise, and is checked once more; when that still falls short, nothing is made.
      */
     private MadeFluid measureMadeFluid(FluidKey fluid, List<ContainerPlan.Row<ItemKey>> rows, ContainerPlan<ItemKey> plan,
             long target, Optional<FluidQuestion.MakeOffer<ItemKey>> make, StockAccess access) {
         long left = plan.askedMb() - target;
         if (left < 1L)
             return MadeFluid.NONE;
+        // The stock fluid no stock portion and no made container of the offer takes: it fills no container alone.
+        long stockRest = Math.max(0L, target - plan.servedMb() - make.map(FluidQuestion.MakeOffer::millibuckets)
+                .orElse(0L));
+        long wanted = left + stockRest;
         List<ContainerPlan.Row<ItemKey>> rowsLeft = rowsLeftAfter(rows, plan.portions());
-        ContainerPlan<ItemKey> fromEmpties = ContainerPlan.of(rowsLeft, left, left, ItemKey.ORDER);
-        long rest = left - fromEmpties.servedMb();
-        Optional<ContainerPlan.Row<ItemKey>> madeRow = rest < 1L ? Optional.empty()
-                : makeableContainer(fluid, producibleKeys(), rest);
-        int c0 = make.map(FluidQuestion.MakeOffer::count).orElse(0);
-        // One chain makes every container of this click: a second container kind is not offered.
-        if (madeRow.isPresent() && make.isPresent() && !madeRow.get().container().equals(make.get().container()))
+        ContainerPlan<ItemKey> fromEmpties = ContainerPlan.of(rowsLeft, wanted, wanted, ItemKey.ORDER);
+        long rest = wanted - fromEmpties.servedMb();
+        Set<ItemKey> producible = producibleKeys();
+        Optional<ContainerPlan.Row<ItemKey>> madeRow;
+        if (rest < 1L) {
             madeRow = Optional.empty();
+        } else if (make.isPresent()) {
+            // One chain makes every container of this click: the offer's container kind, when it fits the rest, even
+            // where a pattern makes a larger kind.
+            madeRow = make.get().rowFor(rest);
+        } else {
+            madeRow = makeableContainer(fluid, producible, rest);
+        }
+        int c0 = make.map(FluidQuestion.MakeOffer::count).orElse(0);
         int capacity = madeRow.map(ContainerPlan.Row::capacityMb).orElse(1);
         int k = madeRow.map(row -> (int) Math.min(Integer.MAX_VALUE - c0, rest / row.capacityMb())).orElse(0);
         if (fromEmpties.servedMb() + (long) k * capacity < 1L)
-            return new MadeFluid(Optional.empty(), true);
+            return MadeFluid.noContainer();
         ProductionPlanInput<ItemKey, RackPosition> snapshot = productionPlanInput(aislePatterns(),
                 StockAvailability.of(stockRules(), access, availabilityLookup()), access);
         String fluidId = PatternFluids.idOf(fluid.getFluid());
@@ -5767,7 +5794,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         for (int attempt = 0; attempt < 2; attempt++) {
             long madeMb = fromEmpties.servedMb() + (long) k * capacity;
             if (madeMb < 1L)
-                return new MadeFluid(Optional.empty(), lacksContainers);
+                return new MadeFluid(Optional.empty(), lacksContainers, fluidBound);
             SequentialPlans<ItemKey, RackPosition> chains = SequentialPlans.over(snapshot);
             long containersPromised = Long.MAX_VALUE;
             ItemKey chainContainer = container != null ? container
@@ -5783,10 +5810,13 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 if (k > 0)
                     portions.add(new ContainerPlan.Portion<>(madeRow.get().container(), madeRow.get().filled(),
                             capacity, k));
-                // Less than the bays lack is made either because the fluid chain promised less, or for want of
-                // containers to fill it into.
-                return new MadeFluid(Optional.of(FluidQuestion.FluidMake.of(portions, k)),
-                        !fluidBound && madeMb < left);
+                // Less than wanted is made because the fluid chain promised less, for want of containers to fill it
+                // into, or because what is left is smaller than every container there is.
+                long unheld = wanted - madeMb;
+                boolean containerShort = !fluidBound && unheld >= 1L
+                        && (rows.stream().anyMatch(row -> row.capacityMb() <= unheld)
+                        || makeableContainer(fluid, producible, unheld).isPresent());
+                return new MadeFluid(Optional.of(FluidQuestion.FluidMake.of(portions, k)), containerShort, fluidBound);
             }
             if (attempt == 1)
                 break;
@@ -5802,7 +5832,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 k = (int) Math.max(0L, Math.min(k, (fluidPromised - fromEmpties.servedMb()) / capacity));
             }
         }
-        return new MadeFluid(Optional.empty(), lacksContainers);
+        return new MadeFluid(Optional.empty(), lacksContainers, fluidBound);
     }
 
     /** {@code rows} less what {@code portions} take of each container: what is left for a second plan. */

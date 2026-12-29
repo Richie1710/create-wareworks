@@ -140,6 +140,15 @@ public record FluidQuestion<K, F>(F fluid, long askedMb, long servedMb, List<Con
         public long millibuckets() {
             return (long) capacityMb * count;
         }
+
+        /**
+         * This offer's container kind as a plan row with nothing available, when one of it fits {@code restMb}: the
+         * kind the made fluid's containers take (issue #82), so one chain makes every container of a click.
+         */
+        public Optional<ContainerPlan.Row<K>> rowFor(long restMb) {
+            return capacityMb > restMb ? Optional.empty()
+                    : Optional.of(new ContainerPlan.Row<>(container, filled, capacityMb, 0L));
+        }
     }
 
     /**
@@ -208,10 +217,12 @@ public record FluidQuestion<K, F>(F fluid, long askedMb, long servedMb, List<Con
 
     /**
      * What is left of the asked amount that no container in stock is small enough for:
-     * {@code min(asked, fluidAvailable) − served}; the number the "smallest step" line names.
+     * {@code min(asked, fluidAvailable) − served}, or {@code asked − served} when fluid is made first (issue #82), since
+     * the made fluid reaches past the bays; the number the "smallest step" line names.
      */
     public long unservedMb() {
-        return Math.max(0L, Math.min(askedMb, fluidAvailableMb) - servedMb);
+        long reach = makeFluid.isPresent() ? askedMb : Math.min(askedMb, fluidAvailableMb);
+        return Math.max(0L, reach - servedMb);
     }
 
     /** Whether more containers would arrive than the destination holds right now, so the crane would wait. */
