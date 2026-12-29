@@ -10,6 +10,7 @@ import net.minecraft.world.item.Items;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.SimpleFluidContent;
 import net.neoforged.neoforge.fluids.capability.templates.FluidHandlerItemStack;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -33,6 +34,12 @@ import net.neoforged.neoforge.registries.DeferredRegister;
  * {@code Capabilities.FluidHandler.ITEM} with NeoForge's {@link FluidHandlerItemStack} over {@link #FLUID_CONTENT}:
  * {@value #TEST_TANK_MB} mB of any one fluid, any partial amount, filled and drained only as a single item. The
  * fluid filling station's GameTests fill it over several trips ({@link #testTank()}).
+ * <p>
+ * <b>Two crooked test tanks</b> stand for modded handlers that answer a fill but do not store exactly what they answer
+ * (rounding, converting): the {@link Items#HEART_OF_THE_SEA} ({@link #roundingTank()}) stores only whole buckets of a
+ * fill, and the {@link Items#ECHO_SHARD} ({@link #lossyTank()}) stores one millibucket less of any fill that does not
+ * fill it to the brim. Both answer the full amount, have {@value #TEST_TANK_MB} mB and are used by no other test or
+ * scenario. The filling station must never owe anything a pour into them could not take exactly.
  */
 public final class GameTestComponents {
     public static final DeferredRegister.DataComponents COMPONENTS =
@@ -71,9 +78,48 @@ public final class GameTestComponents {
         return new ItemStack(Items.NAUTILUS_SHELL);
     }
 
+    /** One empty rounding test tank: a heart of the sea that stores only whole buckets of every fill. */
+    public static ItemStack roundingTank() {
+        return new ItemStack(Items.HEART_OF_THE_SEA);
+    }
+
+    /** One empty lossy test tank: an echo shard that loses 1 mB of every fill short of full. */
+    public static ItemStack lossyTank() {
+        return new ItemStack(Items.ECHO_SHARD);
+    }
+
     private static void registerCapabilities(RegisterCapabilitiesEvent event) {
         event.registerItem(Capabilities.FluidHandler.ITEM,
                 (stack, context) -> new FluidHandlerItemStack(FLUID_CONTENT, stack, TEST_TANK_MB),
                 Items.NAUTILUS_SHELL);
+        event.registerItem(Capabilities.FluidHandler.ITEM,
+                (stack, context) -> new CrookedTank(stack, false), Items.HEART_OF_THE_SEA);
+        event.registerItem(Capabilities.FluidHandler.ITEM,
+                (stack, context) -> new CrookedTank(stack, true), Items.ECHO_SHARD);
+    }
+
+    /**
+     * A test tank that answers every fill in full but stores something else: whole buckets only ({@code lossy}
+     * false), or 1 mB less unless the fill reaches the brim ({@code lossy} true).
+     */
+    private static final class CrookedTank extends FluidHandlerItemStack {
+        private final boolean lossy;
+
+        CrookedTank(ItemStack container, boolean lossy) {
+            super(FLUID_CONTENT, container, TEST_TANK_MB);
+            this.lossy = lossy;
+        }
+
+        @Override
+        public int fill(FluidStack resource, FluidAction action) {
+            int answered = super.fill(resource, FluidAction.SIMULATE);
+            if (answered <= 0 || action.simulate())
+                return answered;
+            int room = TEST_TANK_MB - getFluid().getAmount();
+            int stored = lossy ? (answered >= room ? answered : answered - 1) : answered / 1000 * 1000;
+            if (stored > 0)
+                super.fill(resource.copyWithAmount(stored), FluidAction.EXECUTE);
+            return answered;
+        }
     }
 }

@@ -745,6 +745,97 @@ public final class FluidFillingStationGameTests {
     }
 
     /**
+     * With no fluid selected an empty test tank (more than one crane tank of water) goes in, one at a time; once water
+     * is selected it is a tank item owing one crane tank.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void noSelectionTakesOneTankItem(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        IItemHandler view = viewAt(helper, Direction.UP);
+        helper.assertValueEqual(station.selectedFluid(), Optional.empty(), "nothing selected");
+        helper.assertTrue(station.acceptsContainer(GameTestComponents.testTank()), "the empty test tank is accepted");
+        helper.assertValueEqual(station.inputLimit(GameTestComponents.testTank().copyWithCount(3)), 1,
+                "one at a time");
+        helper.assertValueEqual(view.insertItem(FluidFillingStationBlockEntity.INPUT,
+                GameTestComponents.testTank().copyWithCount(2), false).getCount(), 1, "of two one goes in");
+        helper.assertValueEqual(view.insertItem(FluidFillingStationBlockEntity.INPUT, GameTestComponents.testTank(),
+                false).getCount(), 1, "a second is refused while one waits");
+        helper.assertValueEqual(station.pendingMb(), 0, "nothing owed without a selection");
+        helper.assertTrue(station.select(Optional.of(WATER)), "water is selected");
+        helper.assertTrue(station.queue().tankItem(), "the test tank is a tank item");
+        helper.assertValueEqual(station.pendingMb(), 4000, "owing one crane tank");
+        helper.succeed();
+    }
+
+    /**
+     * A test tank already holding lava takes no water: refused at the input, and forced into the slot it owes
+     * nothing and no pour goes in.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void tankItemHoldingAnotherFluidIsRefused(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        IItemHandler view = viewAt(helper, Direction.UP);
+        ItemStack lava = testTankHolding(Fluids.LAVA, 1000);
+        helper.assertFalse(station.acceptsContainer(lava), "a tank of lava takes no water");
+        helper.assertValueEqual(view.insertItem(FluidFillingStationBlockEntity.INPUT, lava.copy(), false).getCount(),
+                1, "it is refused");
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.INPUT, lava.copy());
+        helper.assertValueEqual(station.pendingMb(), 0, "forced in, it owes nothing");
+        helper.assertFalse(station.queue().fillableContainer(), "it is unfillable");
+        helper.assertValueEqual(station.cranePour(WATER, 4000, false), 0, "no water goes in");
+        helper.assertTrue(ItemStack.matches(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT),
+                lava), "the lava tank is unchanged");
+        helper.succeed();
+    }
+
+    /**
+     * A tank whose handler answers a fill in full but stores only whole buckets of it: it is a tank item (a pour of
+     * 4000 is exact), but a crane holding 1500 is refused, so it pours that back into a bay instead of waiting here
+     * forever, and a pour of 1500 changes nothing.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void roundingTankRefusesWhatItCannotTakeExactly(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        station.slots().insertItem(FluidFillingStationBlockEntity.INPUT, GameTestComponents.roundingTank(), false);
+        helper.assertTrue(station.queue().tankItem(), "a tank item");
+        helper.assertValueEqual(station.pendingMb(), 4000, "owing one crane tank");
+        helper.assertTrue(station.acceptsDelivery(station.demandId(), WATER, 4000), "4000 mB are wanted");
+        helper.assertFalse(station.acceptsDelivery(station.demandId(), WATER, 1500),
+                "1500 mB are refused: the tank would not store them exactly");
+        ItemStack before = station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).copy();
+        helper.assertValueEqual(station.cranePour(WATER, 1500, false), 0, "a pour of 1500 puts nothing in");
+        helper.assertTrue(ItemStack.matches(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT),
+                before), "the tank is unchanged");
+        helper.assertValueEqual(station.cranePour(WATER, 4000, false), 4000, "a pour of 4000 goes in");
+        helper.assertValueEqual(waterIn(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT)), 4000,
+                "the tank holds 4000");
+        helper.succeed();
+    }
+
+    /**
+     * A tank whose handler passes a fill to the brim but loses 1 mB of every partial fill is never owed anything:
+     * refused at the input, and forced into the slot it is unfillable and no crane is wanted.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void lossyTankIsNeverOwed(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        IItemHandler view = viewAt(helper, Direction.UP);
+        helper.assertFalse(station.acceptsContainer(GameTestComponents.lossyTank()), "the lossy tank is refused");
+        helper.assertValueEqual(view.insertItem(FluidFillingStationBlockEntity.INPUT, GameTestComponents.lossyTank(),
+                false).getCount(), 1, "at the input");
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.INPUT, GameTestComponents.lossyTank());
+        helper.assertFalse(station.queue().tankItem(), "forced in, it is no tank item");
+        helper.assertValueEqual(station.pendingMb(), 0, "it owes nothing");
+        helper.assertFalse(station.queue().fillableContainer(), "it is unfillable");
+        helper.assertFalse(station.acceptsDelivery(station.demandId(), WATER, 4000), "no crane is wanted");
+        helper.assertValueEqual(station.cranePour(WATER, 4000, false), 0, "no pour goes in");
+        helper.succeed();
+    }
+
+    /**
      * The real crane fills an empty test tank from two bays of 8000 mB over four trips of 4000: the tank stays in the
      * input at 4000, 8000 and 12000, lands full in the output, the bays are empty, and on every tick the water is
      * conserved (out of the bays, the crane, into the tank) and exactly one test tank exists, all else unchanged.
@@ -804,8 +895,13 @@ public final class FluidFillingStationGameTests {
 
     /** A test tank already holding {@code mb} of water. */
     private static ItemStack testTankHolding(int mb) {
+        return testTankHolding(Fluids.WATER, mb);
+    }
+
+    /** A test tank already holding {@code mb} of {@code fluid}. */
+    private static ItemStack testTankHolding(net.minecraft.world.level.material.Fluid fluid, int mb) {
         ItemStack tank = GameTestComponents.testTank();
-        tank.set(GameTestComponents.FLUID_CONTENT.get(), SimpleFluidContent.copyOf(new FluidStack(Fluids.WATER, mb)));
+        tank.set(GameTestComponents.FLUID_CONTENT.get(), SimpleFluidContent.copyOf(new FluidStack(fluid, mb)));
         return tank;
     }
 

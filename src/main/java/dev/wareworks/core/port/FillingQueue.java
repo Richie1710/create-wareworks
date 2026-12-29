@@ -13,10 +13,10 @@ import dev.wareworks.core.job.TankTrip;
  * <p>
  * <b>Tank items</b> ({@code tankItem}, ADR-095 D5 amendment): a container that needs more than one crane tank and takes
  * any partial amount (a jetpack, a portable tank) is filled over several trips. {@code needMb} is then its remaining
- * room, the queue holds at most one of it, and each pour puts any amount up to one tank into that one item, which stays
- * in the input slot until its remaining room is at most one tank: from then on it is an ordinary whole container
- * again. What it owes is {@code min(one tank, needMb)} while the output has room for the one filled item at the end;
- * any amount above 0 serves it, so its portion is 1.
+ * room, the queue holds exactly one of it (a slot holding more owes nothing), and each pour puts any amount up to one
+ * tank into that one item, which stays in the input slot until its remaining room is at most one tank: from then on it
+ * is an ordinary whole container again. What it owes is {@code min(one tank, needMb)} while the output has room for
+ * the one filled item at the end; any amount above 0 serves it, so its portion is 1.
  *
  * @param needMb     millibuckets one container takes (for a tank item its remaining room), or {@code -1} (or
  *                   {@code 0}) when it cannot take the fluid
@@ -53,7 +53,7 @@ public record FillingQueue(int needMb, int count, int outputRoom, boolean tankIt
         if (!fillableContainer())
             return 0;
         if (tankItem)
-            return count >= 1 && outputRoom >= 1 ? 1 : 0;
+            return count == 1 && outputRoom >= 1 ? 1 : 0;
         return Math.max(0, Math.min(Math.min(count, outputRoom), MAX_NEED_MB / needMb));
     }
 

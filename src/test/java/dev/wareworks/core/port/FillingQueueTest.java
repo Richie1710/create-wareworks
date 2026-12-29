@@ -91,10 +91,12 @@ class FillingQueueTest {
     }
 
     @Test
-    void tankItemCountIsCappedAtOne() {
+    void tankItemNeedsExactlyOneInTheSlot() {
         FillingQueue two = FillingQueue.tankItem(16000, 2, 64);
-        assertEquals(4000, two.demandMb(), "never more than one item's share");
-        assertEquals(1, two.fillable(8000));
+        assertEquals(0, two.demandMb(), "a slot holding two tank items is unfillable (ADR-095)");
+        assertEquals(0, two.fillable(8000));
+        assertFalse(two.fits(4000));
+        assertEquals(4000, FillingQueue.tankItem(16000, 1, 64).demandMb());
     }
 
     @Test

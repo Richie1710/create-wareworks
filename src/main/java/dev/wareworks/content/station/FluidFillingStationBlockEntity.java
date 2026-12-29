@@ -354,7 +354,8 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         int need = needOf(one, fluid);
         if (need > FillingQueue.MAX_NEED_MB) {
             int room = tankRoomOf(one, fluid);
-            return room > 0 && !filledOf(one, fluid, room).isEmpty();
+            return room > 0 && !filledOf(one, fluid, room).isEmpty()
+                    && !partialFill(one, fluid, Math.min(FillingQueue.MAX_NEED_MB, room)).isEmpty();
         }
         return need > 0 && !filledOf(one, fluid, need).isEmpty();
     }
@@ -537,7 +538,9 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     private void recomputeTankQueue(ItemStack input, ItemStack one, FluidKey fluid) {
         int room = tankRoomOf(one, fluid);
         ItemStack full = room > 0 && input.getCount() == 1 ? filledOf(one, fluid, room) : ItemStack.EMPTY;
-        if (full.isEmpty()) {
+        // The first pour is a partial fill, not a full one: a handler that passes the full fill but not the exact
+        // partial step (rounding, converting) would let a crane wait here forever with nothing ever poured.
+        if (full.isEmpty() || partialFill(one, fluid, Math.min(FillingQueue.MAX_NEED_MB, room)).isEmpty()) {
             queue = new FillingQueue(-1, input.getCount(), 0);
             return;
         }
@@ -700,14 +703,18 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
 
     /**
      * {@link CraneFluidPort}: a crane holding {@code heldMb} is wanted only while that fills at least the first queued
-     * container (any amount for a tank item); a smaller remainder is refused, so the crane pours it back into a bay
+     * container (any amount the tank item really takes for a tank item); a smaller remainder is refused, so the crane pours it back into a bay
      * instead of waiting here.
      */
     @Override
     public boolean acceptsDelivery(UUID requestId, FluidKey fluid, int heldMb) {
         if (heldMb <= 0)
             return acceptsDelivery(requestId, fluid);
-        return demandId.equals(requestId) && wantsFluid(fluid) && queue.fits(heldMb);
+        if (!demandId.equals(requestId) || !wantsFluid(fluid) || !queue.fits(heldMb))
+            return false;
+        // A tank item is checked against its real partial fill, so a crane whose load it would refuse is sent back to
+        // a bay instead of waiting here.
+        return !queue.tankItem() || cranePour(fluid, heldMb, true) > 0;
     }
 
     // --- changes --------------------------------------------------------------------------------------------------
