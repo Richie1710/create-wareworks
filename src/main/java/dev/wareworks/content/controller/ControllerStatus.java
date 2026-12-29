@@ -16,10 +16,20 @@ public enum ControllerStatus {
      * ({@code docs/warehouse-system.md} §3.3.1).
      */
     DOCK_MISALIGNED,
+    /**
+     * The dock in front is still a crane of another warehouse whose machine is out on that warehouse's rails. The
+     * controller takes it over once the crane is parked on its dock (issue #76); until then it has no aisle.
+     */
+    DOCK_IN_OTHER_WAREHOUSE,
     /** The dock is linked, but no warehouse rails lie in front of it (only rack position 0 exists). */
     NO_RAILS,
     /** Dock and rails found: the aisle is defined. */
     READY;
+
+    /** Whether the controller has an aisle in this status, so there is a warehouse to count and show. */
+    public boolean hasAisle() {
+        return this == NO_RAILS || this == READY;
+    }
 
     /** The status with the given sync name, or empty for {@code null} or unknown names. */
     public static Optional<ControllerStatus> byName(String name) {

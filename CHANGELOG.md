@@ -25,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a fitted tank drops with its stock. Recipes: Fluid Tank over Copper Casing (intake); Copper Casing over a Fluid Tank
   between two brass nuggets (output). Two Ponder scenes, tooltips and English, German and Spanish texts.
 
+### Fixed
+
+- **Stacker Cranes no longer jump to another place on the rails when you place a Warehouse Controller behind a dock
+  that already belongs to another warehouse ([issue #76](https://github.com/Richie1710/create-wareworks/issues/76)).**
+  Placing a controller behind each of several docks on one rail network, one after the other, moved their cranes to
+  far ends of the rails in one tick, and the controllers could keep taking the dock from each other. Now the crane
+  stays on its dock and the dock becomes a warehouse of its own. If its crane is still working for the other warehouse,
+  it finishes its trip, drives home, and the new controller takes over once it is parked; until then the new
+  controller's goggles say that its crane still works for another warehouse.
+
 ## [0.31.3-beta] - 2026-12-28
 
 ### Fixed

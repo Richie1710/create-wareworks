@@ -253,6 +253,214 @@ public final class MultiCraneGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Issue #76: a controller placed behind a dock that is already crane 2 of another warehouse makes it a warehouse by
+     * itself, and its crane stays on its dock. Before the fix the new controller read the member's pose, named in the
+     * first warehouse's numbering, in the dock's own numbering, so the crane stood at the far end of the line in one
+     * tick; and the two controllers then took the dock from each other.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void dockthatgetsitsowncontrollerkeepsitscrane(GameTestHelper helper) {
+        Line line = new Line(LINE.z(), RAILS - 1);
+        build(helper, line, true);
+        if (!severalCranes()) {
+            helper.succeed();
+            return;
+        }
+        BlockPos otherController = line.memberDock().east();
+        BlockPos memberDock = helper.absolutePos(line.memberDock());
+        AtomicBoolean placed = new AtomicBoolean();
+        java.util.concurrent.atomic.AtomicLong placedAt = new java.util.concurrent.atomic.AtomicLong();
+        AtomicReference<String> fault = new AtomicReference<>();
+        AtomicReference<String> shared = new AtomicReference<>();
+        helper.onEachTick(() -> {
+            if (!placed.get())
+                return;
+            StackerCraneBlockEntity member = crane(helper, line.memberDock());
+            BlockPos machine = machineBlock(member);
+            if (!machine.equals(memberDock) && fault.get() == null)
+                fault.set("tick " + helper.getTick() + ": crane 2's machine stands at " + machine + ", not on its dock "
+                        + memberDock + " (pose " + member.craneState().pose() + ", membership "
+                        + member.membership() + ")");
+            // The first warehouse drops the dock from its list on its next relink, which the new controller asks
+            // for: the placement tick and that relink's tick may still show the old list; any later tick may not.
+            if (helper.getBlockEntity(otherController) instanceof WarehouseControllerBlockEntity other
+                    && other.isLinkedTo(memberDock) && controller(helper, line).isLinkedTo(memberDock)
+                    && helper.getTick() > placedAt.get() + 2 && shared.get() == null)
+                shared.set("tick " + helper.getTick() + ": both controllers link the dock");
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(controller(helper, line).craneCount(), 2, "two cranes first");
+                    StackerCraneBlockEntity member = crane(helper, line.memberDock());
+                    helper.assertTrue(member.isMember(), "the far dock is crane 2");
+                    helper.assertTrue(member.parkedOnOwnDock(), "parked on its dock");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(machineBlock(crane(helper, line.memberDock())), memberDock,
+                            "crane 2 stands on its dock before the second controller");
+                    helper.setBlock(otherController, controllerState(Direction.WEST));
+                    placedAt.set(helper.getTick());
+                    placed.set(true);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(controllerAt(helper, otherController).status(), ControllerStatus.READY,
+                            "the new warehouse is ready");
+                    helper.assertValueEqual(controller(helper, line).craneCount(), 1, "the first has one crane again");
+                    helper.assertValueEqual(controllerAt(helper, otherController).craneCount(), 1, "and so has it");
+                    helper.assertTrue(crane(helper, line.memberDock()).membership().isEmpty(),
+                            "the dock is crane 1 of nothing but its own warehouse");
+                })
+                .thenExecuteAfter(WareworksConfig.geometryRefreshTicks() * 3, () -> {
+                    if (fault.get() != null || shared.get() != null)
+                        helper.fail(fault.get() + " / " + shared.get());
+                    helper.assertTrue(controllerAt(helper, otherController).isLinkedTo(memberDock),
+                            "the new controller links its dock");
+                    helper.assertFalse(controller(helper, line).isLinkedTo(memberDock), "the first one does not");
+                    helper.assertTrue(crane(helper, line.memberDock()).membership().isEmpty(), "still on its own");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Issue #76, the crane at work: a controller placed behind crane 2's dock while crane 2 carries for the first
+     * warehouse. The new controller waits; crane 2 drives on (never more than one block a tick), the items stay
+     * counted, and once it is parked on its dock the dock is a warehouse by itself, with the crane still on it.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void dockthatgetsitsowncontrollerwhileatworkletsitscranecomehome(GameTestHelper helper) {
+        build(helper, LINE, true);
+        storage(helper, LINE, 12, Side.LEFT, IRON.toStack(COUNT));
+        BlockPos output = LINE.rack(4, Side.RIGHT);
+        output(helper, output, Side.RIGHT);
+        if (!severalCranes()) {
+            assertLegacy(helper, LINE);
+            return;
+        }
+        Map<ItemKey, Long> census = ItemCensus.take(helper);
+        watch(helper, census, LINE);
+        BlockPos otherController = LINE.memberDock().east();
+        BlockPos memberDock = helper.absolutePos(LINE.memberDock());
+        AtomicBoolean placed = new AtomicBoolean();
+        AtomicReference<BlockPos> last = new AtomicReference<>();
+        AtomicBoolean waitShown = new AtomicBoolean();
+        AtomicReference<String> fault = new AtomicReference<>();
+        helper.onEachTick(() -> {
+            if (!placed.get() || fault.get() != null)
+                return;
+            StackerCraneBlockEntity member = crane(helper, LINE.memberDock());
+            BlockPos machine = machineBlock(member);
+            BlockPos before = last.getAndSet(machine);
+            if (before != null && before.distManhattan(machine) > 1)
+                fault.set("tick " + helper.getTick() + ": crane 2 jumped from " + before + " to " + machine);
+            if (helper.getBlockEntity(otherController) instanceof WarehouseControllerBlockEntity other) {
+                if (other.isLinkedTo(memberDock) && !member.parkedOnOwnDock())
+                    fault.set("tick " + helper.getTick() + ": the new controller took the dock while its crane was out");
+                if (other.status() == ControllerStatus.DOCK_IN_OTHER_WAREHOUSE)
+                    waitShown.set(true);
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> assertReady(helper, LINE))
+                .thenExecute(() -> request(helper, LINE, output, IRON, COUNT))
+                .thenWaitUntil(() -> helper.assertValueEqual(crane(helper, LINE.memberDock()).craneState().phase(),
+                        CranePhase.TRAVEL_TO_TARGET, "crane 2 carries"))
+                .thenExecute(() -> {
+                    helper.setBlock(otherController, controllerState(Direction.WEST));
+                    placed.set(true);
+                })
+                .thenWaitUntil(() -> {
+                    StackerCraneBlockEntity member = crane(helper, LINE.memberDock());
+                    helper.assertValueEqual(controllerAt(helper, otherController).status(), ControllerStatus.READY,
+                            "the new warehouse is ready (crane 2: " + member.craneState().phase() + " at "
+                                    + member.craneState().pose() + ", parked " + member.parkedOnOwnDock() + ", job "
+                                    + member.craneState().job().isPresent() + ", held " + member.heldItems().isEmpty()
+                                    + ", membership " + member.membership() + ", first lists it "
+                                    + controller(helper, LINE).listsCrane(memberDock) + ", leaving "
+                                    + controller(helper, LINE).isLeaving(memberDock) + "/"
+                                    + member.isLeavingWarehouse() + ", target " + member.craneState().target()
+                                    + ", held by traffic " + member.isTrafficHeld() + ", paused "
+                                    + member.craneState().paused() + ")");
+                    helper.assertTrue(member.membership().isEmpty(), "crane 2 left the first warehouse");
+                    helper.assertTrue(controllerAt(helper, otherController).isLinkedTo(memberDock),
+                            "and the new controller links its dock");
+                })
+                .thenExecute(() -> {
+                    if (fault.get() != null)
+                        helper.fail(fault.get());
+                    helper.assertValueEqual(machineBlock(crane(helper, LINE.memberDock())), memberDock,
+                            "crane 2 stands on its dock");
+                    helper.assertTrue(waitShown.get(), "while it was out, the new controller said why it waits");
+                })
+                .thenExecuteAfter(WareworksConfig.geometryRefreshTicks() * 3, () -> {
+                    if (fault.get() != null)
+                        helper.fail(fault.get());
+                    helper.assertFalse(controller(helper, LINE).isLinkedTo(memberDock), "the first one let it go");
+                    helper.assertValueEqual(controller(helper, LINE).craneCount(), 1, "the first has one crane again");
+                    helper.assertTrue(crane(helper, LINE.memberDock()).membership().isEmpty(), "crane 2 stays apart");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Issue #76, the first warehouse gone: its controller is broken while crane 2 carries, so crane 2 holds where it is
+     * and nobody brings it home. A controller placed behind crane 2's dock then takes it in at once instead of waiting
+     * for a trip home that never comes; the crane leaves the old warehouse through the world blocks and its items stay
+     * counted.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void dockofadissolvedwarehousegetsitsowncontroller(GameTestHelper helper) {
+        build(helper, LINE, true);
+        storage(helper, LINE, 12, Side.LEFT, IRON.toStack(COUNT));
+        BlockPos output = LINE.rack(4, Side.RIGHT);
+        output(helper, output, Side.RIGHT);
+        if (!severalCranes()) {
+            assertLegacy(helper, LINE);
+            return;
+        }
+        Map<ItemKey, Long> census = ItemCensus.take(helper);
+        helper.onEachTick(() -> ItemCensus.assertEquals(helper, census, "while the cranes work"));
+        BlockPos otherController = LINE.memberDock().east();
+        BlockPos memberDock = helper.absolutePos(LINE.memberDock());
+        helper.startSequence()
+                .thenWaitUntil(() -> assertReady(helper, LINE))
+                .thenExecute(() -> request(helper, LINE, output, IRON, COUNT))
+                .thenWaitUntil(() -> helper.assertValueEqual(crane(helper, LINE.memberDock()).craneState().phase(),
+                        CranePhase.TRAVEL_TO_TARGET, "crane 2 carries"))
+                .thenExecute(() -> helper.getLevel().destroyBlock(helper.absolutePos(LINE.controller()), false))
+                .thenExecuteAfter(2 * SETTLE_TICKS, () -> {
+                    StackerCraneBlockEntity member = crane(helper, LINE.memberDock());
+                    helper.assertTrue(member.isMember(), "crane 2 keeps its role");
+                    helper.assertFalse(member.parkedOnOwnDock(), "out on the rails");
+                    helper.setBlock(otherController, controllerState(Direction.WEST));
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(controllerAt(helper, otherController).status(), ControllerStatus.READY,
+                            "the new warehouse takes the dock in");
+                    helper.assertTrue(controllerAt(helper, otherController).isLinkedTo(memberDock), "and links it");
+                    StackerCraneBlockEntity member = crane(helper, LINE.memberDock());
+                    // With the first controller gone crane 1's dock is free as well, so the new warehouse may take it
+                    // in as its crane 2: crane 2 of the old one is then crane 1 of the new one.
+                    helper.assertTrue(member.membership().filter(frame -> !frame.isMember()
+                            && !frame.controller().equals(helper.absolutePos(otherController))).isEmpty()
+                            && member.membership().filter(CraneMembership::isMember).isEmpty(),
+                            "crane 2 left the warehouse that is gone (membership "
+                            + member.membership() + ", pose " + member.craneState().pose() + ", phase "
+                            + member.craneState().phase() + ", new count "
+                            + controllerAt(helper, otherController).craneCount() + ")");
+                    helper.assertValueEqual(machineBlock(member), memberDock, "and stands on its dock");
+                })
+                .thenSucceed();
+    }
+
+    /** The block a crane's machine stands on, through the frame its pose is named in. */
+    private static BlockPos machineBlock(StackerCraneBlockEntity crane) {
+        WarehouseLayout frame = crane.warehouse();
+        CranePose pose = crane.craneState().pose();
+        net.minecraft.world.phys.Vec3 offset = frame.railOffset(pose.branch(), Math.round(pose.x()));
+        return frame.dock().offset((int) Math.round(offset.x), 0, (int) Math.round(offset.z));
+    }
+
     // --- working together --------------------------------------------------------------------------------------------
 
     /** Requests at both ends: both cranes work at the same time and never share a block. */

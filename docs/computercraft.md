@@ -90,7 +90,7 @@ Returns a table:
 | Field | Type | Meaning |
 |---|---|---|
 | `connected` | boolean | the terminal belongs to a warehouse whose controller is loaded |
-| `status` | string | `no_controller`, or the controller's state: `no_dock`, `dock_misaligned`, `no_rails`, `ready` |
+| `status` | string | `no_controller`, or the controller's state: `no_dock`, `dock_misaligned`, `dock_in_other_warehouse` (the crane in front still works for another warehouse, issue #76), `no_rails`, `ready` |
 | `aisle` | string | the terminal's aisle letter (only while `connected`) |
 | `itemTypes` | number | item types in stock |
 | `totalItems` | number | items in stock |

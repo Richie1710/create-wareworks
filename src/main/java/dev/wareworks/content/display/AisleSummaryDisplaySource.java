@@ -57,7 +57,7 @@ public class AisleSummaryDisplaySource extends DisplaySource {
 
         // Without a dock there is no aisle, so every count below would read 0 and say nothing: the goggle tooltip of a
         // controller stops at the same point.
-        if (status == ControllerStatus.NO_DOCK || status == ControllerStatus.DOCK_MISALIGNED)
+        if (!status.hasAisle())
             return WarehouseDisplays.limit(lines, stats);
 
         StockView<ItemKey, RackPosition> stock = controller.stockIndex();
@@ -211,6 +211,7 @@ public class AisleSummaryDisplaySource extends DisplaySource {
             case READY -> WareworksLang.DISPLAY_AISLE_STATUS_READY;
             case NO_DOCK -> WareworksLang.DISPLAY_AISLE_STATUS_NO_DOCK;
             case DOCK_MISALIGNED -> WareworksLang.DISPLAY_AISLE_STATUS_DOCK_MISALIGNED;
+            case DOCK_IN_OTHER_WAREHOUSE -> WareworksLang.DISPLAY_AISLE_STATUS_DOCK_IN_OTHER_WAREHOUSE;
             case NO_RAILS -> WareworksLang.DISPLAY_AISLE_STATUS_NO_RAILS;
         };
     }

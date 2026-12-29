@@ -150,6 +150,10 @@ public final class RailNetworkScan {
                 return RailGraph.Cell.OTHER_DOCK;
             Direction facing = state.getOptionalValue(HorizontalKineticBlock.HORIZONTAL_FACING).orElse(Direction.NORTH);
             BlockPos at = cursor.immutable();
+            // A dock the warehouse still lists keeps its place, even once a controller of its own stands behind it:
+            // its crane may be out on these rails and has to get home over them before it leaves (issue #76).
+            if (!listed.isEmpty() && listed.contains(at))
+                return RailGraph.Cell.FREE_DOCK;
             BlockPos behind = at.relative(facing.getOpposite());
             if (!level.isLoaded(behind))
                 return RailGraph.Cell.UNLOADED; // partial rather than guessed: it may be another warehouse's dock
