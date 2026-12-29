@@ -23,6 +23,8 @@ import dev.wareworks.content.crane.WarehouseRailBlock;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.FluidIntakeBlock;
 import dev.wareworks.content.station.FluidIntakeBlockEntity;
+import dev.wareworks.content.station.FluidFillingStationBlock;
+import dev.wareworks.content.station.FluidFillingStationBlockEntity;
 import dev.wareworks.content.station.FluidOutputBlock;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseDeliveryStationBlockEntity;
@@ -231,6 +233,12 @@ final class AisleFixture {
                 .setValue(FluidOutputBlock.FACING, relative.sideDirection(rack.side()).getOpposite()));
     }
 
+    /** An aligned fluid filling station at {@code rack} (ADR-095): its crane port faces the aisle. */
+    void fillingStation(RackPosition rack) {
+        helper.setBlock(rackPos(rack), WareworksBlocks.FLUID_FILLING_STATION.getDefaultState()
+                .setValue(FluidFillingStationBlock.FACING, relative.sideDirection(rack.side()).getOpposite()));
+    }
+
     /**
      * An aligned warehouse stock keeper at {@code rack}: its panel looks into the aisle, like an input or an output
      * ({@code docs/warehouse-system.md} §3.6). It holds the aisle's stock rules and no items at all.
@@ -364,6 +372,14 @@ final class AisleFixture {
                 absoluteRackPos(rack));
         if (be == null)
             helper.fail("missing fluid output block entity", rackPos(rack));
+        return be;
+    }
+
+    FluidFillingStationBlockEntity fillingStationAt(RackPosition rack) {
+        FluidFillingStationBlockEntity be = WareworksBlockEntityTypes.FLUID_FILLING_STATION.getNullable(
+                helper.getLevel(), absoluteRackPos(rack));
+        if (be == null)
+            helper.fail("missing fluid filling station block entity", rackPos(rack));
         return be;
     }
 

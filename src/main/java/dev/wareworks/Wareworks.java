@@ -141,9 +141,10 @@ public final class Wareworks {
         AisleChunkTickets.register(modEventBus);
         AisleChunkTickets.registerHooks(NeoForge.EVENT_BUS);
         WareworksCommands.register(NeoForge.EVENT_BUS);
-        // 6. Dev runs only (ADR-064): the data components the GameTests need and no release has. The release jar does
-        //    not contain their class (build.gradle), and isProduction() is false in every NeoForge dev launch, also in
-        //    another project's dev run that loads the release jar; so the class must be present as well.
+        // 6. Dev runs only (ADR-064): the data components and the test tank item the GameTests need and no release
+        //    has. The release jar does not contain their class (build.gradle), and isProduction() is false in every
+        //    NeoForge dev launch, also in another project's dev run that loads the release jar; so the class must be
+        //    present as well.
         if (!FMLLoader.isProduction() && hasGameTestClasses())
             registerGameTestComponents(modEventBus);
     }

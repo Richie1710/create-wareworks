@@ -267,7 +267,7 @@ public final class TransferContexts {
         if (kind == LocationKind.FLUID_OUTPUT && job != null && job.targetKind() == LocationKind.FLUID_OUTPUT) {
             Optional<FluidKey> fluid = FluidContainers.contents(job.key()).map(FluidContainers.Contents::fluid);
             if (fluid.isEmpty() || job.requestId().isEmpty()
-                    || !port.acceptsDelivery(job.requestId().get(), fluid.get()))
+                    || !port.acceptsDelivery(job.requestId().get(), fluid.get(), job.heldAmount()))
                 return Resolution.MISSING;
         }
         return Resolution.available(new FluidStationContext(level, pos.immutable(), kind));

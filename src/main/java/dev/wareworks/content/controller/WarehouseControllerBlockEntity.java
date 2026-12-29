@@ -1,6 +1,7 @@
 package dev.wareworks.content.controller;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -39,11 +40,11 @@ import dev.wareworks.content.crane.RailNetworkScan;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.head.InventoryGrabber;
 import dev.wareworks.content.fluid.FluidContainers;
+import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.packagemode.PackageRuleKeys;
-import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.HomePointStatus;
 import dev.wareworks.content.station.PackageHandover;
 import dev.wareworks.content.selector.RecipeSlip;
@@ -98,7 +99,6 @@ import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.optimizer.OptimizerOrder;
 import dev.wareworks.core.optimizer.OptimizerOrders;
 import dev.wareworks.core.optimizer.RelocationStock;
-import dev.wareworks.core.port.FluidOutputDemand;
 import dev.wareworks.core.port.PortDirection;
 import dev.wareworks.core.port.PortRedstone;
 import dev.wareworks.core.port.PortSettings;
@@ -4708,14 +4708,15 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     // --- fluid outputs (issue #77, ADR-094) -------------------------------------------------------------------------
 
     /**
-     * A loaded fluid output of this aisle with a filter whose fluid round-trips through its bucket.
+     * A loaded fluid output of this aisle (any {@link FluidDemandStation}) with a demand fluid that round-trips through
+     * its bucket.
      *
      * @param output the block entity
      * @param rack   its rack position
-     * @param fluid  its filter fluid
+     * @param fluid  its demand fluid (a fluid output's filter fluid)
      * @param key    that fluid's filled bucket, the key of its crane jobs (ADR-093)
      */
-    private record FluidOutputDemandAt(FluidOutputBlockEntity output, RackPosition rack, FluidKey fluid, ItemKey key) {
+    private record FluidOutputDemandAt(FluidDemandStation output, RackPosition rack, FluidKey fluid, ItemKey key) {
     }
 
     /** The loaded fluid outputs of this aisle with a usable filter; a walk over the fluid output records only. */
@@ -4729,10 +4730,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     private Optional<FluidOutputDemandAt> fluidOutputDemandAt(RackPosition rack) {
-        Optional<FluidOutputBlockEntity> output = fluidOutputAt(rack);
+        Optional<FluidDemandStation> output = fluidOutputAt(rack);
         if (output.isEmpty())
             return Optional.empty();
-        Optional<FluidKey> fluid = output.get().filterFluid();
+        Optional<FluidKey> fluid = output.get().demandFluid();
         if (fluid.isEmpty())
             return Optional.empty();
         ItemKey key = CraneDispatch.bucketKeyOf(fluid.get());
@@ -4740,15 +4741,19 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 : Optional.of(new FluidOutputDemandAt(output.get(), rack, fluid.get(), key));
     }
 
-    /** The loaded fluid output recorded at {@code rack}, if it is one. */
-    Optional<FluidOutputBlockEntity> fluidOutputAt(RackPosition rack) {
+    /**
+     * The loaded block recorded as a fluid output at {@code rack}, if it is one: a fluid output or any other
+     * {@link FluidDemandStation} of that kind.
+     */
+    Optional<FluidDemandStation> fluidOutputAt(RackPosition rack) {
         if (level == null || layout == null || membership.kindAt(rack).orElse(null) != LocationKind.FLUID_OUTPUT
                 || !fluidOutputsUnloadedForTest.isEmpty() && fluidOutputsUnloadedForTest.contains(rack))
             return Optional.empty();
         BlockPos pos = layout.rackPos(rack);
         if (!level.isLoaded(pos))
             return Optional.empty();
-        return level.getBlockEntity(pos) instanceof FluidOutputBlockEntity output && !output.isRemoved()
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        return blockEntity instanceof FluidDemandStation output && !blockEntity.isRemoved()
                 ? Optional.of(output) : Optional.empty();
     }
 
@@ -4775,11 +4780,11 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         PourLedger<ItemKey, FluidKey, RackPosition> pours = null;
         List<FluidOutputDemandAt> outputs = loadedFluidOutputs();
         for (FluidOutputDemandAt output : outputs) {
-            FluidOutputDemand.View<FluidKey> view = output.output().view();
-            if (FluidOutputDemand.needsReclaim(view))
+            FluidDemandStation station = output.output();
+            if (station.needsReclaim())
                 continue;
-            long wanted = view.pendingMb() > 0 ? FluidOutputDemand.releasedDemandMb(view)
-                    : FluidOutputDemand.stockRefillMb(view);
+            int pending = station.pendingMb();
+            long wanted = pending > 0 ? pending : station.refillMb();
             if (wanted < 1)
                 continue;
             if (fills == null) {
@@ -4788,13 +4793,19 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
             UUID demand = output.output().demandId();
             // A released need yields only to the outputs ranked before it; a refill yields to every output.
-            long laterOwed = view.pendingMb() > 0 ? owedByLaterOutputs(output.fluid(), demand, pours, outputs) : 0L;
+            long laterOwed = pending > 0 ? owedByLaterOutputs(output.fluid(), demand, pours, outputs) : 0L;
             long remaining = Math.min(wanted, fluidAvailableToLine(output.fluid(), demand, fills, pours, laterOwed));
+            // A filling station takes whole containers only (ADR-095): less than one is no need at all.
+            int portion = Math.max(1, station.portionMb());
+            remaining -= remaining % portion;
             if (remaining < 1)
                 continue;
+            // And one trip comes out of one bay: bays that each hold less than one container are no source.
+            if (portion > 1 && largestBayHolding(output.fluid()) < portion)
+                continue;
             PlannerInput.SupplyNeed<ItemKey, RackPosition> need = PlannerInput.SupplyNeed.forFluidOutput(demand,
-                    output.key(), (int) Math.min(Integer.MAX_VALUE, remaining), output.rack());
-            (view.pendingMb() > 0 ? released : refills).add(need);
+                    output.key(), (int) Math.min(Integer.MAX_VALUE, remaining), output.rack(), portion);
+            (pending > 0 ? released : refills).add(need);
         }
         if (refills.isEmpty())
             return List.copyOf(released);
@@ -4813,7 +4824,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return false;
         PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
         for (PlannerInput.SupplyNeed<ItemKey, RackPosition> need : needs) {
-            if (need.remaining() - pours.inFlight(need.id()) < 1)
+            if (need.remaining() - pours.inFlight(need.id()) < need.portionMb())
                 continue;
             Optional<FluidOutputDemandAt> output = fluidOutputDemandAt(need.station());
             if (output.isPresent() && fluidOutputRoom(need.station(), output.get().fluid(), pours) >= 1)
@@ -4839,6 +4850,37 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
         return fluidAvailableToLine(fluid, lineId, fillLedger(), pours,
                 owedByLaterOutputs(fluid, lineId, pours, loadedFluidOutputs()));
+    }
+
+    /**
+     * {@link #fluidAvailableToLine(FluidKey, UUID)} for several fluids at once, with the ledgers built once: what a fluid
+     * filling station's screen shows per fluid (ADR-095). Asked by an open screen's push only, never per tick.
+     */
+    public Map<FluidKey, Long> fluidAvailableToLine(Collection<FluidKey> fluids, UUID lineId) {
+        Objects.requireNonNull(fluids, "fluids");
+        Objects.requireNonNull(lineId, "lineId");
+        if (fluids.isEmpty())
+            return Map.of();
+        FillLedger<ItemKey, FluidKey, RackPosition> fills = fillLedger();
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
+        List<FluidOutputDemandAt> outputs = loadedFluidOutputs();
+        Map<FluidKey, Long> available = new HashMap<>();
+        for (FluidKey fluid : fluids)
+            available.put(fluid, fluidAvailableToLine(fluid, lineId, fills, pours,
+                    owedByLaterOutputs(fluid, lineId, pours, outputs)));
+        return available;
+    }
+
+    /**
+     * The most one fluid bay of this warehouse holds of {@code fluid} (ADR-095): a filling station's trip comes out of
+     * one bay, so bays that each hold less than one container's need are no source for it, however much they hold
+     * together. A walk over the bays holding the fluid only.
+     */
+    private long largestBayHolding(FluidKey fluid) {
+        long largest = 0L;
+        for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
+            largest = Math.max(largest, entry.count());
+        return largest;
     }
 
     /**
@@ -4877,27 +4919,31 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         Objects.requireNonNull(rack, "rack");
         if (level == null || level.isClientSide || layout == null)
             return Optional.empty();
-        if (fluidOutputAt(rack).filter(FluidOutputBlockEntity::needsReclaim).isPresent())
+        if (fluidOutputAt(rack).filter(FluidDemandStation::needsReclaim).isPresent())
             return dispatch.fluidStationReason(rack);
         Optional<FluidOutputDemandAt> found = fluidOutputDemandAt(rack);
         if (found.isEmpty())
             return Optional.empty();
         FluidOutputDemandAt output = found.get();
-        FluidOutputDemand.View<FluidKey> view = output.output().view();
-        if (view.pendingMb() < 1 || FluidOutputDemand.needsReclaim(view))
+        int pending = output.output().pendingMb();
+        if (pending < 1 || output.output().needsReclaim())
             return Optional.empty();
         PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
         UUID demand = output.output().demandId();
         long inFlight = pours.inFlight(demand);
-        if (view.pendingMb() - inFlight < 1)
+        if (pending - inFlight < 1)
             return Optional.empty();
         if (!hasTankCrane())
             return Optional.of(NoJobReason.NO_TANK_CRANE);
         long available = fluidAvailableToLine(output.fluid(), demand, fillLedger(), pours,
                 owedByLaterOutputs(output.fluid(), demand, pours, loadedFluidOutputs()));
-        if (Math.min(view.pendingMb(), available) - inFlight < 1)
+        // Less than one container's need for a filling station (ADR-095) is as good as nothing.
+        int portion = Math.max(1, output.output().portionMb());
+        if (Math.min(pending, available) - inFlight < portion)
             return Optional.of(NoJobReason.NOT_IN_STOCK);
-        if (FluidOutputDemand.pourRoom(view) - pours.inboundAt(rack, output.fluid()) < 1)
+        if (portion > 1 && largestBayHolding(output.fluid()) < portion)
+            return Optional.of(NoJobReason.NOT_IN_STOCK);
+        if (output.output().pourRoomMb() - pours.inboundAt(rack, output.fluid()) < 1)
             return Optional.of(NoJobReason.OUTPUT_FULL);
         return Optional.empty();
     }
@@ -4912,17 +4958,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * The room a pour of {@code fluid} finds in the fluid output at {@code rack} (issue #77): its
-     * {@link FluidOutputDemand#pourRoom} less the pours already on their way to it; 0 for another fluid, while old fluid
+     * {@link FluidDemandStation#pourRoomMb} less the pours already on their way to it; 0 for another fluid, while old fluid
      * must go back first, or for an output that is not loaded.
      */
     private long fluidOutputRoom(RackPosition rack, FluidKey fluid, PourLedger<ItemKey, FluidKey, RackPosition> pours) {
-        Optional<FluidOutputBlockEntity> output = fluidOutputAt(rack);
-        if (output.isEmpty() || output.get().filterFluid().filter(fluid::equals).isEmpty())
+        Optional<FluidDemandStation> output = fluidOutputAt(rack);
+        if (output.isEmpty() || output.get().demandFluid().filter(fluid::equals).isEmpty())
             return 0L;
-        FluidOutputDemand.View<FluidKey> view = output.get().view();
-        if (FluidOutputDemand.needsReclaim(view))
+        if (output.get().needsReclaim())
             return 0L;
-        return Math.max(0L, FluidOutputDemand.pourRoom(view) - pours.inboundAt(rack, fluid));
+        return Math.max(0L, (long) output.get().pourRoomMb() - pours.inboundAt(rack, fluid));
     }
 
     /** Registers the demand id of every loaded fluid output member; one walk over the fluid output records. */

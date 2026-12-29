@@ -123,6 +123,7 @@ public final class WareworksItemGameTests {
     private static final String PRECISION_MECHANISM = "precision_mechanism";
     private static final String ROSE_QUARTZ_LAMP = "rose_quartz_lamp";
     private static final String SHAFT = "shaft";
+    private static final String SPOUT = "spout";
     private static final String TRANSMITTER = "transmitter";
     /** A plank for the wooden rack bay's grid; any one of {@link #PLANKS} would do. */
     private static final String OAK_PLANKS = "oak_planks";
@@ -375,6 +376,9 @@ public final class WareworksItemGameTests {
         CraftingInput fluidTank = grid(2, 2, stack(FLUID_TANK), stack(FLUID_PIPE), stack(MECHANICAL_PUMP),
                 stack(FLUID_PIPE));
         assertCrafts(helper, recipes, level, fluidTank, WareworksItems.CRANE_FLUID_TANK.asItem(), ONE);
+        // The fluid filling station (ADR-095): a spout over a copper casing between two brass nuggets.
+        CraftingInput fillingStation = grid(3, 2, none, stack(SPOUT), none, nugget, stack(COPPER_CASING), nugget);
+        assertCrafts(helper, recipes, level, fillingStation, WareworksBlocks.FLUID_FILLING_STATION.asItem(), ONE);
 
         // The crane is mechanical crafting. MechanicalCraftingRecipe#matches rejects every input that is not a
         // MechanicalCraftingInput, so the grid has to be built the way a crafter tower builds it.
@@ -446,6 +450,8 @@ public final class WareworksItemGameTests {
                 WareworksBlocks.WAREHOUSE_INPUT.asItem(), WareworksBlocks.WAREHOUSE_OUTPUT.asItem(),
                 // The fluid intake and output right after the item ports (issue #77): the same stations for fluid.
                 WareworksBlocks.FLUID_INTAKE.asItem(), WareworksBlocks.FLUID_OUTPUT.asItem(),
+                // The fluid filling station right after the fluid output (ADR-095): it shares the output's kind.
+                WareworksBlocks.FLUID_FILLING_STATION.asItem(),
                 WareworksBlocks.WAREHOUSE_TERMINAL.asItem(), WareworksBlocks.WAREHOUSE_PRODUCTION.asItem(),
                 // The crafter feeder directly after the station whose machine it is (issue #34).
                 WareworksBlocks.WAREHOUSE_CRAFTER_FEEDER.asItem(),
@@ -556,6 +562,10 @@ public final class WareworksItemGameTests {
                 new ExpectedRecipe(WareworksBlocks.FLUID_OUTPUT, RecipeType.CRAFTING, ONE,
                         List.of(IngredientSpec.of(COPPER_CASING), IngredientSpec.ofTag(BRASS_NUGGETS),
                                 IngredientSpec.of(FLUID_TANK), IngredientSpec.ofTag(BRASS_NUGGETS))),
+                // The fluid filling station (ADR-095): a spout over a copper casing between two brass nuggets.
+                new ExpectedRecipe(WareworksBlocks.FLUID_FILLING_STATION, RecipeType.CRAFTING, ONE,
+                        List.of(IngredientSpec.of(SPOUT), IngredientSpec.ofTag(BRASS_NUGGETS),
+                                IngredientSpec.of(COPPER_CASING), IngredientSpec.ofTag(BRASS_NUGGETS))),
                 new ExpectedRecipe(WareworksBlocks.WAREHOUSE_TERMINAL, RecipeType.CRAFTING, ONE,
                         List.of(IngredientSpec.of(NIXIE_TUBE), IngredientSpec.of(NIXIE_TUBE),
                                 IngredientSpec.of(ELECTRON_TUBE), IngredientSpec.of(BRASS_CASING),

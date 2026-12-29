@@ -528,6 +528,10 @@ which block it is.
   stays attached after a partial pour because the controller's `liveFluidDemands` answers `hasOpenJobOwner`. An output
   whose filter changed, whose stock tank was taken out or which broke answers `MISSING` (`acceptsDelivery` fails), and
   the crane reroutes into a bay by `planPourReroute`, as for a cancelled pour.
+* A **Fluid Filling Station** (ADR-095) is a `TANK_DELIVER` target too: it answers `FLUID_OUTPUT`, and its pour
+  fills whole containers only, so a trip is always a multiple of one container's need. `acceptsDelivery` is asked with
+  the crane's held amount; a station whose first queued container needs more than the crane holds (the containers
+  were taken out or the fluid changed on the way) refuses, and the crane reroutes into a bay.
 * All three go only to cranes with a tank. A collect or reclaim is given to a crane only when the planner gave it
   nothing else, so requests and deliveries always take a free crane first. The goggles call a collect or reclaim
   "Taking in <fluid> <mB>" and a delivery "Pouring <fluid> <mB>"; the Display Link's crane status uses the same words.

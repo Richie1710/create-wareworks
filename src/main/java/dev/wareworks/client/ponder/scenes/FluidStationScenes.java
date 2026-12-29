@@ -7,8 +7,11 @@ import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import com.simibubi.create.foundation.ponder.CreateSceneBuilder;
 
 import dev.wareworks.client.render.CraneModelLayout;
+import dev.wareworks.client.render.FillAnimation;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.station.FluidFillingStationBlockEntity;
+import dev.wareworks.content.station.FluidFillingStationBlockEntity.FillRecord;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.Side;
@@ -40,9 +43,10 @@ import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
 
 /**
- * Ponder scenes of the two fluid stations (issue #77, ADR-094): the Fluid Intake, where a player's pipe fills a buffer
- * that a tank crane empties into a Fluid Bay, and the Fluid Output, where a redstone pulse orders an amount that a tank
- * crane pours in for the player's pump.
+ * Ponder scenes of the fluid stations (issue #77, ADR-094, ADR-095): the Fluid Intake, where a player's pipe fills a
+ * buffer that a tank crane empties into a Fluid Bay, the Fluid Output, where a redstone pulse orders an amount that a
+ * tank crane pours in for the player's pump, and the Fluid Filling Station, where a tank crane fills the player's own
+ * containers.
  * <p>
  * <b>Client poses only.</b> A {@code PonderLevel} runs no crane execution, so the crane's tank is shown with
  * {@code StackerCraneBlockEntity#showClientTank} (never the server-only {@code setTankContent}) and stepped by the
@@ -77,6 +81,16 @@ public final class FluidStationScenes {
     /** Steps the tank's level rises and falls in, and the ticks of each step. */
     private static final int TRANSFER_STEPS = 10;
     private static final int STEP_TICKS = 4;
+    /** The filling station scene: three buckets, one trip of 3000 mB. */
+    private static final int FILL_CONTAINERS = 3;
+    private static final int BUCKET_MB = FluidBayTier.MILLIBUCKETS_PER_BUCKET;
+    private static final int FILL_MB = FILL_CONTAINERS * BUCKET_MB;
+    /** The tick of a fill cycle shown while the stream runs (the stream is widest half-way) and once it is full. */
+    private static final int STREAM_SHOWN_TICK = FillAnimation.STREAM_TICKS / 2;
+    private static final int FILLED_SHOWN_TICK = FillAnimation.STREAM_TICKS + 2;
+    /** Scene ticks each container is shown under its stream, then filled. */
+    private static final int STREAM_IDLE = 20;
+    private static final int FILLED_IDLE = 10;
     /** Degrees the view turns at the start, as in the Crane Fluid Tank scene. */
     private static final float CAMERA_TURN = 90.0F;
 
@@ -382,6 +396,149 @@ public final class FluidStationScenes {
         scene.markAsFinished();
     }
 
+    /**
+     * The Fluid Filling Station (ADR-095): the screen, the player's own containers, a tank crane that brings exactly
+     * what they need, the stream into each container, and the filled ones waiting in the output slot.
+     * <p>
+     * The station has no tank and a {@code PonderLevel} runs no pour, so the container on the grate and the stream are
+     * client poses ({@code FluidFillingStationBlockEntity#showClientFill}) timed against the level's game time. That clock
+     * stands still only while the Ponder screen pauses a single-player game; in multiplayer each pose plays on for its
+     * idle, so the grate is cleared once every container is filled.
+     */
+    public static void filling(SceneBuilder builder, SceneBuildingUtil util) {
+        CreateSceneBuilder scene = new CreateSceneBuilder(builder);
+        scene.title("fluid_filling_station", "The Fluid Filling Station");
+        PonderAisle aisle = PonderAisle.WIDE;
+        scene.configureBasePlate(0, 0, aisle.plateSize());
+        scene.scaleSceneView(0.9f);
+
+        BlockPos dock = aisle.dock(util);
+        BlockPos bay = aisle.rack(util, BAY_POSITION, 0, Side.RIGHT);
+        BlockPos station = aisle.rack(util, STATION_POSITION, 0, Side.LEFT);
+
+        // --- the stage, all of it while the positions are still hidden ----------------------------------------------
+        aisle.placeAisle(scene, util);
+        placeStation(scene, station, WareworksBlocks.FLUID_FILLING_STATION.getDefaultState());
+        placeBay(scene, bay);
+        // setKineticSpeed round-trips block entity NBT, which would overwrite a scripted pose or tank.
+        scene.world().setKineticSpeed(util.select().everywhere(), CraneScript.PONDER_RPM);
+
+        Selection aisleLine = aisleLine(aisle, util);
+        Vec3 tank = tankOf(dock);
+        Vec3 stationTop = util.vector().topOf(station);
+        Vec3 grate = util.vector().blockSurface(station, PonderAisle.outward(Side.LEFT));
+        FluidKey water = FluidKey.of(Fluids.WATER);
+        ItemStack tankItem = WareworksItems.CRANE_FLUID_TANK.asStack();
+        ItemStack bucket = new ItemStack(Items.BUCKET);
+        ItemStack waterBucket = new ItemStack(Items.WATER_BUCKET);
+
+        scene.rotateCameraY(CAMERA_TURN);
+        scene.showBasePlate();
+        scene.idle(10);
+        scene.world().showSection(aisleLine, Direction.DOWN);
+        scene.idle(5);
+        scene.world().showSection(util.select().position(bay).add(util.select().position(station)), Direction.DOWN);
+        scene.idle(FADE_IDLE);
+        showTank(scene, dock, tankItem, Optional.empty(), 0);
+
+        // --- 1. the block ---------------------------------------------------------------------------------------------
+        scene.overlay().showText(TEXT_TICKS)
+                .text("A Fluid Filling Station fills your own buckets and bottles from the warehouse's fluid stock")
+                .attachKeyFrame()
+                .placeNearTarget()
+                .pointAt(stationTop);
+        scene.idle(TEXT_IDLE);
+
+        // --- 2. the screen: the fluid and the containers --------------------------------------------------------------
+        scene.overlay().showControls(stationTop, Pointing.DOWN, CONTROL_TICKS).rightClick();
+        scene.idle(CONTROL_LEAD);
+        scene.overlay().showText(TEXT_TICKS)
+                .text("Right-click it to open its screen: pick a fluid from the stock and put empty containers into "
+                        + "the left slot")
+                .attachKeyFrame()
+                .placeNearTarget()
+                .pointAt(stationTop);
+        scene.idle(TEXT_IDLE);
+        showFill(scene, station, bucket, FillRecord.NONE);
+        scene.overlay().showText(TEXT_TICKS)
+                .text("Buckets, bottles and anything a Spout can fill, one kind of container at a time")
+                .attachKeyFrame()
+                .placeNearTarget()
+                .pointAt(grate);
+        scene.idle(TEXT_IDLE);
+
+        // --- 3. a tank crane brings exactly what they need ------------------------------------------------------------
+        CraneScript crane = CraneScript.parkedAt(scene, dock);
+        crane.moveTo(CranePose.at(BAY_POSITION, 0, Side.RIGHT), CranePhase.TRAVEL_TO_SOURCE);
+        crane.moveTo(new CranePose(BAY_POSITION, 0, LocationKind.STORAGE.armStroke(), Side.RIGHT),
+                CranePhase.EXTEND_SOURCE);
+        crane.show(CranePhase.PICK);
+        scene.overlay().showText(TEXT_TICKS)
+                .text("A crane with a Crane Fluid Tank pumps exactly what the waiting containers need, up to 4000 mB "
+                        + "a trip")
+                .attachKeyFrame()
+                .colored(PonderPalette.BLUE)
+                .placeNearTarget()
+                .pointAt(tank);
+        pumpFrom(scene, dock, bay, tankItem, water, FILL_MB);
+        scene.idle(Math.max(0, TEXT_IDLE - TRANSFER_STEPS * STEP_TICKS));
+        crane.moveTo(CranePose.at(BAY_POSITION, 0, Side.RIGHT), CranePhase.RETRACT_SOURCE);
+        crane.moveTo(CranePose.at(STATION_POSITION, 0, Side.LEFT), CranePhase.TRAVEL_TO_TARGET);
+        crane.moveTo(new CranePose(STATION_POSITION, 0, LocationKind.FLUID_OUTPUT.armStroke(), Side.LEFT),
+                CranePhase.EXTEND_TARGET);
+
+        // --- 4. the pour: one container after the other under the nozzle ----------------------------------------------
+        crane.show(CranePhase.DROP);
+        scene.overlay().showText(TEXT_TICKS)
+                .text("It pours into the station, which fills one whole container after the other under its nozzle")
+                .attachKeyFrame()
+                .placeNearTarget()
+                .pointAt(grate);
+        for (int container = 0; container < FILL_CONTAINERS; container++) {
+            int cycle = container * FillAnimation.CYCLE_TICKS;
+            showPour(scene, station, bucket, cycle + STREAM_SHOWN_TICK, waterBucket, water);
+            scene.idle(STREAM_IDLE);
+            int held = FILL_MB - (container + 1) * BUCKET_MB;
+            showTank(scene, dock, tankItem, held == 0 ? Optional.empty() : Optional.of(water), held);
+            showPour(scene, station, bucket, cycle + FILLED_SHOWN_TICK, waterBucket, water);
+            scene.idle(FILLED_IDLE);
+        }
+        // Every container is filled: clear the grate, or in multiplayer (where the game clock keeps running under the
+        // Ponder screen) the record would run out and an empty bucket would stand there again.
+        showFill(scene, station, ItemStack.EMPTY, FillRecord.NONE);
+        scene.idle(Math.max(0, TEXT_IDLE - FILL_CONTAINERS * (STREAM_IDLE + FILLED_IDLE)));
+        crane.moveTo(CranePose.at(STATION_POSITION, 0, Side.LEFT), CranePhase.RETRACT_TARGET);
+        crane.moveTo(StackerCraneBlockEntity.HOME_POSE, CranePhase.IDLE);
+
+        // --- 5. the filled containers wait in the output slot ---------------------------------------------------------
+        scene.overlay().showText(TEXT_TICKS)
+                .text("The filled containers wait in the right slot; funnels and hoppers can fill and empty the "
+                        + "station on any face but the aisle one")
+                .attachKeyFrame()
+                .placeNearTarget()
+                .pointAt(grate);
+        scene.idle(TEXT_IDLE);
+
+        // --- 6. what stops it -------------------------------------------------------------------------------------------
+        showFill(scene, station, ItemStack.EMPTY, FillRecord.NONE);
+        scene.overlay().showText(TEXT_TICKS)
+                .text("Without a tank crane or enough of the fluid in stock, the screen and the goggles say why in red")
+                .attachKeyFrame()
+                .colored(PonderPalette.RED)
+                .placeNearTarget()
+                .pointAt(stationTop);
+        scene.idle(TEXT_IDLE);
+        scene.overlay().showText(TEXT_TICKS)
+                .text("Pick another fluid while a crane is on its way and it takes its load back to a bay")
+                .attachKeyFrame()
+                .colored(PonderPalette.BLUE)
+                .placeNearTarget()
+                .pointAt(stationTop);
+        scene.idle(TEXT_IDLE);
+
+        scene.markAsFinished();
+    }
+
     // --- helpers ----------------------------------------------------------------------------------------------------
 
     /** A fluid station facing the aisle from the {@link Side#LEFT} rack plane. */
@@ -408,6 +565,29 @@ public final class FluidStationScenes {
         ItemStack shown = filter.copy();
         scene.world().modifyBlockEntity(output, FluidOutputBlockEntity.class,
                 station -> station.filterBehaviour().setFilter(shown));
+    }
+
+    /** Shows {@code input} on the filling station's grate and {@code fill} as its last pour (a client pose). */
+    private static void showFill(CreateSceneBuilder scene, BlockPos station, ItemStack input, FillRecord fill) {
+        ItemStack shown = input.copy();
+        scene.world().modifyBlockEntity(station, FluidFillingStationBlockEntity.class,
+                be -> be.showClientFill(shown, fill));
+    }
+
+    /**
+     * Shows a pour of {@link #FILL_CONTAINERS} {@code empty} containers into {@code filled} ones, {@code ticksAgo} ticks
+     * old when the instruction runs: the record starts that many ticks before the level's game time then, so the
+     * renderer draws that tick of the pour (and keeps drawing it while a paused game holds the game time).
+     */
+    private static void showPour(CreateSceneBuilder scene, BlockPos station, ItemStack empty, int ticksAgo,
+            ItemStack filled, FluidKey fluid) {
+        ItemStack emptyShown = empty.copy();
+        ItemStack filledShown = filled.copy();
+        scene.world().modifyBlockEntity(station, FluidFillingStationBlockEntity.class, be -> {
+            long now = be.getLevel() == null ? 0L : be.getLevel().getGameTime();
+            be.showClientFill(emptyShown, new FillRecord(now - ticksAgo, FILL_CONTAINERS, emptyShown, filledShown,
+                    Optional.of(fluid)));
+        });
     }
 
     /** Raises the crane's tank by {@code mb} in steps and drains the bay by the same steps. */

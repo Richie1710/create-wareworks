@@ -53,4 +53,29 @@ class BucketFormatTest {
         assertEquals(1L, TerminalAmounts.fluidMillibucketsFor(TerminalAmounts.Click.ALL, 1, 0, 0, 64),
                 "never below one millibucket");
     }
+
+    @Test
+    void bucketsOrMillibuckets() {
+        assertEquals("0 mB", BucketFormat.bucketsOrMillibuckets(0));
+        assertEquals("0 mB", BucketFormat.bucketsOrMillibuckets(-5));
+        assertEquals("250 mB", BucketFormat.bucketsOrMillibuckets(250));
+        assertEquals("999 mB", BucketFormat.bucketsOrMillibuckets(999));
+        assertEquals("1 B", BucketFormat.bucketsOrMillibuckets(1000));
+        assertEquals("42 B", BucketFormat.bucketsOrMillibuckets(42000));
+        assertEquals("1.5 B", BucketFormat.bucketsOrMillibuckets(1500));
+    }
+
+    @Test
+    void cellLabelShowsMillibucketsBelowOneBucketInFourCharacters() {
+        assertEquals("0m", BucketFormat.cellLabel(0));
+        assertEquals("0m", BucketFormat.cellLabel(-5));
+        assertEquals("5m", BucketFormat.cellLabel(5));
+        assertEquals("250m", BucketFormat.cellLabel(250));
+        assertEquals("999m", BucketFormat.cellLabel(999));
+        assertEquals("1", BucketFormat.cellLabel(1000));
+        assertEquals("1.5", BucketFormat.cellLabel(1500));
+        assertEquals("64", BucketFormat.cellLabel(64000));
+        for (long mb : new long[] {0, 1, 999, 1000, 9999, 123_456_789_000L})
+            assertTrue(BucketFormat.cellLabel(mb).length() <= BucketFormat.MAX_LENGTH, "fits a cell: " + mb);
+    }
 }

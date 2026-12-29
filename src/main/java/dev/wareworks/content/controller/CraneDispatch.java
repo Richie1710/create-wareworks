@@ -26,10 +26,10 @@ import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.head.InventoryGrabber;
 import dev.wareworks.content.crane.head.TransferContexts;
+import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.FluidIntakeBlockEntity;
-import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.core.address.RackPosition;
@@ -65,6 +65,7 @@ import dev.wareworks.core.warehouse.RouteTable;
 import dev.wareworks.util.LogThrottle;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 
 /**
  * Job dispatch of a warehouse controller ({@code docs/warehouse-system.md} §7.1, §7.3, §8): plans jobs for the linked
@@ -682,7 +683,7 @@ final class CraneDispatch {
             RackPosition rack = record.position();
             if (busy.contains(rack) || isRetryPending(rack, now) || !reach.test(rack))
                 continue;
-            FluidOutputBlockEntity output = loadedOutput(level, layout, rack);
+            FluidDemandStation output = loadedOutput(level, layout, rack);
             if (output == null || !output.needsReclaim())
                 continue;
             Optional<FluidKey> fluid = output.reclaimFluid();
@@ -796,10 +797,12 @@ final class CraneDispatch {
     }
 
     @Nullable
-    private static FluidOutputBlockEntity loadedOutput(Level level, WarehouseLayout layout, RackPosition rack) {
+    private static FluidDemandStation loadedOutput(Level level, WarehouseLayout layout, RackPosition rack) {
         BlockPos pos = layout.rackPos(rack);
-        if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof FluidOutputBlockEntity output)
-                || output.isRemoved())
+        if (!level.isLoaded(pos))
+            return null;
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        if (!(blockEntity instanceof FluidDemandStation output) || blockEntity.isRemoved())
             return null;
         return output;
     }
@@ -847,7 +850,7 @@ final class CraneDispatch {
                 fluidStationReasons.remove(record.position());
         }
         for (LocationRecord record : outputs) {
-            FluidOutputBlockEntity output = loadedOutput(level, layout, record.position());
+            FluidDemandStation output = loadedOutput(level, layout, record.position());
             if (output == null)
                 continue;
             if (output.needsReclaim())
@@ -897,7 +900,7 @@ final class CraneDispatch {
             RackPosition rack = record.position();
             if (busy.contains(rack) || isRetryPending(rack, now))
                 continue;
-            FluidOutputBlockEntity output = loadedOutput(level, layout, rack);
+            FluidDemandStation output = loadedOutput(level, layout, rack);
             if (output != null && output.needsReclaim())
                 return true;
         }

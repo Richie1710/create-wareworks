@@ -110,6 +110,8 @@ public final class PonderVisualScenario implements VisualScenario {
             // Issue #77: the two fluid stations, each with its one scene of its own.
             new Subject("fluid-intake", WareworksBlocks.FLUID_INTAKE, 1),
             new Subject("fluid-output", WareworksBlocks.FLUID_OUTPUT, 1),
+            // ADR-095: the Fluid Filling Station, with its one scene of its own.
+            new Subject("fluid-filling-station", WareworksBlocks.FLUID_FILLING_STATION, 1),
             // M20 (issue #4) adds the chain, which both of these blocks show: the plan is made by a click at a
             // terminal and run at the stations.
             // M30 (issue #21) adds the fluid bay scene to the terminal as well: a player holding a stocked

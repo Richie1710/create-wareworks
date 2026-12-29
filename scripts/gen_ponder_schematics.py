@@ -102,6 +102,8 @@ OUT_DIR = REPO_ROOT / "src/main/resources/assets/wareworks/ponder"
 # The two fluid station scenes (issue #77) use the wide aisle (PonderAisle.WIDE) as well: a Fluid Bay on one side, the
 #   Fluid Intake with a tank, a pipe and a pump behind it, or the Fluid Output with a lever beside it and a pump, a pipe,
 #   a Basin and a Mixer behind it, on the other (dev.wareworks.client.ponder.scenes.FluidStationScenes).
+# The Fluid Filling Station scene (ADR-095) uses the wide aisle (PonderAisle.WIDE) too: a Fluid Bay on one side, the
+#   station alone on the other (dev.wareworks.client.ponder.scenes.FluidStationScenes#filling).
 TEMPLATES = {
     "stacker_crane/overview": (9, 7, 9),
     "warehouse/corner": (9, 7, 9),
@@ -140,6 +142,7 @@ TEMPLATES = {
     "crane_fluid_tank/tank": (9, 7, 9),
     "fluid_intake/overview": (9, 6, 9),
     "fluid_output/overview": (9, 6, 9),
+    "fluid_filling_station/overview": (9, 6, 9),
 }
 
 TAG_END, TAG_INT, TAG_STRING, TAG_LIST, TAG_COMPOUND = 0, 3, 8, 9, 10

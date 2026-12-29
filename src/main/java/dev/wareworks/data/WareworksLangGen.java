@@ -300,6 +300,37 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_INTAKE_NO_BUCKET),
                 "Refused at the pipe: %1$s has no bucket");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_STATION_WAITING), "Waiting: %1$s");
+        // ADR-095: the fluid filling station's goggles.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_FILLING_STATION), "Fluid Filling Station:");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_FILLING_FLUID), "Fills with: %1$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_FILLING_NO_FLUID), "No fluid selected: open the screen and click one");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_FILLING_WAITING), "Containers waiting: %1$s, %2$s mB each");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_FILLING_TRIP), "Next trip: %1$s mB, on its way: %2$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_FILLING_SEARCH), "Search fluids");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_FILLING_SELECTED), "Fills with: %1$s");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_FILLING_NO_SELECTION), "No fluid selected");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_FILLING_EMPTY_STOCK), "No fluid in stock");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_FILLING_CELL_SELECT), "Click: fill containers with it");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_FILLING_CELL_SELECTED), "Selected. Right-click: clear");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_FILLING_CELL_NONE_FREE), "None of it is free: other orders have promised it all");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.NO_WAREHOUSE)), "Not part of a warehouse: face the aisle");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.NO_FLUID)), "Click a fluid to choose what to fill");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.NO_CONTAINER)), "Put empty containers into the left slot");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.UNFILLABLE)), "These containers cannot hold %1$s");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.OUTPUT_FULL)), "Output full: take the filled containers out");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.NO_TANK_CRANE)), "No crane with a Crane Fluid Tank serves this station");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.NOT_IN_STOCK)), "Not enough %1$s in one fluid bay for a container");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.ON_ITS_WAY)), "A crane brings %2$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.fluidFillingStatusKey(
+                dev.wareworks.content.station.FluidFillingScreenState.Status.WAITING)), "Waiting for a crane");
         // Issue #77: the fluid output's goggles and its amount box.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT), "Fluid Output:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_AMOUNT), "Per pulse: %1$s mB");
@@ -1640,6 +1671,12 @@ public final class WareworksLangGen {
                 "Hold use on the small box to set _1 to 4000 mB_ per pulse.",
                 "With a Crane Fluid Tank",
                 "Fitted in, it keeps a _stock_ of the fluid, so a pulse is served at once.");
+
+        // ADR-095: the fluid filling station, where a player's own containers are filled from the fluid stock.
+        tooltip(lang, "block.wareworks.fluid_filling_station",
+                "Fills your own _buckets_ and _bottles_ with _fluid_ from the warehouse, brought by a tank crane.",
+                "Large tanks",
+                "A tank item that needs more than _4000 mB_ stays in and is filled over several trips.");
 
         tooltip(lang, "block.wareworks.warehouse_terminal",
                 "Orders _items_ from the connected _warehouse_. Works with _funnels_ and _Mechanical Arms_.",

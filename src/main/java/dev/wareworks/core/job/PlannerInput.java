@@ -615,11 +615,13 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
      * @param fluidOutput whether this is the demand of a <b>fluid output</b> (issue #77, ADR-094) rather than a
      *                  production line: {@code id} is then the output's demand id, {@code station} the output, and the
      *                  trip is a {@code TANK_DELIVER} instead of a {@code POUR}. Only a tank-route fluid need may be one
+     * @param portionMb the unit a trip for this need must come in (ADR-095): every planned trip is a multiple of it and
+     *                  a bay holding less is no source. A fluid filling station's container need; 1 for every other need
      * @param <K>       item key type
      * @param <L>       location type
      */
     public record SupplyNeed<K, L>(UUID id, K key, int remaining, L station, boolean fluid, FluidRoute route,
-            boolean fluidOutput) {
+            boolean fluidOutput, int portionMb) {
         public SupplyNeed {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(key, "key");
@@ -631,6 +633,16 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
                 throw new IllegalArgumentException("only a fluid line can take the tank route");
             if (fluidOutput && route != FluidRoute.TANK)
                 throw new IllegalArgumentException("a fluid output is served on the tank route only");
+            if (portionMb < 1)
+                throw new IllegalArgumentException("portionMb must be at least 1: " + portionMb);
+            if (portionMb != 1 && !fluidOutput)
+                throw new IllegalArgumentException("only a fluid output's need comes in portions");
+        }
+
+        /** Any need but a filling station's: no portion. */
+        public SupplyNeed(UUID id, K key, int remaining, L station, boolean fluid, FluidRoute route,
+                boolean fluidOutput) {
+            this(id, key, remaining, station, fluid, route, fluidOutput, 1);
         }
 
         /** A production line (issue #70): every supply need before issue #77. */
@@ -640,7 +652,16 @@ public record PlannerInput<K, L>(int craneBranch, double craneX, double craneY, 
 
         /** The demand of a fluid output (issue #77): served by {@code TANK_DELIVER} trips in millibuckets. */
         public static <K, L> SupplyNeed<K, L> forFluidOutput(UUID demand, K key, int remainingMb, L output) {
-            return new SupplyNeed<>(demand, key, remainingMb, output, true, FluidRoute.TANK, true);
+            return forFluidOutput(demand, key, remainingMb, output, 1);
+        }
+
+        /**
+         * The demand of a fluid output or filling station (ADR-095) whose trips come in whole multiples of
+         * {@code portionMb}.
+         */
+        public static <K, L> SupplyNeed<K, L> forFluidOutput(UUID demand, K key, int remainingMb, L output,
+                int portionMb) {
+            return new SupplyNeed<>(demand, key, remainingMb, output, true, FluidRoute.TANK, true, portionMb);
         }
 
         /** An item ingredient, or a fluid line on the bucket route: what every supply need was before issue #70. */

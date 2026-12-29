@@ -80,6 +80,7 @@ import net.minecraft.resources.ResourceLocation;
  *   <tr><td>crane_fluid_tank</td><td>crane_fluid_tank/tank</td></tr>
  *   <tr><td>fluid_intake</td><td>fluid_intake/overview</td></tr>
  *   <tr><td>fluid_output</td><td>fluid_output/overview</td></tr>
+ *   <tr><td>fluid_filling_station</td><td>fluid_filling_station/overview</td></tr>
  * </table>
  */
 public final class WareworksPonderScenes {
@@ -315,6 +316,12 @@ public final class WareworksPonderScenes {
                         WareworksPonderTags.WAREHOUSE, AllCreatePonderTags.FLUIDS);
         scenes.forComponents(WareworksBlocks.FLUID_OUTPUT)
                 .addStoryBoard("fluid_output/overview", FluidStationScenes::output,
+                        WareworksPonderTags.WAREHOUSE, AllCreatePonderTags.FLUIDS);
+
+        // The Fluid Filling Station (ADR-095), registered last so no scene of any other block moves (ADR-016). It
+        // belongs to the station alone: the output's scene tells the pulse, this one the player's own containers.
+        scenes.forComponents(WareworksBlocks.FLUID_FILLING_STATION)
+                .addStoryBoard("fluid_filling_station/overview", FluidStationScenes::filling,
                         WareworksPonderTags.WAREHOUSE, AllCreatePonderTags.FLUIDS);
     }
 }

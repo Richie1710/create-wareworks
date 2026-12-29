@@ -5,6 +5,7 @@ import com.tterrag.registrate.util.entry.MenuEntry;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.content.listdesk.ListDeskMenu;
+import dev.wareworks.content.station.FluidFillingMenu;
 import dev.wareworks.content.station.OptimizerMenu;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.StockKeeperMenu;
@@ -50,6 +51,12 @@ public final class WareworksMenuTypes {
     /** The List Desk's screen (issue #59). */
     public static final MenuEntry<ListDeskMenu> LIST_DESK = REGISTRATE
             .menu("list_desk", ListDeskMenu::new, () -> dev.wareworks.client.gui.ListDeskScreen::new)
+            .register();
+
+    /** The fluid filling station's screen (ADR-095). */
+    public static final MenuEntry<FluidFillingMenu> FLUID_FILLING_STATION = REGISTRATE
+            .menu("fluid_filling_station", FluidFillingMenu::new,
+                    () -> dev.wareworks.client.gui.FluidFillingScreen::new)
             .register();
 
     private WareworksMenuTypes() {

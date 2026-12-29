@@ -545,6 +545,32 @@ public final class WareworksLang {
     public static final String GOGGLES_FLUID_INTAKE_NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
     /** {@code "Waiting: %1$s"}: why a fluid station waits for a crane, with a {@link #noJobReasonKey} (issue #77). */
     public static final String GOGGLES_FLUID_STATION_WAITING = "gui.goggles.fluid_station_waiting";
+    /** {@code "Fluid Filling Station:"}: goggle header of a fluid filling station (ADR-095). */
+    public static final String GOGGLES_FLUID_FILLING_STATION = "gui.goggles.fluid_filling_station";
+    /** {@code "Fills with: %1$s"}: the fluid a filling station fills with (ADR-095). */
+    public static final String GOGGLES_FLUID_FILLING_FLUID = "gui.goggles.fluid_filling_fluid";
+    /** A filling station with no fluid selected (ADR-095). */
+    public static final String GOGGLES_FLUID_FILLING_NO_FLUID = "gui.goggles.fluid_filling_no_fluid";
+    /** {@code "Containers waiting: %1$s, %2$s mB each"}: a filling station's input (ADR-095). */
+    public static final String GOGGLES_FLUID_FILLING_WAITING = "gui.goggles.fluid_filling_waiting";
+    /** {@code "Next trip: %1$s mB, on its way: %2$s mB"}: what a filling station owes and what cranes carry to it. */
+    public static final String GOGGLES_FLUID_FILLING_TRIP = "gui.goggles.fluid_filling_trip";
+    /** The search field hint of the filling station's screen (ADR-095). */
+    public static final String FLUID_FILLING_SEARCH = "gui.fluid_filling.search";
+    /** {@code "Fills with: %1$s"}: the selected fluid in the filling station's screen (ADR-095). */
+    public static final String FLUID_FILLING_SELECTED = "gui.fluid_filling.selected";
+    /** No fluid selected, in the filling station's screen (ADR-095). */
+    public static final String FLUID_FILLING_NO_SELECTION = "gui.fluid_filling.no_selection";
+    /** The filling station's grid while the warehouse holds no fluid (ADR-095). */
+    public static final String FLUID_FILLING_EMPTY_STOCK = "gui.fluid_filling.empty_stock";
+    /** A fluid cell's click hint in the filling station's screen (ADR-095). */
+    public static final String FLUID_FILLING_CELL_SELECT = "gui.fluid_filling.cell_select";
+    /** The selected fluid cell's hint in the filling station's screen (ADR-095). */
+    public static final String FLUID_FILLING_CELL_SELECTED = "gui.fluid_filling.cell_selected";
+    /** A fluid cell none of whose fluid the station may take (ADR-095). */
+    public static final String FLUID_FILLING_CELL_NONE_FREE = "gui.fluid_filling.cell_none_free";
+    /** Prefix of a filling station's status texts, {@code gui.fluid_filling.status.<status>} (ADR-095). */
+    public static final String FLUID_FILLING_STATUS_PREFIX = "gui.fluid_filling.status.";
     /** {@code "Fluid Output:"}: goggle header of a fluid output (issue #77). */
     public static final String GOGGLES_FLUID_OUTPUT = "gui.goggles.fluid_output";
     /** {@code "Per pulse: %1$s mB"}: what one redstone pulse at a fluid output orders (issue #77). */
@@ -2499,6 +2525,14 @@ public final class WareworksLang {
     /** Relative lang key of why a rule was paused, e.g. {@code gui.keeper.paused.timed_out}. */
     public static String keeperPausedKey(dev.wareworks.core.stock.StockRulePause.Cause cause) {
         return cause.langKey();
+    }
+
+    /**
+     * Relative lang key of a fluid filling station's status text, e.g. {@code gui.fluid_filling.status.no_tank_crane}
+     * (ADR-095); its arguments are the selected fluid's name and the millibuckets on their way.
+     */
+    public static String fluidFillingStatusKey(dev.wareworks.content.station.FluidFillingScreenState.Status status) {
+        return FLUID_FILLING_STATUS_PREFIX + status.name().toLowerCase(Locale.ROOT);
     }
 
     /** Relative lang key of a planning result text, e.g. {@code gui.goggles.no_job_reason.warehouse_full}. */

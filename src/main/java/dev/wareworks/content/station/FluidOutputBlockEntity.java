@@ -15,6 +15,7 @@ import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.crane.CraneFluidTankItem;
 import dev.wareworks.content.crane.CraneTankContent;
 import dev.wareworks.content.fluid.CraneFluidPort;
+import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.SingleFluidBuffer;
 import dev.wareworks.core.job.NoJobReason;
@@ -78,7 +79,7 @@ import net.neoforged.neoforge.items.wrapper.EmptyItemHandler;
  * only from a full save: a schematic print onto a standing output keeps them, and {@code writeSafe} carries only the
  * filter and the amount.
  */
-public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implements CraneFluidPort {
+public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implements FluidDemandStation {
     /** NBT key of the released tank (full saves and the client packet). */
     public static final String RELEASED_TANK_TAG = "ReleasedTank";
     /** NBT key of the stock tank (full saves and the client packet). */
@@ -256,12 +257,25 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         return amount == null ? FluidAmountSteps.DEFAULT_MB : amount.amountMb();
     }
 
+    /** The filter fluid: what the output asks the cranes for. */
+    @Override
+    public Optional<FluidKey> demandFluid() {
+        return filterFluid();
+    }
+
+    @Override
+    public BlockPos stationPos() {
+        return worldPosition;
+    }
+
     /** What pulses ordered and the released tank has not received yet. */
+    @Override
     public int pendingMb() {
         return pendingMb;
     }
 
     /** The id the output orders under; renewed whenever it comes to want less. */
+    @Override
     public UUID demandId() {
         return demandId;
     }
@@ -272,10 +286,23 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
                 stock.fluid(), stock.millibuckets(), stockFitted());
     }
 
+    /** The stock tank's room ({@link FluidOutputDemand#stockRefillMb}), 0 without a fitted tank. */
+    @Override
+    public int refillMb() {
+        return (int) FluidOutputDemand.stockRefillMb(view());
+    }
+
+    /** {@link FluidOutputDemand#pourRoom}: the pending amount up to the released room, plus the stock's room. */
+    @Override
+    public int pourRoomMb() {
+        return (int) FluidOutputDemand.pourRoom(view());
+    }
+
     /**
      * The old fluid a reclaim trip takes back: the released tank's fluid when it is not the filter fluid, else
      * the stock's; empty while nothing must go back.
      */
+    @Override
     public Optional<FluidKey> reclaimFluid() {
         Optional<FluidKey> filterFluid = filterFluid();
         if (!released.isEmpty() && !released.fluid().equals(filterFluid))
@@ -286,6 +313,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     }
 
     /** What the output holds of {@code fluid} in both tanks (the stock only while fitted). */
+    @Override
     public int heldMb(FluidKey fluid) {
         int held = released.fluid().filter(fluid::equals).isPresent() ? released.millibuckets() : 0;
         if (stockFitted() && stock.fluid().filter(fluid::equals).isPresent())
@@ -379,6 +407,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     }
 
     /** Whether old fluid must go back into storage before anything moves ({@link FluidOutputDemand#needsReclaim}). */
+    @Override
     public boolean needsReclaim() {
         return FluidOutputDemand.needsReclaim(view());
     }
