@@ -121,7 +121,7 @@ public class WarehouseNumberDisplaySource extends NumericSingleLineDisplaySource
 
     /** The controller states in which it has no aisle and so no warehouse to count, as the summary decides them. */
     private static boolean hasNoAisle(ControllerStatus status) {
-        return status == ControllerStatus.NO_DOCK || status == ControllerStatus.DOCK_MISALIGNED;
+        return !status.hasAisle();
     }
 
     /**

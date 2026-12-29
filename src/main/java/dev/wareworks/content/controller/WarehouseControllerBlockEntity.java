@@ -35,6 +35,7 @@ import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.crane.CraneGoggleInfo;
 import dev.wareworks.content.crane.CraneMembership;
+import dev.wareworks.content.crane.RailNetworkScan;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.head.InventoryGrabber;
 import dev.wareworks.content.fluid.FluidContainers;
@@ -509,6 +510,11 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     private boolean relinkRequested = true;
     /** A dock stands in front but faces another direction ({@link ControllerStatus#DOCK_MISALIGNED}). */
     private boolean dockMisaligned;
+    /**
+     * The dock in front is still a crane of another warehouse, out on its rails, and this controller waits until it is
+     * parked ({@link ControllerStatus#DOCK_IN_OTHER_WAREHOUSE}, issue #76).
+     */
+    private boolean dockInOtherWarehouse;
     private long nextRelinkTick;
     private long nextSnapshotTick;
     private long nextProductionTick;
@@ -8164,10 +8170,29 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // A dock facing another way belongs to no controller on this side. It is told apart from "no dock at all",
         // because otherwise the goggles say "no stacker crane in front" while the player looks straight at one.
         dockMisaligned = inFront != null && dock == null;
+        dockInOtherWarehouse = false;
         if (dock == null) {
             unlinkDock();
             applyLayout(null);
             return;
+        }
+        // A dock that is crane 2 or later of a warehouse names its pose in that warehouse's frame. Taking it over as it
+        // is would read that pose in this dock's own frame, a different block: the crane stood elsewhere in one tick
+        // (issue #76). It leaves that warehouse first, which relabels it through the world blocks. While its machine is
+        // still out on the rails of a warehouse that can bring it home, that warehouse sends it home and this one
+        // waits; a warehouse that is gone (its controller broken while the crane was out) brings nobody home, so the
+        // crane leaves at once, as a dissolved one would once taken in.
+        Optional<CraneMembership> member = dock.membership().filter(CraneMembership::isMember);
+        if (member.isPresent()) {
+            BlockPos other = member.get().controller();
+            wakeController(other);
+            if (!dock.parkedOnOwnDock() && bringsItHome(other, dockPos)) {
+                dockInOtherWarehouse = true;
+                unlinkDock();
+                applyLayout(null);
+                return;
+            }
+            dock.leaveWarehouse();
         }
         if (linkedDock != null && !linkedDock.equals(dockPos))
             unlinkDock();
@@ -8308,7 +8333,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (level.isLoaded(dock) && loadedDock(dock).isEmpty())
                 continue;
             Optional<int[]> site = current.aislePositionOf(dock, Direction.Axis.X);
-            if (site.isPresent() && !ownedElsewhere(dock))
+            if (site.isPresent() && !ownedElsewhere(dock) && !hasControllerOfItsOwn(dock))
                 sites.put(dock, site.get());
         }
         // The room left goes to the cranes the warehouse already has first, then to new docks, each in scan order.
@@ -8420,6 +8445,38 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         BlockPos other = frame.get().controller();
         return level.isLoaded(other) && level.getBlockEntity(other) instanceof WarehouseControllerBlockEntity controller
                 && !controller.isRemoved() && controller.isLinkedTo(dock);
+    }
+
+    /**
+     * Whether the loaded dock at {@code dock} has a controller of its own behind it: then it is a warehouse by itself,
+     * as the scan of a fresh dock says ({@code RailNetworkScan#hasOwnController}), even while the scan this warehouse
+     * reads is older than that controller. A member it already was leaves (or goes home first, if it is at work), so
+     * two controllers never take turns at one dock (issue #76).
+     */
+    private boolean hasControllerOfItsOwn(BlockPos dock) {
+        return loadedDock(dock).filter(crane -> RailNetworkScan.hasOwnController(level, dock, crane.facing()))
+                .isPresent();
+    }
+
+    /**
+     * Whether the warehouse whose controller stands at {@code controller} will bring the crane of {@code dock} home: a
+     * controller that is not this one and still lists the dock, or one whose chunk is away (it may, once loaded). A
+     * broken controller brings nobody home.
+     */
+    private boolean bringsItHome(BlockPos controller, BlockPos dock) {
+        if (controller.equals(worldPosition))
+            return false;
+        if (!level.isLoaded(controller))
+            return true;
+        return level.getBlockEntity(controller) instanceof WarehouseControllerBlockEntity other && !other.isRemoved()
+                && other.listsCrane(dock);
+    }
+
+    /** Asks the loaded controller at {@code pos}, if there is one, to relink on its next tick. */
+    private void wakeController(BlockPos pos) {
+        if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof WarehouseControllerBlockEntity other
+                && !other.isRemoved())
+            other.requestRelink();
     }
 
     private Optional<StackerCraneBlockEntity> loadedDock(BlockPos pos) {
@@ -8781,7 +8838,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     private ControllerStatus statusOf(@Nullable WarehouseLayout layout) {
         if (layout == null)
-            return dockMisaligned ? ControllerStatus.DOCK_MISALIGNED : ControllerStatus.NO_DOCK;
+            return dockMisaligned ? ControllerStatus.DOCK_MISALIGNED
+                    : dockInOtherWarehouse ? ControllerStatus.DOCK_IN_OTHER_WAREHOUSE : ControllerStatus.NO_DOCK;
         return layout.geometry().length() == 0 ? ControllerStatus.NO_RAILS : ControllerStatus.READY;
     }
 
@@ -9234,9 +9292,11 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                     .forGoggles(tooltip, 1);
             case DOCK_MISALIGNED -> WareworksLang.translate(WareworksLang.GOGGLES_STATUS_DOCK_MISALIGNED)
                     .style(ChatFormatting.GOLD).forGoggles(tooltip, 1);
+            case DOCK_IN_OTHER_WAREHOUSE -> WareworksLang.translate(WareworksLang.GOGGLES_STATUS_DOCK_IN_OTHER_WAREHOUSE)
+                    .style(ChatFormatting.GOLD).forGoggles(tooltip, 1);
         }
         // Without an aisle there is nothing to count: every line below would read 0.
-        if (shown.status() == ControllerStatus.NO_DOCK || shown.status() == ControllerStatus.DOCK_MISALIGNED)
+        if (!shown.status().hasAisle())
             return true;
         // The size of the warehouse. One aisle reads exactly as it always did; a warehouse that bends says how many
         // rails and aisles it is made of instead, and lists them underneath (M21, issue #1, ADR-033).

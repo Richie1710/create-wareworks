@@ -27,7 +27,8 @@ class ComputerRepliesTest {
 
     @Test
     void statusWordsAreTheDocumentedWords() {
-        assertEquals(List.of("no_dock", "dock_misaligned", "no_rails", "ready"),
+        assertEquals(List.of("no_dock", "dock_misaligned", "dock_in_other_warehouse", "no_rails",
+                "ready"),
                 Arrays.stream(ControllerStatus.values()).map(status -> ComputerReplies.status(true, status)).toList());
         for (ControllerStatus status : ControllerStatus.values())
             assertEquals("no_controller", ComputerReplies.status(false, status));

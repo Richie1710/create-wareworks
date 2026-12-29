@@ -7956,6 +7956,30 @@ is summarised here; where the build deviated, the deviation is listed at the end
     but cannot be told). With one crane this is the old rule. And the re-plan for the chosen crane starts the arrival
     round robin where the first run did, so the nearest crane is given the first run's work, not the next input's.
 
+*Correction (2026-12-29, [issue #76](https://github.com/Richie1710/create-wareworks/issues/76)):*
+
+30. **A controller placed behind a member's dock takes the dock over only after the crane has left the other warehouse.**
+    The controller linked the dock as it was, and `setPrimaryRole` only dropped the membership: the crane's pose, named
+    in the first warehouse's numbering, was read in the dock's own numbering, so the crane stood at another block in one
+    tick (four docks side by side with a controller placed behind each in turn showed it). The two controllers then took
+    the dock from each other, because the first one's older scan still listed it as a free dock. Now (a) the new
+    controller wakes the first one and, while the crane is out on the rails of a warehouse that will bring it home (its
+    controller still lists the dock, or its chunk is away), waits without linking, with the status
+    `DOCK_IN_OTHER_WAREHOUSE` ("still works for another warehouse; it joins once it is home"); once the crane is parked
+    on its dock it calls `leaveWarehouse`, which relabels through the world blocks, and only then links and rescans the
+    dock as a primary. A warehouse that is gone (its controller broken while the crane was out, so the crane holds as
+    dissolved) brings nobody home, and a member of this very controller (turned to face it) has nobody else to: then
+    the crane leaves at once, and a machine off its own rails is put on its dock by the existing lost-aisle recovery,
+    as `leaveWarehouse` always did. (b) The first warehouse never takes a dock with a controller of its own behind it
+    as a member again, whatever its scan says (`hasControllerOfItsOwn`); a crane at work there becomes a **leaving**
+    member as in 24 (c). (c) A listed dock keeps its place in the scan even once a controller of its own stands behind
+    it (`RailNetworkScan` reads `listed` before the block behind), so a leaving crane can still drive home over the
+    first warehouse's rails. GameTests `dockthatgetsitsowncontrollerkeepsitscrane` (no jump, no shared link),
+    `dockthatgetsitsowncontrollerwhileatworkletsitscranecomehome` (a carrying crane drives on, never more than one
+    block a tick, the waiting status shown, census exact, then leaves parked) and
+    `dockofadissolvedwarehousegetsitsowncontroller` (the first controller broken while crane 2 carries: the new one
+    takes it in, census exact).
+
 ### ADR-076 — A recipe viewer's "+" writes a whole production pattern, for every category; the result of a crafting grid follows the grid
 
 *Context:* writing a pattern took the finished item in hand for its result, so a player had to make one first, and JEI's

@@ -168,6 +168,9 @@ public final class WareworksLang {
     public static final String GOGGLES_STATUS_NO_DOCK = "gui.goggles.controller_status.no_dock";
     /** Controller status {@code DOCK_MISALIGNED}: a dock stands in front, but faces another direction. */
     public static final String GOGGLES_STATUS_DOCK_MISALIGNED = "gui.goggles.controller_status.dock_misaligned";
+    /** Controller status {@code DOCK_IN_OTHER_WAREHOUSE}: the crane in front still works for another warehouse. */
+    public static final String GOGGLES_STATUS_DOCK_IN_OTHER_WAREHOUSE =
+            "gui.goggles.controller_status.dock_in_other_warehouse";
     /** Controller status {@code NO_RAILS}. */
     public static final String GOGGLES_STATUS_NO_RAILS = "gui.goggles.controller_status.no_rails";
     /** {@code "Storage locations: %1$s"}. */
@@ -2128,6 +2131,9 @@ public final class WareworksLang {
     public static final String DISPLAY_AISLE_STATUS_NO_DOCK = "display_source.aisle.status.no_dock";
     /** Controller status {@code DOCK_MISALIGNED}, short. */
     public static final String DISPLAY_AISLE_STATUS_DOCK_MISALIGNED = "display_source.aisle.status.dock_misaligned";
+    /** Controller status {@code DOCK_IN_OTHER_WAREHOUSE}, short. */
+    public static final String DISPLAY_AISLE_STATUS_DOCK_IN_OTHER_WAREHOUSE =
+            "display_source.aisle.status.dock_in_other_warehouse";
     /** Controller status {@code NO_RAILS}, short. */
     public static final String DISPLAY_AISLE_STATUS_NO_RAILS = "display_source.aisle.status.no_rails";
     /** Crane activity on a display: no job. */
