@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0-beta] - 2026-12-29
+
 ### Added
 
 - **Fluid Intake and Fluid Output: fluid in and out of the warehouse without a bucket
@@ -16,8 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and pours it into a Fluid Bay of that fluid. A **Fluid Output** takes a bucket or another filled container as its
   filter and an amount per pulse (1 to 4000 mB, 1000 at first, set on Create's value board by holding use on the small
   box); the top, back and sides show the filter fluid's name under its bucket. Each redstone pulse orders that amount,
-  a tank crane pours it in, and your pump draws it off on any face but the aisle. Pulses add up to `maxOpenRequestsPerOutput` and survive a save. A Crane Fluid Tank right-clicked onto an
-  output keeps a 4000 mB stock of the filter fluid, so a pulse is served at once; a Wrench takes it out with its fluid.
+  a tank crane pours it in, and your pump draws it off on any face but the aisle. Pulses add up to
+  `maxOpenRequestsPerOutput` and survive a save. A Crane Fluid Tank right-clicked onto an output keeps a 4000 mB stock
+  of the filter fluid, so a pulse is served at once; a Wrench takes it out with its fluid.
   Changing the filter drops the waiting pulses, and the crane takes the old fluid back into storage before the new one
   comes. Terminal fluid orders, production tank lines and outputs never promise the same fluid twice, a Stock Keeper's
   maximum holds an intake back and its reserve holds an output back. Goggles say what each station holds and why it
@@ -33,7 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   far ends of the rails in one tick, and the controllers could keep taking the dock from each other. Now the crane
   stays on its dock and the dock becomes a warehouse of its own. If its crane is still working for the other warehouse,
   it finishes its trip, drives home, and the new controller takes over once it is parked; until then the new
-  controller's goggles say that its crane still works for another warehouse.
+  controller's goggles say that its crane still works for another warehouse. The ComputerCraft peripheral's `status`
+  reports this as `dock_in_other_warehouse`, and the Aisle Summary display shows "Crane busy elsewhere".
 
 ## [0.31.3-beta] - 2026-12-28
 
@@ -2043,7 +2047,8 @@ First public alpha. Please back up your world before trying it.
 - Production station: patterns deliver ingredients to your own Create machines and collect the result
 - Ponder scenes, English and German translations
 
-[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.31.3-beta...HEAD
+[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.32.0-beta...HEAD
+[0.32.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.3-beta...v0.32.0-beta
 [0.31.3-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.2-beta...v0.31.3-beta
 [0.31.2-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.1-beta...v0.31.2-beta
 [0.31.1-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.0-beta...v0.31.1-beta
