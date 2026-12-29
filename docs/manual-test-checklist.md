@@ -10,30 +10,30 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
 ## A. First launch
 
 1. The creative tab **"Create: Wareworks"** appears after Create's palettes tab, its icon is the stacker crane, and it
-   lists exactly **thirty-two** items in building order: stacker crane, warehouse rail, **crane door sill, crane
+   lists exactly **thirty-three** items in building order: stacker crane, warehouse rail, **crane door sill, crane
    door**, warehouse controller, warehouse interface, **wooden rack bay, andesite rack bay, brass rack bay**, **copper
-   fluid bay, brass fluid bay**, warehouse input, warehouse output, **fluid intake, fluid output**, warehouse terminal,
+   fluid bay, brass fluid bay**, warehouse input, warehouse output, **fluid intake, fluid output, fluid filling station**, warehouse terminal,
    warehouse production station,
    **warehouse crafter feeder**, **recipe selector, ender recipe selector**, warehouse stock keeper, **warehouse
    optimizer**, warehouse home point, **schematicannon requester**, **list desk**, then the items that are no blocks:
    the **andesite and brass rack upgrade kits**, the **brass fluid bay upgrade kit**, the **crane beacon**, the **crane
    fluid tank**, the **hand truck** and the **warehouse remote**.
    The crane door's two blocks stand directly after the rail, the three rack bays directly after the interface, weakest
-   first, the two fluid bays directly after them, weakest first again, the fluid intake and output directly after the
-   item input and output, the crafter feeder and both recipe selectors
+   first, the two fluid bays directly after them, weakest first again, the fluid intake, output and filling station
+   directly after the item input and output, the crafter feeder and both recipe selectors
    directly after the station they serve, the optimizer directly after the stock keeper, the requester, the one block
    that serves a machine outside the warehouse, after the home point, and the list desk, which needs no warehouse at
    all, as the last block.
    (`WareworksItemGameTests#creativeTabOrderAndIcon` pins that list; read it from there if the two ever disagree.)
 2. Every item icon shows its own model, no missing-texture checkerboard: the crane icon shows the rail bed with a
    miniature crane, the controller icon its display, the rail icon is readable (not a thin line at the slot's bottom).
-3. Holding Shift on each of the **thirty-two** items shows a short Create-style description (issue #22): one sentence what
+3. Holding Shift on each of the **thirty-three** items shows a short Create-style description (issue #22): one sentence what
    the block is, at most one note the Ponder scenes do not show; the stacker crane and the crafter feeder additionally
    show their stress impact. At **2560x1440 or 5120x1440 with the automatic GUI scale**, in English and in German, hover
    each bay, the terminal, the output, the crane and the crafter feeder (the tallest tooltip of all) in the **bottom row
    of your inventory**: the item name at the top of the Shift tooltip is on screen. **Does each one tell you what the
    block is for without reading like a telegram?**
-4. JEI/EMI shows **thirty-two** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
+4. JEI/EMI shows **thirty-three** recipes; the stacker crane needs a 3 × 4 mechanical crafter grid (either mirror image) and
    shows a **brass hand** beside its precision mechanism, rails come out **4** at a time and include a **shaft**, the
    terminal takes a **precision mechanism** (not a funnel) like the controller, the output takes two **brass nuggets**
    the input does not, and the home point stays at the andesite tier (a rose quartz lamp over an andesite casing between
@@ -44,9 +44,10 @@ Where a German client is mentioned, restart with `de_de` to check the translatio
    truck is a shaft over andesite alloy over a cogwheel, an iron sheet and a cogwheel, and the warehouse remote is a
    Create Transmitter over an ender pearl between two brass sheets, with a third brass sheet below, and the list desk
    is three wooden slabs of any wood over a Create **clipboard** over an andesite casing, the fluid intake is a Create
-   **fluid tank** over a copper casing and the fluid output a copper casing over a fluid tank between two brass nuggets.
-   In the **vanilla recipe book** the other **thirty-one** appear once you hold one of their ingredients (the fluid
-   intake and fluid output instead once you hold a copper fluid bay) — the terminal shows up with a precision
+   **fluid tank** over a copper casing, the fluid output a copper casing over a fluid tank between two brass nuggets and
+   the fluid filling station a Create **spout** over a copper casing between two brass nuggets.
+   In the **vanilla recipe book** the other **thirty-two** appear once you hold one of their ingredients (the fluid
+   intake, fluid output and fluid filling station instead once you hold a copper fluid bay) — the terminal shows up with a precision
    mechanism, the output with a brass nugget, the optimizer with a brass hand, the requester with an empty schematic,
    the remote with an ender pearl and the list desk with a clipboard — while the stacker crane never does, because
    mechanical crafting has no recipe-book category (Create's own mechanical crafting recipes behave the same).
@@ -4479,3 +4480,37 @@ you get tired of waiting, and put it back before judging check 160.
      **Is the name under the bucket easy to read on the dark top panel and on the copper, upright like the amount
      number, clear of the bucket and of the number (look at the block so Create shows the number), and gone when the
      filter is cleared?** Switch the game to German and Spanish: **does the name follow the language?**
+
+## CI. Fluid Filling Station (follow-up to [issue #77](https://github.com/Richie1710/create-wareworks/issues/77))
+
+> A rack-wall station fills the player's own containers from the fluid stock, served by cranes with a Crane Fluid Tank
+> (ADR-095, `docs/warehouse-system.md` §3.13.3, `docs/stacker-crane.md` §6.4). `FillingQueueTest`, `BucketFormatTest`,
+> `JobPlannerPourTest`, `FluidFillingLayoutTest` and `FillAnimationTest` check the rules, `FluidFillingStationGameTests`
+> the server side with both censuses on every tick, the `fillingstation` scenario real clicks, the search, the stream
+> and the red reasons in English and German, and the `FluidOutput*` tests and `runRobustnessTest` the delivery path it
+> shares with the Fluid Output. What only eyes and hands can judge is below.
+
+580. **The look of the block.** Place a Fluid Filling Station in a rack wall facing the aisle, in daylight and at
+     night, beside a Fluid Output. **Does it read as a fluid station of the warehouse with an open front, a nozzle and a
+     grate, and show no missing texture, no z-fighting and no gap at any face?** Look from the aisle and from the front.
+581. **The stream.** Choose water, put three buckets in and watch the front while a tank crane pours. **Does each
+     bucket stand on the grate, does a thin stream of water run from the nozzle into it for most of a second, and does
+     the filled bucket follow before the next one?** Try lava and a fluid from Create (chocolate, honey): **is the
+     stream coloured like the fluid?** Is the animation too fast or too slow?
+582. **Bottles and other containers.** Put 16 glass bottles in with water chosen: **one trip of 4000 mB fills all
+     sixteen.** Choose lava: **the bottles are refused (they stay in your hand or the funnel).** With a mod that adds a
+     portable tank or flask a Spout can fill, put one in: **is it filled with its own need, and is a container over
+     4000 mB refused?**
+583. **The screen.** Open it with an empty hand and with an item in hand. **Is the fluid grid easy to read (amounts in
+     buckets, in mB below one bucket), does the search find a fluid by part of its name, is the chosen fluid clearly
+     framed, and does a right-click clear it?** At GUI scale 4 in a 1280x960 window: **does everything fit?** Is a
+     fluid with nothing free drawn dim, with a red line in its tooltip?
+584. **Funnels and hoppers.** Put a hopper on top feeding empty buckets and an extracting funnel at a side into a
+     chest. **Do the buckets go in, the filled ones come out, and does a funnel on the aisle face do nothing?**
+585. **The red reasons.** Take the tank out of the crane, empty the water bay below one bucket, fill the output slot
+     with something else. **Do the screen's status line and the goggles say why in red each time, in English, German
+     and Spanish, and does the station start again by itself once the cause is gone?**
+586. **Taken out on the way.** Put four buckets in and take them out again while the crane is on its way (or choose
+     another fluid). **Does the crane take its load back to a bay, with the bay's level back where it was?**
+587. **The Ponder scene.** Hold W on the Fluid Filling Station. **Does the scene show the screen, the crane, the stream,
+     the slots and the red reasons, and is every text readable in German and Spanish?**

@@ -10107,6 +10107,90 @@ the label checks the exact distance before it looks anything up.
   chocolate; the renderer's draw record (`FluidOutputBlockEntity#recordDrawnLabel`, only while the harness asks) must
   hold "Chocolate", then "Schokolade", on exactly the player faces, with shots `fluidio-output-label` and `-de`.
 
+### ADR-095 — A Fluid Filling Station fills the player's own containers from the fluid stock (follow-up to [issue #77](https://github.com/Richie1710/create-wareworks/issues/77), extends ADR-094)
+
+*Context:* issue #77 left one question open: should the terminal hand out fluid in the player's own containers, or
+should there be a fluid terminal? Until now fluid left the warehouse as a filled bucket from the terminal (ADR-073,
+which needs empty buckets in storage), into a production station's tank (ADR-093) or through a Fluid Output's pipe
+(ADR-094). The owner approved a third way (spec `2026-12-29-fluid-filling-station-design`, his mockup of a
+"Flüssigkeitsterminal"): a rack-wall station the player brings empty containers to, which looks and feels like a
+drinks dispenser. Facts read before the design: `GenericItemFilling` (Create 6.0.10) fills any item a Spout can fill,
+`getRequiredAmountForItem` answers a bucket's 1000 only through `FluidBucketWrapper` and only for a fluid with a
+bucket, and a glass bottle only for water (and potions); `fillItem` fills one container whole; the crane's pour into a
+port is one atomic call (`CraneFluidPortGameTests#deliverPumpIsAllOrNothing`); a glass bottle is no fluid container to
+`FluidContainers`, so the censuses cannot see into a water bottle.
+
+*Options:* a terminal option to fill a held container (the terminal has no fluid route of its own and the crane would
+pour into an item buffer: dropped); a fluid terminal with a tank the crane fills and the player drains (a second
+fluid buffer with leftovers, a break that loses fluid and a census case of its own: dropped by the owner, "no station
+tank"); a station with **no tank at all**, served like a Fluid Output, that fills whole containers in the pour itself
+(chosen).
+
+*Decision:*
+
+* **D1 The kind is FLUID_OUTPUT.** The station answers `LocationKind.FLUID_OUTPUT` (half arm stroke, no item planner
+  reaches it) and is reached by controller and dispatch through a new interface `content.fluid.FluidDemandStation`
+  (`stationPos`, `demandId`, `demandFluid`, `pendingMb`, `pourRoomMb`, `needsReclaim`, `reclaimFluid`, `portionMb`),
+  implemented by `FluidOutputBlockEntity` and `FluidFillingStationBlockEntity`; no `instanceof FluidOutputBlockEntity`
+  is left in the delivery path. `LocationKind`, `RackProbe`, `AisleMembership`, `JobType`, `TransportJob` and the saved
+  jobs are unchanged: a trip to the station is a `TANK_DELIVER`, and the crane's status says "Pouring" as for an
+  output. Only the Crane Fluid Tank's fit stays on the output.
+* **D2 No partial fill.** The spec let the station hold the amount for the container under the nozzle until it was
+  complete. Instead `cranePour(fluid, mb, simulate)` fills as many **whole** containers of the input slot as `mb`
+  covers, in queue order, in the one call, and returns their total (0 if not even one); the rest stays in the crane.
+  So nothing is ever left over, there is no "locked nozzle slot", a break loses no fluid, and the fluid census sees
+  the fluid only in bays, crane tanks and filled containers. A container whose need for the selected fluid is above
+  4000 mB (`TankTrip.CRANE_TANK_MB`) or which the fluid cannot fill is refused at insert.
+* **D3 The demand.** `pendingMb` is the pure `core.port.FillingQueue` over the input stack, the selected fluid and the
+  output slot's room: the whole needs of as many containers as one crane tank fills (16 buckets are four trips of
+  4000 mB, 16 bottles one trip). It is cached and recomputed on every slot or selection change, never inside a ledger
+  question. Every trip is a multiple of the container need (`portionMb`): `JobPlanner` plans no trip for less than one
+  portion, rounds a trip down to whole portions and takes no bay holding less than one portion as a source. When no
+  single bay holds enough for one container the station waits with `NOT_IN_STOCK` and keeps no aisle awake.
+* **D4 Leftover safety.** `CraneFluidPort` gets `acceptsDelivery(requestId, fluid, heldMb)` (default: the old
+  two-argument check), and `TransferContexts` asks it with the job's held amount. The station refuses a crane that
+  cannot fill the first queued container, so a crane whose containers were taken out on its way pours its load back
+  into a bay. A new selection renews the demand id (`renewDemand`), so a crane carrying the old fluid reroutes too.
+* **D5 Two slots.** Slot 0 takes empty containers of one kind that the selected fluid can fill (with no fluid
+  selected, any container with room), slot 1 holds the filled ones, up to 64 even when they do not stack, and hands
+  them out one stack size at a time. Automation inserts into slot 0 and extracts from slot 1 on every face but the
+  aisle and for a `null` query; the aisle face has no item handler. `bufferedItems()` lists both slots, so both
+  censuses and the ComputerCraft `inventory` peripheral see them.
+* **D6 The click opens the screen** whatever is in hand (ADR-060, issue #26). Containers go in through the screen's
+  slot, funnels and hoppers; the spec's "right-click with a container puts it in" was dropped for this rule.
+* **D7 Which fluids.** Whatever `GenericItemFilling` fills and a tank crane can carry (a fluid with a bucket, as at
+  the intake). In practice bottles take only water. A water bottle's 250 mB leave the fluid census when it is filled
+  (D2); tests and scenarios declare that.
+* **D8 The stream is client only.** Each real pour stores a `FillRecord` `{startGameTime, count, emptyItem,
+  filledItem, fluid}` sent only in the client packet. `client.render.FluidFillingStationRenderer` (pure timing in
+  `client.render.FillAnimation`) draws `count` cycles of 20 ticks: the empty container on the grate with a fluid stream
+  from the nozzle for ticks 0 to 14, the filled one for 15 to 19, then the input's next container. The station has no
+  ticker.
+* **D9 The screen.** A search field and a grid of every fluid in stock (`FluidFillingLayout`, 5 columns, scroll bar),
+  each cell the fluid's texture and its amount (`BucketFormat#bucketsOrMillibuckets`: mB below one bucket); a click
+  selects the fluid, a right-click clears it; a cell with nothing free is drawn dim with a red tooltip line. Rows
+  (`FluidFillingRowsPayload`: a 1 mB sample, stored and available mB) are pushed every 10 ticks while the menu is open
+  and only on change; the selection packet (`FluidFillingSelectPayload`) is validated on the server (open menu, known
+  fluid, empty clears). A status line says why it waits in red (no tank crane, not in stock, output full, unfillable,
+  not part of a warehouse). Network version 37. The goggles show the selected fluid, the waiting containers with their
+  need and the next trip.
+* **D10 Recipe.** Shaped: a Create Spout over a Copper Casing between two brass nuggets, unlocked by a copper fluid
+  bay, like the intake and output.
+* **D11 Robustness.** No new phase in `runRobustnessTest`: the station shares `FluidOutputDemand`, `CraneFluidPort`
+  and `liveFluidDemands` with the output, whose phase covers a delivery across a chunk round trip and a save, quit and
+  rejoin; the run is required for this change. A save in the middle of a trip to the station is the GameTest
+  `deliverSurvivesSaveMidTrip`.
+
+*Not in this version:* the terminal as a filling target, a filter slot (the selected fluid is the filter), a
+container of more than 4000 mB.
+
+*Consequences:* a player needs no empty buckets in storage to take fluid out; outputs, terminal fills, production
+tank lines and filling stations share one fluid ledger and never promise the same fluid twice. Tests: JUnit
+`FillingQueueTest`, `BucketFormatTest`, `JobPlannerPourTest`, `FluidFillingLayoutTest`, `FillAnimationTest`,
+`CraneModelLayoutTest`, `LangConsistencyTest`, `ItemTooltipLengthTest`; GameTests `FluidFillingStationGameTests`
+(both censuses on every tick), the `FluidOutput*` tests unchanged; visual scenarios `fillingstation`, `blocks`,
+`tooltips`, `ponder`, `fluidio`, `cranes`; `runRobustnessTest`.
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).
@@ -10251,6 +10335,11 @@ the label checks the exact distance before it looks anything up.
   tank's fluid becomes a tank return. `PourLedger`, `InboundFluid`, the controller's `liveFluidDemands`, the intake
   retry marks and the per-station reasons are rebuilt and never saved. Clients get the buffers, the stock flag, the
   amount in flight and a goggle summary in the station packets; network version 36.
+* The **Fluid Filling Station** (ADR-095) saves its two slots under `Slots` (`Input`, `Output`), the selected fluid
+  under `Selected` and `DemandId`, all in full saves; a schematic carries only `Selected`, and a print on a standing
+  station leaves its slots and demand alone. It holds no fluid, so there is no fluid key. The client packet carries
+  the selection, the last fill (`LastFill`, for the stream), one container of the input (`ShownInput`) and the goggle
+  summary (`FillSummary`); network version 37.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules

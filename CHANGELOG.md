@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fluid Filling Station: fill your own buckets and bottles from the warehouse's fluid stock (follow-up to
+  [issue #77](https://github.com/Richie1710/create-wareworks/issues/77)).** A new station for the rack wall, served by
+  cranes with a Crane Fluid Tank. Right-click it to open its screen: search the fluids in stock, click one to choose
+  it (right-click to clear it), and put empty containers into the left slot. A tank crane brings exactly what the
+  waiting containers need, up to 4000 mB a trip, and the station fills them one after the other under its nozzle: you
+  see the container on the grate and the fluid running into it. The filled containers wait in the right slot.
+  Buckets, glass bottles (water only) and anything a Create Spout can fill work, one kind at a time; a container that
+  needs more than 4000 mB, or that cannot hold the chosen fluid, is refused. Only whole containers are filled, so no
+  fluid is ever left in the station, and breaking it drops its containers. Funnels and hoppers can fill and empty it
+  on any face but the aisle. The screen and the goggles say in red why it waits (no tank crane, not enough of the
+  fluid in one bay, output full). If you take the containers out or choose another fluid while a crane is on its way,
+  the crane takes its load back to a bay. Fluid Outputs, terminal fills, production and filling stations never
+  promise the same fluid twice. Recipe: a Spout over a Copper Casing between two brass nuggets. A Ponder scene and
+  English, German and Spanish texts.
+
 ## [0.32.0-beta] - 2026-12-29
 
 ### Added

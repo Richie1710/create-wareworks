@@ -130,6 +130,9 @@ teleported: every item you put in or take out is carried by the crane, where you
   a bucket as its filter and a redstone pulse, and the crane pours the set amount (1 to 4000 mB, 1000 at first) into
   it for your pump to draw off; a Crane Fluid Tank fitted into the output keeps a 4000 mB stock, so a pulse is served at
   once. See **Fluid in and out without a bucket** below.
+* **Fluid Filling Station**: fills **your own buckets and bottles** from the warehouse's fluid stock, so you need no
+  empty buckets in storage. Pick a fluid in its screen, put empty containers in, and a tank crane brings exactly what
+  they need; you watch the fluid run into each container. See **Fluid in and out without a bucket** below.
 * **Warehouse Terminal**: a searchable screen showing the whole warehouse's stock; click an item and the crane
   delivers it into the terminal. Its grid is ordered by what there is most of, by what **you** request most often, or
   by name — your choice, remembered for you. Or hand it a whole **list**: put a clipboard with a Schematicannon's
@@ -947,7 +950,7 @@ mB of water. Order the product at the terminal as always:
   auto-restocked. Order it at the terminal". JEI's "+" lays a recipe's fluid inputs as fluid cells. **Downgrading** to an older Wareworks
   loses the cells: a pattern that has only fluid cells is empty after the next save there.
 
-**Fluid in and out without a bucket.** Two stations stand in the rack wall facing the aisle, like the input and the
+**Fluid in and out without a bucket.** Three stations stand in the rack wall facing the aisle, like the input and the
 output, and are served only by cranes with a **Crane Fluid Tank**:
 
 * **Fluid Intake.** Pump fluid into it on any face but the aisle; it holds **4000 mB of one fluid**. Another fluid
@@ -971,6 +974,17 @@ output, and are served only by cranes with a **Crane Fluid Tank**:
 * **Which fluids.** Any fluid that **has a bucket**, from Create or another mod (molten metals from Create: Metalwork
   or Metallurgy work the same); a fluid without a bucket, such as Create's tea, is refused at the pipe. The Ponder
   scenes **The Fluid Intake** and **The Fluid Output** show both, the second with a Basin under a Mixer.
+* **Fluid Filling Station.** A third station for the rack wall fills the containers you bring. Right-click it to open
+  its screen: search the fluids in stock (amounts in buckets, in mB below one bucket), click one to choose it
+  (right-click clears it) and put empty containers into the left slot. A tank crane brings exactly what the waiting
+  containers need, up to **4000 mB a trip** (four buckets or sixteen bottles), and the station fills one **whole**
+  container after the other under its nozzle, with the fluid running into it; the filled ones wait in the right slot.
+  Buckets, glass bottles (water only) and anything a Create Spout can fill work, one kind of container at a time; one
+  that needs more than 4000 mB, or cannot hold the chosen fluid, is refused. Nothing is ever left in the station, so
+  breaking it loses no fluid and drops its containers. Funnels and hoppers fill and empty it on any face but the
+  aisle. Without a tank crane, without enough of the fluid in one bay for a container, or with a full output, the
+  screen and the goggles say why in red. Take the containers out or choose another fluid while a crane is on its way,
+  and the crane takes its load back to a bay. The Ponder scene **The Fluid Filling Station** shows it.
 
 **One machine, several products: the Recipe Selector.** Sneak-click the production station with a **Recipe
 Selector**, place it against the saw (facing up) or against the Basin under a Mixer or Press, and sneak-click the
