@@ -2440,12 +2440,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * What this aisle can deliver of fluid to a plan over {@code patterns} (issue #55, ADR-089): the controller's
-     * {@link ControllerFluidSupply} when any of the patterns has a fluid cell, and {@link FluidSupply#none()} otherwise,
-     * so an aisle without fluid patterns pays nothing for the question.
+     * {@link ControllerFluidSupply} when any of the patterns has a fluid cell or makes a fluid (issue #82), and
+     * {@link FluidSupply#none()} otherwise, so an aisle without fluid patterns pays nothing for the question.
      */
     private FluidSupply<ItemKey> fluidSupplyFor(List<AislePattern> patterns, StockAccess access) {
         for (AislePattern candidate : patterns) {
-            if (candidate.pattern().hasFluids())
+            if (candidate.pattern().hasFluids() || candidate.pattern().makesFluid())
                 return new ControllerFluidSupply(this, access);
         }
         return FluidSupply.none();
@@ -2492,6 +2492,19 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (level == null || layout == null || amount < 1L || input.patterns().isEmpty())
             return Optional.empty();
         return Optional.of(ProductionPlanner.plan(input, key, amount));
+    }
+
+    /**
+     * The chain that would make {@code mb} millibuckets of {@code fluid} for one click (issue #82, ADR-096), or the
+     * refusal in the way: the fluid sibling of {@link #planProduction}; empty when nothing is to be produced at all.
+     */
+    @SuppressWarnings("unused") // the terminal's fluid make offer and the fluid chains call it (issue #82, later steps)
+    private Optional<ProductionPlanResult<ItemKey, RackPosition>> planFluidProduction(
+            ProductionPlanInput<ItemKey, RackPosition> input, FluidKey fluid, long mb) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || layout == null || mb < 1L || input.patterns().isEmpty())
+            return Optional.empty();
+        return Optional.of(ProductionPlanner.planFluid(input, PatternFluids.idOf(fluid.getFluid()), mb));
     }
 
     /**
@@ -6939,6 +6952,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /** The pause holding the rule for {@code key}, or empty when it is not paused. */
     public Optional<StockRulePause> stockRulePause(ItemKey key) {
         return Optional.ofNullable(stockPauses.get(Objects.requireNonNull(key, "key")));
+    }
+
+    /**
+     * Whether the safety stop holds production of the fluid {@code fluidId} (issue #82, ADR-096): the fluid's own stop,
+     * never the item stop of its bucket. No fluid order stops anything yet, so the answer is {@code false} until the
+     * fluid pauses exist.
+     */
+    public boolean isFluidProductionPaused(String fluidId) {
+        Objects.requireNonNull(fluidId, "fluidId");
+        return false;
     }
 
     /** How many rules of this aisle the safety stop is holding — the count both goggle surfaces show. */

@@ -41,6 +41,28 @@ public interface FluidSupply<K> {
     }
 
     /**
+     * The filled bucket that names {@code fluid} in a refusal (issue #82): what a refusal about a fluid the plan was to
+     * make is {@code about}. Empty when the fluid has none, which leaves the refusal without an item.
+     */
+    default Optional<K> bucketOf(String fluid) {
+        return delivery(fluid).map(Delivery::container);
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the bays can still take in (issue #82): the room a plan that <b>makes</b> the fluid
+     * must fit under, at every depth, because made fluid no bay can take would wait at a Fluid Intake for ever.
+     * {@link Long#MAX_VALUE} when the caller does not bound it.
+     */
+    default long roomMb(String fluid) {
+        return Long.MAX_VALUE;
+    }
+
+    /** Whether the warehouse has stopped making {@code fluid} (issue #82, the fluid's own safety stop). */
+    default boolean paused(String fluid) {
+        return false;
+    }
+
+    /**
      * How one fluid reaches a station.
      *
      * @param container   the filled container that is delivered, e.g. a water bucket

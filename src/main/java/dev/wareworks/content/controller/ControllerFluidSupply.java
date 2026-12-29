@@ -10,6 +10,7 @@ import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.job.PlannerInput;
 import dev.wareworks.core.production.FluidSupply;
 import dev.wareworks.core.production.ProductionPlanInput;
 import dev.wareworks.core.stock.StockAccess;
@@ -37,7 +38,7 @@ import net.minecraft.world.level.material.Fluid;
  * with a tank of this warehouse reaches the station and a bay holding the fluid
  * ({@link WarehouseControllerBlockEntity#tankCraneServes}), by bucket otherwise; and so is the fluid already standing in
  * a station's compartment that a tank line may count on first ({@link #usableMb}). Both are remembered per question for
- * this one plan as well.
+ * this one plan as well, and so is the room the bays have for a fluid a plan makes ({@link #roomMb}, issue #82).
  * <p>
  * Server thread only.
  */
@@ -48,6 +49,7 @@ final class ControllerFluidSupply implements FluidSupply<ItemKey>, ProductionPla
     private final Map<String, Optional<Delivery<ItemKey>>> known = new HashMap<>();
     private final Map<StationFluid, FluidRoute> routes = new HashMap<>();
     private final Map<StationFluid, Long> residues = new HashMap<>();
+    private final Map<String, Long> rooms = new HashMap<>();
 
     /** One fluid at one station: the key of the remembered route and residue answers. */
     private record StationFluid(String fluid, RackPosition station) {
@@ -80,6 +82,36 @@ final class ControllerFluidSupply implements FluidSupply<ItemKey>, ProductionPla
                 .map(fluid -> controller.tankResidue(FluidKey.of(fluid), station)).orElse(0L));
     }
 
+    /** The fluid's own bucket, whether or not it refills cleanly; empty for an unknown fluid or one without a bucket. */
+    @Override
+    public Optional<ItemKey> bucketOf(String fluidId) {
+        return PatternFluids.resolve(Objects.requireNonNull(fluidId, "fluidId")).map(Fluid::getBucket)
+                .filter(bucket -> bucket != Items.AIR).map(ItemKey::of);
+    }
+
+    /**
+     * Millibuckets of the fluid the bays can still take in (issue #82, ADR-096): the room of every bay a tank may return
+     * it to ({@link WarehouseControllerBlockEntity#tankReturnBays}), capped by a fluid keeper's maximum
+     * ({@link WarehouseControllerBlockEntity#fluidKeeperHeadroom}). Whether a tank crane exists does not matter here: an
+     * order made without one waits for one. 0 for an unknown fluid.
+     */
+    @Override
+    public long roomMb(String fluidId) {
+        return rooms.computeIfAbsent(Objects.requireNonNull(fluidId, "fluidId"), id -> PatternFluids.resolve(id)
+                .map(fluid -> {
+                    FluidKey key = FluidKey.of(fluid);
+                    long room = 0L;
+                    for (PlannerInput.TankBay<RackPosition> bay : controller.tankReturnBays(key))
+                        room = saturatedAdd(room, bay.millibuckets());
+                    return Math.min(room, controller.fluidKeeperHeadroom(key));
+                }).orElse(0L));
+    }
+
+    @Override
+    public boolean paused(String fluidId) {
+        return controller.isFluidProductionPaused(Objects.requireNonNull(fluidId, "fluidId"));
+    }
+
     @Override
     public int bufferSlots() {
         return WareworksConfig.productionBufferSlots();
@@ -88,6 +120,11 @@ final class ControllerFluidSupply implements FluidSupply<ItemKey>, ProductionPla
     @Override
     public int stackSize(ItemKey key) {
         return key.getMaxStackSize();
+    }
+
+    private static long saturatedAdd(long a, long b) {
+        long sum = a + b;
+        return ((a ^ sum) & (b ^ sum)) < 0L ? Long.MAX_VALUE : sum;
     }
 
     private Optional<Delivery<ItemKey>> measure(String fluidId) {
