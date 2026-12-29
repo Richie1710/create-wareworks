@@ -43,9 +43,11 @@ import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.FluidResults;
+import dev.wareworks.content.fluid.TankJobs;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.packagemode.PackageRuleKeys;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
 import dev.wareworks.content.station.HomePointStatus;
 import dev.wareworks.content.station.PackageHandover;
 import dev.wareworks.content.selector.RecipeSlip;
@@ -399,6 +401,13 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * ({@link StockRulePause}).
      */
     private final Map<ItemKey, StockRulePause> stockPauses = new LinkedHashMap<>();
+    /**
+     * The <b>safety stop of the fluids</b> this aisle makes (issue #82, ADR-096 P4), keyed by the fluid's registry id
+     * and never by its filled bucket: an item stop of the bucket would also stop an item pattern whose result is that
+     * filled bucket. Armed and lifted like {@link #stockPauses} (a lost batch, a player at the station) and saved with
+     * it ({@code FluidPauses}, only while one exists).
+     */
+    private final Map<String, StockRulePause> fluidPauses = new LinkedHashMap<>();
     /**
      * The production stations of this aisle whose own block is currently showing the safety stop
      * ({@code WarehouseProductionBlock#STOPPED}, M20), by world position. Derived and never saved.
@@ -2500,13 +2509,36 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * The chain that would make {@code mb} millibuckets of {@code fluid} for one click (issue #82, ADR-096), or the
      * refusal in the way: the fluid sibling of {@link #planProduction}; empty when nothing is to be produced at all.
      */
-    @SuppressWarnings("unused") // the terminal's fluid make offer and the fluid chains call it (issue #82, later steps)
     private Optional<ProductionPlanResult<ItemKey, RackPosition>> planFluidProduction(
             ProductionPlanInput<ItemKey, RackPosition> input, FluidKey fluid, long mb) {
         Objects.requireNonNull(fluid, "fluid");
         if (level == null || layout == null || mb < 1L || input.patterns().isEmpty())
             return Optional.empty();
         return Optional.of(ProductionPlanner.planFluid(input, PatternFluids.idOf(fluid.getFluid()), mb));
+    }
+
+    /**
+     * Server: makes {@code millibuckets} of {@code fluid} at this aisle's own machines (issue #82, ADR-096): the chain is
+     * planned from one snapshot for {@code access} ({@link #planFluidProduction}) and started with no request behind it
+     * ({@code startProductionPlan(plan, null)}), so the made fluid lands in a bay as stock. The terminal's fluid make
+     * offer and the tests call it.
+     *
+     * @return the millibuckets the chain's root promises, at most {@code millibuckets}; 0 when nothing was started (a
+     *         refusal, package mode, no aisle)
+     */
+    public long makeFluid(FluidKey fluid, long millibuckets, StockAccess access) {
+        Objects.requireNonNull(fluid, "fluid");
+        Objects.requireNonNull(access, "access");
+        if (level == null || level.isClientSide || layout == null || millibuckets < 1L || PackageModeGate.enabled())
+            return 0L;
+        List<AislePattern> patterns = aislePatterns();
+        ToLongFunction<ItemKey> ingredients = StockAvailability.of(stockRules(), access, availabilityLookup());
+        ProductionPlanInput<ItemKey, RackPosition> input = productionPlanInput(patterns, ingredients, access);
+        ProductionPlan<ItemKey, RackPosition> plan = planFluidProduction(input, fluid, millibuckets)
+                .flatMap(ProductionPlanResult::plan).orElse(null);
+        if (plan == null)
+            return 0L;
+        return Math.min(millibuckets, startProductionPlan(plan, null));
     }
 
     /**
@@ -2640,9 +2672,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             // Every order is built from the node's concrete lines (ADR-082): a filter cell became the keys the plan chose,
             // and the order never refers back to its pattern.
             if (node.isRoot()) {
+                // A fluid root (issue #82) keeps no stock baseline: it is completed by collected fluid only.
+                long resultStock = plan.made().itemKey().map(stock::count).orElse(0L);
                 order = ProductionOrder.start(UUID.randomUUID(), node.station(), node.pattern(), node.runs(),
-                        node.lines(), UUID::randomUUID, now, timeout, stock.count(plan.result()), backingRequest,
-                        promised);
+                        node.lines(), UUID::randomUUID, now, timeout, resultStock, backingRequest, promised);
             } else {
                 ProductionOrder<ItemKey, RackPosition> parent = byNode.get(node.parent());
                 Optional<UUID> line = parent == null || node.parentLine() < 0
@@ -2652,7 +2685,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                     // Unreachable: a node names a line of its parent by construction (ProductionPlan checks it).
                     // Creating nothing is the only safe answer, because a step without a parent line is not a step.
                     Wareworks.LOGGER.warn("Production plan for {} at {} dropped: step {} has no line to feed",
-                            plan.result(), worldPosition, index);
+                            plan.made(), worldPosition, index);
                     return 0;
                 }
                 order = ProductionOrder.step(UUID.randomUUID(), node.station(), node.pattern(), node.runs(),
@@ -2801,13 +2834,13 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
             // Why it waits at its Recipe Selector station (ADR-085), and the item the wait text names.
             SelectorWait selectorWait = waiting ? SelectorWait.NONE : waitsForSelector(order);
-            // A fluid order (issue #82) is shown by its fluid's bucket until the view carries the fluid itself.
+            // A fluid order (issue #82) carries its fluid; its fluid's bucket only names it where a key is needed.
             ItemKey shown = order.itemResult().or(() -> order.resultFluid().flatMap(FluidResults::bucketOf))
                     .orElseGet(() -> ItemKey.of(Items.BUCKET));
             views.add(new ProductionScreenState.OrderView(order.id(), order.state(), shown,
                     order.resultAmount(), order.produced(), order.outstandingIngredients(),
                     order.ingredientsAtMachine(), plan, depth, stationAddress(order.station()), waiting, uses,
-                    usesMore, selectorWait, selectorWaitItem(order, selectorWait)));
+                    usesMore, selectorWait, selectorWaitItem(order, selectorWait), order.resultFluid()));
         }
         return List.copyOf(views);
     }
@@ -3318,10 +3351,18 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * The orders whose deadline does not run this pass for a reason the warehouse planned: the Recipe Selector stations'
-     * queued and held orders (ADR-085, design §9) and the tank lines' planned waits ({@link #tankWaits()}, issue #70).
+     * queued and held orders (ADR-085, design §9), the tank lines' planned waits ({@link #tankWaits()}, issue #70) and
+     * the fluid orders whose made fluid is held back at an intake ({@link #fluidResultWaits()}, issue #82).
      */
     private Set<UUID> plannedWaits(boolean selecting) {
         Set<UUID> tanks = tankWaits();
+        // A fluid order whose made fluid waits at an intake for room or a tank crane (issue #82, ADR-096 P6).
+        Set<UUID> fluids = fluidResultWaits();
+        if (!fluids.isEmpty()) {
+            Set<UUID> union = new HashSet<>(tanks);
+            union.addAll(fluids);
+            tanks = union;
+        }
         if (!selecting)
             return tanks;
         Set<UUID> paused = selectors.paused();
@@ -3433,6 +3474,31 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         selectors.invalidate();
         if (observed.credited() > 0L)
             storedCredits.merge(key, observed.credited(), Long::sum);
+        for (ProductionOrder<ItemKey, RackPosition> order : observed.changed()) {
+            if (order.state() == ProductionOrderState.COMPLETE)
+                onProductionOrderFinished(order);
+        }
+        setChanged();
+    }
+
+    /**
+     * Server: {@code delivered} millibuckets of the fluid {@code job} collected out of a Fluid Intake landed in a bay
+     * (issue #82, ADR-096): credited once to the open orders that make that fluid, ranked like item arrivals
+     * ({@link ProductionOrders#observeStoredFluid}). A fluid with data components is no pattern's result and credits
+     * nothing. A completed order ends like one completed by items.
+     */
+    private void onFluidResultStored(TransportJob<ItemKey, RackPosition> job, int delivered) {
+        if (level == null || productionOrders.isEmpty())
+            return;
+        Optional<FluidKey> fluid = TankJobs.fluidOf(job)
+                .filter(key -> key.equals(FluidKey.of(key.getFluid())));
+        if (fluid.isEmpty())
+            return;
+        ProductionOrders.Observation<ItemKey, RackPosition> observed = productionOrders.observeStoredFluid(
+                PatternFluids.idOf(fluid.get().getFluid()), delivered, level.getGameTime(),
+                productionTimeoutTicks());
+        if (observed.isEmpty())
+            return;
         for (ProductionOrder<ItemKey, RackPosition> order : observed.changed()) {
             if (order.state() == ProductionOrderState.COMPLETE)
                 onProductionOrderFinished(order);
@@ -3563,7 +3629,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         setChanged();
         markChunkKeepDirty(); // M19: the aisle may have nothing left to do
         Wareworks.LOGGER.info("Production plan at {} ended: the order for {} {}, so {} more were cancelled, {} were "
-                + "left running and {} ingredient items were not recovered", worldPosition, node.result(),
+                + "left running and {} ingredient items were not recovered", worldPosition, node.made(),
                 node.state().name().toLowerCase(java.util.Locale.ROOT), failure.cancelled().size(),
                 failure.detached().size(), failure.unrecovered());
     }
@@ -3594,11 +3660,15 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // the same machine again — so the first loss of ANY order now stops that item for everyone, and the pause's
         // cause is what says which kind of order it was (StockRulePause.Cause, ADR-032).
         // A fluid order's safety stop is keyed by its fluid, never by the bucket (ADR-096 P4): the item pause would stop
-        // an item pattern whose result is that filled bucket. It is not armed here.
-        if (order.endedWithLostIngredients() && !order.makesFluid())
-            pauseProduction(order.result(),
-                    StockRulePause.Cause.of(order.isRestock(), order.state() == ProductionOrderState.CANCELLED),
-                    order.lostIngredients());
+        // an item pattern whose result is that filled bucket.
+        if (order.endedWithLostIngredients()) {
+            StockRulePause.Cause cause = StockRulePause.Cause.of(order.isRestock(),
+                    order.state() == ProductionOrderState.CANCELLED);
+            if (order.makesFluid())
+                pauseFluidProduction(order.resultFluid().orElseThrow(), cause, order.lostIngredients());
+            else
+                pauseProduction(order.result(), cause, order.lostIngredients());
+        }
         // Only what production promised this request, never the whole run: a pattern makes whole runs, so the surplus
         // of an order was promised to nobody, and taking it off the request would strip that request of items the
         // aisle really holds — or delete it outright when the shortfall reaches its remaining amount (§3.5.3).
@@ -5152,6 +5222,45 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             result = result.withCredited(line.id(), credit, now, timeout);
         }
         return result;
+    }
+
+    /**
+     * The open fluid orders whose deadline does not run because their made fluid is held back for a reason that is
+     * planned, not a fault (issue #82, ADR-096 P6): no crane of the aisle has a tank, or the order's machine may have
+     * worked and an intake of the aisle holds its fluid while the dispatch says that intake waits for a bay
+     * ({@code WAREHOUSE_FULL}), a stock keeper's maximum ({@code AT_MAXIMUM}) or a tank crane ({@code NO_TANK_CRANE}).
+     * Rebuilt on every pass, never saved; one lookup per loaded intake, and nothing at all without an open fluid order.
+     */
+    private Set<UUID> fluidResultWaits() {
+        if (level == null || level.isClientSide || layout == null)
+            return Set.of();
+        List<ProductionOrder<ItemKey, RackPosition>> fluidOrders = new ArrayList<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+            if (order.makesFluid())
+                fluidOrders.add(order);
+        }
+        if (fluidOrders.isEmpty())
+            return Set.of();
+        boolean anyTank = hasTankCrane();
+        Set<String> heldBack = new HashSet<>();
+        if (anyTank) {
+            for (LocationRecord record : fluidInputStations()) {
+                Optional<NoJobReason> reason = dispatch.fluidStationReason(record.position());
+                if (reason.isEmpty() || (reason.get() != NoJobReason.WAREHOUSE_FULL
+                        && reason.get() != NoJobReason.AT_MAXIMUM && reason.get() != NoJobReason.NO_TANK_CRANE))
+                    continue;
+                BlockPos pos = layout.rackPos(record.position());
+                if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof FluidIntakeBlockEntity intake
+                        && !intake.isRemoved())
+                    intake.buffer().fluid().ifPresent(held -> heldBack.add(PatternFluids.idOf(held.getFluid())));
+            }
+        }
+        Set<UUID> waits = new HashSet<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : fluidOrders) {
+            if (!anyTank || order.machineMayWork() && heldBack.contains(order.resultFluid().orElseThrow()))
+                waits.add(order.id());
+        }
+        return waits;
     }
 
     /**
@@ -6860,7 +6969,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     private void refreshProductionStops() {
         if (level == null || level.isClientSide)
             return;
-        if (stopsSwept && stockPauses.isEmpty() && stoppedStations.isEmpty())
+        if (stopsSwept && stockPauses.isEmpty() && fluidPauses.isEmpty() && stoppedStations.isEmpty())
             return;
         Set<BlockPos> shown = new LinkedHashSet<>();
         boolean complete = layout != null;
@@ -6966,13 +7075,64 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
-     * Whether the safety stop holds production of the fluid {@code fluidId} (issue #82, ADR-096): the fluid's own stop,
-     * never the item stop of its bucket. No fluid order stops anything yet, so the answer is {@code false} until the
-     * fluid pauses exist.
+     * Whether the safety stop holds production of the fluid {@code fluidId} (issue #82, ADR-096 P4): the fluid's own
+     * stop, never the item stop of its bucket.
      */
     public boolean isFluidProductionPaused(String fluidId) {
+        return fluidPauses.containsKey(Objects.requireNonNull(fluidId, "fluidId"));
+    }
+
+    /** The pause holding production of the fluid {@code fluidId}, or empty when it is not stopped (issue #82). */
+    public Optional<StockRulePause> fluidProductionPause(String fluidId) {
+        return Optional.ofNullable(fluidPauses.get(Objects.requireNonNull(fluidId, "fluidId")));
+    }
+
+    /**
+     * Server: the safety stop for a <b>fluid</b> (issue #82, ADR-096 P4), the sibling of {@link #pauseProduction}: a
+     * fluid order ended with ingredients already at its machine and no fluid back, so the warehouse stops making that
+     * fluid, cancels the other open orders that make it, and waits for a player at the station
+     * ({@link #resumeFluidProduction}). A second loss adds its unrecovered items to the first.
+     */
+    private void pauseFluidProduction(String fluid, StockRulePause.Cause cause, long unrecovered) {
+        StockRulePause before = fluidPauses.get(fluid);
+        StockRulePause next = before == null ? new StockRulePause(cause, unrecovered)
+                : new StockRulePause(before.cause(), before.unrecovered() + Math.max(0L, unrecovered));
+        if (next.equals(before))
+            return;
+        fluidPauses.put(fluid, next);
+        cancelOpenFluidOrdersFor(fluid);
+        refreshProductionStops();
+        setChanged();
+        Wareworks.LOGGER.info("The warehouse at {} stopped making the fluid {} ({}): {} ingredient items were not "
+                + "recovered", worldPosition, fluid, cause.name().toLowerCase(java.util.Locale.ROOT),
+                next.unrecovered());
+    }
+
+    /**
+     * Server: lets the warehouse make the fluid {@code fluidId} again after a player has looked at their machine
+     * (issue #82): the fluid's half of {@link #resumeStockRule}, reached from the station's resume gesture.
+     *
+     * @return whether a pause was really lifted
+     */
+    public boolean resumeFluidProduction(String fluidId) {
         Objects.requireNonNull(fluidId, "fluidId");
-        return false;
+        if (level == null || level.isClientSide || fluidPauses.remove(fluidId) == null)
+            return false;
+        refreshProductionStops();
+        setChanged();
+        return true;
+    }
+
+    /** Cancels every open order that makes the fluid {@code fluid}, as {@link #cancelOpenOrdersFor} does for an item. */
+    private void cancelOpenFluidOrdersFor(String fluid) {
+        if (level == null)
+            return;
+        long now = level.getGameTime();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+            if (!order.makes(Made.fluid(fluid)))
+                continue;
+            productionOrders.cancel(order.id(), now, productionTimeoutTicks()).ifPresent(this::onProductionOrderEnded);
+        }
     }
 
     /** How many rules of this aisle the safety stop is holding — the count both goggle surfaces show. */
@@ -7666,6 +7826,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             else
                 onResultStored(job.key(), delivered, source);
         }
+        // Fluid a crane collected out of a Fluid Intake and pumped into a bay: the one arrival a fluid order counts
+        // (issue #82, ADR-096 D2), by the fluid's identity and in millibuckets. A reclaim out of a Fluid Output is
+        // another job type and never reaches this; the job still serves no request (ADR-094 D2).
+        if (job.type() == JobType.TANK_COLLECT && job.sourceKind() == LocationKind.FLUID_INPUT
+                && job.targetKind() == LocationKind.STORAGE && delivered > 0)
+            onFluidResultStored(job, delivered);
         // A filled container the warehouse itself puts back on a shelf, the leftover of a fill, retrieve or supply trip
         // (ADR-089 amendment), is nobody's product: its rise of the stock level completes no production order. Without
         // this the bucket kept off the bay because an order awaits it would complete that very order. It can still
@@ -9648,6 +9814,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // The safety stop is saved with the rules and for the same reason: a restart must not quietly resume ordering
         // into a machine that already swallowed a batch (M15 part 2, issue #3).
         ControllerPersistence.writeStockPauses(tag, stockPauses, registries);
+        // The fluids' own safety stop (issue #82), written only while one exists.
+        ControllerPersistence.writeFluidPauses(tag, fluidPauses);
         // The one thing M19 saves, and only while it is set: the bound "this aisle may not hold its chunks again until
         // its work really changes" has to outlive this block entity instance, because the work it refuses does (§11.4).
         ControllerPersistence.writeChunkKeep(tag, chunkKeepGaveUp, chunkKeepFingerprint);
@@ -9763,6 +9931,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             stockRules.setCap(WareworksConfig.maxStockRules());
             stockPauses.clear();
             stockPauses.putAll(ControllerPersistence.readStockPauses(tag, registries));
+            fluidPauses.clear();
+            fluidPauses.putAll(ControllerPersistence.readFluidPauses(tag));
             restockOutcomes = Map.of();
         }
         // The cranes of a warehouse with several, with the last claim known of each, so a ledger built before every

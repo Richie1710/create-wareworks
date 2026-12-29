@@ -1,0 +1,836 @@
+package dev.wareworks.gametest;
+
+import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+import dev.wareworks.Wareworks;
+import dev.wareworks.config.WareworksConfig;
+import dev.wareworks.content.controller.RequestResult;
+import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.crane.StackerCraneBlockEntity;
+import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
+import dev.wareworks.content.station.ProductionMenu;
+import dev.wareworks.content.station.ProductionPatterns;
+import dev.wareworks.content.station.ProductionScreenState;
+import dev.wareworks.content.station.StockKeeperRules;
+import dev.wareworks.content.station.StoppedProduct;
+import dev.wareworks.content.station.WarehouseProductionBlockEntity;
+import dev.wareworks.content.station.WarehouseStockKeeperBlockEntity;
+import dev.wareworks.content.station.WarehouseTerminalBlockEntity;
+import dev.wareworks.content.storage.FluidBayBlock;
+import dev.wareworks.content.storage.FluidBayBlockEntity;
+import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.address.Side;
+import dev.wareworks.core.crane.CranePhase;
+import dev.wareworks.core.job.JobType;
+import dev.wareworks.core.job.NoJobReason;
+import dev.wareworks.core.job.TransportJob;
+import dev.wareworks.core.production.FluidCell;
+import dev.wareworks.core.production.Made;
+import dev.wareworks.core.production.ProductionOrder;
+import dev.wareworks.core.production.ProductionOrderState;
+import dev.wareworks.core.production.SupplyLine;
+import dev.wareworks.core.stock.StockAccess;
+import dev.wareworks.core.stock.StockRulePause;
+import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.gametest.framework.AfterBatch;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.items.IItemHandler;
+
+/**
+ * GameTests of <b>fluid orders in the controller</b> (issue #82, ADR-096, Task 6): a pattern that makes a fluid is
+ * ordered with {@code makeFluid}, its ingredients are supplied like any order's, and the order is completed only by fluid
+ * a crane collected out of a Fluid Intake and landed in a bay, in millibuckets and once. A reclaim never credits, a
+ * filled bucket and the fluid never credit each other, the order waits without timing out while its fluid is held back,
+ * it survives a save mid carry, and a lost batch stops only that fluid. The test plays the machine: it takes the magma
+ * out of the station's buffer and fills lava into the intake.
+ * <p>
+ * Layout ({@code aisle_16x10x7}, aisle along +X at z = 3, six rails): right plane the lava station at 0 (one magma block
+ * makes lava), an input at 1, an output at 2, an item station at 3, the intake at 4 and a terminal or a fluid output at
+ * 5; left plane a magma chest at 1, an iron chest at 2, the lava bay (copper) at 3, an empty chest at 4 and a stock
+ * keeper at 5.
+ */
+@GameTestHolder(Wareworks.ID)
+@PrefixGameTestTemplate(false)
+public final class FluidResultOrderGameTests {
+    /** The tests that shorten the order timeout share one batch with one value ({@link ConfigOverrides}). */
+    static final String TIMEOUT_BATCH = "wareworksfluidresulttimeouts";
+    private static final int SHORT_ORDER_TIMEOUT = 200;
+
+    private static final int AISLE_Z = 3;
+    private static final int RAILS = 6;
+    private static final int TIMEOUT_TICKS = 2400;
+
+    private static final RackPosition STATION = new RackPosition(0, 0, Side.RIGHT);
+    private static final RackPosition INPUT = new RackPosition(1, 0, Side.RIGHT);
+    private static final RackPosition OUTPUT = new RackPosition(2, 0, Side.RIGHT);
+    private static final RackPosition ITEM_STATION = new RackPosition(3, 0, Side.RIGHT);
+    private static final RackPosition INTAKE = new RackPosition(4, 0, Side.RIGHT);
+    private static final RackPosition FIFTH_RIGHT = new RackPosition(5, 0, Side.RIGHT);
+    private static final RackPosition MAGMA_CHEST = new RackPosition(1, 0, Side.LEFT);
+    private static final RackPosition IRON_CHEST = new RackPosition(2, 0, Side.LEFT);
+    private static final RackPosition LAVA_BAY = new RackPosition(3, 0, Side.LEFT);
+    private static final RackPosition SPARE_CHEST = new RackPosition(4, 0, Side.LEFT);
+    private static final RackPosition KEEPER = new RackPosition(5, 0, Side.LEFT);
+
+    private static final ItemKey MAGMA = ItemKey.of(Items.MAGMA_BLOCK);
+    private static final ItemKey IRON = ItemKey.of(Items.IRON_INGOT);
+    private static final ItemKey COBBLE = ItemKey.of(Items.COBBLESTONE);
+    private static final ItemKey LAVA_BUCKET = ItemKey.of(Items.LAVA_BUCKET);
+    private static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
+    private static final String LAVA_ID = "minecraft:lava";
+
+    private FluidResultOrderGameTests() {
+    }
+
+    @AfterBatch(batch = TIMEOUT_BATCH)
+    public static void restoreTimeoutConfig(ServerLevel level) {
+        ConfigOverrides.restoreAll();
+    }
+
+    // --- completion ---------------------------------------------------------------------------------------------------
+
+    /**
+     * The whole loop: 1000 mB of lava ordered, the crane supplies the magma, the machine (the test) takes it and fills
+     * 1000 mB into the intake, the collect lands and completes the order. Census: one magma gone, 1000 mB of lava made.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidOrderCompletesFromTheIntake(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        Census census = Census.watch(helper);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "1000 mB of lava are made");
+                    ProductionOrder<ItemKey, RackPosition> order = fluidOrder(helper, aisle);
+                    helper.assertValueEqual(order.made(), Made.<ItemKey>fluid(LAVA_ID), "a lava order");
+                    helper.assertValueEqual(order.resultAmount(), 1000, "of 1000 mB");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 1000L, "produced 1000 mB");
+                    helper.assertValueEqual(bay(helper, aisle).millibuckets(), 1000, "the bay holds the lava");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(), "nothing stopped");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Two landings of 500 mB, each within the shortened timeout of the one before but together longer than it: each
+     * partial landing gives the order a fresh deadline, so it completes and never times out.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = TIMEOUT_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void partialLandingsRefreshTheDeadline(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.productionOrderTimeoutTicks, SHORT_ORDER_TIMEOUT);
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        Census census = Census.watch(helper);
+        AtomicLong engaged = new AtomicLong();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "ordered");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> engaged.set(helper.getTick()))
+                .thenExecuteAfter(90, () -> fillIntake(helper, aisle, 500, census))
+                .thenWaitUntil(() -> helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 500L,
+                        "the first half landed"))
+                .thenExecuteAfter(90, () -> fillIntake(helper, aisle, 500, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenExecute(() -> {
+                    helper.assertTrue(helper.getTick() - engaged.get() > SHORT_ORDER_TIMEOUT,
+                            "longer than one timeout in all: " + (helper.getTick() - engaged.get()));
+                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 1000L, "1000 mB in two landings");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Review focus 1: an item pattern "3 iron -> lava bucket" and the lava pattern in one aisle. The bucket that comes
+     * back through the input completes only the item order, the lava collected out of the intake only the fluid order;
+     * neither stops anything.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void bucketItemOrderAndLavaFluidOrderStayApart(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        aisle.production(ITEM_STATION);
+        bucketPattern(helper, aisle.productionAt(ITEM_STATION));
+        Census census = Census.watch(helper);
+        AtomicReference<UUID> itemOrder = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    RequestResult request = aisle.controller().request(aisle.absoluteRackPos(OUTPUT), LAVA_BUCKET, 1);
+                    helper.assertTrue(request.isAccepted(), "the bucket is ordered: " + request);
+                    helper.assertValueEqual(request.producing(), 1, "and made");
+                    itemOrder.set(aisle.controller().productionOrders().stream()
+                            .filter(order -> order.makes(Made.item(LAVA_BUCKET))).findFirst().orElseThrow().id());
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "and 1000 mB of lava");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(aisle.stationCount(ITEM_STATION, IRON), 3L, "the iron arrived");
+                    int taken = extract(aisle.handlerAt(aisle.rackPos(ITEM_STATION)), IRON, 3);
+                    helper.assertValueEqual(taken, 3, "the machine took the iron");
+                    census.item(IRON, -3);
+                })
+                .thenWaitUntil(() -> {
+                    state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT);
+                    helper.assertValueEqual(order(helper, aisle, itemOrder.get()).state(),
+                            ProductionOrderState.WAITING_FOR_RESULT, "the bucket order waits too");
+                })
+                .thenExecute(() -> {
+                    // The machine returns one lava bucket through the input.
+                    aisle.insertAll(aisle.handlerAt(aisle.rackPos(INPUT)), new ItemStack(Items.LAVA_BUCKET));
+                    census.item(LAVA_BUCKET, 1);
+                    census.fluid(LAVA, 1000);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, itemOrder.get()).state(),
+                        ProductionOrderState.COMPLETE, "the bucket completes the bucket order"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 0L, "and not the lava order");
+                    state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT);
+                    fillIntake(helper, aisle, 1000, census);
+                })
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 1000L, "the lava completes it");
+                    helper.assertValueEqual(order(helper, aisle, itemOrder.get()).produced(), 1L,
+                            "and adds nothing to the bucket order");
+                    helper.assertTrue(aisle.controller().stockRulePause(LAVA_BUCKET).isEmpty(), "no bucket stop");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(), "no lava stop");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Review focus 2: a Fluid Output gives 1000 mB of lava back by a reclaim while a lava order waits. The reclaim lands
+     * in the lava bay and credits nothing; the next collect out of the intake completes the order.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void reclaimIntoTheBayCreditsNoOrder(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        aisle.fluidOutput(FIFTH_RIGHT);
+        Census census = Census.watch(helper);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "ordered");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> {
+                    FluidOutputBlockEntity output = aisle.fluidOutputAt(FIFTH_RIGHT);
+                    output.released().set(Optional.of(LAVA), 1000);
+                    census.fluid(LAVA, 1000);
+                    output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+                    helper.assertTrue(output.needsReclaim(), "the lava must go back");
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(bay(helper, aisle).millibuckets(), 1000, "the reclaim landed");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 0L, "a reclaim credits nothing");
+                    state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT);
+                    fillIntake(helper, aisle, 1000, census);
+                })
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenExecute(() -> helper.assertValueEqual(bay(helper, aisle).millibuckets(), 2000, "both landed"))
+                .thenSucceed();
+    }
+
+    /**
+     * Review focus 3: two lava orders, 500 mB waiting for its result and 1000 mB still delivered at a second station.
+     * One landing of 1000 gives 500 to each, the second landing completes the larger one with 500 and leaves 500 as
+     * stock: 1500 credited in all, 2000 in the bay.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void twoOrdersShareOneCollectOnce(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 500);
+        aisle.production(ITEM_STATION);
+        Census census = Census.watch(helper);
+        UUID small = UUID.randomUUID();
+        UUID large = UUID.randomUUID();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    // The larger order's magma is still in its station, so it stays DELIVERED.
+                    helper.assertTrue(aisle.productionAt(ITEM_STATION).insert(MAGMA.toStack(2), false).isEmpty(),
+                            "the magma lies in the second station");
+                    census.start();
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    helper.assertTrue(controller.addProductionOrderForTest(handOrder(small, STATION, 500, 1,
+                            ProductionOrderState.WAITING_FOR_RESULT)), "the 500 mB order");
+                    helper.assertTrue(controller.addProductionOrderForTest(handOrder(large, ITEM_STATION, 1000, 2,
+                            ProductionOrderState.DELIVERED)), "the 1000 mB order");
+                    fillIntake(helper, aisle, 1000, census);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(bay(helper, aisle).millibuckets(), 1000, "one landing"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(order(helper, aisle, small).produced(), 500L, "the waiting order first");
+                    helper.assertValueEqual(order(helper, aisle, small).state(), ProductionOrderState.COMPLETE,
+                            "and it is complete");
+                    helper.assertValueEqual(order(helper, aisle, large).produced(), 500L, "the rest to the other");
+                    helper.assertValueEqual(order(helper, aisle, large).state(), ProductionOrderState.DELIVERED,
+                            "which is still open");
+                    fillIntake(helper, aisle, 1000, census);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(bay(helper, aisle).millibuckets(), 2000, "two landings"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(order(helper, aisle, large).produced(), 1000L, "only what was left");
+                    helper.assertValueEqual(order(helper, aisle, large).state(), ProductionOrderState.COMPLETE,
+                            "complete");
+                    helper.assertValueEqual(order(helper, aisle, small).produced() + order(helper, aisle, large)
+                            .produced(), 1500L, "1500 mB credited once, the other 500 are stock");
+                })
+                .thenSucceed();
+    }
+
+    // --- persistence --------------------------------------------------------------------------------------------------
+
+    /**
+     * Review focus 4: the crane carries a picked collect of 750 mB when dock and controller are saved and replaced. The
+     * order reads back with nothing produced, the same job lands once and credits 750, and a second save does not
+     * credit it again.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidResultCreditedOnceAfterSaveMidCarry(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        Census census = Census.watch(helper);
+        AtomicReference<UUID> orderId = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "ordered");
+                    orderId.set(fluidOrder(helper, aisle).id());
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> fillIntake(helper, aisle, 750, census))
+                .thenWaitUntil(() -> carrying(helper, aisle, 750))
+                .thenExecute(() -> {
+                    ServerLevel level = helper.getLevel();
+                    HolderLookup.Provider registries = level.registryAccess();
+                    StackerCraneBlockEntity dock = aisle.dock();
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    TransportJob<ItemKey, RackPosition> job = dock.currentJob().orElseThrow();
+                    CompoundTag dockTag = dock.saveWithFullMetadata(registries);
+                    CompoundTag controllerTag = controller.saveWithFullMetadata(registries);
+                    level.setBlockEntity(loadCopy(helper, dock, dockTag, StackerCraneBlockEntity.class));
+                    level.setBlockEntity(loadCopy(helper, controller, controllerTag,
+                            WarehouseControllerBlockEntity.class));
+                    helper.assertTrue(aisle.dock() != dock && aisle.controller() != controller, "both replaced");
+                    helper.assertValueEqual(aisle.dock().currentJob().map(TransportJob::id), Optional.of(job.id()),
+                            "the same job id");
+                    ProductionOrder<ItemKey, RackPosition> read = order(helper, aisle, orderId.get());
+                    helper.assertValueEqual(read.resultFluid(), Optional.of(LAVA_ID), "the order's fluid reads back");
+                    helper.assertValueEqual(read.produced(), 0L, "nothing produced yet");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(bay(helper, aisle).millibuckets(), 750, "it landed"))
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, orderId.get()).produced(), 750L,
+                        "750 mB credited"))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    CompoundTag tag = controller.saveWithFullMetadata(helper.getLevel().registryAccess());
+                    helper.getLevel().setBlockEntity(loadCopy(helper, controller, tag,
+                            WarehouseControllerBlockEntity.class));
+                })
+                .thenExecuteAfter(40, () -> {
+                    ProductionOrder<ItemKey, RackPosition> read = order(helper, aisle, orderId.get());
+                    helper.assertValueEqual(read.produced(), 750L, "still 750 after a second save");
+                    helper.assertTrue(read.isOpen(), "and still open for the rest");
+                })
+                .thenSucceed();
+    }
+
+    /** A saved fluid order has {@code ResultFluid} and no {@code Result}, and loads back as a fluid order. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidOrderReadsBackWithoutAResultTag(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    helper.assertValueEqual(controller.makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L, "ordered");
+                    CompoundTag tag = controller.saveWithFullMetadata(helper.getLevel().registryAccess());
+                    ListTag orders = tag.getList("ProductionOrders", Tag.TAG_COMPOUND);
+                    helper.assertValueEqual(orders.size(), 1, "one order saved");
+                    CompoundTag entry = orders.getCompound(0);
+                    helper.assertValueEqual(entry.getString("ResultFluid"), LAVA_ID, "its fluid");
+                    helper.assertFalse(entry.contains("Result"), "and no Result tag");
+                    helper.assertValueEqual(entry.getInt("ResultAmount"), 1000, "in millibuckets");
+                    WarehouseControllerBlockEntity copy = loadCopy(helper, controller, tag,
+                            WarehouseControllerBlockEntity.class);
+                    List<ProductionOrder<ItemKey, RackPosition>> read = copy.productionOrders();
+                    helper.assertValueEqual(read.size(), 1, "it reads back");
+                    helper.assertValueEqual(read.getFirst().made(), Made.<ItemKey>fluid(LAVA_ID), "as a lava order");
+                    helper.assertValueEqual(read.getFirst().resultAmount(), 1000, "of 1000 mB");
+                    helper.assertTrue(read.getFirst().itemResult().isEmpty(), "with no item result");
+                })
+                .thenSucceed();
+    }
+
+    // --- planned waits ------------------------------------------------------------------------------------------------
+
+    /**
+     * The lava bay fills up after the order started: the made lava waits at the intake ({@code WAREHOUSE_FULL}) well
+     * past the shortened timeout, and the order neither times out nor gets anything; with room again it completes.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = TIMEOUT_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidOrderWaitsWhileTheBayIsFull(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.productionOrderTimeoutTicks, SHORT_ORDER_TIMEOUT);
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        Census census = Census.watch(helper);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "ordered while the bay has room");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> {
+                    FluidBayBlockEntity bay = bay(helper, aisle);
+                    int room = (int) bay.capacity();
+                    helper.assertValueEqual(bay.fill(new FluidStack(Fluids.LAVA, room), false), room, "bay filled");
+                    census.fluid(LAVA, room);
+                    fillIntake(helper, aisle, 1000, census);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().intakeWaitReason(INTAKE),
+                        Optional.of(NoJobReason.WAREHOUSE_FULL), "the intake waits for a bay"))
+                .thenExecuteAfter(2 * SHORT_ORDER_TIMEOUT, () -> {
+                    ProductionOrder<ItemKey, RackPosition> order = fluidOrder(helper, aisle);
+                    helper.assertValueEqual(order.state(), ProductionOrderState.WAITING_FOR_RESULT,
+                            "the order waits, it does not time out");
+                    helper.assertValueEqual(order.produced(), 0L, "nothing produced");
+                    FluidStack drained = bay(helper, aisle).drain(1000, false);
+                    helper.assertValueEqual(drained.getAmount(), 1000, "room for the lava");
+                    census.fluid(LAVA, -1000);
+                })
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenSucceed();
+    }
+
+    /**
+     * The crane's tank is taken out after the order started: the made lava waits at the intake ({@code NO_TANK_CRANE})
+     * well past the shortened timeout and the order stays open; the tank fitted again completes it.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = TIMEOUT_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidOrderWaitsWithoutATankCrane(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.productionOrderTimeoutTicks, SHORT_ORDER_TIMEOUT);
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        Census census = Census.watch(helper);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "ordered");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> {
+                    state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT);
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");
+                })
+                .thenExecute(() -> {
+                    census.item(ItemKey.of(aisle.dock().fluidTankItem()), -1);
+                    aisle.dock().setFluidTankItem(ItemStack.EMPTY);
+                    fillIntake(helper, aisle, 1000, census);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().intakeWaitReason(INTAKE),
+                        Optional.of(NoJobReason.NO_TANK_CRANE), "the intake waits for a tank crane"))
+                .thenExecuteAfter(2 * SHORT_ORDER_TIMEOUT, () -> {
+                    ProductionOrder<ItemKey, RackPosition> order = fluidOrder(helper, aisle);
+                    helper.assertValueEqual(order.state(), ProductionOrderState.WAITING_FOR_RESULT, "still open");
+                    helper.assertValueEqual(order.produced(), 0L, "nothing produced");
+                    aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    census.item(ItemKey.of(aisle.dock().fluidTankItem()), 1);
+                })
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenSucceed();
+    }
+
+    // --- the paths an open fluid order must not break -----------------------------------------------------------------
+
+    /**
+     * While a lava order waits for its result: an item order for a lava bucket at another station is cancelled after its
+     * iron reached the machine (the bucket's safety stop cancels its orders by item), items and a lava bucket come in
+     * through the input, a stock keeper has rows on iron and the lava bucket, the terminal's rows and the station's
+     * screen are built and the producible amounts read. Nothing throws, and the lava order is untouched.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void openFluidOrderSurvivesHotPaths(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        aisle.production(ITEM_STATION);
+        bucketPattern(helper, aisle.productionAt(ITEM_STATION));
+        aisle.terminal(FIFTH_RIGHT);
+        aisle.stockKeeper(KEEPER);
+        AtomicReference<UUID> itemOrder = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000,
+                        StockAccess.PLAYER), 1000L, "ordered"))
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, null))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> {
+                    RequestResult request = aisle.controller().request(aisle.absoluteRackPos(OUTPUT), LAVA_BUCKET, 1);
+                    helper.assertTrue(request.isAccepted(), "a lava bucket is ordered: " + request);
+                    itemOrder.set(aisle.controller().productionOrders().stream()
+                            .filter(order -> order.makes(Made.item(LAVA_BUCKET))).findFirst().orElseThrow().id());
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.stationCount(ITEM_STATION, IRON), 3L,
+                        "its iron is at the machine"))
+                .thenExecute(() -> {
+                    helper.assertTrue(aisle.controller().cancelProductionOrder(itemOrder.get()).isPresent(),
+                            "the bucket order is cancelled");
+                    helper.assertTrue(aisle.controller().stockRulePause(LAVA_BUCKET).isPresent(),
+                            "its lost iron stops the bucket");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(),
+                            "and not the lava");
+                    unchanged(helper, aisle);
+                    aisle.insertAll(aisle.handlerAt(aisle.rackPos(INPUT)), COBBLE.toStack(8));
+                    WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(KEEPER);
+                    keeper.editRule(0, StockKeeperRules.FIELD_ITEM, IRON, 0L);
+                    keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 4L);
+                    keeper.editRule(1, StockKeeperRules.FIELD_ITEM, LAVA_BUCKET, 0L);
+                    keeper.editRule(1, StockKeeperRules.FIELD_MAXIMUM, null, 4L);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.stationCount(INPUT, COBBLE),
+                        0L, "the cobblestone is stored"))
+                .thenExecute(() -> aisle.insertAll(aisle.handlerAt(aisle.rackPos(INPUT)),
+                        new ItemStack(Items.LAVA_BUCKET)))
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(aisle.stationCount(INPUT, LAVA_BUCKET), 0L,
+                            "the lava bucket is taken in");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");
+                })
+                .thenExecuteAfter(60, () -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    WarehouseTerminalBlockEntity terminal = aisle.terminalAt(FIFTH_RIGHT);
+                    terminal.stockSnapshot();
+                    helper.assertTrue(terminal.productionOrderViews().stream()
+                            .anyMatch(view -> view.resultFluid().equals(Optional.of(LAVA_ID))),
+                            "the terminal lists the lava order");
+                    controller.terminalFluidRows();
+                    controller.producibleAmounts();
+                    Player player = playerAt(helper, aisle.rackPos(STATION));
+                    ProductionMenu menu = ProductionMenu.create(player.containerMenu.containerId + 1,
+                            player.getInventory(), aisle.productionAt(STATION));
+                    menu.screenState();
+                    unchanged(helper, aisle);
+                })
+                .thenSucceed();
+    }
+
+    /** P11: the station's fluid result is cleared while the lava order waits; the order runs on and completes. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void editedFluidResultLeavesTheOpenOrderRunning(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        Census census = Census.watch(helper);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "ordered");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> helper.assertValueEqual(aisle.productionAt(STATION).editFluidResult(0,
+                        Optional.empty()), WarehouseProductionBlockEntity.EditOutcome.CHANGED, "result cleared"))
+                .thenExecuteAfter(40, () -> {
+                    state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT);
+                    fillIntake(helper, aisle, 1000, census);
+                })
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenSucceed();
+    }
+
+    /**
+     * A lava order cancelled after its magma reached the machine stops lava, not the lava bucket; a new lava order is
+     * refused; the stop survives a save and load, and the station's resume gesture lifts it.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void lostFluidBatchStopsOnlyThatFluid(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000,
+                        StockAccess.PLAYER), 1000L, "ordered"))
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, null))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    helper.assertTrue(controller.cancelProductionOrder(fluidOrder(helper, aisle).id()).isPresent(),
+                            "cancelled");
+                    StockRulePause pause = controller.fluidProductionPause(LAVA_ID).orElse(null);
+                    helper.assertTrue(pause != null, "the lava is stopped");
+                    helper.assertValueEqual(pause.cause(), StockRulePause.Cause.ORDER_CANCELLED, "by a cancel");
+                    helper.assertValueEqual(pause.unrecovered(), 1L, "the magma is lost");
+                    helper.assertTrue(controller.stockRulePause(LAVA_BUCKET).isEmpty(), "the bucket is not stopped");
+                    helper.assertValueEqual(controller.makeFluid(LAVA, 1000, StockAccess.PLAYER), 0L,
+                            "a new lava order is refused");
+                    List<StoppedProduct> stopped = aisle.productionAt(STATION).stoppedProducts();
+                    helper.assertValueEqual(stopped.size(), 1, "the station reports one stop");
+                    helper.assertTrue(stopped.getFirst().fluid(), "a fluid stop");
+                    helper.assertValueEqual(stopped.getFirst().key(), LAVA_BUCKET, "named by the lava's bucket");
+                    CompoundTag tag = controller.saveWithFullMetadata(helper.getLevel().registryAccess());
+                    helper.assertTrue(tag.contains("FluidPauses"), "the stop is saved");
+                    helper.getLevel().setBlockEntity(loadCopy(helper, controller, tag,
+                            WarehouseControllerBlockEntity.class));
+                })
+                .thenExecuteAfter(40, () -> {
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isPresent(),
+                            "the stop survived the load");
+                    List<StoppedProduct> resumed = aisle.productionAt(STATION).resumeStoppedProducts();
+                    helper.assertValueEqual(resumed.size(), 1, "the station resumes it");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(), "lifted");
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "lava is made again");
+                })
+                .thenSucceed();
+    }
+
+    /** The station's screen state shows the lava order with its fluid and its amount in millibuckets. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void stationScreenShowsAFluidOrder(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "ordered");
+                    Player player = playerAt(helper, aisle.rackPos(STATION));
+                    ProductionMenu menu = ProductionMenu.create(player.containerMenu.containerId + 1,
+                            player.getInventory(), aisle.productionAt(STATION));
+                    ProductionScreenState state = menu.screenState();
+                    helper.assertValueEqual(state.orders().size(), 1, "one order line");
+                    ProductionScreenState.OrderView view = state.orders().getFirst();
+                    helper.assertValueEqual(view.resultFluid(), Optional.of(LAVA_ID), "it makes lava");
+                    helper.assertValueEqual(view.amount(), 1000, "1000 mB");
+                })
+                .thenSucceed();
+    }
+
+    // --- helpers ------------------------------------------------------------------------------------------------------
+
+    /** The item census and the fluid census, asserted on every tick once {@link #start()} took them. */
+    private static final class Census {
+        private final GameTestHelper helper;
+        private Map<ItemKey, Long> items;
+        private Map<FluidKey, Long> fluid;
+
+        private Census(GameTestHelper helper) {
+            this.helper = helper;
+        }
+
+        static Census watch(GameTestHelper helper) {
+            Census census = new Census(helper);
+            helper.onEachTick(() -> {
+                if (census.items != null)
+                    census.check();
+            });
+            return census;
+        }
+
+        void start() {
+            items = ItemCensus.take(helper);
+            fluid = FluidCensus.take(helper, items);
+        }
+
+        void fluid(FluidKey key, long delta) {
+            if (fluid != null)
+                FluidCensus.change(fluid, key, delta);
+        }
+
+        void item(ItemKey key, long delta) {
+            if (items != null)
+                ItemCensus.change(items, key, delta);
+        }
+
+        private void check() {
+            Map<ItemKey, Long> actualItems = ItemCensus.take(helper);
+            Map<FluidKey, Long> actualFluid = FluidCensus.take(helper, actualItems);
+            if (!actualItems.equals(items) || !actualFluid.equals(fluid))
+                helper.fail("conservation violated: items expected " + ItemCensus.describe(items) + " but found "
+                        + ItemCensus.describe(actualItems) + "; fluid expected " + FluidCensus.describe(fluid)
+                        + " but found " + FluidCensus.describe(actualFluid) + ", in millibuckets");
+        }
+    }
+
+    /**
+     * The aisle: a tank crane (or not), the lava station whose pattern makes {@code lavaPerRun} mB of lava from one
+     * magma block, the intake, an input and an output, 4 magma and 16 iron in stock and an empty copper lava bay.
+     */
+    private static AisleFixture warehouse(GameTestHelper helper, boolean tank, int lavaPerRun) {
+        AisleFixture aisle = new AisleFixture(helper, AISLE_Z, RAILS);
+        helper.setBlock(aisle.rackPos(LAVA_BAY), WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                .setValue(FluidBayBlock.FACING, aisle.sideDirection(LAVA_BAY)));
+        aisle.build(true);
+        aisle.motor().generatedSpeed.setValue(CraneTankPlanGameTests.TEST_RPM);
+        aisle.storage(MAGMA_CHEST, MAGMA.toStack(4));
+        aisle.storage(IRON_CHEST, IRON.toStack(16));
+        aisle.storage(SPARE_CHEST);
+        aisle.input(INPUT);
+        aisle.output(OUTPUT);
+        aisle.production(STATION);
+        aisle.fluidIntake(INTAKE);
+        WarehouseProductionBlockEntity station = aisle.productionAt(STATION);
+        helper.assertTrue(station.setPatternEntry(0, 0, MAGMA, 1), "one magma block");
+        helper.assertValueEqual(station.editFluidResult(0, Optional.of(new FluidCell(LAVA_ID, lavaPerRun))),
+                WarehouseProductionBlockEntity.EditOutcome.CHANGED, "makes " + lavaPerRun + " mB of lava");
+        if (tank)
+            aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+        return aisle;
+    }
+
+    /** Three iron ingots make one lava bucket, an item result. */
+    private static void bucketPattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
+        helper.assertTrue(station.setPatternEntry(0, 0, IRON, 3), "three iron");
+        helper.assertTrue(station.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, LAVA_BUCKET, 1),
+                "make a lava bucket");
+    }
+
+    private static void ready(GameTestHelper helper, AisleFixture aisle) {
+        CraneTankPlanGameTests.ready(helper, aisle);
+        helper.assertValueEqual(aisle.controller().fluidInputStations().size(), 1, "the intake joined");
+    }
+
+    private static FluidBayBlockEntity bay(GameTestHelper helper, AisleFixture aisle) {
+        return CraneTankPlanGameTests.bayAt(helper, aisle, LAVA_BAY);
+    }
+
+    /** The machine takes {@code count} magma out of the station at {@code rack} once the crane brought it. */
+    private static void takeMagma(GameTestHelper helper, AisleFixture aisle, RackPosition rack, int count,
+            Census census) {
+        helper.assertValueEqual(aisle.stationCount(rack, MAGMA), (long) count, "the magma arrived");
+        helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is done");
+        int taken = extract(aisle.handlerAt(aisle.rackPos(rack)), MAGMA, count);
+        helper.assertValueEqual(taken, count, "the machine took the magma");
+        if (census != null)
+            census.item(MAGMA, -count);
+    }
+
+    private static int extract(IItemHandler handler, ItemKey key, int count) {
+        int taken = 0;
+        for (int slot = 0; slot < handler.getSlots() && taken < count; slot++) {
+            if (key.matches(handler.getStackInSlot(slot)))
+                taken += handler.extractItem(slot, count - taken, false).getCount();
+        }
+        return taken;
+    }
+
+    /** The machine pumps {@code mb} of lava into the intake through its back face. */
+    private static void fillIntake(GameTestHelper helper, AisleFixture aisle, int mb, Census census) {
+        helper.assertValueEqual(aisle.fluidIntakeAt(INTAKE).buffer().fill(LAVA, mb, false), mb,
+                mb + " mB into the intake");
+        census.fluid(LAVA, mb);
+    }
+
+    /** The crane has pumped: it carries {@code mb} of lava on a collect to a bay. */
+    private static void carrying(GameTestHelper helper, AisleFixture aisle, int mb) {
+        StackerCraneBlockEntity dock = aisle.dock();
+        helper.assertTrue(dock.currentJob().filter(job -> job.type() == JobType.TANK_COLLECT && job.picked()
+                && job.heldAmount() == mb).isPresent() && dock.craneState().phase() == CranePhase.TRAVEL_TO_TARGET,
+                "the crane carries " + mb + " mB to a bay: " + dock.currentJob() + " " + dock.craneState().phase());
+    }
+
+    /** The aisle's only fluid order. */
+    private static ProductionOrder<ItemKey, RackPosition> fluidOrder(GameTestHelper helper, AisleFixture aisle) {
+        List<ProductionOrder<ItemKey, RackPosition>> orders = aisle.controller().productionOrders().stream()
+                .filter(ProductionOrder::makesFluid).toList();
+        if (orders.size() != 1) {
+            helper.fail("expected exactly one fluid order, found " + orders);
+            throw new IllegalStateException("unreachable");
+        }
+        return orders.getFirst();
+    }
+
+    private static ProductionOrder<ItemKey, RackPosition> order(GameTestHelper helper, AisleFixture aisle, UUID id) {
+        Optional<ProductionOrder<ItemKey, RackPosition>> order = aisle.controller().productionOrders().stream()
+                .filter(candidate -> candidate.id().equals(id)).findFirst();
+        if (order.isEmpty()) {
+            helper.fail("no order " + id);
+            throw new IllegalStateException("unreachable");
+        }
+        return order.get();
+    }
+
+    private static void state(GameTestHelper helper, AisleFixture aisle, ProductionOrderState expected) {
+        helper.assertValueEqual(fluidOrder(helper, aisle).state(), expected, "the lava order's state");
+    }
+
+    /** The lava order waits for its result with nothing produced. */
+    private static void unchanged(GameTestHelper helper, AisleFixture aisle) {
+        ProductionOrder<ItemKey, RackPosition> order = fluidOrder(helper, aisle);
+        helper.assertValueEqual(order.state(), ProductionOrderState.WAITING_FOR_RESULT, "the lava order still waits");
+        helper.assertValueEqual(order.produced(), 0L, "with nothing produced");
+    }
+
+    /** A lava order made by hand at {@code station}: {@code magma} magma all delivered, {@code mb} of lava expected. */
+    private static ProductionOrder<ItemKey, RackPosition> handOrder(UUID id, RackPosition station, int mb, int magma,
+            ProductionOrderState state) {
+        List<SupplyLine<ItemKey>> lines = List.of(new SupplyLine<>(UUID.randomUUID(), MAGMA, magma, magma));
+        return new ProductionOrder<ItemKey, RackPosition>(id, station, null, mb, lines, state, Long.MAX_VALUE / 2, 0L,
+                0L, Optional.empty(), 0L, false, Optional.empty(), Optional.empty(), 0, Optional.of(LAVA_ID));
+    }
+
+    private static Player playerAt(GameTestHelper helper, BlockPos pos) {
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        Vec3 center = Vec3.atCenterOf(helper.absolutePos(pos));
+        player.moveTo(center.x, center.y, center.z);
+        return player;
+    }
+
+    private static <T extends BlockEntity> T loadCopy(GameTestHelper helper, T live, CompoundTag tag, Class<T> type) {
+        BlockEntity loaded = BlockEntity.loadStatic(live.getBlockPos(), live.getBlockState(), tag,
+                helper.getLevel().registryAccess());
+        if (!type.isInstance(loaded)) {
+            helper.fail("a saved " + type.getSimpleName() + " must load again as one");
+            return live;
+        }
+        return type.cast(loaded);
+    }
+}

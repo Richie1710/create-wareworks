@@ -290,7 +290,11 @@ public final class WareworksNetwork {
      * gained entry {@code 12} (the fluid result, {@code count} in mB), {@link ProductionPatternLayPayload} an appended
      * optional fluid result after its fluid cells, and {@code ProductionScreenState} an appended section of the slots
      * that make a fluid ({@code PatternView#fluidResult}). Saves gained the optional {@code FluidResult} tag on a pattern
-     * slot; an older build ignores it and reads such a slot as a pattern without a result.
+     * slot; an older build ignores it and reads such a slot as a pattern without a result. A
+     * {@code StoppedProduct} gained an appended {@code fluid} flag (a fluid's own safety stop) and
+     * {@code ProductionScreenState.OrderView} an appended optional fluid id (an order that makes a fluid, its amounts in
+     * mB), which the terminal's order payload carries too. Saves gained the order tag {@code ResultFluid} (written
+     * instead of {@code Result}, so an older build drops such an order) and the controller tag {@code FluidPauses}.
      */
     public static final String VERSION = "38";
 

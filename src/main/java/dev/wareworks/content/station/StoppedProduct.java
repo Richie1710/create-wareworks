@@ -1,10 +1,14 @@
 package dev.wareworks.content.station;
 
 import java.util.Objects;
+import java.util.Optional;
 
+import dev.wareworks.content.fluid.FluidContainers;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.core.stock.StockRulePause;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
 
 /**
  * One product of a warehouse production station the <b>safety stop</b> is holding (M20, issue #4, ADR-032): the item,
@@ -25,8 +29,11 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
  * @param cause       how the order that armed the stop ended
  * @param unrecovered ingredient items that were already at the machine when it ended and that nothing takes back
  *                    ({@code docs/warehouse-system.md} §3.5.4) — what this loss cost
+ * @param fluid       whether the stop holds a <b>fluid</b> this station makes (issue #82, ADR-096): then {@code key} is
+ *                    the fluid's filled bucket, only to name it, and the stop is the controller's fluid pause, never the
+ *                    item pause of that bucket
  */
-public record StoppedProduct(ItemKey key, StockRulePause.Cause cause, long unrecovered) {
+public record StoppedProduct(ItemKey key, StockRulePause.Cause cause, long unrecovered, boolean fluid) {
     /** Longest cause name a payload may claim; the bound is what keeps a hostile one from claiming a megabyte. */
     private static final int MAX_CAUSE_LENGTH = 32;
 
@@ -36,10 +43,37 @@ public record StoppedProduct(ItemKey key, StockRulePause.Cause cause, long unrec
         unrecovered = Math.max(0L, unrecovered);
     }
 
+    /** A stopped item, which is every stop there was before fluid results (issue #82). */
+    public StoppedProduct(ItemKey key, StockRulePause.Cause cause, long unrecovered) {
+        this(key, cause, unrecovered, false);
+    }
+
     /** The stopped product {@code key} stands for, as the controller's pause describes it. */
     public static StoppedProduct of(ItemKey key, StockRulePause pause) {
         Objects.requireNonNull(pause, "pause");
         return new StoppedProduct(key, pause.cause(), pause.unrecovered());
+    }
+
+    /**
+     * The stopped fluid whose filled bucket is {@code bucket}, as the controller's fluid pause describes it (issue #82,
+     * ADR-096).
+     */
+    public static StoppedProduct ofFluid(ItemKey bucket, StockRulePause pause) {
+        Objects.requireNonNull(pause, "pause");
+        return new StoppedProduct(bucket, pause.cause(), pause.unrecovered(), true);
+    }
+
+    /**
+     * The name a player reads for what stopped: the item, or for a stopped fluid the fluid itself rather than its bucket
+     * (issue #82).
+     */
+    public Component displayName() {
+        if (fluid) {
+            Optional<FluidKey> held = FluidContainers.contents(key).map(FluidContainers.Contents::fluid);
+            if (held.isPresent())
+                return held.get().hoverName();
+        }
+        return key.toStack().getHoverName();
     }
 
     /** Lang key of the sentence that says why the warehouse stopped, shared with the stock keeper's own screen. */
@@ -52,13 +86,16 @@ public record StoppedProduct(ItemKey key, StockRulePause.Cause cause, long unrec
         ItemKey.STREAM_CODEC.encode(buffer, key);
         buffer.writeUtf(cause.name(), MAX_CAUSE_LENGTH);
         buffer.writeVarLong(unrecovered);
+        // Appended (issue #82): whether the key only names a stopped fluid.
+        buffer.writeBoolean(fluid);
     }
 
     /** Reads an entry written by {@link #write}; an unknown cause name reads as the oldest one instead of throwing. */
     public static StoppedProduct read(RegistryFriendlyByteBuf buffer) {
         ItemKey key = ItemKey.STREAM_CODEC.decode(buffer);
         String cause = buffer.readUtf(MAX_CAUSE_LENGTH);
+        long unrecovered = buffer.readVarLong();
         return new StoppedProduct(key, StockRulePause.Cause.byName(cause).orElse(StockRulePause.Cause.TIMED_OUT),
-                buffer.readVarLong());
+                unrecovered, buffer.readBoolean());
     }
 }

@@ -850,8 +850,23 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
 
     /** "Oak Planks x128": what the order makes, the part that gives way when the row is too narrow. */
     private static Component orderItemText(ProductionScreenState.OrderView order) {
-        return WareworksLang.translateDirect(WareworksLang.GOGGLES_ITEM_COUNT, order.result().toStack().getHoverName(),
-                LangNumberFormat.format(order.amount()));
+        return WareworksLang.translateDirect(WareworksLang.GOGGLES_ITEM_COUNT, orderName(order), orderAmount(order));
+    }
+
+    /** What the order makes: the item, or for a fluid order the fluid itself (issue #82). */
+    private static Component orderName(ProductionScreenState.OrderView order) {
+        if (order.resultFluid().isPresent()) {
+            String id = order.resultFluid().get();
+            return PatternFluids.stackOf(id, FluidCell.MAX_MB).map(FluidStack::getHoverName)
+                    .orElseGet(() -> Component.literal(id));
+        }
+        return order.result().toStack().getHoverName();
+    }
+
+    /** How much the order makes: items, or for a fluid order millibuckets as buckets or mB (issue #82). */
+    private static String orderAmount(ProductionScreenState.OrderView order) {
+        return order.resultFluid().isPresent() ? BucketFormat.bucketsOrMillibuckets(order.amount())
+                : LangNumberFormat.format(order.amount());
     }
 
     /**
@@ -904,11 +919,14 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
     private Component stoppedRow() {
         List<StoppedProduct> stopped = state.stopped();
         return fitToRow(stoppedRowText(stopped.size(),
-                stopped.size() == 1 ? stopped.getFirst().key().toStack().getHoverName() : Component.empty()));
+                stopped.size() == 1 ? stopped.getFirst().displayName() : Component.empty()));
     }
 
     /** What the safety stop is holding of the product of pattern slot {@code pattern}, if anything (M20). */
     private Optional<StoppedProduct> stoppedAt(int pattern) {
+        Optional<FluidCell> fluid = state.fluidResult(pattern);
+        if (fluid.isPresent()) // a fluid's own stop (issue #82), never the item stop of its bucket
+            return FluidResults.bucketOf(fluid.get().fluid()).flatMap(state::stoppedFluidOf);
         return state.result(pattern).flatMap(view -> state.stoppedOf(view.key()));
     }
 
@@ -919,8 +937,8 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
      * marker ({@link #orderStateText}).
      */
     private Component orderTooltipLine(ProductionScreenState.OrderView order) {
-        Component name = order.result().toStack().getHoverName();
-        Component amount = Component.literal(LangNumberFormat.format(order.amount()));
+        Component name = orderName(order);
+        Component amount = Component.literal(orderAmount(order));
         // An order that is waiting for an earlier step of its own chain says that rather than its own state (M20,
         // issue #4): it is nominally waiting for ingredients, but the controller hands it nothing at all until the
         // step below it is done, so "waiting for ingredients" would read as a crane that has forgotten it. It is the
@@ -1260,8 +1278,7 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
      * safety stop — a player who has read one of the two screens has read both.
      */
     private void addStoppedLines(List<Component> tooltip, StoppedProduct stopped) {
-        tooltip.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_STOPPED_ITEM,
-                stopped.key().toStack().getHoverName(),
+        tooltip.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_STOPPED_ITEM, stopped.displayName(),
                 WareworksLang.translateDirect(stopped.causeKey())).copy().withStyle(ChatFormatting.RED));
         if (stopped.unrecovered() > 0)
             tooltip.add(WareworksLang.translateDirect(WareworksLang.KEEPER_PAUSED_LOST,

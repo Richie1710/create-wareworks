@@ -345,11 +345,14 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
      * @param selectorItem the item the wait text names: the result that goes first ({@code BEHIND}, {@code LINE_BUSY},
      *                  {@code PROBE_BEHIND}) or, for a {@code HOLD}, what came back through the return input that the
      *                  station does not make; empty otherwise (a hold without an item lost ingredients in the line)
+     * @param resultFluid the fluid the order makes, by registry id (issue #82, ADR-096): then {@code result} is only the
+     *                  fluid's filled bucket that names it, and {@code amount} and {@code produced} are millibuckets.
+     *                  Empty for an item order
      */
     public record OrderView(UUID id, ProductionOrderState state, ItemKey result, int amount, long produced,
                             long missing, long delivered, Optional<UUID> plan, int depth, Optional<String> address,
                             boolean waitingForStep, List<EntryView> uses, int usesMore, SelectorWait selectorWait,
-                            Optional<ItemKey> selectorItem) {
+                            Optional<ItemKey> selectorItem, Optional<String> resultFluid) {
         public OrderView {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(state, "state");
@@ -370,6 +373,16 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
             Objects.requireNonNull(selectorItem, "selectorItem");
             if (selectorWait == SelectorWait.NONE)
                 selectorItem = Optional.empty();
+            Objects.requireNonNull(resultFluid, "resultFluid");
+            resultFluid = resultFluid.filter(fluid -> !fluid.isBlank() && fluid.length() <= FluidCell.MAX_ID_LENGTH);
+        }
+
+        /** An order that makes an item: every order was one before issue #82. */
+        public OrderView(UUID id, ProductionOrderState state, ItemKey result, int amount, long produced, long missing,
+                long delivered, Optional<UUID> plan, int depth, Optional<String> address, boolean waitingForStep,
+                List<EntryView> uses, int usesMore, SelectorWait selectorWait, Optional<ItemKey> selectorItem) {
+            this(id, state, result, amount, produced, missing, delivered, plan, depth, address, waitingForStep, uses,
+                    usesMore, selectorWait, selectorItem, Optional.empty());
         }
 
         /** An order at a station without a Recipe Selector: every order was one before ADR-085. */
@@ -449,6 +462,8 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
                 buffer.writeUtf(selectorWait.name(), MAX_ENUM_NAME_LENGTH);
                 writeKey(buffer, selectorItem);
             }
+            // Appended (issue #82): an item order pays one zero byte.
+            buffer.writeOptional(resultFluid, (out, value) -> out.writeUtf(value, FluidCell.MAX_ID_LENGTH));
         }
 
         /** Reads a line written by {@link #write}; an unknown state ordinal falls back to the first state. */
@@ -479,8 +494,9 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
                 selectorWait = waitByName(buffer.readUtf(MAX_ENUM_NAME_LENGTH));
                 selectorItem = readKey(buffer);
             }
+            Optional<String> resultFluid = buffer.readOptional(in -> in.readUtf(FluidCell.MAX_ID_LENGTH));
             return new OrderView(id, state, result, amount, produced, missing, delivered, plan, depth, address,
-                    waitingForStep, uses, usesMore, selectorWait, selectorItem);
+                    waitingForStep, uses, usesMore, selectorWait, selectorItem, resultFluid);
         }
 
         /**
@@ -880,10 +896,22 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
      * tab says plainly whether <b>its</b> product is the one that stopped.
      */
     public Optional<StoppedProduct> stoppedOf(ItemKey key) {
+        return stoppedOf(key, false);
+    }
+
+    /**
+     * The stopped entry of the fluid whose filled bucket is {@code bucket} (issue #82, ADR-096): a fluid's own stop,
+     * never the item stop of that bucket, which {@link #stoppedOf(ItemKey)} answers.
+     */
+    public Optional<StoppedProduct> stoppedFluidOf(ItemKey bucket) {
+        return stoppedOf(bucket, true);
+    }
+
+    private Optional<StoppedProduct> stoppedOf(ItemKey key, boolean fluid) {
         if (key == null)
             return Optional.empty();
         for (StoppedProduct entry : stopped) {
-            if (entry.key().equals(key))
+            if (entry.fluid() == fluid && entry.key().equals(key))
                 return Optional.of(entry);
         }
         return Optional.empty();

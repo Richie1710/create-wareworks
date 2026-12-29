@@ -28,6 +28,7 @@ import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.fluid.CraneFluidPort;
+import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ExtractOnlyItemHandler;
@@ -946,10 +947,20 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             return List.of();
         List<StoppedProduct> stopped = new ArrayList<>(1);
         for (ProductionPattern<ItemKey> pattern : patterns.patterns()) {
-            if (pattern.makesFluid())
-                continue; // a fluid result has no item pause (issue #82; its own stop is the controller's fluid pause)
+            if (pattern.makesFluid()) {
+                // A fluid result has no item pause: its stop is the controller's fluid pause, named by the fluid's
+                // bucket (issue #82, ADR-096 P4).
+                String fluid = pattern.fluidResult().orElseThrow().fluid();
+                Optional<ItemKey> bucket = FluidResults.bucketOf(fluid);
+                if (bucket.isEmpty() || stopped.stream().anyMatch(entry -> entry.fluid()
+                        && entry.key().equals(bucket.get())))
+                    continue;
+                controller.fluidProductionPause(fluid)
+                        .ifPresent(pause -> stopped.add(StoppedProduct.ofFluid(bucket.get(), pause)));
+                continue;
+            }
             ItemKey result = pattern.result().key();
-            if (stopped.stream().anyMatch(entry -> entry.key().equals(result)))
+            if (stopped.stream().anyMatch(entry -> !entry.fluid() && entry.key().equals(result)))
                 continue; // two patterns may make the same item; it is stopped once
             controller.stockRulePause(result).ifPresent(pause -> stopped.add(StoppedProduct.of(result, pause)));
         }
@@ -986,7 +997,11 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             return List.of();
         List<StoppedProduct> resumed = new ArrayList<>(1);
         for (StoppedProduct stopped : stoppedProducts(controller)) {
-            if (controller.resumeStockRule(stopped.key()))
+            boolean lifted = stopped.fluid()
+                    ? FluidContainers.contents(stopped.key()).map(contents -> PatternFluids.idOf(
+                            contents.fluid().getFluid())).filter(controller::resumeFluidProduction).isPresent()
+                    : controller.resumeStockRule(stopped.key());
+            if (lifted)
                 resumed.add(stopped);
         }
         return List.copyOf(resumed);
@@ -1039,7 +1054,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             return;
         }
         for (StoppedProduct stopped : resumed) {
-            Component name = stopped.key().toStack().getHoverName();
+            Component name = stopped.displayName();
             player.displayClientMessage(stopped.unrecovered() > 0L
                     ? WareworksLang.translateDirect(WareworksLang.PRODUCTION_RESUMED_LOST, name,
                             Component.literal(Long.toString(stopped.unrecovered())))
