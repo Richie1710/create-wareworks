@@ -13,7 +13,8 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 
 /**
  * The fluid half of a warehouse terminal's screen (M31, issue #21, {@code docs/warehouse-system.md} §3.9.6): one cell
- * per fluid the bays hold, and one order line per open fill request of this terminal.
+ * per fluid the bays hold or a production pattern of the aisle makes (issue #82), and one order line per open fill
+ * request of this terminal.
  * <p>
  * It travels whole in {@code network.TerminalStockPayload} whenever it changed, and is compared by value, so a
  * warehouse without fluid bays — and one whose fluid did not move — costs one zero byte per stock push. Reading is
@@ -53,9 +54,12 @@ public record TerminalFluids(List<Row> rows, List<FillLine> fills) {
      * @param container   the largest empty container in stock it fills, shown in the tooltip
      * @param containerMb what {@code container} holds of it, in mB; 0 without one
      * @param makeable    the empty container a production pattern of the aisle makes for it, if there is none in stock
+     * @param makeableFluid whether a production pattern of the aisle makes the fluid itself (issue #82, ADR-096), so a
+     *                      click for more than the bays hold offers to make the rest
      */
     public record Row(FluidKey fluid, long storedMb, long availableMb, long servableMb, FluidRowState state,
-                      Optional<ItemKey> container, int containerMb, Optional<ItemKey> makeable) {
+                      Optional<ItemKey> container, int containerMb, Optional<ItemKey> makeable,
+                      boolean makeableFluid) {
         public Row {
             Objects.requireNonNull(fluid, "fluid");
             storedMb = Math.max(0L, storedMb);
@@ -65,6 +69,12 @@ public record TerminalFluids(List<Row> rows, List<FillLine> fills) {
             container = container == null ? Optional.empty() : container;
             containerMb = container.isEmpty() ? 0 : Math.max(0, containerMb);
             makeable = makeable == null ? Optional.empty() : makeable;
+        }
+
+        /** A cell of a fluid no pattern makes: the shape of every cell before issue #82. */
+        public Row(FluidKey fluid, long storedMb, long availableMb, long servableMb, FluidRowState state,
+                Optional<ItemKey> container, int containerMb, Optional<ItemKey> makeable) {
+            this(fluid, storedMb, availableMb, servableMb, state, container, containerMb, makeable, false);
         }
 
         void write(RegistryFriendlyByteBuf buffer) {
@@ -79,6 +89,7 @@ public record TerminalFluids(List<Row> rows, List<FillLine> fills) {
             buffer.writeVarInt(containerMb);
             buffer.writeOptional(makeable, (out, key) -> ItemKey.STREAM_CODEC.encode((RegistryFriendlyByteBuf) out,
                     key));
+            buffer.writeBoolean(makeableFluid); // appended (issue #82)
         }
 
         static Row read(RegistryFriendlyByteBuf buffer) {
@@ -92,7 +103,9 @@ public record TerminalFluids(List<Row> rows, List<FillLine> fills) {
             int containerMb = buffer.readVarInt();
             Optional<ItemKey> makeable = buffer.readOptional(in -> ItemKey.STREAM_CODEC.decode(
                     (RegistryFriendlyByteBuf) in));
-            return new Row(fluid, stored, available, servable, state, container, containerMb, makeable);
+            boolean makeableFluid = buffer.readBoolean();
+            return new Row(fluid, stored, available, servable, state, container, containerMb, makeable,
+                    makeableFluid);
         }
     }
 

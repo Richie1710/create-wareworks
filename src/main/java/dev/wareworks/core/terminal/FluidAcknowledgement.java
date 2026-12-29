@@ -19,11 +19,14 @@ import java.util.Objects;
  * @param given         whether the player answered at all; {@link #NONE} is a first click
  * @param servedMb      the served amount the player accepted
  * @param portionCounts the containers per portion the player accepted, in plan order
- * @param makeCount     the containers the player accepted having made first
+ * @param makeCount      the containers the player accepted having made first
+ * @param makeFluidMb    the fluid the player accepted having made first, in mB (issue #82, ADR-096); 0 for none
+ * @param madeContainers the containers the player accepted having made for that fluid (issue #82); 0 for none
  */
-public record FluidAcknowledgement(boolean given, long servedMb, List<Integer> portionCounts, int makeCount) {
+public record FluidAcknowledgement(boolean given, long servedMb, List<Integer> portionCounts, int makeCount,
+                                   long makeFluidMb, int madeContainers) {
     /** No answer: a first click, which makes the terminal ask. */
-    public static final FluidAcknowledgement NONE = new FluidAcknowledgement(false, 0L, List.of(), 0);
+    public static final FluidAcknowledgement NONE = new FluidAcknowledgement(false, 0L, List.of(), 0, 0L, 0);
 
     public FluidAcknowledgement {
         servedMb = Math.max(0L, servedMb);
@@ -31,21 +34,31 @@ public record FluidAcknowledgement(boolean given, long servedMb, List<Integer> p
         portionCounts = List.copyOf(portionCounts.size() <= ContainerPlan.MAX_PORTIONS ? portionCounts
                 : portionCounts.subList(0, ContainerPlan.MAX_PORTIONS));
         makeCount = Math.max(0, makeCount);
+        makeFluidMb = Math.max(0L, makeFluidMb);
+        madeContainers = Math.max(0, madeContainers);
+    }
+
+    /** An answer that accepts no made fluid: the shape of every answer before issue #82. */
+    public FluidAcknowledgement(boolean given, long servedMb, List<Integer> portionCounts, int makeCount) {
+        this(given, servedMb, portionCounts, makeCount, 0L, 0);
     }
 
     /** The answer that accepts exactly {@code question}. */
     public static FluidAcknowledgement of(FluidQuestion<?, ?> question) {
         Objects.requireNonNull(question, "question");
-        return new FluidAcknowledgement(true, question.servedMb(), question.portionCounts(), question.makeCount());
+        return new FluidAcknowledgement(true, question.servedMb(), question.portionCounts(), question.makeCount(),
+                question.makeFluidMb(), question.madeContainers());
     }
 
     /**
      * Whether this answer accepts {@code question}: given, and naming exactly its served amount, its containers per
-     * portion and its containers to be made. A question that serves nothing is never covered.
+     * portion, its containers to be made, and the fluid to be made with the containers made for it (issue #82). A
+     * question that serves nothing is never covered.
      */
     public boolean covers(FluidQuestion<?, ?> question) {
         Objects.requireNonNull(question, "question");
         return given && question.canFetch() && servedMb == question.servedMb()
-                && portionCounts.equals(question.portionCounts()) && makeCount == question.makeCount();
+                && portionCounts.equals(question.portionCounts()) && makeCount == question.makeCount()
+                && makeFluidMb == question.makeFluidMb() && madeContainers == question.madeContainers();
     }
 }

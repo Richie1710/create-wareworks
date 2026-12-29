@@ -295,6 +295,11 @@ public final class WareworksNetwork {
      * {@code ProductionScreenState.OrderView} an appended optional fluid id (an order that makes a fluid, its amounts in
      * mB), which the terminal's order payload carries too. Saves gained the order tag {@code ResultFluid} (written
      * instead of {@code Result}, so an older build drops such an order) and the controller tag {@code FluidPauses}.
+     * The terminal's fluid make offer appends to three more: {@link TerminalFluidQuestionPayload} an optional fluid make
+     * (the made fluid's container portions and the containers made for it), the acknowledgement of
+     * {@link TerminalFluidRequestPayload} the made fluid in mB and the made container count, and
+     * {@code TerminalFluids.Row} (in {@link TerminalStockPayload}) a {@code makeableFluid} flag; its state travels by
+     * name, so the appended {@code MAKEABLE} reads as {@code OK} on a build that does not know it.
      */
     public static final String VERSION = "38";
 

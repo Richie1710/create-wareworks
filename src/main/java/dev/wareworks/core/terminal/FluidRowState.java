@@ -16,7 +16,12 @@ public enum FluidRowState {
     /** No usable empty container is in stock, but a production pattern of the aisle makes one: a click offers it. */
     NO_EMPTY_CONTAINERS_MAKEABLE,
     /** The bays hold the fluid, and open requests have promised all of it. */
-    ALL_PROMISED;
+    ALL_PROMISED,
+    /**
+     * Nothing of the fluid is left to promise (or the bays hold none at all), but a production pattern of the aisle makes
+     * it (issue #82, ADR-096): the cell stays on screen at 0 mB, and a click offers to have it made.
+     */
+    MAKEABLE;
 
     /** Whether the cell is framed red: no container to fill, made or not. */
     public boolean lacksContainers() {

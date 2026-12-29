@@ -80,4 +80,76 @@ class FluidQuestionTest {
         List<Integer> many = List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
         assertEquals(ContainerPlan.MAX_PORTIONS, new FluidAcknowledgement(true, 1, many, 0).portionCounts().size());
     }
+
+    // --- the fluid make (issue #82, ADR-096) ---------------------------------------------------------------------------
+
+    /** 2000 mB served from stock in two buckets, the rest made: {@code made} mB in buckets, {@code madeBuckets} made. */
+    private static FluidQuestion<String, String> withMake(long made, int madeBuckets, int stockBuckets) {
+        List<ContainerPlan.Portion<String>> portions = new java.util.ArrayList<>();
+        int fromStock = (int) (made / 1000) - madeBuckets;
+        if (fromStock > 0)
+            portions.add(new ContainerPlan.Portion<>("bucket", "lava_bucket", 1000, fromStock));
+        if (madeBuckets > 0)
+            portions.add(new ContainerPlan.Portion<>("bucket", "lava_bucket", 1000, madeBuckets));
+        Optional<FluidQuestion.FluidMake<String>> make = Optional.of(FluidQuestion.FluidMake.of(portions,
+                madeBuckets));
+        return new FluidQuestion<>("lava", 5_000, stockBuckets * 1000L + made, List.of(new ContainerPlan.Portion<>(
+                "bucket", "lava_bucket", 1000, stockBuckets)), Optional.empty(), 5, 1, ContainerPlan.Shortfall.NONE,
+                stockBuckets * 1000L, 8, 1000, 9, 0, 0, List.of(), make);
+    }
+
+    @Test
+    void makeFluidCountsAsServed() {
+        FluidQuestion<String, String> asked = withMake(3_000, 0, 2);
+        assertEquals(5_000, asked.servedMb(), "2000 mB from stock and 3000 mB made");
+        assertEquals(3_000, asked.makeFluidMb());
+        assertEquals(5, asked.containers(), "two buckets of stock fluid, three of made fluid");
+        assertTrue(asked.canFetch());
+        assertTrue(asked.makesAnything());
+        assertEquals(0, asked.makeCount(), "no container offer");
+    }
+
+    @Test
+    void acknowledgementBindsTheMadeFluid() {
+        FluidAcknowledgement yes = withMake(3_000, 0, 2).acknowledgement();
+        assertTrue(yes.covers(withMake(3_000, 0, 2)));
+        FluidQuestion<String, String> less = new FluidQuestion<>("lava", 5_000, 5_000, List.of(
+                new ContainerPlan.Portion<>("bucket", "lava_bucket", 1000, 2)), Optional.empty(), 5, 1,
+                ContainerPlan.Shortfall.NONE, 2_000, 8, 1000, 9, 0, 0, List.of(), Optional.of(
+                FluidQuestion.FluidMake.of(List.of(new ContainerPlan.Portion<>("bottle", "lava_bottle", 250, 3),
+                        new ContainerPlan.Portion<>("bucket", "lava_bucket", 1000, 3)), 0)));
+        assertEquals(3_750, less.makeFluidMb());
+        assertFalse(yes.covers(less), "the same served amount with other made fluid is a new question");
+        FluidAcknowledgement smaller = new FluidAcknowledgement(true, 5_000, List.of(2), 0, 750, 0);
+        assertFalse(smaller.covers(withMake(3_000, 0, 2)), "750 mB made is not 1000");
+    }
+
+    @Test
+    void oldAcknowledgementCoversNoFluidMake() {
+        FluidQuestion<String, String> asked = withMake(3_000, 0, 2);
+        FluidAcknowledgement old = new FluidAcknowledgement(true, asked.servedMb(), asked.portionCounts(),
+                asked.makeCount());
+        assertEquals(0, old.makeFluidMb());
+        assertFalse(old.covers(asked), "an answer that names no made fluid never accepts one");
+        assertFalse(FluidAcknowledgement.NONE.covers(asked));
+    }
+
+    @Test
+    void acknowledgementBindsMadeContainers() {
+        FluidAcknowledgement oneMade = withMake(3_000, 1, 2).acknowledgement();
+        assertEquals(1, oneMade.madeContainers());
+        assertTrue(oneMade.covers(withMake(3_000, 1, 2)));
+        assertFalse(oneMade.covers(withMake(3_000, 2, 2)), "the same mB with two buckets made is a new question");
+    }
+
+    @Test
+    void aFluidMakeHoldsExactlyItsPortions() {
+        List<ContainerPlan.Portion<String>> two = List.of(new ContainerPlan.Portion<>("bucket", "lava_bucket", 1000, 2));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new FluidQuestion.FluidMake<>(1_500, two, 0), "the mB must be what the portions hold");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new FluidQuestion.FluidMake<>(2_000, two, 3), "no more made than the last portion");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> FluidQuestion.FluidMake.of(List.<ContainerPlan.Portion<String>>of(), 0), "at least one portion");
+    }
 }

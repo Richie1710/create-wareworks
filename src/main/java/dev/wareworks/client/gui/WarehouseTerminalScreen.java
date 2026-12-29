@@ -1034,7 +1034,9 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
     /**
      * The fluid cells the search keeps, in the server's order: the same search rules as for items
      * ({@link TerminalSearch}), with the fluid's own name and mod id. The "only what is available" filter keeps every
-     * fluid, since a fluid cell exists only while the bays hold some.
+     * fluid, since a fluid cell exists only while the bays hold some — or, since issue #82, while a production pattern
+     * of the aisle makes it, which the server says ({@link TerminalFluids.Row#makeableFluid}); such a cell stays at
+     * 0 mB.
      */
     public List<TerminalFluids.Row> matchingFluids() {
         String query = model.query();
@@ -1105,7 +1107,10 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
         if (index < 0 || index >= visible.size())
             return false;
         TerminalFluids.Row row = visible.get(index);
-        long amount = TerminalAmounts.fluidMillibucketsFor(click, selectedAmount, row.servableMb(), row.availableMb(),
+        // Issue #82: "all" of a fluid the bays lack is nothing; a Ctrl-click on a made-only cell asks the selected amount.
+        TerminalAmounts.Click asked = click == TerminalAmounts.Click.ALL && row.makeableFluid() && row.servableMb() <= 0L
+                && row.availableMb() <= 0L ? TerminalAmounts.Click.SELECTED : click;
+        long amount = TerminalAmounts.fluidMillibucketsFor(asked, selectedAmount, row.servableMb(), row.availableMb(),
                 maxFluidBuckets());
         sendFluid(row.fluid(), amount, FluidAcknowledgement.NONE, doorSelection.selected());
         return true;
@@ -1157,7 +1162,13 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
                 fluidAmountText(row.storedMb())).copy().withStyle(ChatFormatting.GRAY));
         tooltip.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_AVAILABLE,
                 fluidAmountText(row.availableMb())).copy().withStyle(ChatFormatting.GOLD));
-        if (row.state() == FluidRowState.ALL_PROMISED) {
+        if (row.state() == FluidRowState.MAKEABLE) {
+            // Issue #82: nothing left to promise, but a pattern makes it; the sentence is wrapped to the row.
+            for (FormattedText part : font.getSplitter().splitLines(
+                    WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_NO_FLUID_MAKEABLE), ROW_WIDTH,
+                    Style.EMPTY))
+                tooltip.add(Component.literal(part.getString()).withStyle(ChatFormatting.AQUA));
+        } else if (row.state() == FluidRowState.ALL_PROMISED) {
             tooltip.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_ALL_PROMISED).copy()
                     .withStyle(ChatFormatting.GRAY));
         } else if (row.state().lacksContainers()) {
@@ -1175,6 +1186,9 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
                     WareworksLang.TERMINAL_FLUID_FILLS, container.toStack().getHoverName(),
                     LangNumberFormat.format(row.containerMb())).copy().withStyle(ChatFormatting.AQUA)));
         }
+        if (row.makeableFluid() && row.state() != FluidRowState.MAKEABLE)
+            tooltip.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_MAKEABLE).copy()
+                    .withStyle(ChatFormatting.AQUA));
         chosenRow().filter(door -> doorCueShown()).ifPresent(door -> tooltip.add(fitArgument(
                 name -> WareworksLang.translateDirect(WareworksLang.TERMINAL_DOOR_CELL, name), doorName(door),
                 ROW_WIDTH).copy().withStyle(ChatFormatting.GOLD)));
@@ -1215,7 +1229,8 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
             graphics.fill(right - 1, top, right, bottom, COLOR_ERROR);
         }
         renderCount(graphics, BucketFormat.compact(row.storedMb()), x, y,
-                row.state() == FluidRowState.ALL_PROMISED ? COLOR_DIM : COLOR_TEXT);
+                row.state() == FluidRowState.ALL_PROMISED || row.state() == FluidRowState.MAKEABLE ? COLOR_DIM
+                        : COLOR_TEXT);
     }
 
     /** All entries the search and filter keep, not only the ones on screen. */
@@ -3944,13 +3959,15 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
                     .withStyle(ChatFormatting.GOLD));
         fluidConfirmingDoor.ifPresent(door -> lines.add(WareworksLang.translateDirect(
                 WareworksLang.TERMINAL_DOOR_CONFIRM, doorNameWithRack(door)).copy().withStyle(ChatFormatting.GOLD)));
-        if (!question.portions().isEmpty() || question.make().isPresent()) {
+        if (!question.portions().isEmpty() || question.makesAnything()) {
             lines.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_QUESTION_USES).copy()
                     .withStyle(ChatFormatting.WHITE));
             for (ContainerPlan.Portion<ItemKey> portion : question.portions())
                 lines.add(portionLine(portion.count(), portion.container(), portion.capacityMb()));
             question.make().ifPresent(offer -> lines.add(portionLine(offer.count(), offer.container(),
                     offer.capacityMb())));
+            question.makeFluid().ifPresent(made -> made.portions().forEach(portion -> lines.add(portionLine(
+                    portion.count(), portion.container(), portion.capacityMb()))));
             lines.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_QUESTION_TRIPS,
                     LangNumberFormat.format(question.trips()), LangNumberFormat.format(question.perTrip())).copy()
                     .withStyle(ChatFormatting.WHITE));
@@ -3976,8 +3993,19 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
                     reserve.container().toStack().getHoverName()).copy().withStyle(ChatFormatting.WHITE));
         question.make().ifPresent(offer -> lines.add(WareworksLang.translateDirect(question.portions().isEmpty()
                 ? WareworksLang.TERMINAL_FLUID_QUESTION_MAKE : WareworksLang.TERMINAL_FLUID_QUESTION_MAKE_MORE,
-                LangNumberFormat.format(offer.count()), offer.container().toStack().getHoverName()).copy()
-                .withStyle(ChatFormatting.AQUA)));
+                LangNumberFormat.format(offer.count() + question.madeContainers()),
+                offer.container().toStack().getHoverName()).copy().withStyle(ChatFormatting.AQUA)));
+        // Issue #82: the fluid made first, and the containers made for it, which the offer above does not name.
+        question.makeFluid().ifPresent(made -> {
+            if (made.madeContainers() > 0 && question.make().isEmpty())
+                lines.add(WareworksLang.translateDirect(question.portions().isEmpty() && made.portions().size() == 1
+                        ? WareworksLang.TERMINAL_FLUID_QUESTION_MAKE : WareworksLang.TERMINAL_FLUID_QUESTION_MAKE_MORE,
+                        LangNumberFormat.format(made.madeContainers()),
+                        made.portions().getLast().container().toStack().getHoverName()).copy()
+                        .withStyle(ChatFormatting.AQUA));
+            lines.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_MAKE_FLUID,
+                    bucketsText(made.millibuckets()), fluid).copy().withStyle(ChatFormatting.AQUA));
+        });
         return lines;
     }
 
@@ -3992,15 +4020,19 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
     @Nullable
     private static Component shortfallLine(FluidQuestion<ItemKey, FluidKey> question) {
         return switch (question.shortfall()) {
-            case NOT_ENOUGH_FLUID -> WareworksLang.translateDirect(
-                    WareworksLang.TERMINAL_FLUID_QUESTION_NOT_ENOUGH_FLUID, bucketsText(question.fluidAvailableMb()));
+            // Issue #82: with fluid made first, what binds is the chain, not the bays.
+            case NOT_ENOUGH_FLUID -> question.makeFluid().isPresent()
+                    ? WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_MAKE_FLUID_ONLY,
+                            bucketsText(question.makeFluidMb()))
+                    : WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_QUESTION_NOT_ENOUGH_FLUID,
+                            bucketsText(question.fluidAvailableMb()));
             case NOT_ENOUGH_CONTAINERS -> WareworksLang.translateDirect(
                     WareworksLang.TERMINAL_FLUID_QUESTION_NOT_ENOUGH_CONTAINERS,
                     LangNumberFormat.format(question.containersInStock()));
             case NO_CONTAINER_FITS -> WareworksLang.translateDirect(
                     WareworksLang.TERMINAL_FLUID_QUESTION_NO_CONTAINER_FITS, fluidAmountText(question.unservedMb()),
                     LangNumberFormat.format(question.smallestStep()));
-            case NO_CONTAINERS -> question.make().isPresent() ? null
+            case NO_CONTAINERS -> question.makesAnything() ? null
                     : WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_NO_EMPTIES);
             case NONE -> null;
         };
@@ -4400,7 +4432,7 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
     private Component confirmButtonLabel(boolean confirm) {
         if (fluidConfirming != null && confirming == null)
             return WareworksLang.translateDirect(!confirm ? WareworksLang.TERMINAL_FLUID_QUESTION_CANCEL
-                    : fluidConfirming.make().isPresent() ? WareworksLang.TERMINAL_FLUID_QUESTION_MAKE_AND_FETCH
+                    : fluidConfirming.makesAnything() ? WareworksLang.TERMINAL_FLUID_QUESTION_MAKE_AND_FETCH
                     : WareworksLang.TERMINAL_FLUID_QUESTION_FETCH);
         return WareworksLang.translateDirect(
                 confirm ? WareworksLang.TERMINAL_CONFIRM_YES : WareworksLang.TERMINAL_CONFIRM_NO);

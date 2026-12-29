@@ -14,6 +14,7 @@ import dev.wareworks.content.controller.RequestRejection;
 import dev.wareworks.content.controller.RequestResult;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.ProductionPatterns;
 import dev.wareworks.content.station.TerminalFluidOutcome;
 import dev.wareworks.content.station.TerminalFluids;
@@ -24,10 +25,14 @@ import dev.wareworks.content.storage.FluidBayBlock;
 import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.job.JobType;
 import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.job.RequestKind;
 import dev.wareworks.core.job.RetrievalRequest;
+import dev.wareworks.core.production.FluidCell;
+import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.ProductionOrder;
+import dev.wareworks.core.stock.StockAccess;
 import dev.wareworks.core.terminal.ContainerPlan;
 import dev.wareworks.core.terminal.FluidAcknowledgement;
 import dev.wareworks.core.terminal.FluidQuestion;
@@ -41,6 +46,7 @@ import dev.wareworks.network.TerminalResultPayload;
 import dev.wareworks.network.TerminalStockPayload;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -60,6 +66,7 @@ import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.FluidType;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 
 /**
@@ -541,6 +548,327 @@ public final class TerminalFluidRequestGameTests {
                 .thenSucceed();
     }
 
+    // --- 16. made fluid (issue #82, ADR-096) ---------------------------------------------------------------------
+
+    /**
+     * A fluid a pattern of the aisle makes has a cell even with nothing in the bays: stored 0, state {@code MAKEABLE},
+     * flagged makeable, and the flag survives the stock payload.
+     * <p>
+     * <b>Teeth:</b> drop the producible fluids from {@code terminalFluidRows}. The warehouse then shows no cell at all.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void producibleFluidShowsAtZero(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, 0, 4, 0, false, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    TerminalFluids.Row row = onlyRow(helper, aisle);
+                    helper.assertValueEqual(row.fluid(), LAVA, "a lava cell");
+                    helper.assertValueEqual(row.storedMb(), 0L, "at 0 mB");
+                    helper.assertValueEqual(row.state(), FluidRowState.MAKEABLE, "which can be made");
+                    helper.assertTrue(row.makeableFluid(), "flagged makeable");
+                    TerminalFluids fluids = aisle.terminalAt(TERMINAL_RACK).fluidSnapshot();
+                    TerminalStockPayload stock = new TerminalStockPayload(1, true, List.of(), Optional.of(fluids));
+                    helper.assertValueEqual(roundTrip(helper, stock, TerminalStockPayload.STREAM_CODEC), stock,
+                            "the cell travels whole");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * 2000 mB of lava in the bay, eight empty buckets, magma for more: 5000 mB asked serves 2000 from stock and offers to
+     * make 3000 into three more buckets. The answer starts one unbacked lava order of 3000 mB (12 runs at 250 mB) and
+     * fill requests for all five buckets; the stock lava is promised at once. Once the machine's lava lands through the
+     * intake the three buckets are filled too. Census exact.
+     * <p>
+     * <b>Teeth:</b> leave {@code extraFluidMb} out of {@code addFill}. The made portion's request is then refused (no
+     * fluid to promise) and only two buckets come.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void makeOfferServesStockAndMakesTheRest(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, 2 * BUCKET_MB, 8, 0, false, false);
+        Machine machine = Machine.watch(helper, aisle);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    machine.start();
+                    FluidQuestion<ItemKey, FluidKey> question = asked(helper, aisle, 5 * BUCKET_MB,
+                            FluidAcknowledgement.NONE);
+                    helper.assertValueEqual(question.servedMb(), 5L * BUCKET_MB, "all five buckets are served");
+                    helper.assertValueEqual(question.portions(), List.of(new ContainerPlan.Portion<>(BUCKET,
+                            LAVA_BUCKET, BUCKET_MB, 2)), "two from stock");
+                    helper.assertTrue(question.make().isEmpty(), "no container is made");
+                    helper.assertValueEqual(question.makeFluid(), Optional.of(FluidQuestion.FluidMake.of(List.of(
+                            new ContainerPlan.Portion<>(BUCKET, LAVA_BUCKET, BUCKET_MB, 3)), 0)),
+                            "3000 mB are made into three more buckets");
+                    helper.assertValueEqual(question.shortfall(), ContainerPlan.Shortfall.NONE, "nothing is short");
+                    TerminalFluidQuestionPayload payload = new TerminalFluidQuestionPayload(1, question,
+                            Optional.empty());
+                    helper.assertValueEqual(roundTrip(helper, payload, TerminalFluidQuestionPayload.STREAM_CODEC)
+                            .question(), question, "the question travels whole");
+                    TerminalFluidRequestPayload answer = new TerminalFluidRequestPayload(1, LAVA, 5 * BUCKET_MB,
+                            Optional.empty(), question.acknowledgement());
+                    helper.assertValueEqual(roundTrip(helper, answer, TerminalFluidRequestPayload.STREAM_CODEC),
+                            answer, "and so does its answer");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "the question started nothing");
+
+                    RequestResult result = resolved(helper, aisle, 5 * BUCKET_MB, question.acknowledgement());
+                    helper.assertTrue(result.isAccepted(), "Make and fetch: " + result);
+                    helper.assertValueEqual(result.granted(), 5, "five lava buckets are promised");
+                    helper.assertValueEqual(fillRemaining(aisle), 5L, "the fill requests wait for five");
+                    List<ProductionOrder<ItemKey, RackPosition>> orders = aisle.controller().productionOrders();
+                    helper.assertValueEqual(orders.size(), 1, "one production order");
+                    ProductionOrder<ItemKey, RackPosition> order = orders.getFirst();
+                    helper.assertValueEqual(order.made(), Made.<ItemKey>fluid(LAVA_ID), "for lava");
+                    helper.assertValueEqual(order.resultAmount(), 3 * BUCKET_MB, "of 3000 mB");
+                    helper.assertValueEqual(order.backingRequest(), Optional.empty(), "backed by no request");
+                    helper.assertValueEqual(aisle.controller().availableFluid(LAVA), 0L,
+                            "the stock lava is promised at once");
+                    aisle.motor().generatedSpeed.setValue(TEST_RPM);
+                })
+                .thenWaitUntil(() -> machine.takeAt(LAVA_STATION, MAGMA, 12))
+                .thenExecute(() -> machine.fillIntake(3 * BUCKET_MB))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.stationCount(TERMINAL_RACK, LAVA_BUCKET), 5L,
+                        "five lava buckets reached the terminal"))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    machine.filled(5);
+                    machine.assertConserved("2000 mB from stock, 3000 made, five buckets filled");
+                    helper.assertTrue(aisle.controller().openRequests().isEmpty(), "the requests are served");
+                    helper.assertValueEqual(bayAt(helper, aisle).millibuckets(), 0, "the bay gave all of it");
+                    machine.retire();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The warehouse changes between the question and the answer: half the magma is taken away, so only 2000 mB can be
+     * made. The answer to the old question is asked again with the new numbers, an answer without the made fluid never
+     * covers it, and the answer to the new one is carried out.
+     * <p>
+     * <b>Teeth:</b> drop {@code makeFluidMb} from {@code FluidAcknowledgement#covers}. The stale answer is then carried
+     * out against the smaller chain.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void changedWarehouseIsAskedAgain(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, 2 * BUCKET_MB, 8, 0, false, false);
+        AtomicReference<FluidQuestion<ItemKey, FluidKey>> first = new AtomicReference<>();
+        Machine machine = Machine.watch(helper, aisle);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    machine.start();
+                    first.set(asked(helper, aisle, 5 * BUCKET_MB, FluidAcknowledgement.NONE));
+                    helper.assertValueEqual(first.get().makeFluidMb(), 3L * BUCKET_MB, "3000 mB would be made");
+                    machine.takeOut(aisle.inventoryPos(MAGMA_CHEST), MAGMA, 8);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().availableStock(MAGMA), 8L,
+                        "the warehouse saw the magma go"))
+                .thenExecute(() -> {
+                    FluidQuestion<ItemKey, FluidKey> again = asked(helper, aisle, 5 * BUCKET_MB,
+                            first.get().acknowledgement());
+                    helper.assertValueEqual(again.makeFluidMb(), 2L * BUCKET_MB, "only 2000 mB can be made now");
+                    helper.assertValueEqual(again.servedMb(), 4L * BUCKET_MB, "four buckets in all");
+                    helper.assertValueEqual(again.shortfall(), ContainerPlan.Shortfall.NOT_ENOUGH_FLUID,
+                            "the chain binds");
+                    FluidAcknowledgement withoutMake = new FluidAcknowledgement(true, again.servedMb(),
+                            again.portionCounts(), again.makeCount());
+                    helper.assertTrue(click(helper, aisle, 5 * BUCKET_MB, withoutMake).question().isPresent(),
+                            "an answer naming no made fluid is asked again");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing was started");
+                    RequestResult result = resolved(helper, aisle, 5 * BUCKET_MB, again.acknowledgement());
+                    helper.assertValueEqual(result.granted(), 4, "the new answer brings four");
+                    helper.assertValueEqual(aisle.controller().productionOrders().getFirst().resultAmount(),
+                            2 * BUCKET_MB, "and makes 2000 mB");
+                    machine.assertConserved("nothing moved");
+                    machine.retire();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Automation is never offered made fluid: with no lava a port's fill is {@code NOT_IN_STOCK}, and with 1000 mB its
+     * question for 2000 serves 1000 and makes nothing, where a player's makes the rest.
+     * <p>
+     * <b>Teeth:</b> drop the {@code PLAYER} check in {@code measureFill}'s fluid make.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void automationGetsNoFluidOffer(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, 0, 4, 0, false, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    TerminalFluidOutcome port = portFill(helper, aisle, 2 * BUCKET_MB, StockAccess.AUTOMATION);
+                    helper.assertValueEqual(port.result().flatMap(RequestResult::rejection),
+                            Optional.of(RequestRejection.NOT_IN_STOCK), "automation: not in stock");
+                    helper.assertTrue(portFill(helper, aisle, 2 * BUCKET_MB, StockAccess.PLAYER).question()
+                            .flatMap(FluidQuestion::makeFluid).isPresent(), "a player is offered it");
+                    fill(helper, bayAt(helper, aisle), FluidCensus.of(), BUCKET_MB);
+                })
+                .thenWaitUntil(() -> assertLavaIndexed(helper, aisle, BUCKET_MB))
+                .thenExecute(() -> {
+                    FluidQuestion<ItemKey, FluidKey> automation = portFill(helper, aisle, 2 * BUCKET_MB,
+                            StockAccess.AUTOMATION).question().orElseThrow();
+                    helper.assertValueEqual(automation.servedMb(), (long) BUCKET_MB, "automation gets the bucket");
+                    helper.assertTrue(automation.makeFluid().isEmpty(), "and nothing made");
+                    FluidQuestion<ItemKey, FluidKey> player = portFill(helper, aisle, 2 * BUCKET_MB,
+                            StockAccess.PLAYER).question().orElseThrow();
+                    helper.assertValueEqual(player.servedMb(), 2L * BUCKET_MB, "a player gets both");
+                    helper.assertValueEqual(player.makeFluidMb(), (long) BUCKET_MB, "one of them made");
+                    retire(helper, aisle, bayAt(helper, aisle), FluidCensus.of(LAVA, (long) BUCKET_MB));
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * No lava and no empty bucket; a bucket pattern (3 iron) and the lava pattern (magma for 2000 mB). With no iron the
+     * lava could be made but nothing holds it: {@code NO_EMPTY_CONTAINERS}. With 3 iron one bucket can be made, so
+     * 1000 mB are offered with one made bucket and a shortfall. With 6 iron both chains fit: 2000 mB into two made
+     * buckets; the answer starts one bucket order of 2 and one lava order of 2000, and both buckets are filled and
+     * delivered once the lava lands.
+     * <p>
+     * <b>Teeth:</b> check the two chains apart instead of in one {@code SequentialPlans}, or skip the shrink: (b) then
+     * offers two made buckets that one ingot short cannot make.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void bothOffersOnlyWhenBothChainsFit(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, 0, 0, 0, true, false);
+        Machine machine = Machine.watch(helper, aisle);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    machine.start();
+                    helper.assertValueEqual(resolved(helper, aisle, 2 * BUCKET_MB, FluidAcknowledgement.NONE)
+                            .rejection(), Optional.of(RequestRejection.NO_EMPTY_CONTAINERS),
+                            "(c) the lava can be made, but nothing can hold it");
+                    machine.putIn(aisle.inventoryPos(IRON_CHEST), IRON, IRON_PER_BUCKET);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().availableStock(IRON),
+                        (long) IRON_PER_BUCKET, "three iron indexed"))
+                .thenExecute(() -> {
+                    FluidQuestion<ItemKey, FluidKey> question = asked(helper, aisle, 2 * BUCKET_MB,
+                            FluidAcknowledgement.NONE);
+                    helper.assertValueEqual(question.makeFluid(), Optional.of(FluidQuestion.FluidMake.of(List.of(
+                            new ContainerPlan.Portion<>(BUCKET, LAVA_BUCKET, BUCKET_MB, 1)), 1)),
+                            "(b) one bucket made, 1000 mB made into it");
+                    helper.assertValueEqual(question.servedMb(), (long) BUCKET_MB, "1000 of 2000 mB");
+                    helper.assertValueEqual(question.shortfall(), ContainerPlan.Shortfall.NOT_ENOUGH_CONTAINERS,
+                            "containers bind");
+                    machine.putIn(aisle.inventoryPos(IRON_CHEST), IRON, IRON_PER_BUCKET);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().availableStock(IRON),
+                        2L * IRON_PER_BUCKET, "six iron indexed"))
+                .thenExecute(() -> {
+                    FluidQuestion<ItemKey, FluidKey> question = asked(helper, aisle, 2 * BUCKET_MB,
+                            FluidAcknowledgement.NONE);
+                    helper.assertTrue(question.make().isEmpty(), "(a) no container offer: no stock lava");
+                    helper.assertValueEqual(question.makeFluid(), Optional.of(FluidQuestion.FluidMake.of(List.of(
+                            new ContainerPlan.Portion<>(BUCKET, LAVA_BUCKET, BUCKET_MB, 2)), 2)),
+                            "(a) two buckets made, 2000 mB made into them");
+                    helper.assertValueEqual(question.shortfall(), ContainerPlan.Shortfall.NONE, "all of it");
+                    RequestResult result = resolved(helper, aisle, 2 * BUCKET_MB, question.acknowledgement());
+                    helper.assertValueEqual(result.granted(), 2, "two lava buckets are promised");
+                    List<ProductionOrder<ItemKey, RackPosition>> orders = aisle.controller().productionOrders();
+                    helper.assertValueEqual(orders.size(), 2, "two orders");
+                    helper.assertTrue(orders.stream().anyMatch(order -> order.made().equals(Made.item(BUCKET))
+                            && order.resultAmount() == 2), "two buckets");
+                    helper.assertTrue(orders.stream().anyMatch(order -> order.made().equals(Made.<ItemKey>fluid(
+                            LAVA_ID)) && order.resultAmount() == 2 * BUCKET_MB), "and 2000 mB of lava");
+                    helper.assertTrue(orders.stream().allMatch(order -> order.backingRequest().isEmpty()),
+                            "both unbacked");
+                    aisle.motor().generatedSpeed.setValue(TEST_RPM);
+                })
+                .thenWaitUntil(() -> machine.takeAt(PRODUCTION_RACK, IRON, 2 * IRON_PER_BUCKET))
+                .thenExecute(() -> machine.putIn(aisle.rackPos(INPUT_RACK), BUCKET, 2))
+                .thenWaitUntil(() -> machine.takeAt(LAVA_STATION, MAGMA, 8))
+                .thenExecute(() -> machine.fillIntake(2 * BUCKET_MB))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.stationCount(TERMINAL_RACK, LAVA_BUCKET), 2L,
+                        "two lava buckets reached the terminal"))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    machine.filled(2);
+                    machine.assertConserved("buckets made, lava made, both filled");
+                    helper.assertTrue(aisle.controller().openRequests().isEmpty(), "the request is served");
+                    machine.retire();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Plan P7's regression: 2000 mB of lava in stock, no empty bucket, iron for two: the question is exactly the
+     * container offer of before, two buckets made, although a pattern makes lava too.
+     * <p>
+     * <b>Teeth:</b> run the fluid make whenever the fluid is producible. It then adds a made part nobody asked for.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void containerOnlyMakeOfferIsUnchanged(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, 2 * BUCKET_MB, 0, 2 * IRON_PER_BUCKET, true, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    FluidQuestion<ItemKey, FluidKey> question = asked(helper, aisle, 2 * BUCKET_MB,
+                            FluidAcknowledgement.NONE);
+                    helper.assertValueEqual(question.make(), Optional.of(new FluidQuestion.MakeOffer<>(BUCKET,
+                            LAVA_BUCKET, BUCKET_MB, 2)), "two buckets are made");
+                    helper.assertTrue(question.makeFluid().isEmpty(), "no lava is made");
+                    helper.assertValueEqual(question.servedMb(), 2L * BUCKET_MB, "the stock lava is served");
+                    helper.assertValueEqual(question.acknowledgement(), new FluidAcknowledgement(true, 2L * BUCKET_MB,
+                            List.of(), 2), "the answer of before");
+                    retire(helper, aisle, bayAt(helper, aisle), FluidCensus.of(LAVA, 2L * BUCKET_MB));
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * While the made lava lands for an accepted fill, a Fluid Output pulsed for lava gets none of it: the fill ledger
+     * holds it for the fill. The output's released tank stays empty and no tank delivery is planned until both buckets
+     * are filled; its pulse still waits afterwards.
+     * <p>
+     * <b>Teeth:</b> leave the made portion's requests out of the fill ledger (an unpromised extra). The crane then pours
+     * the first collected lava into the output.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void madeFluidIsHeldForTheFill(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, 0, 2, 0, false, true);
+        Machine machine = Machine.watch(helper, aisle);
+        AtomicBoolean watching = new AtomicBoolean();
+        helper.onEachTick(() -> {
+            if (!watching.get() || fillRemaining(aisle) <= 0L)
+                return;
+            FluidOutputBlockEntity output = aisle.fluidOutputAt(FLUID_OUTPUT);
+            helper.assertValueEqual(output.released().millibuckets(), 0, "the output gets none of the made lava");
+            helper.assertTrue(aisle.dock().currentJob().filter(job -> job.type() == JobType.TANK_DELIVER).isEmpty(),
+                    "no tank delivery while the fill waits");
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    machine.start();
+                    FluidQuestion<ItemKey, FluidKey> question = asked(helper, aisle, 2 * BUCKET_MB,
+                            FluidAcknowledgement.NONE);
+                    helper.assertValueEqual(question.makeFluidMb(), 2L * BUCKET_MB, "2000 mB are made");
+                    helper.assertValueEqual(resolved(helper, aisle, 2 * BUCKET_MB, question.acknowledgement())
+                            .granted(), 2, "into two buckets");
+                    FluidOutputBlockEntity output = aisle.fluidOutputAt(FLUID_OUTPUT);
+                    output.filterBehaviour().setFilter(new ItemStack(Items.LAVA_BUCKET));
+                    output.onRedstoneChanged(true);
+                    helper.assertValueEqual(output.pendingMb(), BUCKET_MB, "the output waits for a bucket's worth");
+                    watching.set(true);
+                    aisle.motor().generatedSpeed.setValue(TEST_RPM);
+                })
+                .thenWaitUntil(() -> machine.takeAt(LAVA_STATION, MAGMA, 8))
+                .thenExecute(() -> machine.fillIntake(2 * BUCKET_MB))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.stationCount(TERMINAL_RACK, LAVA_BUCKET), 2L,
+                        "both buckets reached the terminal"))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    FluidOutputBlockEntity output = aisle.fluidOutputAt(FLUID_OUTPUT);
+                    helper.assertValueEqual(output.released().millibuckets(), 0, "the output got none");
+                    helper.assertValueEqual(output.pendingMb(), BUCKET_MB, "and still waits");
+                    machine.filled(2);
+                    machine.assertConserved("the made lava went into the two buckets");
+                    machine.retire();
+                })
+                .thenSucceed();
+    }
+
     // --- helpers -------------------------------------------------------------------------------------------------------
 
     /** A warehouse of a copper fluid bay, a chest with {@code emptyBuckets} empty buckets and a terminal. */
@@ -651,5 +979,153 @@ public final class TerminalFluidRequestGameTests {
         helper.setBlock(pos, Blocks.AIR);
         if (stored != null)
             FluidCensus.change(fluid, stored, -held);
+    }
+
+    // --- helpers of the made fluid tests (issue #82) ------------------------------------------------------------------
+
+    private static final RackPosition LAVA_STATION = new RackPosition(3, 0, Side.RIGHT);
+    private static final RackPosition INTAKE_RACK = new RackPosition(4, 0, Side.RIGHT);
+    private static final RackPosition FLUID_OUTPUT = new RackPosition(5, 0, Side.RIGHT);
+    private static final RackPosition MAGMA_CHEST = new RackPosition(1, 0, Side.LEFT);
+    private static final RackPosition IRON_CHEST = new RackPosition(2, 0, Side.LEFT);
+    private static final ItemKey MAGMA = ItemKey.of(Items.MAGMA_BLOCK);
+    private static final String LAVA_ID = "minecraft:lava";
+    /** One magma block makes a quarter bucket of lava, so 3000 mB are 12 runs. */
+    private static final int LAVA_PER_MAGMA = 250;
+    private static final int MAGMA_IN_STOCK = 16;
+
+    /**
+     * The maker's warehouse: a tank crane, a copper lava bay with {@code lavaMb}, a chest of {@code emptyBuckets} empty
+     * buckets, an iron chest with {@code iron}, {@value #MAGMA_IN_STOCK} magma, the lava station (one magma makes
+     * {@value #LAVA_PER_MAGMA} mB), a Fluid Intake, an input, the terminal, and on request the bucket station (3 iron
+     * make a bucket) and a Fluid Output. The motor is at rest.
+     */
+    private static AisleFixture makerWarehouse(GameTestHelper helper, int lavaMb, int emptyBuckets, int iron,
+            boolean bucketPattern, boolean fluidOutput) {
+        AisleFixture aisle = warehouse(helper, emptyBuckets);
+        aisle.storage(MAGMA_CHEST, MAGMA.toStack(MAGMA_IN_STOCK));
+        if (iron > 0)
+            aisle.storage(IRON_CHEST, IRON.toStack(iron));
+        else
+            aisle.storage(IRON_CHEST);
+        aisle.input(INPUT_RACK);
+        aisle.production(LAVA_STATION);
+        aisle.fluidIntake(INTAKE_RACK);
+        WarehouseProductionBlockEntity lava = aisle.productionAt(LAVA_STATION);
+        helper.assertTrue(lava.setPatternEntry(0, 0, MAGMA, 1), "one magma block");
+        helper.assertValueEqual(lava.editFluidResult(0, Optional.of(new FluidCell(LAVA_ID, LAVA_PER_MAGMA))),
+                WarehouseProductionBlockEntity.EditOutcome.CHANGED, "makes a quarter bucket of lava");
+        if (bucketPattern) {
+            aisle.production(PRODUCTION_RACK);
+            WarehouseProductionBlockEntity buckets = aisle.productionAt(PRODUCTION_RACK);
+            helper.assertTrue(buckets.setPatternEntry(0, 0, IRON, IRON_PER_BUCKET), "three iron");
+            helper.assertTrue(buckets.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, BUCKET, 1), "make a bucket");
+        }
+        if (fluidOutput)
+            aisle.fluidOutput(FLUID_OUTPUT);
+        aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+        if (lavaMb > 0)
+            helper.assertValueEqual(bayAt(helper, aisle).fill(new FluidStack(Fluids.LAVA, lavaMb), false), lavaMb,
+                    "the bay took the lava");
+        return aisle;
+    }
+
+    private static void makerReady(GameTestHelper helper, AisleFixture aisle) {
+        CraneTankPlanGameTests.ready(helper, aisle);
+        helper.assertValueEqual(aisle.controller().fluidInputStations().size(), 1, "the intake joined");
+        helper.assertTrue(aisle.controller().producibleFluids().contains(LAVA), "the aisle makes lava");
+        helper.assertValueEqual(aisle.controller().fluidStockIndex().count(LAVA),
+                (long) bayAt(helper, aisle).millibuckets(), "the lava is indexed");
+    }
+
+    /** What the open fill requests still wait for, in containers. */
+    private static long fillRemaining(AisleFixture aisle) {
+        long remaining = 0L;
+        for (RetrievalRequest<ItemKey, BlockPos> request : aisle.controller().openRequests()) {
+            if (request.isFill())
+                remaining += request.remaining();
+        }
+        return remaining;
+    }
+
+    /** A fill asked straight of the controller, as a port or a player at the terminal would ask it. */
+    private static TerminalFluidOutcome portFill(GameTestHelper helper, AisleFixture aisle, long amountMb,
+            StockAccess access) {
+        return aisle.controller().requestFill(aisle.absoluteRackPos(TERMINAL_RACK),
+                LAVA, amountMb, WareworksConfig.maxTerminalFluidRequestMillibuckets(), access,
+                FluidAcknowledgement.NONE);
+    }
+
+    /**
+     * The player's machines and both censuses: the fluid census on every tick once {@link #start()} took it, and the
+     * item census declared step by step.
+     */
+    private static final class Machine {
+        private final GameTestHelper helper;
+        private final AisleFixture aisle;
+        private Map<ItemKey, Long> items;
+        private Map<FluidKey, Long> fluid;
+
+        private Machine(GameTestHelper helper, AisleFixture aisle) {
+            this.helper = helper;
+            this.aisle = aisle;
+        }
+
+        static Machine watch(GameTestHelper helper, AisleFixture aisle) {
+            Machine machine = new Machine(helper, aisle);
+            helper.onEachTick(() -> {
+                if (machine.fluid != null)
+                    FluidCensus.assertEquals(helper, machine.fluid, "fluid is only made at the intake");
+            });
+            return machine;
+        }
+
+        void start() {
+            items = ItemCensus.take(helper);
+            fluid = FluidCensus.take(helper, items);
+        }
+
+        /** Once {@code count} of {@code key} lie in the station at {@code rack}, the machine takes them. */
+        void takeAt(RackPosition rack, ItemKey key, int count) {
+            helper.assertValueEqual(aisle.stationCount(rack, key), (long) count, "the " + key + " arrived");
+            takeOut(aisle.rackPos(rack), key, count);
+        }
+
+        /** The player takes {@code count} of {@code key} out of the inventory at {@code pos}. */
+        void takeOut(BlockPos pos, ItemKey key, int count) {
+            IItemHandler handler = aisle.handlerAt(pos);
+            int taken = 0;
+            for (int slot = 0; slot < handler.getSlots() && taken < count; slot++) {
+                if (key.matches(handler.getStackInSlot(slot)))
+                    taken += handler.extractItem(slot, count - taken, false).getCount();
+            }
+            helper.assertValueEqual(taken, count, "took the " + key);
+            ItemCensus.change(items, key, -count);
+        }
+
+        /** The player puts {@code count} of {@code key} into the inventory at {@code pos}. */
+        void putIn(BlockPos pos, ItemKey key, int count) {
+            aisle.insertAll(aisle.handlerAt(pos), key.toStack(count));
+            ItemCensus.change(items, key, count);
+        }
+
+        void fillIntake(int mb) {
+            helper.assertValueEqual(aisle.fluidIntakeAt(INTAKE_RACK).buffer().fill(LAVA, mb, false), mb,
+                    mb + " mB into the intake");
+            FluidCensus.change(fluid, LAVA, mb);
+        }
+
+        void filled(int buckets) {
+            ItemCensus.fill(helper, items, BUCKET, LAVA_BUCKET, buckets);
+        }
+
+        void assertConserved(String context) {
+            FluidCensus.assertConserved(helper, items, fluid, context);
+        }
+
+        void retire() {
+            TerminalFluidRequestGameTests.retire(helper, aisle, bayAt(helper, aisle), fluid);
+            fluid = null;
+        }
     }
 }

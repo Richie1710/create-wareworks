@@ -1626,6 +1626,14 @@ public final class WareworksLang {
     public static final String TERMINAL_FLUID_PIPE_HINT = "gui.terminal.fluid.pipe_hint";
     /** {@code "Click to have them made first (%1$s)"}: a red cell whose containers a production pattern makes (M31). */
     public static final String TERMINAL_FLUID_MAKE_HINT = "gui.terminal.fluid.make_hint";
+    /** {@code "Can be made here"}: a fluid cell whose fluid a production pattern of the aisle makes (issue #82). */
+    public static final String TERMINAL_FLUID_MAKEABLE = "gui.terminal.fluid.makeable";
+    /** A fluid cell with nothing left to promise whose fluid a pattern makes: a click orders it (issue #82). */
+    public static final String TERMINAL_FLUID_NO_FLUID_MAKEABLE = "gui.terminal.fluid.no_fluid_makeable";
+    /** {@code "Make %1$s of %2$s first?"}: the fluid question's offer to make the fluid (issue #82). */
+    public static final String TERMINAL_FLUID_MAKE_FLUID = "gui.terminal.fluid.make_fluid";
+    /** {@code "Only %1$s can be made."}: the fluid chain promises less than the bays lack (issue #82). */
+    public static final String TERMINAL_FLUID_MAKE_FLUID_ONLY = "gui.terminal.fluid.make_fluid_only";
     /** How a fluid cell is clicked: the amount is buckets, and there is no skip (M31). */
     public static final String TERMINAL_FLUID_AMOUNT_HINT = "gui.terminal.fluid.amount_hint";
     /** {@code "Fetch %1$s of %2$s?"}: the fluid question's title, with the amount it serves and the fluid (M31). */

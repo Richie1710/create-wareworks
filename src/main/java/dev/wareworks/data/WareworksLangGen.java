@@ -1017,6 +1017,12 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_PIPE_HINT),
                 "A pipe at the back of a fluid bay draws it off without containers");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKE_HINT), "Click to have them made first (%1$s)");
+        // A fluid a production pattern makes (issue #82, ADR-096): its cell, the offer to make it and its limit.
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKEABLE), "Can be made here");
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_NO_FLUID_MAKEABLE),
+                "None in stock, but it can be made: click to order it");
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKE_FLUID), "Make %1$s of %2$s first?");
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKE_FLUID_ONLY), "Only %1$s can be made.");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_AMOUNT_HINT),
                 "Amount in buckets; Shift 16, Ctrl all");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_QUESTION_TITLE), "Fetch %1$s of %2$s?");
