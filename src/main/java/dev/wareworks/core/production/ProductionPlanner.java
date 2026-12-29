@@ -400,6 +400,11 @@ public final class ProductionPlanner {
         /** The ingredient of the parent this step feeds, and the position within that ingredient's lines. */
         private int feedsIngredient;
         private int feedsPosition;
+        /**
+         * The fluid cell of the parent this step makes the fluid for (issue #82), or -1 for a step that feeds an item
+         * line. The parent's fluid lines follow its item lines, so it is resolved against their count.
+         */
+        private int feedsFluidLine = -1;
         /** The index of the parent's line this step feeds, resolved when the parent's lines are known. */
         private int parentLine = PlanNode.NO_PARENT;
 
@@ -423,6 +428,20 @@ public final class ProductionPlanner {
 
     /** One fluid at one station: the key of the residue a walk has already spent (issue #70). */
     private record Residue<L>(String fluid, L station) {
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the bays cannot pay for fluid line {@code line} (the cell's index) of a step, which a
+     * pattern of this aisle makes first (issue #82, ADR-096).
+     */
+    private record FluidShortfall(int line, String fluid, long millibuckets) {
+    }
+
+    /** The fluid lines of one step and what of them has to be made first (issue #82). */
+    private record FluidPayment<K>(List<NodeLine<K>> lines, List<FluidShortfall> shortfalls) {
+        private static <K> FluidPayment<K> none() {
+            return new FluidPayment<>(List.of(), List.of());
+        }
     }
 
     /**
@@ -572,9 +591,10 @@ public final class ProductionPlanner {
                 return refuse(PlanRefusal.NO_ROOM, aboutOf(target));
             // The fluid lines are decided before any item line (issue #55, ADR-089): the crane must never carry iron to
             // a station that cannot get its water. They are filled containers, so the whole of them is known here.
-            List<NodeLine<K>> fluidLines = payFluids(pattern, target, runs, station.station());
-            if (fluidLines == null)
+            FluidPayment<K> fluidPayment = payFluids(pattern, target, runs, station.station());
+            if (fluidPayment == null)
                 return null;
+            List<NodeLine<K>> fluidLines = fluidPayment.lines();
             if (created.size() >= stepLimit)
                 return refuse(input.slotsBind() ? PlanRefusal.ORDERS_BUSY : PlanRefusal.TOO_MANY_STEPS,
                         aboutOf(target));
@@ -612,6 +632,16 @@ public final class ProductionPlanner {
                     child.feedsPosition = 0;
                     node.children.add(child);
                 }
+                // A fluid cell the bays cannot pay is made first by a pattern that makes the fluid (issue #82): its
+                // step feeds the cell's line, which already owes the whole fluid, so what lands is held for it.
+                for (FluidShortfall shortfall : fluidPayment.shortfalls()) {
+                    Draft<K, L> child = expand(Made.fluid(shortfall.fluid()), shortfall.millibuckets(), node,
+                            depth + 1, null);
+                    if (child == null)
+                        return null;
+                    child.feedsFluidLine = shortfall.line();
+                    node.children.add(child);
+                }
                 // The lines in pattern ingredient order, and every child pointed at the line it feeds.
                 int[] offsets = new int[segments.size()];
                 List<NodeLine<K>> lines = new ArrayList<>(segments.size());
@@ -620,10 +650,12 @@ public final class ProductionPlanner {
                     lines.addAll(segments.get(index));
                 }
                 // The fluid lines come after the item lines, so every offset above is still the line's index.
+                int itemLines = lines.size();
                 lines.addAll(fluidLines);
                 node.lines = List.copyOf(lines);
                 for (Draft<K, L> child : node.children)
-                    child.parentLine = offsets[child.feedsIngredient] + child.feedsPosition;
+                    child.parentLine = child.feedsFluidLine >= 0 ? itemLines + child.feedsFluidLine
+                            : offsets[child.feedsIngredient] + child.feedsPosition;
             } finally {
                 path.remove(path.size() - 1);
             }
@@ -633,28 +665,31 @@ public final class ProductionPlanner {
         /**
          * Pays the fluid cells of {@code pattern} for {@code runs} runs (issue #55, ADR-089): one {@link NodeLine#fluid}
          * per cell, counted in whole filled containers ({@link FluidCell#containersFor}) of the real size the supply
-         * picked. Nothing is expanded into a child step, because no pattern makes fluid: a shortfall ends the plan with a
-         * named reason. Empty for a pattern without fluid cells, which costs nothing.
+         * picked. Empty for a pattern without fluid cells, which costs nothing.
          * <ol>
          * <li>no delivery for a fluid (unknown, or no container): {@link PlanRefusal#FLUID_MISSING};</li>
          * <li>the item stacks of the runs plus the containers that may stand in the buffer at once
          * ({@link FluidSupply#MAX_IN_FLIGHT}) must fit the buffer's slots: {@link PlanRefusal#BUFFER_TOO_SMALL}. More
          * runs need more stacks, so the clamp of the ordered item's runs finds the largest order that fits;</li>
          * <li>the bays hold the containers' millibuckets, less what this plan already claimed:
-         * {@link PlanRefusal#FLUID_MISSING};</li>
-         * <li>the empty containers, paid from the item budget like any item: {@link PlanRefusal#NO_EMPTY_CONTAINER}.</li>
+         * {@link PlanRefusal#FLUID_MISSING} — unless a pattern of this aisle makes the fluid (issue #82, ADR-096): then
+         * the bays' rest is claimed and what they lack is a {@link FluidShortfall}, which the caller expands into a step
+         * that makes it first. The line is the same either way;</li>
+         * <li>the empty containers, paid from the item budget like any item: {@link PlanRefusal#NO_EMPTY_CONTAINER}. Made
+         * fluid needs them as much as stock fluid does.</li>
          * </ol>
          * A cell the input routes to {@code station} by <b>tank</b> ({@link ProductionPlanInput#fluidRouting()}, issue
          * #70, ADR-093) is a line of exactly {@link FluidCell#totalFor} millibuckets instead: it takes no empty container
          * and no buffer slot, and the station's still unspent residue ({@link ProductionPlanInput#stationResidue()}) is
          * counted before the bays are, so only the rest is claimed from them. The line's amount stays the whole need;
-         * the residue is credited as delivered when the order starts.
+         * the residue is credited as delivered when the order starts. What neither the residue nor the bays pay is made
+         * first, as above.
          *
-         * @return the fluid lines, or {@code null} with {@link #refusal} set
+         * @return the fluid lines and their shortfalls, or {@code null} with {@link #refusal} set
          */
-        private List<NodeLine<K>> payFluids(ProductionPattern<K> pattern, Made<K> target, int runs, L station) {
+        private FluidPayment<K> payFluids(ProductionPattern<K> pattern, Made<K> target, int runs, L station) {
             if (!pattern.hasFluids())
-                return List.of();
+                return FluidPayment.none();
             FluidSupply<K> supply = input.fluids();
             List<FluidSupply.Delivery<K>> deliveries = new ArrayList<>(pattern.fluids().size());
             List<FluidRoute> routes = new ArrayList<>(pattern.fluids().size());
@@ -676,17 +711,18 @@ public final class ProductionPlanner {
                 return null;
             }
             List<NodeLine<K>> lines = new ArrayList<>(deliveries.size());
+            List<FluidShortfall> shortfalls = new ArrayList<>(0);
             for (int index = 0; index < deliveries.size(); index++) {
                 FluidCell cell = pattern.fluids().get(index);
                 FluidSupply.Delivery<K> delivery = deliveries.get(index);
                 if (routes.get(index) == FluidRoute.TANK) {
-                    if (!payTank(cell, delivery, runs, station, lines))
+                    if (!payTank(cell, delivery, runs, station, index, lines, shortfalls))
                         return null;
                     continue;
                 }
                 long containers = cell.containersFor(runs, delivery.containerMb());
                 long claimed = fluidSpent.getOrDefault(cell.fluid(), 0L) + containers * delivery.containerMb();
-                if (claimed > delivery.fluidMb()) {
+                if (claimed > delivery.fluidMb() && !makeable(cell.fluid())) {
                     refuse(PlanRefusal.FLUID_MISSING, delivery.container());
                     return null;
                 }
@@ -694,29 +730,53 @@ public final class ProductionPlanner {
                     refuse(PlanRefusal.NO_EMPTY_CONTAINER, delivery.container());
                     return null;
                 }
-                fluidSpent.put(cell.fluid(), claimed);
+                fluidSpent.put(cell.fluid(), claimed(cell.fluid(), claimed, delivery, index, shortfalls));
                 lines.add(NodeLine.fluid(delivery.container(), containers, cell.fluid()));
             }
-            return lines;
+            return new FluidPayment<>(lines, List.copyOf(shortfalls));
         }
 
         /**
-         * Pays one fluid cell by tank (issue #70): the station's unspent residue first, the bays for the rest. Adds the
-         * line and returns {@code true}, or refuses with {@link PlanRefusal#FLUID_MISSING}.
+         * Whether a pattern of this aisle makes {@code fluid} and no step further up makes it already (issue #82): only
+         * then may a fluid cell the bays cannot pay be made first.
          */
-        private boolean payTank(FluidCell cell, FluidSupply.Delivery<K> delivery, int runs, L station,
-                List<NodeLine<K>> lines) {
+        private boolean makeable(String fluid) {
+            Made<K> made = Made.fluid(fluid);
+            return !path.contains(made) && !candidatesFor(input, ranked, made).isEmpty();
+        }
+
+        /**
+         * What {@code fluidSpent} holds of {@code fluid} once a line has claimed up to {@code claimed}: all of it when the
+         * bays hold that much; otherwise everything the bays hold, with the rest recorded as a shortfall of line
+         * {@code line} (issue #82). The bays' fluid is spent before any is made, so a later step of the same plan sees
+         * none left and makes its own.
+         */
+        private long claimed(String fluid, long claimed, FluidSupply.Delivery<K> delivery, int line,
+                List<FluidShortfall> shortfalls) {
+            if (claimed <= delivery.fluidMb())
+                return claimed;
+            shortfalls.add(new FluidShortfall(line, fluid, claimed - delivery.fluidMb()));
+            return delivery.fluidMb();
+        }
+
+        /**
+         * Pays one fluid cell by tank (issue #70): the station's unspent residue first, the bays for the rest, and what
+         * they lack is made first when a pattern makes it (issue #82, a shortfall). Adds the line and returns
+         * {@code true}, or refuses with {@link PlanRefusal#FLUID_MISSING}.
+         */
+        private boolean payTank(FluidCell cell, FluidSupply.Delivery<K> delivery, int runs, L station, int index,
+                List<NodeLine<K>> lines, List<FluidShortfall> shortfalls) {
             long need = cell.totalFor(runs);
             Residue<L> at = new Residue<>(cell.fluid(), station);
             long spentHere = residueSpent.getOrDefault(at, 0L);
             long usable = Math.max(0L, input.stationResidue().usableMb(cell.fluid(), station) - spentHere);
             long fromResidue = Math.min(usable, need);
             long claimed = fluidSpent.getOrDefault(cell.fluid(), 0L) + (need - fromResidue);
-            if (claimed > delivery.fluidMb()) {
+            if (claimed > delivery.fluidMb() && !makeable(cell.fluid())) {
                 refuse(PlanRefusal.FLUID_MISSING, delivery.container());
                 return false;
             }
-            fluidSpent.put(cell.fluid(), claimed);
+            fluidSpent.put(cell.fluid(), claimed(cell.fluid(), claimed, delivery, index, shortfalls));
             if (fromResidue > 0L)
                 residueSpent.put(at, spentHere + fromResidue);
             lines.add(NodeLine.fluid(delivery.container(), need, cell.fluid(), FluidRoute.TANK));

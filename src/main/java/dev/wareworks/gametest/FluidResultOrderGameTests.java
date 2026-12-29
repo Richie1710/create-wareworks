@@ -3,6 +3,7 @@ package dev.wareworks.gametest;
 import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,11 +45,13 @@ import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.core.stock.StockAccess;
 import dev.wareworks.core.stock.StockRulePause;
 import dev.wareworks.core.terminal.BucketFormat;
+import dev.wareworks.core.warehouse.FluidRoute;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
 import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
@@ -66,7 +69,9 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -78,7 +83,8 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
  * a crane collected out of a Fluid Intake and landed in a bay, in millibuckets and once. A reclaim never credits, a
  * filled bucket and the fluid never credit each other, the order waits without timing out while its fluid is held back,
  * it survives a save mid carry, and a lost batch stops only that fluid. The test plays the machine: it takes the magma
- * out of the station's buffer and fills lava into the intake.
+ * out of the station's buffer and fills lava into the intake. The chain tests (Task 9) put a press at the item station
+ * (250 mB of lava make one obsidian) whose lava is made first by the lava station.
  * <p>
  * Layout ({@code aisle_16x10x7}, aisle along +X at z = 3, six rails): right plane the lava station at 0 (one magma block
  * makes lava), an input at 1, an output at 2, an item station at 3, the intake at 4 and a terminal or a fluid output at
@@ -112,6 +118,8 @@ public final class FluidResultOrderGameTests {
     private static final ItemKey IRON = ItemKey.of(Items.IRON_INGOT);
     private static final ItemKey COBBLE = ItemKey.of(Items.COBBLESTONE);
     private static final ItemKey LAVA_BUCKET = ItemKey.of(Items.LAVA_BUCKET);
+    private static final ItemKey OBSIDIAN = ItemKey.of(Items.OBSIDIAN);
+    private static final ItemKey EMPTY_BUCKET = ItemKey.of(Items.BUCKET);
     private static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
     private static final String LAVA_ID = "minecraft:lava";
 
@@ -797,13 +805,230 @@ public final class FluidResultOrderGameTests {
                 .thenSucceed();
     }
 
+    // --- chains: a fluid cell the bays cannot pay is made first (Task 9) -----------------------------------------------
+
+    /**
+     * P9: the route of a new lava line to the press. With a tank crane, the lava pattern and an empty copper bay that
+     * takes lava it is TANK although no lava is in stock; without a tank crane, with the only bay holding water, or
+     * without the lava pattern (today's rule, nothing in stock) it is BUCKET.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void madeFluidLineGoesByTank(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        aisle.production(ITEM_STATION);
+        pressPattern(helper, aisle.productionAt(ITEM_STATION));
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenWaitUntil(() -> route(helper, aisle, FluidRoute.TANK, "a tank crane and a bay for the made lava"))
+                .thenExecute(() -> aisle.dock().setFluidTankItem(ItemStack.EMPTY))
+                .thenWaitUntil(() -> route(helper, aisle, FluidRoute.BUCKET, "no tank crane"))
+                .thenExecute(() -> aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack()))
+                .thenWaitUntil(() -> route(helper, aisle, FluidRoute.TANK, "the tank fitted again"))
+                .thenExecute(() -> CraneTankPlanGameTests.fill(helper, bay(helper, aisle), Fluids.WATER, 1000))
+                .thenWaitUntil(() -> route(helper, aisle, FluidRoute.BUCKET, "the only bay holds water"))
+                .thenExecute(() -> helper.assertValueEqual(bay(helper, aisle).drain(1000, false).getAmount(), 1000,
+                        "the water drained again"))
+                .thenWaitUntil(() -> route(helper, aisle, FluidRoute.TANK, "the bay is empty again"))
+                .thenExecute(() -> helper.assertValueEqual(aisle.productionAt(STATION).editFluidResult(0,
+                        Optional.empty()), WarehouseProductionBlockEntity.EditOutcome.CHANGED, "no lava pattern"))
+                .thenWaitUntil(() -> route(helper, aisle, FluidRoute.BUCKET, "no pattern makes lava"))
+                .thenSucceed();
+    }
+
+    /**
+     * Review focus P9 and D6 on the TANK route: four obsidian at "250 mB of lava -> 1 obsidian", no lava and no empty
+     * bucket in stock. The request is one chain of two orders: the lava order (1000 mB, one magma) and the press order,
+     * whose lava line goes by tank. The press gets nothing until the lava order is complete from the intake; then the
+     * crane pours 1000 mB into the press, the machine (the test) uses it and returns four obsidian through the input,
+     * and both complete with the census exact.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void chocolateBarChainMakesChocolateFirst(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        aisle.production(ITEM_STATION);
+        pressPattern(helper, aisle.productionAt(ITEM_STATION));
+        Census census = Census.watch(helper);
+        AtomicReference<UUID> press = new AtomicReference<>();
+        pressWaitsForItsLava(helper, aisle);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    RequestResult request = aisle.controller().request(aisle.absoluteRackPos(OUTPUT), OBSIDIAN, 4);
+                    helper.assertTrue(request.isAccepted(), "four obsidian: " + request);
+                    helper.assertValueEqual(request.producing(), 4, "all of them made");
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 2, "a chain of two");
+                    ProductionOrder<ItemKey, RackPosition> lava = fluidOrder(helper, aisle);
+                    helper.assertValueEqual(lava.resultAmount(), 1000, "1000 mB of lava are made first");
+                    ProductionOrder<ItemKey, RackPosition> root = pressOrder(helper, aisle);
+                    press.set(root.id());
+                    SupplyLine<ItemKey> line = CraneTankPlanGameTests.fluidLine(helper, root);
+                    helper.assertValueEqual(line.route(), FluidRoute.TANK, "the press's lava goes by tank");
+                    helper.assertValueEqual(line.required(), 1000, "1000 mB");
+                    // The route is saved with the line.
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    WarehouseControllerBlockEntity copy = loadCopy(helper, controller,
+                            controller.saveWithFullMetadata(helper.getLevel().registryAccess()),
+                            WarehouseControllerBlockEntity.class);
+                    ProductionOrder<ItemKey, RackPosition> saved = copy.productionOrders().stream()
+                            .filter(order -> order.id().equals(root.id())).findFirst().orElseThrow();
+                    helper.assertValueEqual(CraneTankPlanGameTests.fluidLine(helper, saved).route(), FluidRoute.TANK,
+                            "and read back as a tank line");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(CraneTankPlanGameTests.fluidLine(helper, order(helper, aisle, press.get()))
+                            .delivered(), 1000, "the crane poured the made lava into the press");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "and is done");
+                })
+                .thenExecute(() -> {
+                    IFluidHandler top = pressTank(helper, aisle);
+                    FluidStack used = top.drain(2000, IFluidHandler.FluidAction.EXECUTE);
+                    helper.assertTrue(LAVA.matches(used) && used.getAmount() == 1000, "the press used 1000 mB: "
+                            + used);
+                    census.fluid(LAVA, -1000);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, press.get()).state(),
+                        ProductionOrderState.WAITING_FOR_RESULT, "the press waits for its obsidian"))
+                .thenExecute(() -> {
+                    aisle.insertAll(aisle.handlerAt(aisle.rackPos(INPUT)), OBSIDIAN.toStack(4));
+                    census.item(OBSIDIAN, 4);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(order(helper, aisle, press.get()).state(), ProductionOrderState.COMPLETE,
+                            "the press order is complete");
+                    helper.assertValueEqual(aisle.stationCount(OUTPUT, OBSIDIAN), 4L, "the obsidian was delivered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The BUCKET route of a chain: the press's line is created while no crane has a tank, so it is a bucket line of
+     * two buckets (eight obsidian, 2000 mB); the tank is fitted again once both orders exist, so the made lava can be
+     * collected. The line stays BUCKET, the two buckets are filled only after the lava landed, the machine returns the
+     * empty buckets and eight obsidian through the input, and both orders complete with the census exact.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void bucketRouteChainFillsMadeFluid(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        aisle.production(ITEM_STATION);
+        pressPattern(helper, aisle.productionAt(ITEM_STATION));
+        aisle.insertAll(aisle.handlerAt(aisle.inventoryPos(SPARE_CHEST)), new ItemStack(Items.BUCKET, 4));
+        Census census = Census.watch(helper).fills(EMPTY_BUCKET, LAVA_BUCKET);
+        AtomicReference<UUID> press = new AtomicReference<>();
+        pressWaitsForItsLava(helper, aisle);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().countOf(EMPTY_BUCKET), 4L,
+                        "the empty buckets are indexed"))
+                .thenExecute(() -> {
+                    aisle.dock().setFluidTankItem(ItemStack.EMPTY);
+                    RequestResult request = aisle.controller().request(aisle.absoluteRackPos(OUTPUT), OBSIDIAN, 8);
+                    helper.assertTrue(request.isAccepted(), "eight obsidian: " + request);
+                    helper.assertValueEqual(request.producing(), 8, "all of them made");
+                    helper.assertValueEqual(fluidOrder(helper, aisle).resultAmount(), 2000, "2000 mB of lava first");
+                    ProductionOrder<ItemKey, RackPosition> root = pressOrder(helper, aisle);
+                    press.set(root.id());
+                    SupplyLine<ItemKey> line = CraneTankPlanGameTests.fluidLine(helper, root);
+                    helper.assertValueEqual(line.route(), FluidRoute.BUCKET, "no tank crane: a bucket line");
+                    helper.assertValueEqual(line.required(), 2, "of two buckets");
+                    aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    census.start();
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 2, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> fillIntake(helper, aisle, 2000, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(aisle.stationCount(ITEM_STATION, LAVA_BUCKET), 2L,
+                            "two buckets filled with the made lava reached the press");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "and the crane is done");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(CraneTankPlanGameTests.fluidLine(helper, order(helper, aisle,
+                            press.get())).route(), FluidRoute.BUCKET, "the line stayed a bucket line");
+                    helper.assertValueEqual(extract(aisle.handlerAt(aisle.rackPos(ITEM_STATION)), LAVA_BUCKET, 2), 2,
+                            "the machine took both buckets");
+                    census.item(LAVA_BUCKET, -2);
+                    census.fluid(LAVA, -2000);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, press.get()).state(),
+                        ProductionOrderState.WAITING_FOR_RESULT, "the press waits for its obsidian"))
+                .thenExecute(() -> {
+                    IItemHandler input = aisle.handlerAt(aisle.rackPos(INPUT));
+                    aisle.insertAll(input, new ItemStack(Items.BUCKET, 2));
+                    aisle.insertAll(input, OBSIDIAN.toStack(8));
+                    census.item(EMPTY_BUCKET, 2);
+                    census.item(OBSIDIAN, 8);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(order(helper, aisle, press.get()).state(), ProductionOrderState.COMPLETE,
+                            "the press order is complete");
+                    helper.assertValueEqual(aisle.stationCount(OUTPUT, OBSIDIAN), 8L, "the obsidian was delivered");
+                })
+                .thenSucceed();
+    }
+
     // --- helpers ------------------------------------------------------------------------------------------------------
+
+    /** 250 mB of lava make one obsidian, the press of the chain tests. */
+    private static void pressPattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
+        helper.assertTrue(station.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, OBSIDIAN, 1), "makes obsidian");
+        helper.assertValueEqual(station.editFluidCell(0, 0, LAVA_ID, 250),
+                WarehouseProductionBlockEntity.EditOutcome.CHANGED, "from 250 mB of lava");
+    }
+
+    /** The route a new lava line to the press would take now. */
+    private static void route(GameTestHelper helper, AisleFixture aisle, FluidRoute expected, String why) {
+        helper.assertValueEqual(aisle.controller().fluidRouteForTest(LAVA_ID, ITEM_STATION), expected, why);
+    }
+
+    /**
+     * Fails on any tick on which the crane fetches for the press (a fill trip, a pour, or anything bound for it) while
+     * the aisle's lava order is still open: a blocked parent is handed nothing.
+     */
+    private static void pressWaitsForItsLava(GameTestHelper helper, AisleFixture aisle) {
+        helper.onEachTick(() -> {
+            Optional<WarehouseControllerBlockEntity> controller = aisle.controllerIfPresent();
+            if (controller.isEmpty() || controller.get().productionOrders().stream()
+                    .noneMatch(order -> order.makesFluid() && order.isOpen()))
+                return;
+            aisle.dock().currentJob().filter(job -> job.type() == JobType.FILL || job.type() == JobType.POUR
+                    || job.target().equals(ITEM_STATION)).ifPresent(job -> helper.fail(
+                            "the press was served before its lava was made: " + job));
+        });
+    }
+
+    /** The press's own order: the aisle's only item order. */
+    private static ProductionOrder<ItemKey, RackPosition> pressOrder(GameTestHelper helper, AisleFixture aisle) {
+        List<ProductionOrder<ItemKey, RackPosition>> orders = aisle.controller().productionOrders().stream()
+                .filter(order -> !order.makesFluid()).toList();
+        helper.assertValueEqual(orders.size(), 1, "one press order");
+        helper.assertValueEqual(orders.getFirst().made(), Made.item(OBSIDIAN), "it makes obsidian");
+        return orders.getFirst();
+    }
+
+    /** The press's tank, through its top face, where a player's pump draws it. */
+    private static IFluidHandler pressTank(GameTestHelper helper, AisleFixture aisle) {
+        IFluidHandler top = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK,
+                aisle.absoluteRackPos(ITEM_STATION), Direction.UP);
+        if (top == null) {
+            helper.fail("the press has no tank on its top face");
+            throw new IllegalStateException("unreachable");
+        }
+        return top;
+    }
 
     /** The item census and the fluid census, asserted on every tick once {@link #start()} took them. */
     private static final class Census {
         private final GameTestHelper helper;
         private Map<ItemKey, Long> items;
         private Map<FluidKey, Long> fluid;
+        /** Filled containers counted as their empty one in the item half (a fill trip), the fluid half exact. */
+        private final Map<ItemKey, ItemKey> fills = new HashMap<>();
 
         private Census(GameTestHelper helper) {
             this.helper = helper;
@@ -833,10 +1058,32 @@ public final class FluidResultOrderGameTests {
                 ItemCensus.change(items, key, delta);
         }
 
+        /**
+         * Lets a fill trip turn {@code empty} into {@code filled}: the item half counts them as one key, and the fluid
+         * half, which counts the fluid inside the filled ones, keeps the fill honest.
+         */
+        Census fills(ItemKey empty, ItemKey filled) {
+            fills.put(filled, empty);
+            return this;
+        }
+
+        private Map<ItemKey, Long> merged(Map<ItemKey, Long> counts) {
+            if (fills.isEmpty())
+                return counts;
+            Map<ItemKey, Long> merged = new HashMap<>(counts);
+            fills.forEach((filled, empty) -> {
+                Long moved = merged.remove(filled);
+                if (moved != null && moved != 0L)
+                    merged.merge(empty, moved, Long::sum);
+            });
+            merged.values().removeIf(count -> count == 0L);
+            return merged;
+        }
+
         private void check() {
             Map<ItemKey, Long> actualItems = ItemCensus.take(helper);
             Map<FluidKey, Long> actualFluid = FluidCensus.take(helper, actualItems);
-            if (!actualItems.equals(items) || !actualFluid.equals(fluid))
+            if (!merged(actualItems).equals(merged(items)) || !actualFluid.equals(fluid))
                 helper.fail("conservation violated: items expected " + ItemCensus.describe(items) + " but found "
                         + ItemCensus.describe(actualItems) + "; fluid expected " + FluidCensus.describe(fluid)
                         + " but found " + FluidCensus.describe(actualFluid) + ", in millibuckets");

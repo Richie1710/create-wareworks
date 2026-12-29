@@ -167,6 +167,7 @@ import dev.wareworks.core.traffic.HomeAssignment;
 import dev.wareworks.core.warehouse.AisleMembership;
 import dev.wareworks.core.warehouse.AisleName;
 import dev.wareworks.core.warehouse.AisleNames;
+import dev.wareworks.core.warehouse.FluidRoute;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.core.warehouse.LocationRecord;
 import dev.wareworks.core.warehouse.MembershipChanges;
@@ -2753,6 +2754,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * GameTests only (issue #82): the route a new fluid line of {@code fluidId} to production station {@code station}
+     * would take if a plan were made now ({@link ControllerFluidSupply#route}).
+     */
+    public FluidRoute fluidRouteForTest(String fluidId, RackPosition station) {
+        return new ControllerFluidSupply(this, StockAccess.PLAYER).route(fluidId, station);
+    }
+
+    /**
      * Whether a <b>chain</b> started for the output station at {@code destination} is still running (M20, decision 3):
      * the "at most one open request at a time" rule of a continuous requesting port (M17), extended to plans.
      * <p>
@@ -5146,7 +5155,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * Server: whether a new fluid line of {@code fluid} to production station {@code station} goes by tank (issue #70,
      * ADR-093): a crane with a tank of this warehouse reaches the station and a bay holding the fluid. Whether that crane
-     * is turning, overloaded or busy decides when the line is served, never which route it takes.
+     * is turning, overloaded or busy decides when the line is served, never which route it takes. A fluid the bays do not
+     * hold yet but a pattern makes goes by tank too ({@link #tankCraneServesMade}, issue #82).
      */
     public boolean tankCraneServes(RackPosition station, FluidKey fluid) {
         Objects.requireNonNull(station, "station");
@@ -5156,6 +5166,24 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         List<RackPosition> bays = new ArrayList<>();
         for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
             bays.add(entry.location());
+        return !bays.isEmpty() && dispatch.tankCraneReaches(level, layout, station, bays);
+    }
+
+    /**
+     * Server: whether a tank crane could pour {@code fluid} into production station {@code station} once a pattern has
+     * made it (issue #82, ADR-096): a crane with a tank of this warehouse reaches the station and a bay the made fluid can
+     * land in ({@link #tankReturnBays}: one that holds it, or an empty one that accepts it, with room). With no fluid in
+     * stock {@link #tankCraneServes} is always false, so without this a line whose fluid is to be made would always go
+     * by bucket and need empties the tank does not.
+     */
+    public boolean tankCraneServesMade(RackPosition station, FluidKey fluid) {
+        Objects.requireNonNull(station, "station");
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || level.isClientSide || layout == null || !hasTankCrane())
+            return false;
+        List<RackPosition> bays = new ArrayList<>();
+        for (PlannerInput.TankBay<RackPosition> bay : tankReturnBays(fluid))
+            bays.add(bay.bay());
         return !bays.isEmpty() && dispatch.tankCraneReaches(level, layout, station, bays);
     }
 
