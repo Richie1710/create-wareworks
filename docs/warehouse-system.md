@@ -5745,8 +5745,9 @@ numbers by the container's capacity, rounding down (10 buckets ↔ 10 000 mB). F
 * **maximum:** caps what the **crane** stores into the bays. A bay at the cap takes no more, and the filled container is
   shelved as an item. Pipes are not held to it, because they are the player's own plumbing.
 * **reserve:** holds fluid back from redstone ports (`StockAccess.AUTOMATION`), and a player's fluid question names it.
-* **minimum:** counts toward the keeper's lamp, comparator and "below minimum" lines, and is **never** acted on: no
-  pattern makes fluid ("Only shown: nothing makes fluid").
+* **minimum:** counts toward the keeper's lamp, comparator and "below minimum" lines, and is **never** acted on: a
+  pattern can make a fluid on order since issue #82 (§3.13.4), but the keeper does not restock a fluid (issue #83),
+  so the minimum is only shown ("Only shown: fluid is not restocked").
 
 The controller keeps a fluid row in its saved copy at the row's own place, as an empty item rule that governs and
 shadows nothing, so every keeper's row positions (screen, lamp, goggles, resume) stay as they were. The fluid

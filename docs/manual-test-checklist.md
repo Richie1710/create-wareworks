@@ -4553,9 +4553,11 @@ you get tired of waiting, and put it back before judging check 160.
      stock and ask for 5 buckets. **Does the question say it serves 2 now and makes 3000 mB first, and after Yes do
      two filled buckets come at once and three more once the chocolate is made?** Ask with no empty bucket in stock and
      no pattern for buckets: **is it refused with a clear reason?**
-596. **A chain of bars.** With the chocolate bay empty and a press station (250 mB chocolate -> 1 Bar of Chocolate, tank
-     route), order 2 bars. **Does the producing line name the chain, is the chocolate made first, does the crane pour
-     500 mB into the press station's tank and do 2 bars arrive, with 500 mB left in the bay?**
+596. **A chain of bars.** With the chocolate bay empty, the chocolate pattern at 1000 mB per run (set by click as in
+     589, not JEI's 250 mB) and a press station (250 mB chocolate -> 1 Bar of Chocolate, tank route), order 2 bars.
+     **Does the producing line name the chain, is the chocolate made first, does the crane pour 500 mB into the press
+     station's tank and do 2 bars arrive, with 500 mB left in the bay?** (With 250 mB per run, two runs make exactly
+     500 mB and the bay ends at 0 mB.)
 597. **Goggles.** Look at the chocolate station with goggles while an order runs and while nothing reaches an intake
      (remove the pump). **Do they show "Making Chocolate: x of y" and then the hint "The made fluid must reach a Fluid
      Intake: spout into an Item Drain, pump it into the intake"?** At the intake while it holds awaited chocolate:

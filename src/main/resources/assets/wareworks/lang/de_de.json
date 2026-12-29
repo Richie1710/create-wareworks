@@ -710,7 +710,7 @@
   "wareworks.gui.keeper.unit_to_items": "Klicken, um die Behälter als Gegenstände zu zählen",
   "wareworks.gui.keeper.unit_to_fluid": "Klicken, um die Flüssigkeit in den Flüssigkeitsplätzen zu zählen",
   "wareworks.gui.keeper.fluid_pipes": "Rohre an der Rückseite eines Flüssigkeitsplatzes halten sich nicht daran",
-  "wareworks.gui.keeper.fluid_minimum_shown": "Nur angezeigt: nichts stellt Flüssigkeit her",
+  "wareworks.gui.keeper.fluid_minimum_shown": "Nur angezeigt: Flüssigkeit wird nicht nachgefüllt",
   "wareworks.gui.keeper.fluid_number_hint": "Scrollen ändert um einen Eimer, Umschalt um 16, Rechtsklick schaltet ihn aus",
   "wareworks.gui.keeper.fluid_amount": "%1$s Eimer (%2$s mB)",
   "wareworks.gui.keeper.rules": "Regeln",

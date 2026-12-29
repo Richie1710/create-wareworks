@@ -42,4 +42,32 @@ class KeeperRestockTextWidthTest {
         if (!wrong.isEmpty())
             fail(String.join("\n", wrong));
     }
+
+    /**
+     * The fluid minimum's tooltip line must not say that nothing makes fluid: since issue #82 a pattern can make a
+     * fluid on order, and the minimum is only shown because the keeper does not restock a fluid (issue #83).
+     */
+    @Test
+    void theFluidMinimumLineDoesNotSayNothingMakesFluid() throws IOException {
+        String key = "wareworks.gui.keeper.fluid_minimum_shown";
+        Map<Character, Integer> advances = ItemTooltipLengthTest.advances();
+        List<String> stale = List.of("nothing makes", "nichts stellt", "nada fabrica");
+        List<String> wrong = new ArrayList<>();
+        for (Path language : LANGUAGES) {
+            String text = ItemTooltipLengthTest.strings(language).get(key);
+            if (text == null) {
+                wrong.add(language.getFileName() + ": no text for " + key);
+                continue;
+            }
+            for (String claim : stale)
+                if (text.contains(claim))
+                    wrong.add(language.getFileName() + ": '" + text + "' still says '" + claim + "'");
+            int width = ItemTooltipLengthTest.width(text, advances);
+            if (width > TOOLTIP_ROOM)
+                wrong.add(String.format("%s: '%s' is %d px, the room is %d px", language.getFileName(), text, width,
+                        TOOLTIP_ROOM));
+        }
+        if (!wrong.isEmpty())
+            fail(String.join("\n", wrong));
+    }
 }
