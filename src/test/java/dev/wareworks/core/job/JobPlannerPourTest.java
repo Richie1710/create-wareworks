@@ -371,4 +371,54 @@ class JobPlannerPourTest {
                 () -> new PlannerInput.SupplyNeed<>(id(3), WATER_BUCKET, 1, OUTPUT, true, FluidRoute.BUCKET, true),
                 "a fluid output is served on the tank route only");
     }
+
+    // --- filling station portions (ADR-095) ----------------------------------------------------------------------------
+
+    private static PlannerInput.SupplyNeed<String, RackPosition> portionNeed(int millibuckets, int portion) {
+        return PlannerInput.SupplyNeed.forFluidOutput(id(9), WATER_BUCKET, millibuckets, OUTPUT, portion);
+    }
+
+    @Test
+    void aPortionedTripIsAWholeMultiple() {
+        stationRoom = 4000;
+        bays.add(new PlannerInput.TankBay<>(BAY, 2500));
+        assertEquals(2000, plan(portionNeed(4000, 1000)).job().orElseThrow().job().plannedAmount(),
+                "2500 mB in the bay fill two buckets, not two and a half");
+    }
+
+    @Test
+    void aBottlePortionRoundsTheBayDown() {
+        stationRoom = 1000;
+        bays.add(new PlannerInput.TankBay<>(BAY, 600));
+        assertEquals(500, plan(portionNeed(1000, 250)).job().orElseThrow().job().plannedAmount(),
+                "600 mB fill two bottles of 250");
+    }
+
+    @Test
+    void aBayBelowOnePortionIsNoSource() {
+        stationRoom = 4000;
+        bays.add(new PlannerInput.TankBay<>(BAY, 500));
+        bays.add(new PlannerInput.TankBay<>(NEAR_BAY, 500));
+        PlanResult<String, RackPosition> result = plan(portionNeed(1000, 1000));
+        assertFalse(result.job().isPresent(), "no bay holds a whole bucket");
+        assertTrue(result.reasons().contains(NoJobReason.NOT_IN_STOCK), result.reasons().toString());
+    }
+
+    @Test
+    void lessThanOnePortionOpenIsNoWork() {
+        stationRoom = 4000;
+        bays.add(new PlannerInput.TankBay<>(BAY, 8000));
+        inFlight.put(id(9), 1000L);
+        PlanResult<String, RackPosition> result = plan(portionNeed(1500, 1000));
+        assertFalse(result.job().isPresent(), "500 mB open is less than a bucket");
+    }
+
+    @Test
+    void onlyAFluidOutputNeedComesInPortions() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new PlannerInput.SupplyNeed<>(id(3), WATER_BUCKET, 1000, STATION, true, FluidRoute.TANK, false,
+                        1000));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> portionNeed(1000, 0));
+        assertEquals(1, tankLine(1, 1000).portionMb());
+    }
 }

@@ -314,13 +314,15 @@ public final class WareworksBlocks {
      * Fluid filling station (ADR-095): fills a player's own containers with fluid a tank crane brings. Horizontal
      * blockstate over the hand-made {@code models/block/fluid_filling_station/block.json} (aisle opening facing north,
      * an open chamber with a nozzle on the back). Copper like the fluid output, declared right after it so it follows it
-     * in the creative tab. Does not conduct redstone, like the other stations. Protected from contraptions; drops itself.
+     * in the creative tab. Does not conduct redstone, like the other stations, and does not occlude: the chamber is open,
+     * so its inner faces and what stands on the grate are lit from the block's own position. Protected from contraptions;
+     * drops itself.
      */
     public static final BlockEntry<FluidFillingStationBlock> FLUID_FILLING_STATION =
             REGISTRATE.block("fluid_filling_station", FluidFillingStationBlock::new)
                     .initialProperties(SharedProperties::copperMetal)
                     .properties(p -> p.mapColor(MapColor.COLOR_ORANGE).sound(SoundType.COPPER)
-                            .isRedstoneConductor((state, level, pos) -> false))
+                            .noOcclusion().isRedstoneConductor((state, level, pos) -> false))
                     .transform(TagGen.pickaxeOnly())
                     .transform(WareworksTags.relocationProtected())
                     .blockstate(BlockStateGen.horizontalBlockProvider(true))

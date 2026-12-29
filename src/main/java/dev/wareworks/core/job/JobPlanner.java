@@ -356,7 +356,8 @@ public final class JobPlanner<K, L> {
             // here, so a tank line whose whole remainder is on its way is no work rather than work without a reason.
             if (supply.poured())
                 need -= Math.max(0L, input.tankSupply().inFlight(supply.id()));
-            if (need <= 0)
+            // Less than one portion left (ADR-095) is no trip: a filling station would refuse it.
+            if (need <= 0 || need < supply.portionMb())
                 continue;
             work = true;
             Optional<PlannedJob<K, L>> job = planSupply(input, supply, (int) need, budget, reasons);
@@ -768,7 +769,8 @@ public final class JobPlanner<K, L> {
      * priority (lowest first, issue #47), then by crane → bay → station ({@link TravelTimeModel#add}), then by index
      * order; none is {@link NoJobReason#NOT_IN_STOCK}.</li>
      * <li>The trip is {@link TankTrip#size} of the station's room, the line's open remainder and the best bay's fluid,
-     * and at most the serving tank's room for the fluid.</li>
+     * and at most the serving tank's room for the fluid, rounded down to whole {@link PlannerInput.SupplyNeed#portionMb
+     * portions}; a bay holding less than one portion is no source.</li>
      * </ol>
      * No live call is made: the content layer's answers are already net of every reservation, and the real pump at the
      * bay and the real pour at the station stay authoritative.
@@ -801,7 +803,7 @@ public final class JobPlanner<K, L> {
         int order = 0;
         for (PlannerInput.TankBay<L> bay : tanks.bays(supply.key())) {
             int rank = order++;
-            if (bay.millibuckets() <= 0 || !input.available().test(bay.bay()))
+            if (bay.millibuckets() < supply.portionMb() || !input.available().test(bay.bay()))
                 continue;
             RackPosition bayPos = position(bay.bay());
             long travel = TravelTimeModel.add(
@@ -820,6 +822,8 @@ public final class JobPlanner<K, L> {
                 .thenComparingInt(TankCandidate::order));
         TankCandidate<L> best = candidates.get(0);
         int size = (int) Math.min(TankTrip.size(room, open, best.bay().millibuckets()), tankRoom);
+        // Whole portions only (ADR-095): a filling station fills whole containers and refuses a smaller remainder.
+        size -= size % supply.portionMb();
         if (size < 1) {
             reasons.add(NoJobReason.NOT_IN_STOCK);
             return Optional.empty();

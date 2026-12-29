@@ -4794,10 +4794,13 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             // A released need yields only to the outputs ranked before it; a refill yields to every output.
             long laterOwed = pending > 0 ? owedByLaterOutputs(output.fluid(), demand, pours, outputs) : 0L;
             long remaining = Math.min(wanted, fluidAvailableToLine(output.fluid(), demand, fills, pours, laterOwed));
+            // A filling station takes whole containers only (ADR-095): less than one is no need at all.
+            int portion = Math.max(1, station.portionMb());
+            remaining -= remaining % portion;
             if (remaining < 1)
                 continue;
             PlannerInput.SupplyNeed<ItemKey, RackPosition> need = PlannerInput.SupplyNeed.forFluidOutput(demand,
-                    output.key(), (int) Math.min(Integer.MAX_VALUE, remaining), output.rack());
+                    output.key(), (int) Math.min(Integer.MAX_VALUE, remaining), output.rack(), portion);
             (pending > 0 ? released : refills).add(need);
         }
         if (refills.isEmpty())
@@ -4817,7 +4820,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return false;
         PourLedger<ItemKey, FluidKey, RackPosition> pours = pourLedger();
         for (PlannerInput.SupplyNeed<ItemKey, RackPosition> need : needs) {
-            if (need.remaining() - pours.inFlight(need.id()) < 1)
+            if (need.remaining() - pours.inFlight(need.id()) < need.portionMb())
                 continue;
             Optional<FluidOutputDemandAt> output = fluidOutputDemandAt(need.station());
             if (output.isPresent() && fluidOutputRoom(need.station(), output.get().fluid(), pours) >= 1)
@@ -4899,7 +4902,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return Optional.of(NoJobReason.NO_TANK_CRANE);
         long available = fluidAvailableToLine(output.fluid(), demand, fillLedger(), pours,
                 owedByLaterOutputs(output.fluid(), demand, pours, loadedFluidOutputs()));
-        if (Math.min(pending, available) - inFlight < 1)
+        // Less than one container's need for a filling station (ADR-095) is as good as nothing.
+        if (Math.min(pending, available) - inFlight < Math.max(1, output.output().portionMb()))
             return Optional.of(NoJobReason.NOT_IN_STOCK);
         if (output.output().pourRoomMb() - pours.inboundAt(rack, output.fluid()) < 1)
             return Optional.of(NoJobReason.OUTPUT_FULL);

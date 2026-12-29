@@ -151,6 +151,27 @@ public final class FluidFillingStationGameTests {
     }
 
     /**
+     * With no fluid selected a container goes in if it can be filled at all and needs at most one crane tank (of
+     * water); stone does not, and nothing is owed until a fluid is selected.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void noSelectionTakesContainersWithinOneTank(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        IItemHandler view = viewAt(helper, Direction.UP);
+        helper.assertValueEqual(station.selectedFluid(), Optional.empty(), "nothing selected");
+        helper.assertValueEqual(view.insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.STONE),
+                false).getCount(), 1, "stone is no container");
+        helper.assertTrue(view.insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.BUCKET, 2), false)
+                .isEmpty(), "buckets go in");
+        helper.assertValueEqual(station.pendingMb(), 0, "nothing owed without a selection");
+        helper.assertValueEqual(station.portionMb(), 1, "and no portion");
+        helper.assertTrue(station.select(Optional.of(WATER)), "water is selected");
+        helper.assertValueEqual(station.pendingMb(), 2000, "two buckets owed");
+        helper.assertValueEqual(station.portionMb(), 1000, "a bucket at a time");
+        helper.succeed();
+    }
+
+    /**
      * The output slot decides what is owed: another item in it owes nothing (and a crane's delivery is refused), room
      * for one water bucket owes one bucket, a full slot owes nothing, an empty one a whole tank.
      */
@@ -343,6 +364,71 @@ public final class FluidFillingStationGameTests {
                     helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets()
                             + bayAt(helper, aisle, BAY_2).millibuckets(), 0, "both bays are empty");
                     helper.assertValueEqual(station(aisle).pendingMb(), 0, "nothing owed");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * 500 mB of water for one bucket: less than one container is no need, so no trip is planned (a trip of 500 would be
+     * refused at the station and poured back, again and again); the station waits with {@code NOT_IN_STOCK}.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void lessThanOneContainerMakesNoTrip(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 500))
+                .thenWaitUntil(() -> indexed(helper, aisle, 500))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().outputWaitReason(STATION),
+                        Optional.of(NoJobReason.NOT_IN_STOCK), "the station waits for stock"))
+                .thenExecuteAfter(200, () -> {
+                    helper.assertValueEqual(delivers.count(), 0, "no trip: " + delivers.all());
+                    helper.assertTrue(aisle.controller().fluidOutputNeeds().isEmpty(), "no need is planned");
+                    helper.assertFalse(aisle.controller().hasFluidOutputWork(), "and no work kept awake");
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 500, "the bay is untouched");
+                    helper.assertValueEqual(station(aisle).slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT)
+                            .getCount(), 1, "the bucket still waits");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * 2500 mB of water for four buckets: one trip of 2000 fills two, the 500 left are no trip, and nothing is rerouted
+     * back into the bay.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void partialStockFillsWholeContainersOnly(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 2500))
+                .thenWaitUntil(() -> indexed(helper, aisle, 2500))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET, 4), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> filled(helper, aisle, Items.WATER_BUCKET, 2))
+                .thenExecuteAfter(200, () -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one trip: " + delivers.all());
+                    helper.assertValueEqual(delivers.all().getFirst().plannedAmount(), 2000, "of 2000 mB");
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 500, "500 stay in the bay");
+                    helper.assertValueEqual(station(aisle).slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT)
+                            .getCount(), 2, "two water buckets");
+                    helper.assertValueEqual(station(aisle).slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT)
+                            .getCount(), 2, "two buckets wait");
+                    helper.assertValueEqual(aisle.controller().outputWaitReason(STATION),
+                            Optional.of(NoJobReason.NOT_IN_STOCK), "for stock");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");
                 })
                 .thenSucceed();
     }

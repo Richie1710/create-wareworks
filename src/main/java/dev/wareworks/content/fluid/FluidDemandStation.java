@@ -36,6 +36,14 @@ public interface FluidDemandStation extends CraneFluidPort {
         return 0;
     }
 
+    /**
+     * The smallest amount the block takes from one trip, and every trip must be a multiple of it: a filling station's
+     * container need, since it fills whole containers only. 1 for a block that takes any amount.
+     */
+    default int portionMb() {
+        return 1;
+    }
+
     /** What a pour of the demand fluid may bring now. */
     int pourRoomMb();
 

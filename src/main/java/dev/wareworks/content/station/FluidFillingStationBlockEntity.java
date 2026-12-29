@@ -33,6 +33,7 @@ import net.minecraft.world.Containers;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -226,14 +227,17 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
 
     /**
      * Whether {@code stack} may go into the input slot: with a fluid selected, a container that needs more than 0 and
-     * at most one crane tank of it and comes out filled with it; with none selected, any container with room.
+     * at most one crane tank of it and comes out filled with it; with none selected, any container with room that does
+     * not need more than one crane tank of water (a container that takes no water is not measured), so a container no
+     * trip could ever fill does not block the insert-only input slot.
      */
     public boolean acceptsContainer(ItemStack stack) {
         if (stack.isEmpty())
             return false;
         ItemStack one = stack.copyWithCount(1);
         if (selected.isEmpty())
-            return GenericItemFilling.canItemBeFilled(level, one);
+            return GenericItemFilling.canItemBeFilled(level, one)
+                    && needOf(one, FluidKey.of(Fluids.WATER)) <= FillingQueue.MAX_NEED_MB;
         int need = needOf(one, selected.get());
         return need > 0 && need <= FillingQueue.MAX_NEED_MB && !filledOf(one, selected.get(), need).isEmpty();
     }
@@ -315,6 +319,15 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     @Override
     public int pendingMb() {
         return queue.demandMb();
+    }
+
+    /**
+     * One container's need: the station fills whole containers only, so a trip smaller than this, or not a multiple of
+     * it, would be refused at the station. 1 while nothing is fillable (and nothing is owed).
+     */
+    @Override
+    public int portionMb() {
+        return queue.fillableContainer() ? queue.needMb() : 1;
     }
 
     /** A pour may bring exactly what the station owes. */
