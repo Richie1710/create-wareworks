@@ -97,7 +97,8 @@ public record ProductionPlan<K, L>(List<PlanNode<K, L>> nodes, int depth, long i
      * the lines checked (ADR-082): each ingredient is paid exactly ({@code count × runs}, an exact key by its own line,
      * a choice by the lines that name it), each choice line is a whole number of runs, at most
      * {@value ChoiceAllocator#MAX_KEYS_PER_CHOICE} keys pay one choice, a step holds at most
-     * {@link ProductionOrder#MAX_LINES} lines, and a step feeds a parent line of its own result.
+     * {@link ProductionOrder#MAX_LINES} lines, and a step feeds a parent line of its own result ({@link PlanNode#feeds}:
+     * an item step an item line of its key, a fluid step a fluid line of its fluid, issue #82).
      */
     private static <K, L> List<PlanNode<K, L>> withResolvedLines(List<PlanNode<K, L>> nodes) {
         List<PlanNode<K, L>> resolved = new ArrayList<>(nodes.size());
@@ -111,7 +112,7 @@ public record ProductionPlan<K, L>(List<PlanNode<K, L>> nodes, int depth, long i
             int line = node.parentLine();
             if (line == PlanNode.PARENT_LINE_BY_KEY) {
                 for (int i = 0; i < parentLines.size(); i++) {
-                    if (parentLines.get(i).key().equals(node.result())) {
+                    if (node.feeds(parentLines.get(i))) {
                         line = i;
                         break;
                     }
@@ -120,7 +121,7 @@ public record ProductionPlan<K, L>(List<PlanNode<K, L>> nodes, int depth, long i
                     throw new IllegalArgumentException("node " + node.index() + " makes nothing its parent needs");
                 node = node.withParentLine(line);
             }
-            if (line >= parentLines.size() || !parentLines.get(line).key().equals(node.result()))
+            if (line >= parentLines.size() || !node.feeds(parentLines.get(line)))
                 throw new IllegalArgumentException("node " + node.index() + " does not feed a line of its result");
             resolved.add(node);
         }
@@ -185,9 +186,18 @@ public record ProductionPlan<K, L>(List<PlanNode<K, L>> nodes, int depth, long i
         return nodes.get(nodes.size() - 1);
     }
 
-    /** The item that was ordered. */
+    /**
+     * The item that was ordered.
+     *
+     * @throws IllegalStateException for a plan whose root makes a fluid (issue #82): use {@link #made()}
+     */
     public K result() {
         return root().result();
+    }
+
+    /** What was ordered, an item or a fluid (issue #82). */
+    public Made<K> made() {
+        return root().made();
     }
 
     /** Whether this is a plain single-level order: one step, nothing waiting for anything. */

@@ -42,9 +42,12 @@ import dev.wareworks.content.crane.head.InventoryGrabber;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.fluid.FluidResults;
+import dev.wareworks.content.fluid.TankJobs;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.packagemode.PackageRuleKeys;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
 import dev.wareworks.content.station.HomePointStatus;
 import dev.wareworks.content.station.PackageHandover;
 import dev.wareworks.content.selector.RecipeSlip;
@@ -107,6 +110,7 @@ import dev.wareworks.core.production.CrafterPatternCheck;
 import dev.wareworks.core.production.FetchPreview;
 import dev.wareworks.core.production.FluidSupply;
 import dev.wareworks.core.production.IngredientChoices;
+import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.NodeLine;
 import dev.wareworks.core.production.PlanBudget;
 import dev.wareworks.core.production.PlanLimits;
@@ -163,6 +167,7 @@ import dev.wareworks.core.traffic.HomeAssignment;
 import dev.wareworks.core.warehouse.AisleMembership;
 import dev.wareworks.core.warehouse.AisleName;
 import dev.wareworks.core.warehouse.AisleNames;
+import dev.wareworks.core.warehouse.FluidRoute;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.core.warehouse.LocationRecord;
 import dev.wareworks.core.warehouse.MembershipChanges;
@@ -187,6 +192,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -397,6 +403,13 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * ({@link StockRulePause}).
      */
     private final Map<ItemKey, StockRulePause> stockPauses = new LinkedHashMap<>();
+    /**
+     * The <b>safety stop of the fluids</b> this aisle makes (issue #82, ADR-096 P4), keyed by the fluid's registry id
+     * and never by its filled bucket: an item stop of the bucket would also stop an item pattern whose result is that
+     * filled bucket. Armed and lifted like {@link #stockPauses} (a lost batch, a player at the station) and saved with
+     * it ({@code FluidPauses}, only while one exists).
+     */
+    private final Map<String, StockRulePause> fluidPauses = new LinkedHashMap<>();
     /**
      * The production stations of this aisle whose own block is currently showing the safety stop
      * ({@code WarehouseProductionBlock#STOPPED}, M20), by world position. Derived and never saved.
@@ -1996,8 +2009,24 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     public Set<ItemKey> producibleKeys() {
         Set<ItemKey> keys = new LinkedHashSet<>();
         for (AislePattern candidate : aislePatterns())
-            keys.add(candidate.pattern().result().key());
+            candidate.pattern().itemResult().ifPresent(result -> keys.add(result.key())); // a fluid is no key (#82)
         return keys;
+    }
+
+    /**
+     * The fluids this aisle can make (issue #82, ADR-096): the fluid results of its production patterns, whether or not
+     * the ingredients are in stock, less the fluids the safety stop holds. A terminal keeps a cell for them even at
+     * 0 mB and offers to make what the bays lack ({@link #requestFill}). A fluid this installation does not know is left
+     * out.
+     */
+    public Set<FluidKey> producibleFluids() {
+        Set<FluidKey> fluids = new LinkedHashSet<>();
+        for (AislePattern candidate : aislePatterns()) {
+            candidate.pattern().fluidResult().filter(cell -> !fluidPauses.containsKey(cell.fluid()))
+                    .flatMap(cell -> PatternFluids.resolve(cell.fluid()))
+                    .ifPresent(fluid -> fluids.add(FluidKey.of(fluid)));
+        }
+        return fluids;
     }
 
     /**
@@ -2105,6 +2134,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         IngredientChoices<ItemKey> choices = full ? IngredientChoices.none() : ingredientChoices(patterns, available);
         FluidSupply<ItemKey> fluids = full ? FluidSupply.none() : fluidSupplyFor(patterns, StockAccess.PLAYER);
         for (AislePattern candidate : patterns) {
+            // A pattern that makes a fluid has no item amount; the terminal's fluid rows answer it (issue #82).
+            if (candidate.pattern().makesFluid())
+                continue;
             long amount = full ? 0L
                     : ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids,
                             fluidRoutesAt(fluids, candidate.station()));
@@ -2304,9 +2336,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * using the same fluid for another result does not. An edit that names the fluid again clears the mark. Bucket lines
      * and item lines keep the rule they always had: an edited pattern does not end their order.
      *
-     * @param fluidsByResult the fluid ids the station's complete patterns name after the edit, by the pattern's result
+     * @param fluidsByResult the fluid ids the station's complete patterns name after the edit, by what the pattern makes
      */
-    public void onProductionPatternsEdited(BlockPos station, Map<ItemKey, Set<String>> fluidsByResult) {
+    public void onProductionPatternsEdited(BlockPos station, Map<Made<ItemKey>, Set<String>> fluidsByResult) {
         Objects.requireNonNull(station, "station");
         Objects.requireNonNull(fluidsByResult, "fluidsByResult");
         if (level == null || level.isClientSide || layout == null)
@@ -2324,10 +2356,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * The open orders at {@code rack} with an unfinished tank line whose fluid no complete pattern with the order's
      * result names in {@code fluidsByResult}.
      */
-    private List<UUID> ordersWithoutTheirFluid(RackPosition rack, Map<ItemKey, Set<String>> fluidsByResult) {
+    private List<UUID> ordersWithoutTheirFluid(RackPosition rack, Map<Made<ItemKey>, Set<String>> fluidsByResult) {
         List<UUID> orphaned = new ArrayList<>();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.ordersFor(rack)) {
-            Set<String> fluidsInUse = fluidsByResult.getOrDefault(order.result(), Set.of());
+            // Keyed by what the order makes (issue #82, ADR-096), like the patterns: a fluid order and an item order
+            // for the fluid's bucket are different results.
+            Set<String> fluidsInUse = fluidsByResult.getOrDefault(order.made(), Set.of());
             if (order.isOpen() && order.lines().stream().anyMatch(line -> line.isTank() && !line.isComplete()
                     && line.fluid().filter(fluid -> !fluidsInUse.contains(fluid)).isPresent()))
                 orphaned.add(order.id());
@@ -2435,12 +2469,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * What this aisle can deliver of fluid to a plan over {@code patterns} (issue #55, ADR-089): the controller's
-     * {@link ControllerFluidSupply} when any of the patterns has a fluid cell, and {@link FluidSupply#none()} otherwise,
-     * so an aisle without fluid patterns pays nothing for the question.
+     * {@link ControllerFluidSupply} when any of the patterns has a fluid cell or makes a fluid (issue #82), and
+     * {@link FluidSupply#none()} otherwise, so an aisle without fluid patterns pays nothing for the question.
      */
     private FluidSupply<ItemKey> fluidSupplyFor(List<AislePattern> patterns, StockAccess access) {
         for (AislePattern candidate : patterns) {
-            if (candidate.pattern().hasFluids())
+            if (candidate.pattern().hasFluids() || candidate.pattern().makesFluid())
                 return new ControllerFluidSupply(this, access);
         }
         return FluidSupply.none();
@@ -2487,6 +2521,42 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (level == null || layout == null || amount < 1L || input.patterns().isEmpty())
             return Optional.empty();
         return Optional.of(ProductionPlanner.plan(input, key, amount));
+    }
+
+    /**
+     * The chain that would make {@code mb} millibuckets of {@code fluid} for one click (issue #82, ADR-096), or the
+     * refusal in the way: the fluid sibling of {@link #planProduction}; empty when nothing is to be produced at all.
+     */
+    private Optional<ProductionPlanResult<ItemKey, RackPosition>> planFluidProduction(
+            ProductionPlanInput<ItemKey, RackPosition> input, FluidKey fluid, long mb) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || layout == null || mb < 1L || input.patterns().isEmpty())
+            return Optional.empty();
+        return Optional.of(ProductionPlanner.planFluid(input, PatternFluids.idOf(fluid.getFluid()), mb));
+    }
+
+    /**
+     * Server: makes {@code millibuckets} of {@code fluid} at this aisle's own machines (issue #82, ADR-096): the chain is
+     * planned from one snapshot for {@code access} ({@link #planFluidProduction}) and started with no request behind it
+     * ({@code startProductionPlan(plan, null)}), so the made fluid lands in a bay as stock. The terminal's fluid make
+     * offer and the tests call it.
+     *
+     * @return the millibuckets the chain's root promises, at most {@code millibuckets}; 0 when nothing was started (a
+     *         refusal, package mode, no aisle)
+     */
+    public long makeFluid(FluidKey fluid, long millibuckets, StockAccess access) {
+        Objects.requireNonNull(fluid, "fluid");
+        Objects.requireNonNull(access, "access");
+        if (level == null || level.isClientSide || layout == null || millibuckets < 1L || PackageModeGate.enabled())
+            return 0L;
+        List<AislePattern> patterns = aislePatterns();
+        ToLongFunction<ItemKey> ingredients = StockAvailability.of(stockRules(), access, availabilityLookup());
+        ProductionPlanInput<ItemKey, RackPosition> input = productionPlanInput(patterns, ingredients, access);
+        ProductionPlan<ItemKey, RackPosition> plan = planFluidProduction(input, fluid, millibuckets)
+                .flatMap(ProductionPlanResult::plan).orElse(null);
+        if (plan == null)
+            return 0L;
+        return Math.min(millibuckets, startProductionPlan(plan, null));
     }
 
     /**
@@ -2590,6 +2660,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     private ProductionOrder<ItemKey, RackPosition> selectorBound(ProductionOrder<ItemKey, RackPosition> order,
             int runs) {
+        // A fluid order is never selector-bound (issue #82, ADR-096 P1a); the station is not even read for it.
+        if (order.makesFluid())
+            return order;
         Optional<WarehouseProductionBlockEntity> station = productionStationAt(order.station());
         if (station.isEmpty() || !station.get().selectorMode().selects())
             return order;
@@ -2617,9 +2690,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             // Every order is built from the node's concrete lines (ADR-082): a filter cell became the keys the plan chose,
             // and the order never refers back to its pattern.
             if (node.isRoot()) {
+                // A fluid root (issue #82) keeps no stock baseline: it is completed by collected fluid only.
+                long resultStock = plan.made().itemKey().map(stock::count).orElse(0L);
                 order = ProductionOrder.start(UUID.randomUUID(), node.station(), node.pattern(), node.runs(),
-                        node.lines(), UUID::randomUUID, now, timeout, stock.count(plan.result()), backingRequest,
-                        promised);
+                        node.lines(), UUID::randomUUID, now, timeout, resultStock, backingRequest, promised);
             } else {
                 ProductionOrder<ItemKey, RackPosition> parent = byNode.get(node.parent());
                 Optional<UUID> line = parent == null || node.parentLine() < 0
@@ -2629,7 +2703,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                     // Unreachable: a node names a line of its parent by construction (ProductionPlan checks it).
                     // Creating nothing is the only safe answer, because a step without a parent line is not a step.
                     Wareworks.LOGGER.warn("Production plan for {} at {} dropped: step {} has no line to feed",
-                            plan.result(), worldPosition, index);
+                            plan.made(), worldPosition, index);
                     return 0;
                 }
                 order = ProductionOrder.step(UUID.randomUUID(), node.station(), node.pattern(), node.runs(),
@@ -2678,6 +2752,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /** GameTests only (issue #55): the fluid supply a click of a player plans with. */
     public FluidSupply<ItemKey> fluidSupplyForTest() {
         return new ControllerFluidSupply(this, StockAccess.PLAYER);
+    }
+
+    /**
+     * GameTests only (issue #82): the route a new fluid line of {@code fluidId} to production station {@code station}
+     * would take if a plan were made now ({@link ControllerFluidSupply#route}).
+     */
+    public FluidRoute fluidRouteForTest(String fluidId, RackPosition station) {
+        return new ControllerFluidSupply(this, StockAccess.PLAYER).route(fluidId, station);
     }
 
     /**
@@ -2778,10 +2860,13 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
             // Why it waits at its Recipe Selector station (ADR-085), and the item the wait text names.
             SelectorWait selectorWait = waiting ? SelectorWait.NONE : waitsForSelector(order);
-            views.add(new ProductionScreenState.OrderView(order.id(), order.state(), order.result(),
+            // A fluid order (issue #82) carries its fluid; its fluid's bucket only names it where a key is needed.
+            ItemKey shown = order.itemResult().or(() -> order.resultFluid().flatMap(FluidResults::bucketOf))
+                    .orElseGet(() -> ItemKey.of(Items.BUCKET));
+            views.add(new ProductionScreenState.OrderView(order.id(), order.state(), shown,
                     order.resultAmount(), order.produced(), order.outstandingIngredients(),
                     order.ingredientsAtMachine(), plan, depth, stationAddress(order.station()), waiting, uses,
-                    usesMore, selectorWait, selectorWaitItem(order, selectorWait)));
+                    usesMore, selectorWait, selectorWaitItem(order, selectorWait), order.resultFluid()));
         }
         return List.copyOf(views);
     }
@@ -3292,10 +3377,18 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * The orders whose deadline does not run this pass for a reason the warehouse planned: the Recipe Selector stations'
-     * queued and held orders (ADR-085, design §9) and the tank lines' planned waits ({@link #tankWaits()}, issue #70).
+     * queued and held orders (ADR-085, design §9), the tank lines' planned waits ({@link #tankWaits()}, issue #70) and
+     * the fluid orders whose made fluid is held back at an intake ({@link #fluidResultWaits()}, issue #82).
      */
     private Set<UUID> plannedWaits(boolean selecting) {
         Set<UUID> tanks = tankWaits();
+        // A fluid order whose made fluid waits at an intake for room or a tank crane (issue #82, ADR-096 P6).
+        Set<UUID> fluids = fluidResultWaits();
+        if (!fluids.isEmpty()) {
+            Set<UUID> union = new HashSet<>(tanks);
+            union.addAll(fluids);
+            tanks = union;
+        }
         if (!selecting)
             return tanks;
         Set<UUID> paused = selectors.paused();
@@ -3365,8 +3458,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
         }
         Set<ItemKey> results = new HashSet<>();
+        // Item orders only: a fluid order never counts a stock level (ProductionOrder#countsStockLevels, issue #82).
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open())
-            results.add(order.result());
+            order.itemResult().ifPresent(results::add);
         for (ItemKey result : results) {
             // Items the warehouse really stored out of one of its inputs since the last observation are already
             // counted (onCraneDelivered) and are in this level too: crediting them a second time would complete an
@@ -3414,12 +3508,37 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * Server: {@code delivered} millibuckets of the fluid {@code job} collected out of a Fluid Intake landed in a bay
+     * (issue #82, ADR-096): credited once to the open orders that make that fluid, ranked like item arrivals
+     * ({@link ProductionOrders#observeStoredFluid}). A fluid with data components is no pattern's result and credits
+     * nothing. A completed order ends like one completed by items.
+     */
+    private void onFluidResultStored(TransportJob<ItemKey, RackPosition> job, int delivered) {
+        if (level == null || productionOrders.isEmpty())
+            return;
+        Optional<FluidKey> fluid = TankJobs.fluidOf(job)
+                .filter(key -> key.equals(FluidKey.of(key.getFluid())));
+        if (fluid.isEmpty())
+            return;
+        ProductionOrders.Observation<ItemKey, RackPosition> observed = productionOrders.observeStoredFluid(
+                PatternFluids.idOf(fluid.get().getFluid()), delivered, level.getGameTime(),
+                productionTimeoutTicks());
+        if (observed.isEmpty())
+            return;
+        for (ProductionOrder<ItemKey, RackPosition> order : observed.changed()) {
+            if (order.state() == ProductionOrderState.COMPLETE)
+                onProductionOrderFinished(order);
+        }
+        setChanged();
+    }
+
+    /**
      * Server: {@code delivered} items of {@code key} were stored that are <b>nobody's product</b>, a returned empty
      * container (ADR-089): the stock-level channel must not count their rise either, or an open order for that item
      * would complete without its machine. Only noted while such an order is open; the next observation uses it up.
      */
     private void discountStockRise(ItemKey key, int delivered) {
-        if (productionOrders.open().stream().anyMatch(order -> order.result().equals(key)))
+        if (productionOrders.open().stream().anyMatch(order -> order.makes(Made.item(key))))
             storedCredits.merge(key, (long) delivered, Long::sum);
     }
 
@@ -3440,7 +3559,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return;
         Map<UUID, ProductionOrder<ItemKey, RackPosition>> before = new HashMap<>();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
-            if (order.selectorBound() && order.result().equals(key))
+            if (order.selectorBound() && order.makes(Made.item(key)))
                 before.put(order.id(), order);
         }
         ProductionOrders.Observation<ItemKey, RackPosition> observed = productionOrders.observeDiverted(key, delivered,
@@ -3536,7 +3655,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         setChanged();
         markChunkKeepDirty(); // M19: the aisle may have nothing left to do
         Wareworks.LOGGER.info("Production plan at {} ended: the order for {} {}, so {} more were cancelled, {} were "
-                + "left running and {} ingredient items were not recovered", worldPosition, node.result(),
+                + "left running and {} ingredient items were not recovered", worldPosition, node.made(),
                 node.state().name().toLowerCase(java.util.Locale.ROOT), failure.cancelled().size(),
                 failure.detached().size(), failure.unrecovered());
     }
@@ -3566,10 +3685,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // repeated. A plan repeats just as well — a click, a redstone pulse or a rule can all send the same chain into
         // the same machine again — so the first loss of ANY order now stops that item for everyone, and the pause's
         // cause is what says which kind of order it was (StockRulePause.Cause, ADR-032).
-        if (order.endedWithLostIngredients())
-            pauseProduction(order.result(),
-                    StockRulePause.Cause.of(order.isRestock(), order.state() == ProductionOrderState.CANCELLED),
-                    order.lostIngredients());
+        // A fluid order's safety stop is keyed by its fluid, never by the bucket (ADR-096 P4): the item pause would stop
+        // an item pattern whose result is that filled bucket.
+        if (order.endedWithLostIngredients()) {
+            StockRulePause.Cause cause = StockRulePause.Cause.of(order.isRestock(),
+                    order.state() == ProductionOrderState.CANCELLED);
+            if (order.makesFluid())
+                pauseFluidProduction(order.resultFluid().orElseThrow(), cause, order.lostIngredients());
+            else
+                pauseProduction(order.result(), cause, order.lostIngredients());
+        }
         // Only what production promised this request, never the whole run: a pattern makes whole runs, so the surplus
         // of an order was promised to nobody, and taking it off the request would strip that request of items the
         // aisle really holds — or delete it outright when the shortfall reaches its remaining amount (§3.5.3).
@@ -4654,6 +4779,21 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                     all.add(new RetrievalRequest<>(need.id(), need.key(), need.remaining(), need.remaining(),
                             layout.rackPos(need.station()), RequestKind.FILL));
             }
+            // A chain parent waits for its fluid step and asks for nothing yet (supplyNeeds), but its bucket lines owe
+            // their empties and their fluid all the same: the made fluid that lands early, the stock share and the empties
+            // the plan counted must not go to a terminal fill or a second chain meanwhile. The pour ledger holds the tank
+            // lines of such orders already; this holds the bucket lines.
+            for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+                if (order.state() != ProductionOrderState.WAITING_FOR_INGREDIENTS
+                        || membership.kindAt(order.station()).orElse(null) != LocationKind.PRODUCTION
+                        || !productionOrders.hasOpenChildren(order.id()))
+                    continue;
+                for (SupplyLine<ItemKey> line : order.lines()) {
+                    if (line.isFluid() && !line.isTank() && line.remaining() > 0)
+                        all.add(new RetrievalRequest<>(line.id(), line.key(), line.remaining(), line.remaining(),
+                                layout.rackPos(order.station()), RequestKind.FILL));
+                }
+            }
             fills = all;
         }
         if (fills.isEmpty())
@@ -5031,7 +5171,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * Server: whether a new fluid line of {@code fluid} to production station {@code station} goes by tank (issue #70,
      * ADR-093): a crane with a tank of this warehouse reaches the station and a bay holding the fluid. Whether that crane
-     * is turning, overloaded or busy decides when the line is served, never which route it takes.
+     * is turning, overloaded or busy decides when the line is served, never which route it takes. A fluid the bays do not
+     * hold yet but a pattern makes goes by tank too ({@link #tankCraneServesMade}, issue #82).
      */
     public boolean tankCraneServes(RackPosition station, FluidKey fluid) {
         Objects.requireNonNull(station, "station");
@@ -5041,6 +5182,30 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         List<RackPosition> bays = new ArrayList<>();
         for (LocationCount<RackPosition> entry : fluidStock.locationsOf(fluid))
             bays.add(entry.location());
+        return !bays.isEmpty() && dispatch.tankCraneReaches(level, layout, station, bays);
+    }
+
+    /** Millibuckets of {@code fluid} the bays of this warehouse hold, promised or not. */
+    long fluidStockOf(FluidKey fluid) {
+        return fluidStock.count(Objects.requireNonNull(fluid, "fluid"));
+    }
+
+    /**
+     * Server: whether a tank crane could pour {@code fluid} into production station {@code station} once a pattern has
+     * made it (issue #82, ADR-096): a crane with a tank of this warehouse reaches the station and a bay the made fluid can
+     * land in ({@link #tankReturnBays}: one that holds it, or an empty one that accepts it, with room). With no fluid in
+     * stock {@link #tankCraneServes} is always false, so without this a line whose fluid is to be made would always go
+     * by bucket and need empties the tank does not. The route only asks this while the bays hold none of the fluid
+     * ({@link FluidRoute#forNewLine}): stock no tank crane reaches keeps the line a bucket line.
+     */
+    public boolean tankCraneServesMade(RackPosition station, FluidKey fluid) {
+        Objects.requireNonNull(station, "station");
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || level.isClientSide || layout == null || !hasTankCrane())
+            return false;
+        List<RackPosition> bays = new ArrayList<>();
+        for (PlannerInput.TankBay<RackPosition> bay : tankReturnBays(fluid))
+            bays.add(bay.bay());
         return !bays.isEmpty() && dispatch.tankCraneReaches(level, layout, station, bays);
     }
 
@@ -5123,6 +5288,117 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             result = result.withCredited(line.id(), credit, now, timeout);
         }
         return result;
+    }
+
+    /**
+     * The open fluid orders whose deadline does not run because their made fluid is held back for a reason that is
+     * planned, not a fault (issue #82, ADR-096 P6): no crane of the aisle has a tank, or the order's machine may have
+     * worked and an intake of the aisle holds its fluid while the dispatch says that intake waits for a bay
+     * ({@code WAREHOUSE_FULL}), a stock keeper's maximum ({@code AT_MAXIMUM}) or a tank crane ({@code NO_TANK_CRANE}).
+     * Rebuilt on every pass, never saved; one lookup per loaded intake, and nothing at all without an open fluid order.
+     */
+    private Set<UUID> fluidResultWaits() {
+        if (level == null || level.isClientSide || layout == null)
+            return Set.of();
+        List<ProductionOrder<ItemKey, RackPosition>> fluidOrders = new ArrayList<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+            if (order.makesFluid())
+                fluidOrders.add(order);
+        }
+        if (fluidOrders.isEmpty())
+            return Set.of();
+        boolean anyTank = hasTankCrane();
+        Set<String> heldBack = new HashSet<>();
+        if (anyTank) {
+            for (LocationRecord record : fluidInputStations()) {
+                Optional<NoJobReason> reason = dispatch.fluidStationReason(record.position());
+                if (reason.isEmpty() || (reason.get() != NoJobReason.WAREHOUSE_FULL
+                        && reason.get() != NoJobReason.AT_MAXIMUM && reason.get() != NoJobReason.NO_TANK_CRANE))
+                    continue;
+                BlockPos pos = layout.rackPos(record.position());
+                if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof FluidIntakeBlockEntity intake
+                        && !intake.isRemoved())
+                    intake.buffer().fluid().ifPresent(held -> heldBack.add(PatternFluids.idOf(held.getFluid())));
+            }
+        }
+        Set<UUID> waits = new HashSet<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : fluidOrders) {
+            if (!anyTank || order.machineMayWork() && heldBack.contains(order.resultFluid().orElseThrow()))
+                waits.add(order.id());
+        }
+        return waits;
+    }
+
+    /**
+     * Server: the ids of the fluids an open, engaged fluid order waits for (issue #82, ADR-096 P5): orders whose machine
+     * may have worked ({@link ProductionOrder#machineMayWork()}). An intake holding one of them is collected before other
+     * crane work ({@code CraneDispatch#collectAwaitedFluid}), and its goggles say so. Empty without such an order.
+     */
+    public Set<String> awaitedResultFluids() {
+        if (productionOrders.isEmpty())
+            return Set.of();
+        Set<String> fluids = new HashSet<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+            if (order.makesFluid() && order.machineMayWork())
+                fluids.add(order.resultFluid().orElseThrow());
+        }
+        return fluids;
+    }
+
+    /**
+     * Server: whether made fluid of {@code fluidId} is on its way into the warehouse (issue #82, ADR-096): a loaded
+     * Fluid Intake of the aisle holds it, or a crane carries it on a collect from one. The production station's goggles
+     * show their "must reach a Fluid Intake" hint only while this is false. One lookup per intake.
+     */
+    public boolean fluidAtAnIntake(String fluidId) {
+        if (level == null || layout == null)
+            return false;
+        for (TransportJob<ItemKey, RackPosition> job : dispatch.jobsOnTheirWay()) {
+            if (job.type() == JobType.TANK_COLLECT && TankJobs.fluidOf(job)
+                    .filter(fluid -> PatternFluids.idOf(fluid.getFluid()).equals(fluidId)).isPresent())
+                return true;
+        }
+        for (LocationRecord record : fluidInputStations()) {
+            BlockPos pos = layout.rackPos(record.position());
+            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof FluidIntakeBlockEntity intake
+                    && !intake.isRemoved() && intake.buffer().fluid()
+                            .filter(held -> PatternFluids.idOf(held.getFluid()).equals(fluidId)).isPresent())
+                return true;
+        }
+        return false;
+    }
+
+    /** Millibuckets of the fluid {@code fluidId} the open fluid orders still expect to be produced (issue #82). */
+    long outstandingFluid(String fluidId) {
+        return productionOrders.outstandingFluid(Objects.requireNonNull(fluidId, "fluidId"));
+    }
+
+    /**
+     * Server: millibuckets of {@code fluid} the loaded Fluid Intakes of the aisle hold that no collect trip has been
+     * planned for yet (issue #82, ADR-096): what they hold less what the collects not yet picked up will take. A picked
+     * collect has already left the intake, and every collect on its way is counted by the bays' own room
+     * ({@link #tankReturnBays}). 0 on a client or without an aisle.
+     */
+    long uncollectedAtIntakes(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || level.isClientSide || layout == null)
+            return 0L;
+        long held = 0L;
+        for (LocationRecord record : fluidInputStations()) {
+            BlockPos pos = layout.rackPos(record.position());
+            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof FluidIntakeBlockEntity intake
+                    && !intake.isRemoved() && intake.buffer().fluid().filter(fluid::equals).isPresent())
+                held += intake.buffer().millibuckets();
+        }
+        if (held <= 0L)
+            return 0L;
+        long planned = 0L;
+        for (TransportJob<ItemKey, RackPosition> job : dispatch.jobsOnTheirWay()) {
+            if (job.type() == JobType.TANK_COLLECT && !job.picked()
+                    && TankJobs.fluidOf(job).filter(fluid::equals).isPresent())
+                planned += Math.max(0, job.plannedAmount());
+        }
+        return Math.max(0L, held - planned);
     }
 
     /**
@@ -5258,7 +5534,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (level == null || level.isClientSide || isRemoved() || layout == null
                 || !isRequestDestination(layout, stationPos))
             return RequestResult.rejected(RequestRejection.NO_CONTROLLER);
-        return addFill(stationPos, filledKey, containers, maxRemainingPerRequest, access, 0L);
+        return addFill(stationPos, filledKey, containers, maxRemainingPerRequest, access, 0L, 0L);
     }
 
     /**
@@ -5270,16 +5546,21 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      *                     production chain the player accepted in the same click is going to make (owner's decision 3).
      *                     Until they arrive the request waits with {@code NO_EMPTY_CONTAINERS}; once they do, the
      *                     request's promise keeps everybody else from taking them
+     * @param extraFluidMb fluid the request may be promised <b>beyond</b> what the bays hold: the fluid a production
+     *                     chain the player accepted in the same click is going to make (issue #82, ADR-096). Until it
+     *                     lands the request waits; once it does, the request's promise ({@link #fillLedger}) holds it
+     *                     for this request against Fluid Outputs, tank lines and other fills
      */
     private RequestResult addFill(BlockPos destination, ItemKey filledKey, int containers, int maxRemainingPerRequest,
-            StockAccess access, long extraEmpties) {
+            StockAccess access, long extraEmpties, long extraFluidMb) {
         Optional<FillLedger.Recipe<ItemKey, FluidKey>> recipe = fillRecipes.of(filledKey);
         if (recipe.isEmpty())
             return RequestResult.rejected(RequestRejection.NOT_IN_STOCK);
         applyRequestCaps();
         long empties = availableTo(access, recipe.get().emptyKey()) + Math.max(0L, extraEmpties);
         // A fluid rule's reserve holds fluid back from automation exactly as an item rule's holds items (M31).
-        long fluid = availableFluidTo(access, recipe.get().fluid()) / recipe.get().millibuckets();
+        long fluid = (availableFluidTo(access, recipe.get().fluid()) + Math.max(0L, extraFluidMb))
+                / recipe.get().millibuckets();
         long fillable = Math.max(0L, Math.min(empties, fluid));
         RequestQueue.AddResult<ItemKey, BlockPos> added = requests.add(filledKey, containers, destination.immutable(),
                 candidate -> candidate.equals(filledKey) ? fillable : 0L, Math.max(1, maxRemainingPerRequest),
@@ -5315,7 +5596,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * Server: one cell per fluid the bays hold, as a terminal shows it (M31, {@code docs/warehouse-system.md} §3.9.6):
      * what is stored, what a new request may still claim, what a request for all of it would serve with the empty
      * containers in stock (the Ctrl-click's amount, which the screen never computes itself), and whether there is a
-     * container to fill at all — or a production pattern that makes one.
+     * container to fill at all — or a production pattern that makes one. Since issue #82 a fluid a production pattern
+     * makes has a cell too, even at 0 mB ({@link FluidRowState#MAKEABLE} when nothing is left to promise).
      * <p>
      * <b>Cost.</b> One pass over the fluid index, one over the item index's keys (the empty-container test and every
      * fill measurement are remembered per key, {@code FillRecipes}; the first is sized to the item index, so a push
@@ -5324,15 +5606,21 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * screen, never per tick.
      */
     public List<TerminalFluids.Row> terminalFluidRows() {
-        if (level == null || level.isClientSide || layout == null || fluidStock.distinctKeys() == 0)
+        if (level == null || level.isClientSide || layout == null)
+            return List.of();
+        // Issue #82: a fluid a pattern makes keeps its cell at 0 mB, like a producible item at zero stock.
+        Set<FluidKey> makeableFluids = producibleFluids();
+        if (fluidStock.distinctKeys() == 0 && makeableFluids.isEmpty())
             return List.of();
         List<ItemKey> empties = emptyContainersInStock();
         FillLedger<ItemKey, FluidKey, RackPosition> ledger = fillLedger();
-        List<FluidKey> fluids = new ArrayList<>();
+        Set<FluidKey> shown = new LinkedHashSet<>();
         for (Map.Entry<FluidKey, Long> stored : fluidStock.totals().entrySet()) {
             if (stored.getValue() > 0L)
-                fluids.add(stored.getKey());
+                shown.add(stored.getKey());
         }
+        shown.addAll(makeableFluids);
+        List<FluidKey> fluids = new ArrayList<>(shown);
         fluids.sort(FluidKey.ORDER);
         Set<ItemKey> producible = null;
         List<TerminalFluids.Row> rows = new ArrayList<>(fluids.size());
@@ -5345,9 +5633,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                     : Optional.of(containers.getFirst().container());
             int largestMb = containers.isEmpty() ? 0 : containers.getFirst().capacityMb();
             Optional<ItemKey> makeable = Optional.empty();
+            boolean makeableFluid = makeableFluids.contains(fluid);
             FluidRowState state;
             if (available <= 0L) {
-                state = FluidRowState.ALL_PROMISED;
+                // MAKEABLE says "none in stock": with fluid in the bays that open requests promised, the cell stays
+                // ALL_PROMISED and its tooltip adds that a pattern makes more.
+                state = makeableFluid && stored <= 0L ? FluidRowState.MAKEABLE : FluidRowState.ALL_PROMISED;
             } else if (containers.isEmpty()) {
                 if (producible == null)
                     producible = producibleKeys();
@@ -5358,7 +5649,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 state = FluidRowState.OK;
             }
             rows.add(new TerminalFluids.Row(fluid, stored, available, servable, state, largest, largestMb,
-                    makeable));
+                    makeable, makeableFluid));
         }
         return List.copyOf(rows);
     }
@@ -5418,16 +5709,45 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         return Optional.ofNullable(best);
     }
 
-    /** A fluid request measured: the question it raises, and the chain that would make its containers, if any. */
+    /**
+     * A fluid request measured: the question it raises, the chain that would make its containers, if any, whether a
+     * fluid make (issue #82) failed for want of containers rather than of fluid, and the fluid chain's own refusal when
+     * it made less than was wanted (or nothing) and the item it names.
+     */
     private record FillMeasure(FluidQuestion<ItemKey, FluidKey> question,
-                               @Nullable ProductionPlan<ItemKey, RackPosition> makePlan) {
+                               @Nullable ProductionPlan<ItemKey, RackPosition> makePlan,
+                               boolean madeFluidLacksContainers, Optional<PlanRefusal> madeRefusal,
+                               Optional<ItemKey> madeAbout) {
+    }
+
+    /**
+     * The fluid make of a measurement (issue #82, ADR-096, plan P7): what would be made, and why not more.
+     *
+     * @param make            the fluid make, empty when nothing can be made and held
+     * @param lacksContainers whether containers (stocked and made) bound it to less than the bays lack, rather than the
+     *                        fluid chain or a rest no container is small enough for
+     * @param fluidBound      whether the fluid chain promised less than the containers would hold
+     * @param refusal         why the fluid chain promised less (or nothing): the planner's refusal, or the limit that
+     *                        shortened it; empty when it was not the fluid chain that bound
+     * @param about           the item {@code refusal} names; present exactly when it is
+     */
+    private record MadeFluid(Optional<FluidQuestion.FluidMake<ItemKey>> make, boolean lacksContainers,
+                             boolean fluidBound, Optional<PlanRefusal> refusal, Optional<ItemKey> about) {
+        static final MadeFluid NONE = new MadeFluid(Optional.empty(), false, false, Optional.empty(),
+                Optional.empty());
+
+        static MadeFluid noContainer() {
+            return new MadeFluid(Optional.empty(), true, false, Optional.empty(), Optional.empty());
+        }
     }
 
     /**
      * What a request for {@code askedMb} of {@code fluid} to {@code destination} would mean right now: the containers
      * ({@link ContainerPlan}, greedy and largest first), the trips, the shortfall, the station's room, the reserves,
      * and — for a player, when the racks hold too few containers and a pattern makes more — the chain that would make
-     * them (the planner behind {@link #previewProduction}, side-effect free). Nothing is promised.
+     * them (the planner behind {@link #previewProduction}, side-effect free). Since issue #82 also, for a player, when
+     * the bays hold less of the fluid than was asked for and a pattern makes it, the fluid that would be made first
+     * ({@link #measureMadeFluid}). Nothing is promised.
      */
     private FillMeasure measureFill(BlockPos destination, FluidKey fluid, long askedMb, StockAccess access) {
         List<ContainerPlan.Row<ItemKey>> rows = fillRows(fluid, access, emptyContainersInStock());
@@ -5455,12 +5775,33 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 }
             }
         }
-        long served = plan.servedMb() + make.map(FluidQuestion.MakeOffer::millibuckets).orElse(0L);
-        ContainerPlan.Shortfall shortfall = served >= plan.askedMb() ? ContainerPlan.Shortfall.NONE
-                : served >= target ? ContainerPlan.Shortfall.NOT_ENOUGH_FLUID : plan.shortfall();
+        // Issue #82, plan P7: the fluid itself is short and a pattern makes it. Today's container offer above is
+        // unchanged; the made fluid is added on top of it, for a player only.
+        MadeFluid made = MadeFluid.NONE;
+        boolean fluidShort = plan.askedMb() > fluidAvailable;
+        if (access == StockAccess.PLAYER && fluidShort && producibleFluids().contains(fluid))
+            made = measureMadeFluid(fluid, rows, plan, target, make, access);
+        Optional<FluidQuestion.FluidMake<ItemKey>> makeFluid = made.make();
+        long madeMb = makeFluid.map(FluidQuestion.FluidMake::millibuckets).orElse(0L);
+        long fromStock = plan.servedMb() + make.map(FluidQuestion.MakeOffer::millibuckets).orElse(0L);
+        long served = fromStock + madeMb;
+        ContainerPlan.Shortfall shortfall;
+        if (served >= plan.askedMb()) {
+            shortfall = ContainerPlan.Shortfall.NONE;
+        } else if (makeFluid.isPresent() || made.lacksContainers()) {
+            // What could be made is all that is offered: the fluid chain, the containers or a rest smaller than any
+            // container bound it.
+            shortfall = made.fluidBound() ? ContainerPlan.Shortfall.NOT_ENOUGH_FLUID
+                    : !made.lacksContainers() ? ContainerPlan.Shortfall.NO_CONTAINER_FITS
+                    : plan.containersInStock() == 0L && make.isEmpty() && makeFluid.isEmpty()
+                    ? ContainerPlan.Shortfall.NO_CONTAINERS : ContainerPlan.Shortfall.NOT_ENOUGH_CONTAINERS;
+        } else {
+            shortfall = served >= target ? ContainerPlan.Shortfall.NOT_ENOUGH_FLUID : plan.shortfall();
+        }
         List<ContainerPlan.Portion<ItemKey>> all = new ArrayList<>(plan.portions());
         make.ifPresent(offer -> all.add(new ContainerPlan.Portion<>(offer.container(), offer.filled(),
                 offer.capacityMb(), offer.count())));
+        makeFluid.ifPresent(fluidMake -> all.addAll(fluidMake.portions()));
         int trips = FillTrips.of(all, WarehouseControllerBlockEntity::perTrip);
         int perTrip = all.isEmpty() ? 1 : perTrip(all.getFirst());
         int stationSlots = all.isEmpty() ? 0 : roomAt(destination, all.getFirst().filled());
@@ -5476,14 +5817,148 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
         }
         // A fluid rule's reserve, named for a player exactly as an item rule's is (M15, M31): it does not hold a player
-        // back, it is said.
+        // back, it is said. Made fluid comes out of no reserve.
         StockRules<FluidKey> fluidRules = fluidStockRules();
-        long fluidFromReserve = fluidRules.fromReserve(fluid, fluidAvailable, served);
+        long fluidFromReserve = fluidRules.fromReserve(fluid, fluidAvailable, fromStock);
         long fluidReserved = fluidFromReserve > 0L ? fluidRules.heldBack(fluid, fluidAvailable) : 0L;
+        // The smallest container a click fills: of the racks, or of the made fluid's containers when the racks have none.
+        int smallestStep = plan.smallestStep();
+        for (ContainerPlan.Portion<ItemKey> portion : makeFluid.map(FluidQuestion.FluidMake::portions)
+                .orElse(List.of()))
+            smallestStep = smallestStep == 0 ? portion.capacityMb() : Math.min(smallestStep, portion.capacityMb());
         FluidQuestion<ItemKey, FluidKey> question = new FluidQuestion<>(fluid, plan.askedMb(), served,
                 plan.portions(), make, trips, perTrip, shortfall, fluidAvailable, plan.containersInStock(),
-                plan.smallestStep(), stationSlots, fluidFromReserve, fluidReserved, reserves);
-        return new FillMeasure(question, makePlan);
+                smallestStep, stationSlots, fluidFromReserve, fluidReserved, reserves, makeFluid);
+        return new FillMeasure(question, makePlan, made.lacksContainers() && makeFluid.isEmpty(), made.refusal(),
+                made.about());
+    }
+
+    /**
+     * The fluid a player's request would have made first, because the bays hold less than was asked for (issue #82,
+     * ADR-096, plan P7). Side-effect free.
+     * <p>
+     * The made fluid is sized in <b>whole containers</b> for what the bays lack plus the stock fluid that no stock
+     * portion takes (less than one container of it, which only shares a container with made fluid): first the empty
+     * containers the stock portions left ({@code rows} less {@code plan}'s portions), then, for what they cannot hold,
+     * {@code k} containers a pattern makes ({@link #makeableContainer}). With a container offer {@code make} those are
+     * of the offer's container kind, so one chain makes both. The fluid made is exactly what its containers hold; the
+     * stock rest it covers stays in the bays. Both chains are then checked together against <b>one</b> snapshot
+     * ({@link SequentialPlans}): the container chain for {@code c0 + k} first (the container offer keeps its share),
+     * then the fluid chain. When either promises less, the made fluid shrinks to the largest whole-container amount
+     * both promise, and is checked once more; when that still falls short, nothing is made.
+     */
+    private MadeFluid measureMadeFluid(FluidKey fluid, List<ContainerPlan.Row<ItemKey>> rows, ContainerPlan<ItemKey> plan,
+            long target, Optional<FluidQuestion.MakeOffer<ItemKey>> make, StockAccess access) {
+        long left = plan.askedMb() - target;
+        if (left < 1L)
+            return MadeFluid.NONE;
+        // The stock fluid no stock portion and no made container of the offer takes: it fills no container alone.
+        long stockRest = Math.max(0L, target - plan.servedMb() - make.map(FluidQuestion.MakeOffer::millibuckets)
+                .orElse(0L));
+        long wanted = left + stockRest;
+        List<ContainerPlan.Row<ItemKey>> rowsLeft = rowsLeftAfter(rows, plan.portions());
+        ContainerPlan<ItemKey> fromEmpties = ContainerPlan.of(rowsLeft, wanted, wanted, ItemKey.ORDER);
+        long rest = wanted - fromEmpties.servedMb();
+        Set<ItemKey> producible = producibleKeys();
+        Optional<ContainerPlan.Row<ItemKey>> madeRow;
+        if (rest < 1L) {
+            madeRow = Optional.empty();
+        } else if (make.isPresent()) {
+            // One chain makes every container of this click: the offer's container kind, when it fits the rest, even
+            // where a pattern makes a larger kind.
+            madeRow = make.get().rowFor(rest);
+        } else {
+            madeRow = makeableContainer(fluid, producible, rest);
+        }
+        int c0 = make.map(FluidQuestion.MakeOffer::count).orElse(0);
+        int capacity = madeRow.map(ContainerPlan.Row::capacityMb).orElse(1);
+        int k = madeRow.map(row -> (int) Math.min(Integer.MAX_VALUE - c0, rest / row.capacityMb())).orElse(0);
+        if (fromEmpties.servedMb() + (long) k * capacity < 1L)
+            return MadeFluid.noContainer();
+        ProductionPlanInput<ItemKey, RackPosition> snapshot = productionPlanInput(aislePatterns(),
+                StockAvailability.of(stockRules(), access, availabilityLookup()), access);
+        String fluidId = PatternFluids.idOf(fluid.getFluid());
+        ItemKey container = madeRow.map(ContainerPlan.Row::container).orElse(null);
+        boolean lacksContainers = false;
+        boolean fluidBound = false;
+        // Why the fluid chain promised less than it was asked for, kept so the player is told (sugar missing, no room
+        // in the bays) instead of a bare "not in stock" or an unexplained shortfall.
+        Optional<PlanRefusal> refusal = Optional.empty();
+        Optional<ItemKey> about = Optional.empty();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            long madeMb = fromEmpties.servedMb() + (long) k * capacity;
+            if (madeMb < 1L)
+                return new MadeFluid(Optional.empty(), lacksContainers, fluidBound, refusal, about);
+            SequentialPlans<ItemKey, RackPosition> chains = SequentialPlans.over(snapshot);
+            long containersPromised = Long.MAX_VALUE;
+            ItemKey chainContainer = container != null ? container
+                    : make.map(FluidQuestion.MakeOffer::container).orElse(null);
+            if (c0 + k > 0 && chainContainer != null)
+                containersPromised = chains.plan(chainContainer, c0 + k).plan().map(ProductionPlan::rootPromise)
+                        .orElse(0L);
+            ProductionPlanResult<ItemKey, RackPosition> fluidChain = chains.planFluid(fluidId, madeMb);
+            long fluidPromised = fluidChain.plan().map(ProductionPlan::rootPromise).orElse(0L);
+            if (fluidPromised < madeMb && refusal.isEmpty()) {
+                Optional<PlanRefusal> why = fluidChain.refusal().or(fluidChain::limit);
+                Optional<ItemKey> named = (fluidChain.refusal().isPresent() ? fluidChain.about()
+                        : fluidChain.limitAbout()).or(() -> bucketKeyOf(fluid));
+                if (why.isPresent() && named.isPresent()) {
+                    refusal = why;
+                    about = named;
+                }
+            }
+            boolean containersFit = containersPromised >= c0 + k;
+            if (containersFit && fluidPromised >= madeMb) {
+                List<ContainerPlan.Portion<ItemKey>> portions = new ArrayList<>(fromEmpties.portions());
+                if (k > 0)
+                    portions.add(new ContainerPlan.Portion<>(madeRow.get().container(), madeRow.get().filled(),
+                            capacity, k));
+                // Less than wanted is made because the fluid chain promised less, for want of containers to fill it
+                // into, or because what is left is smaller than every container there is.
+                long unheld = wanted - madeMb;
+                boolean containerShort = !fluidBound && unheld >= 1L
+                        && (rows.stream().anyMatch(row -> row.capacityMb() <= unheld)
+                        || makeableContainer(fluid, producible, unheld).isPresent());
+                return new MadeFluid(Optional.of(FluidQuestion.FluidMake.of(portions, k)), containerShort, fluidBound,
+                        fluidBound ? refusal : Optional.empty(), fluidBound ? about : Optional.empty());
+            }
+            if (attempt == 1)
+                break;
+            // Shrink to what both chains promise, in whole containers: empties first, then made containers.
+            if (!containersFit) {
+                lacksContainers = true;
+                k = (int) Math.max(0L, Math.min(k, containersPromised - c0));
+            }
+            if (fluidPromised < madeMb) {
+                lacksContainers = false;
+                fluidBound = true;
+                fromEmpties = ContainerPlan.of(rowsLeft, fluidPromised, fluidPromised, ItemKey.ORDER);
+                k = (int) Math.max(0L, Math.min(k, (fluidPromised - fromEmpties.servedMb()) / capacity));
+            }
+        }
+        return new MadeFluid(Optional.empty(), lacksContainers, fluidBound, fluidBound ? refusal : Optional.empty(),
+                fluidBound ? about : Optional.empty());
+    }
+
+    /** The bucket that names {@code fluid} in a refusal, or empty for a fluid without one. */
+    private static Optional<ItemKey> bucketKeyOf(FluidKey fluid) {
+        Item bucket = fluid.getFluid().getBucket();
+        return bucket == Items.AIR ? Optional.empty() : Optional.of(ItemKey.of(bucket));
+    }
+
+    /** {@code rows} less what {@code portions} take of each container: what is left for a second plan. */
+    private static List<ContainerPlan.Row<ItemKey>> rowsLeftAfter(List<ContainerPlan.Row<ItemKey>> rows,
+            List<ContainerPlan.Portion<ItemKey>> portions) {
+        Map<ItemKey, Long> taken = new HashMap<>();
+        for (ContainerPlan.Portion<ItemKey> portion : portions)
+            taken.merge(portion.container(), (long) portion.count(), Long::sum);
+        List<ContainerPlan.Row<ItemKey>> left = new ArrayList<>(rows.size());
+        for (ContainerPlan.Row<ItemKey> row : rows) {
+            long available = row.available() - taken.getOrDefault(row.container(), 0L);
+            if (available > 0L)
+                left.add(new ContainerPlan.Row<>(row.container(), row.filled(), row.capacityMb(), available));
+        }
+        return left;
     }
 
     /** Containers of one portion a single crane trip carries: as many as the head may hold of the empty and the filled. */
@@ -5518,6 +5993,15 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * chain is started only once that request is accepted, for no more containers than it was granted, with no backing
      * request ({@code startProductionPlan(plan, null)}, the restock shape: the made containers land in stock), and the
      * request is held to what the started chain promises. It waits with {@code NO_EMPTY_CONTAINERS} until they arrive.
+     * <p>
+     * <b>Made fluid</b> (issue #82, ADR-096): a player may ask for more than the bays hold, also for a fluid they hold
+     * none of, when a pattern of the aisle makes it. The question then serves what is there and offers to make the rest
+     * ({@link FluidQuestion#makeFluid}); on consent each of its portions is one more fill request promised the fluid
+     * (and, for the last portion, the containers) its chains are going to make, then one container chain for the offer's
+     * and the made fluid's containers and one fluid chain ({@link #makeFluid}) are started with no backing request; the
+     * made fluid lands in a bay through a Fluid Intake as stock, and the fill ledger holds it for those requests. Each
+     * request is held to what the chains promise. A fluid that could be made with no container to fill it into is
+     * refused {@link RequestRejection#NO_EMPTY_CONTAINERS}; automation is never offered made fluid.
      *
      * @param maxMb largest amount one click may ask for, in mB; {@code askedMb} is clamped to it
      * @return the question, or the resolved request: the first fill request made and the containers granted in all
@@ -5533,12 +6017,20 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (level == null || level.isClientSide || isRemoved() || layout == null
                 || !isRequestDestination(layout, destination))
             return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NO_CONTROLLER));
-        if (fluidStock.count(fluid) <= 0L)
+        // A fluid the bays do not hold can still be asked for by a player when a pattern makes it (issue #82).
+        if (fluidStock.count(fluid) <= 0L && (access != StockAccess.PLAYER || !producibleFluids().contains(fluid)))
             return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NOT_IN_STOCK));
         long asked = Math.min(askedMb, Math.max(1L, maxMb));
         FillMeasure measured = measureFill(destination, fluid, asked, access);
         FluidQuestion<ItemKey, FluidKey> question = measured.question();
         if (!question.canFetch()) {
+            // The fluid could be made, but nothing could hold it: no empty container, and none a pattern makes.
+            if (measured.madeFluidLacksContainers())
+                return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NO_EMPTY_CONTAINERS));
+            // Nothing could be made: the fluid chain's own refusal names what is in the way (issue #82).
+            if (question.fluidAvailableMb() <= 0L && measured.madeRefusal().isPresent())
+                return TerminalFluidOutcome.of(RequestResult.rejected(madeFluidRejection(measured.madeRefusal().get()),
+                        measured.madeRefusal().get(), measured.madeAbout().orElseThrow()));
             if (question.fluidAvailableMb() <= 0L)
                 return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NOT_IN_STOCK));
             if (question.shortfall() == ContainerPlan.Shortfall.NO_CONTAINERS)
@@ -5549,6 +6041,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return TerminalFluidOutcome.asking(question);
         Optional<FluidQuestion.MakeOffer<ItemKey>> offer = measured.makePlan() == null ? Optional.empty()
                 : question.make();
+        Optional<FluidQuestion.FluidMake<ItemKey>> fluidMake = question.makeFluid();
         // Room first: a chain that makes containers is only started once its fill request is in the queue, and nothing
         // is started when the queue cannot take every portion's request (the station's cap or the queue's).
         applyRequestCaps();
@@ -5556,54 +6049,146 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         for (ContainerPlan.Portion<ItemKey> portion : question.portions())
             filledKeys.add(portion.filled());
         offer.ifPresent(made -> filledKeys.add(made.filled()));
+        fluidMake.ifPresent(made -> made.portions().forEach(portion -> filledKeys.add(portion.filled())));
         Optional<RequestQueue.Rejection> noRoom = requests.roomFor(destination.immutable(), filledKeys,
                 RequestKind.FILL);
         if (noRoom.isPresent())
             return TerminalFluidOutcome.of(RequestResult.rejected(noRoom.get() == RequestQueue.Rejection.QUEUE_FULL
                     ? RequestRejection.QUEUE_FULL : RequestRejection.OUTPUT_FULL));
-        RetrievalRequest<ItemKey, BlockPos> first = null;
-        int granted = 0;
-        boolean merged = false;
-        RequestResult refused = null;
-        for (ContainerPlan.Portion<ItemKey> portion : question.portions()) {
-            RequestResult result = addFill(destination, portion.filled(), portion.count(),
-                    maxContainers(maxMb, portion.capacityMb()), access, 0L);
+        FillGrants grants = new FillGrants();
+        for (ContainerPlan.Portion<ItemKey> portion : question.portions())
+            grants.add(addFill(destination, portion.filled(), portion.count(),
+                    maxContainers(maxMb, portion.capacityMb()), access, 0L, 0L), portion.count());
+        // The made portions are promised what their chains are going to make; the chains are started only once those
+        // requests are accepted, and for no more than they were granted.
+        PortionGrant offerGrant = null;
+        if (offer.isPresent()) {
+            FluidQuestion.MakeOffer<ItemKey> make = offer.get();
+            offerGrant = grants.add(addFill(destination, make.filled(), make.count(),
+                    maxContainers(maxMb, make.capacityMb()), access, make.count(), 0L), make.count());
+        }
+        List<PortionGrant> madeFluidGrants = new ArrayList<>();
+        PortionGrant madeContainerGrant = null;
+        if (fluidMake.isPresent()) {
+            List<ContainerPlan.Portion<ItemKey>> portions = fluidMake.get().portions();
+            int madeContainers = fluidMake.get().madeContainers();
+            for (int i = 0; i < portions.size(); i++) {
+                ContainerPlan.Portion<ItemKey> portion = portions.get(i);
+                boolean madeHere = i == portions.size() - 1 && madeContainers > 0;
+                PortionGrant grant = grants.add(addFill(destination, portion.filled(), portion.count(),
+                        maxContainers(maxMb, portion.capacityMb()), access, madeHere ? portion.count() : 0L,
+                        portion.millibuckets()), portion.count());
+                grant.capacityMb = portion.capacityMb();
+                madeFluidGrants.add(grant);
+                if (madeHere)
+                    madeContainerGrant = grant;
+            }
+        }
+        // One chain makes every container of this click: the container offer's and the made fluid's.
+        int containersWanted = (offerGrant == null ? 0 : offerGrant.granted)
+                + (madeContainerGrant == null ? 0 : madeContainerGrant.granted);
+        if (containersWanted > 0) {
+            ItemKey container = offer.map(FluidQuestion.MakeOffer::container).orElseGet(() -> fluidMake.orElseThrow()
+                    .portions().getLast().container());
+            int made = startMadeContainers(measured.makePlan(), container, containersWanted, access);
+            // The chain makes fewer than were promised (or nothing): the made fluid's containers give way first, then
+            // the container offer's; each request is held to what is being made.
+            int missing = containersWanted - made;
+            if (madeContainerGrant != null)
+                missing -= grants.cut(madeContainerGrant, missing);
+            if (offerGrant != null)
+                grants.cut(offerGrant, missing);
+        }
+        if (!madeFluidGrants.isEmpty()) {
+            long grantedMb = 0L;
+            for (PortionGrant grant : madeFluidGrants)
+                grantedMb += (long) grant.granted * grant.capacityMb;
+            long making = grantedMb < 1L ? 0L : makeFluid(fluid, grantedMb, access);
+            // The fluid chain promises less (or nothing): the last portions give up whole containers for the rest.
+            long missingMb = grantedMb - making;
+            for (int i = madeFluidGrants.size() - 1; i >= 0 && missingMb > 0L; i--) {
+                PortionGrant grant = madeFluidGrants.get(i);
+                int drop = (int) Math.min(grant.granted, (missingMb + grant.capacityMb - 1) / grant.capacityMb);
+                missingMb -= (long) grants.cut(grant, drop) * grant.capacityMb;
+            }
+        }
+        if (grants.first == null || grants.granted() < 1)
+            return TerminalFluidOutcome.of(grants.refused != null ? grants.refused
+                    : RequestResult.rejected(RequestRejection.NOT_IN_STOCK));
+        // Less was made than asked for because of the fluid chain: the accepted result says why, as an item click does.
+        return TerminalFluidOutcome.of(RequestResult.accepted(requests.get(grants.first.id()).orElse(grants.first),
+                grants.granted(), grants.merged, 0, measured.madeRefusal(), measured.madeAbout()));
+    }
+
+    /**
+     * The coarse rejection behind a fluid chain's refusal (issue #82): a safety stop and a full order queue are told apart
+     * from a plain "not in stock", as for an item ({@link #nothingAvailableReason}).
+     */
+    private static RequestRejection madeFluidRejection(PlanRefusal refusal) {
+        return switch (refusal) {
+            case PAUSED -> RequestRejection.PRODUCTION_PAUSED;
+            case ORDERS_BUSY -> RequestRejection.PRODUCTION_BUSY;
+            default -> RequestRejection.NOT_IN_STOCK;
+        };
+    }
+
+    /** One portion's fill request in a consent: what it was granted, and its container's capacity. */
+    private static final class PortionGrant {
+        @Nullable
+        private final UUID requestId;
+        private int granted;
+        private int capacityMb = 1;
+
+        private PortionGrant(@Nullable UUID requestId, int granted) {
+            this.requestId = requestId;
+            this.granted = granted;
+        }
+    }
+
+    /**
+     * The fill requests one consent made (issue #82): every portion's grant, the first request, the first refusal, and
+     * the cuts that hold a made portion to what its chain makes.
+     */
+    private final class FillGrants {
+        private final List<PortionGrant> all = new ArrayList<>();
+        @Nullable
+        private RetrievalRequest<ItemKey, BlockPos> first;
+        @Nullable
+        private RequestResult refused;
+        private boolean merged;
+
+        PortionGrant add(RequestResult result, int count) {
             if (!result.isAccepted()) {
                 refused = refused == null ? result : refused;
-                continue;
+                PortionGrant none = new PortionGrant(null, 0);
+                all.add(none);
+                return none;
             }
-            granted += result.granted();
+            RetrievalRequest<ItemKey, BlockPos> request = result.request().orElseThrow();
+            PortionGrant grant = new PortionGrant(request.id(), Math.min(count, result.granted()));
+            all.add(grant);
             merged |= result.merged();
             if (first == null)
-                first = result.request().orElse(null);
+                first = request;
+            return grant;
         }
-        if (offer.isPresent()) {
-            // The made portion is promised the containers its chain is going to make; the chain is started only once
-            // that request is accepted, and for no more containers than it was granted.
-            FluidQuestion.MakeOffer<ItemKey> make = offer.get();
-            RequestResult result = addFill(destination, make.filled(), make.count(),
-                    maxContainers(maxMb, make.capacityMb()), access, make.count());
-            int promised = result.isAccepted() ? Math.min(make.count(), result.granted()) : 0;
-            int made = promised < 1 ? 0 : startMadeContainers(measured.makePlan(), make.container(), promised, access);
-            if (result.isAccepted() && made < result.granted()) {
-                // The chain makes fewer than were promised (or nothing): the request is held to what is being made.
-                RetrievalRequest<ItemKey, BlockPos> request = result.request().orElseThrow();
-                requests.reduce(request.id(), result.granted() - made);
-            }
-            if (!result.isAccepted()) {
-                refused = refused == null ? result : refused;
-            } else if (made > 0) {
-                granted += made;
-                merged |= result.merged();
-                if (first == null)
-                    first = requests.get(result.request().orElseThrow().id()).orElse(null);
-            }
+
+        /** Takes up to {@code amount} containers off {@code grant} and its request; returns how many it took. */
+        int cut(PortionGrant grant, int amount) {
+            int cut = Math.max(0, Math.min(amount, grant.granted));
+            if (cut < 1 || grant.requestId == null)
+                return 0;
+            grant.granted -= cut;
+            requests.reduce(grant.requestId, cut);
+            return cut;
         }
-        if (first == null || granted < 1)
-            return TerminalFluidOutcome.of(refused != null ? refused
-                    : RequestResult.rejected(RequestRejection.NOT_IN_STOCK));
-        return TerminalFluidOutcome.of(RequestResult.accepted(requests.get(first.id()).orElse(first), granted,
-                merged));
+
+        int granted() {
+            int total = 0;
+            for (PortionGrant grant : all)
+                total += grant.granted;
+            return total;
+        }
     }
 
     /** Largest number of containers of {@code capacityMb} one click bounded by {@code maxMb} may ask for, at least 1. */
@@ -5619,10 +6204,11 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      *
      * @return how many containers the started chain promises, at most {@code count}; 0 when nothing was started
      */
-    private int startMadeContainers(ProductionPlan<ItemKey, RackPosition> preview, ItemKey container, int count,
-            StockAccess access) {
+    private int startMadeContainers(@Nullable ProductionPlan<ItemKey, RackPosition> preview, ItemKey container,
+            int count, StockAccess access) {
         ProductionPlan<ItemKey, RackPosition> chain = preview;
-        if (chain.rootPromise() > count)
+        // No preview, or one for another amount (the made fluid's containers join the offer's, issue #82): re-walked.
+        if (chain == null || chain.rootPromise() != count)
             chain = planProduction(productionPlanInput(aislePatterns(), StockAvailability.of(stockRules(), access,
                     availabilityLookup()), access), container, count).flatMap(ProductionPlanResult::plan).orElse(null);
         return chain == null ? 0 : Math.min(count, startProductionPlan(chain, null));
@@ -6568,12 +7154,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // A pattern with a fluid cell is never restocked automatically (issue #55, ADR-089): an automatic order is built
         // from the pattern alone and would forget its fluid. The terminal and the ports plan it ({@code planProduction}).
         List<AislePattern> offered = anyShort && limits.enabled() ? aislePatterns() : List.of();
-        List<AislePattern> patterns = offered.stream().filter(candidate -> !candidate.pattern().hasFluids()).toList();
+        // Nor is a pattern that makes a fluid (issue #82, ADR-096; fluid restock is issue #83): no item rule asks for it.
+        List<AislePattern> patterns = offered.stream()
+                .filter(candidate -> !candidate.pattern().hasFluids() && !candidate.pattern().makesFluid()).toList();
         // What was skipped only for its fluid: a rule left without a pattern says so (RestockOutcome.FLUID_PATTERN).
         Set<ItemKey> fluidResults = new HashSet<>();
         for (AislePattern candidate : offered) {
             if (candidate.pattern().hasFluids())
-                fluidResults.add(candidate.pattern().result().key());
+                candidate.pattern().itemResult().ifPresent(result -> fluidResults.add(result.key()));
         }
         Map<ItemKey, List<ProductionPattern<ItemKey>>> byResult = patternsByResult(patterns);
         ToLongFunction<ItemKey> available = patterns.isEmpty() ? key -> 0L
@@ -6829,7 +7417,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     private void refreshProductionStops() {
         if (level == null || level.isClientSide)
             return;
-        if (stopsSwept && stockPauses.isEmpty() && stoppedStations.isEmpty())
+        if (stopsSwept && stockPauses.isEmpty() && fluidPauses.isEmpty() && stoppedStations.isEmpty())
             return;
         Set<BlockPos> shown = new LinkedHashSet<>();
         boolean complete = layout != null;
@@ -6918,7 +7506,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return;
         long now = level.getGameTime();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
-            if (!order.result().equals(key))
+            if (!order.makes(Made.item(key)))
                 continue;
             Optional<ProductionOrder<ItemKey, RackPosition>> cancelled = productionOrders.cancel(order.id(), now,
                     productionTimeoutTicks());
@@ -6932,6 +7520,67 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /** The pause holding the rule for {@code key}, or empty when it is not paused. */
     public Optional<StockRulePause> stockRulePause(ItemKey key) {
         return Optional.ofNullable(stockPauses.get(Objects.requireNonNull(key, "key")));
+    }
+
+    /**
+     * Whether the safety stop holds production of the fluid {@code fluidId} (issue #82, ADR-096 P4): the fluid's own
+     * stop, never the item stop of its bucket.
+     */
+    public boolean isFluidProductionPaused(String fluidId) {
+        return fluidPauses.containsKey(Objects.requireNonNull(fluidId, "fluidId"));
+    }
+
+    /** The pause holding production of the fluid {@code fluidId}, or empty when it is not stopped (issue #82). */
+    public Optional<StockRulePause> fluidProductionPause(String fluidId) {
+        return Optional.ofNullable(fluidPauses.get(Objects.requireNonNull(fluidId, "fluidId")));
+    }
+
+    /**
+     * Server: the safety stop for a <b>fluid</b> (issue #82, ADR-096 P4), the sibling of {@link #pauseProduction}: a
+     * fluid order ended with ingredients already at its machine and no fluid back, so the warehouse stops making that
+     * fluid, cancels the other open orders that make it, and waits for a player at the station
+     * ({@link #resumeFluidProduction}). A second loss adds its unrecovered items to the first.
+     */
+    private void pauseFluidProduction(String fluid, StockRulePause.Cause cause, long unrecovered) {
+        StockRulePause before = fluidPauses.get(fluid);
+        StockRulePause next = before == null ? new StockRulePause(cause, unrecovered)
+                : new StockRulePause(before.cause(), before.unrecovered() + Math.max(0L, unrecovered));
+        if (next.equals(before))
+            return;
+        fluidPauses.put(fluid, next);
+        cancelOpenFluidOrdersFor(fluid);
+        refreshProductionStops();
+        setChanged();
+        Wareworks.LOGGER.info("The warehouse at {} stopped making the fluid {} ({}): {} ingredient items were not "
+                + "recovered", worldPosition, fluid, cause.name().toLowerCase(java.util.Locale.ROOT),
+                next.unrecovered());
+    }
+
+    /**
+     * Server: lets the warehouse make the fluid {@code fluidId} again after a player has looked at their machine
+     * (issue #82): the fluid's half of {@link #resumeStockRule}, reached from the station's resume gesture.
+     *
+     * @return whether a pause was really lifted
+     */
+    public boolean resumeFluidProduction(String fluidId) {
+        Objects.requireNonNull(fluidId, "fluidId");
+        if (level == null || level.isClientSide || fluidPauses.remove(fluidId) == null)
+            return false;
+        refreshProductionStops();
+        setChanged();
+        return true;
+    }
+
+    /** Cancels every open order that makes the fluid {@code fluid}, as {@link #cancelOpenOrdersFor} does for an item. */
+    private void cancelOpenFluidOrdersFor(String fluid) {
+        if (level == null)
+            return;
+        long now = level.getGameTime();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+            if (!order.makes(Made.fluid(fluid)))
+                continue;
+            productionOrders.cancel(order.id(), now, productionTimeoutTicks()).ifPresent(this::onProductionOrderEnded);
+        }
     }
 
     /** How many rules of this aisle the safety stop is holding — the count both goggle surfaces show. */
@@ -7625,6 +8274,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             else
                 onResultStored(job.key(), delivered, source);
         }
+        // Fluid a crane collected out of a Fluid Intake and pumped into a bay: the one arrival a fluid order counts
+        // (issue #82, ADR-096 D2), by the fluid's identity and in millibuckets. A reclaim out of a Fluid Output is
+        // another job type and never reaches this; the job still serves no request (ADR-094 D2).
+        if (job.type() == JobType.TANK_COLLECT && job.sourceKind() == LocationKind.FLUID_INPUT
+                && job.targetKind() == LocationKind.STORAGE && delivered > 0)
+            onFluidResultStored(job, delivered);
         // A filled container the warehouse itself puts back on a shelf, the leftover of a fill, retrieve or supply trip
         // (ADR-089 amendment), is nobody's product: its rise of the stock level completes no production order. Without
         // this the bucket kept off the bay because an order awaits it would complete that very order. It can still
@@ -9607,6 +10262,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // The safety stop is saved with the rules and for the same reason: a restart must not quietly resume ordering
         // into a machine that already swallowed a batch (M15 part 2, issue #3).
         ControllerPersistence.writeStockPauses(tag, stockPauses, registries);
+        // The fluids' own safety stop (issue #82), written only while one exists.
+        ControllerPersistence.writeFluidPauses(tag, fluidPauses);
         // The one thing M19 saves, and only while it is set: the bound "this aisle may not hold its chunks again until
         // its work really changes" has to outlive this block entity instance, because the work it refuses does (§11.4).
         ControllerPersistence.writeChunkKeep(tag, chunkKeepGaveUp, chunkKeepFingerprint);
@@ -9722,6 +10379,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             stockRules.setCap(WareworksConfig.maxStockRules());
             stockPauses.clear();
             stockPauses.putAll(ControllerPersistence.readStockPauses(tag, registries));
+            fluidPauses.clear();
+            fluidPauses.putAll(ControllerPersistence.readFluidPauses(tag));
             restockOutcomes = Map.of();
         }
         // The cranes of a warehouse with several, with the last claim known of each, so a ledger built before every

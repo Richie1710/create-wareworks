@@ -803,4 +803,97 @@ class ProductionOrderTest {
         assertEquals(FluidRoute.BUCKET, new SupplyLine<>(UUID.randomUUID(), "water_bucket", 1, 0, Optional.empty(),
                 Optional.of("minecraft:water")).route());
     }
+
+    // --- Fluid results (issue #82, ADR-096) ---
+
+    private static final String SUGAR = "sugar";
+    private static final String CHOCOLATE = "create:chocolate";
+
+    private static ProductionPattern<String> chocolate() {
+        return ProductionPattern.makingFluid(List.of(new ProductionEntry<>(SUGAR, 1)), java.util.Set.of(), List.of(),
+                new FluidCell(CHOCOLATE, 250));
+    }
+
+    @Test
+    void fluidOrderCountsInMillibuckets() {
+        ProductionOrder<String, String> order = order(chocolate(), 4, 0L);
+        assertEquals(1000, order.resultAmount(), "4 runs of 250 mB");
+        assertEquals(Made.<String>fluid(CHOCOLATE), order.made());
+        assertTrue(order.makesFluid());
+        assertTrue(order.makes(Made.fluid(CHOCOLATE)));
+        assertFalse(order.makes(Made.item(CHOCOLATE)));
+        assertEquals(Optional.of(CHOCOLATE), order.resultFluid());
+        assertTrue(order.itemResult().isEmpty());
+        assertThrows(IllegalStateException.class, order::result);
+        assertEquals(1000L, order.outstandingResult());
+        assertEquals(4, order.outstanding(SUGAR));
+    }
+
+    @Test
+    void fluidOrderNeverCountsStockLevels() {
+        ProductionOrder<String, String> order = order(chocolate(), 2, 0L);
+        assertFalse(order.countsStockLevels());
+        assertFalse(order.countsArrivals(), "nothing handed over yet");
+        assertEquals(0L, order.observableGain(5000L));
+        assertSame(order, order.withResultStock(5000L, START, TIMEOUT));
+        ProductionOrder<String, String> delivered = order.withDelivered(order.lines().getFirst().id(), 2, START,
+                TIMEOUT);
+        assertTrue(delivered.countsArrivals(), "handed over: arrivals count");
+        assertFalse(delivered.countsStockLevels());
+    }
+
+    @Test
+    void fluidOrderIsNeverRestock() {
+        ProductionOrder<String, String> order = ProductionOrder.restock(UUID.randomUUID(), STATION, chocolate(), 1,
+                lineIds, START, TIMEOUT);
+        assertFalse(order.restock());
+        assertFalse(order.isRestock());
+        assertTrue(order.makesFluid());
+    }
+
+    @Test
+    void withStoredCompletesAFluidOrder() {
+        ProductionOrder<String, String> order = order(chocolate(), 4, 0L);
+        order = order.withDelivered(order.lines().getFirst().id(), 4, START, TIMEOUT)
+                .withIngredientsTaken(START, TIMEOUT);
+        assertEquals(ProductionOrderState.WAITING_FOR_RESULT, order.state());
+        ProductionOrder<String, String> partial = order.withStored(250L, START + 50L, TIMEOUT);
+        assertEquals(250L, partial.produced());
+        assertEquals(START + 50L + TIMEOUT, partial.deadlineTick(), "a partial arrival refreshes the deadline");
+        assertTrue(partial.isOpen());
+        ProductionOrder<String, String> done = partial.withStored(1000L, START + 60L, TIMEOUT);
+        assertEquals(ProductionOrderState.COMPLETE, done.state());
+        assertEquals(1000L, done.produced(), "never more than it waits for");
+    }
+
+    @Test
+    void oldConstructorMakesAnItemOrder() {
+        ProductionOrder<String, String> order = new ProductionOrder<>(UUID.randomUUID(), STATION, PLANK, 4,
+                List.of(SupplyLine.of(UUID.randomUUID(), LOG, 1)), ProductionOrderState.WAITING_FOR_INGREDIENTS,
+                START, 0L, 0L, Optional.empty(), 0L, false, Optional.empty(), Optional.empty(), 0);
+        assertFalse(order.makesFluid());
+        assertEquals(PLANK, order.result());
+        assertEquals(Optional.of(PLANK), order.itemResult());
+        assertEquals(Made.<String>item(PLANK), order.made());
+        assertTrue(order.resultFluid().isEmpty());
+    }
+
+    @Test
+    void anOrderMakesExactlyOneThing() {
+        List<SupplyLine<String>> lines = List.of(SupplyLine.of(UUID.randomUUID(), LOG, 1));
+        assertThrows(IllegalArgumentException.class, () -> new ProductionOrder<String, String>(UUID.randomUUID(),
+                STATION, PLANK, 4, lines, ProductionOrderState.WAITING_FOR_INGREDIENTS, START, 0L, 0L,
+                Optional.empty(), 0L, false, Optional.empty(), Optional.empty(), 0, Optional.of(CHOCOLATE)));
+        assertThrows(IllegalArgumentException.class, () -> new ProductionOrder<String, String>(UUID.randomUUID(),
+                STATION, null, 4, lines, ProductionOrderState.WAITING_FOR_INGREDIENTS, START, 0L, 0L,
+                Optional.empty(), 0L, false, Optional.empty(), Optional.empty(), 0, Optional.empty()));
+    }
+
+    @Test
+    void withSelectorLeavesAFluidOrderUnchanged() {
+        ProductionOrder<String, String> order = order(chocolate(), 4, 0L);
+        assertSame(order, order.withSelector("rack", 4));
+        assertSame(order, order.withSelectorReturn("rack"));
+        assertFalse(order.selectorBound());
+    }
 }

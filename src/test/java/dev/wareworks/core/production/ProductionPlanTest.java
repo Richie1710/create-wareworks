@@ -166,4 +166,62 @@ class ProductionPlanTest {
         assertEquals(0L, roomy.withHeadroom(key -> -3L).roomFor(PLANK), "a negative headroom is no room");
         assertTrue(roomy.withPaused(java.util.Set.of(PLANK)).isPaused(PLANK));
     }
+
+    // --- Fluid results (issue #82) ---
+
+    private static final String BAR = "bar";
+    private static final String SUGAR = "sugar";
+    private static final String CHOCOLATE_BUCKET = "chocolate_bucket";
+    private static final String CHOCOLATE = "create:chocolate";
+
+    /** A root that pours 1000 mB of chocolate by tank into one bar. */
+    private static PlanNode<String, String> barRoot(int index) {
+        ProductionPattern<String> bars = ProductionPattern.fromGrid(List.of(), new ProductionEntry<>(BAR, 1),
+                java.util.Set.of(), List.of(new FluidCell(CHOCOLATE, 1000)));
+        return new PlanNode<>(index, PlanNode.NO_PARENT, 0, "press", bars, 1, 1L,
+                List.of(NodeLine.fluid(CHOCOLATE_BUCKET, 1000L, CHOCOLATE,
+                        dev.wareworks.core.warehouse.FluidRoute.TANK)), PlanNode.NO_PARENT);
+    }
+
+    @Test
+    void fluidChildFeedsTheParentsFluidLine() {
+        ProductionPattern<String> melt = ProductionPattern.makingFluid(List.of(new ProductionEntry<>(SUGAR, 4)),
+                java.util.Set.of(), List.of(), new FluidCell(CHOCOLATE, 1000));
+        PlanNode<String, String> child = new PlanNode<>(0, 1, 1, "mixer", melt, 1, 1000L);
+        assertEquals(Made.fluid(CHOCOLATE), child.made());
+        assertTrue(child.feeds(NodeLine.fluid(CHOCOLATE_BUCKET, 1000L, CHOCOLATE,
+                dev.wareworks.core.warehouse.FluidRoute.TANK)));
+        assertFalse(child.feeds(NodeLine.exact(CHOCOLATE_BUCKET, 1L)), "a fluid feeds no item line of its bucket");
+        ProductionPlan<String, String> plan = new ProductionPlan<>(List.of(child, barRoot(1)), 1, 4L,
+                Map.of(SUGAR, 4L), 1L, 1L);
+        assertEquals(0, plan.node(0).parentLine());
+        assertEquals(Made.item(BAR), plan.made());
+        assertEquals(1000, plan.node(0).output(), "a fluid step's output counts millibuckets");
+    }
+
+    @Test
+    void bucketItemChildNeverFeedsAFluidLine() {
+        ProductionPattern<String> fill = ProductionPattern.of(SUGAR, 1, CHOCOLATE_BUCKET, 1);
+        assertFalse(new PlanNode<>(0, 1, 1, "spout", fill, 1, 1L).feeds(NodeLine.fluid(CHOCOLATE_BUCKET, 1000L,
+                CHOCOLATE, dev.wareworks.core.warehouse.FluidRoute.TANK)));
+        PlanNode<String, String> pinned = new PlanNode<>(0, 1, 1, "spout", fill, 1, 1L,
+                NodeLine.exactLinesOf(fill, 1), 0);
+        IllegalArgumentException pinnedFailure = assertThrows(IllegalArgumentException.class,
+                () -> new ProductionPlan<>(List.of(pinned, barRoot(1)), 1, 1L, Map.of(SUGAR, 1L), 1L, 1L));
+        assertTrue(pinnedFailure.getMessage().contains("does not feed a line of its result"),
+                pinnedFailure.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> new ProductionPlan<>(
+                List.of(new PlanNode<>(0, 1, 1, "spout", fill, 1, 1L), barRoot(1)), 1, 1L, Map.of(SUGAR, 1L), 1L,
+                1L), "resolved by key, a bucket item finds no fluid line either");
+    }
+
+    @Test
+    void itemChildStillFeedsItsLine() {
+        ProductionPlan<String, String> plan = plan(List.of(planks(0, 1), chest(1)));
+        assertEquals(0, plan.node(0).parentLine());
+        assertTrue(plan.node(0).feeds(NodeLine.exact(PLANK, 8L)));
+        assertFalse(plan.node(0).feeds(NodeLine.exact(LOG, 8L)));
+        assertEquals(Made.item(PLANK), plan.node(0).made());
+        assertEquals(CHEST, plan.result());
+    }
 }

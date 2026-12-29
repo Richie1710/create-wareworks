@@ -9,6 +9,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.simibubi.create.foundation.gui.AllGuiTextures;
 import com.simibubi.create.foundation.gui.menu.AbstractSimiContainerScreen;
 
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.selector.SelectorRecipeCheck;
@@ -27,6 +28,7 @@ import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.production.SelectorWait;
+import dev.wareworks.core.terminal.BucketFormat;
 import dev.wareworks.network.ProductionCancelPayload;
 import dev.wareworks.network.ProductionPatternPayload;
 import dev.wareworks.network.ProductionResumePayload;
@@ -102,6 +104,11 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * while no kind in stock is enough for one run. Its tooltip names the filter with Create's own summary, then the stock
  * matches in pick order with what a player may have of each. An order that took items for a filter says which in its
  * tooltip ({@link #usesLines}), here and at the terminal.
+ * <p>
+ * <b>A pattern may make a fluid</b> (issue #82, ADR-096). A filled bucket clicked onto the result cell sets a fluid
+ * result of 1000 mB when a Fluid Intake can take that fluid back; the result cell then draws the fluid with its amount
+ * like a fluid cell, the wheel steps it the same way, and the tab shows the fluid's bucket. The same bucket clicked again
+ * makes the bucket item the result instead, so both stay reachable ({@link ProductionPatternPayload#resultCellClick}).
  * <p>
  * <b>A pattern without a result says so</b> (issue #62). While a slot holds an ingredient but no result, its empty
  * result cell and its tab show a gold "?", the arrow is gold, and the tooltips of the three say that the pattern is
@@ -300,6 +307,10 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
             return true;
         }
         int cell = cellAt(mouseX, mouseY);
+        if (cell == ProductionMenuLayout.RESULT_CELL) {
+            clickResultCell(button);
+            return true;
+        }
         if (cell != NONE) {
             setEntry(selectedPattern, cell, menu.getCarried());
             return true;
@@ -369,6 +380,14 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
             }
         }
         int cell = cellAt(mouseX, mouseY);
+        if (cell == ProductionMenuLayout.RESULT_CELL) {
+            Optional<FluidCell> made = state.fluidResult(selectedPattern);
+            if (made.isPresent()) {
+                send(ProductionPatternPayload.setFluidResult(menu.containerId, selectedPattern, made.get().fluid(),
+                        made.get().stepped((int) Math.signum(scrollY), fluidWheelStep())));
+                return true;
+            }
+        }
         if (cell != NONE) {
             Optional<ProductionScreenState.EntryView> view = state.entry(selectedPattern, cell);
             if (view.isPresent()) {
@@ -415,6 +434,21 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
         int amount = current.filter(existing -> existing.fluid().equals(held.get().fluid()))
                 .map(FluidCell::millibuckets).orElse(FluidCell.clampMb(held.get().millibuckets()));
         send(ProductionPatternPayload.setFluid(menu.containerId, selectedPattern, cell, held.get().fluid(), amount));
+    }
+
+    /**
+     * A click on the result cell of the selected pattern (issue #82, ADR-096). A left click with a filled bucket (or any
+     * item that holds a fluid) whose fluid a Fluid Intake takes back sets a <b>fluid result</b> of 1000 mB; the same
+     * container clicked again on that fluid result sets the container itself as the item result, the old meaning, so
+     * both stay reachable without Shift, and a third click turns it back. Any other item sets the item result as before;
+     * a right click, or a left click with an empty hand, clears the result of either kind.
+     */
+    private void clickResultCell(int button) {
+        if (selectedPattern < 0 || selectedPattern >= menu.patternSlots())
+            return;
+        ProductionPatternPayload.resultCellClick(menu.containerId, selectedPattern, menu.getCarried(), button == 1,
+                state.fluidResult(selectedPattern),
+                state.result(selectedPattern).map(ProductionScreenState.EntryView::count)).ifPresent(this::send);
     }
 
     /** The first free grid cell of the selected pattern, or {@link #NONE}. */
@@ -496,6 +530,15 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
                         COLOR_STOPPED_TINT);
             entry.ifPresent(view -> renderEntry(graphics, selectedPattern, view, cellX + ITEM_INSET,
                     cellY + ITEM_INSET));
+            // A pattern that makes a fluid shows it in the result cell as a fluid cell shows its own (issue #82).
+            if (cell == ProductionMenuLayout.RESULT_CELL) {
+                Optional<FluidCell> made = state.fluidResult(selectedPattern);
+                if (made.isPresent()) {
+                    renderFluid(graphics, made.get(), cellX + ITEM_INSET, cellY + ITEM_INSET);
+                    graphics.renderOutline(cellX, cellY, ProductionMenuLayout.SLOT, ProductionMenuLayout.SLOT,
+                            COLOR_FLUID_FRAME);
+                }
+            }
             if (entry.isPresent() && entry.get().filter())
                 graphics.renderOutline(cellX, cellY, ProductionMenuLayout.SLOT, ProductionMenuLayout.SLOT,
                         COLOR_FILTER_FRAME);
@@ -527,6 +570,15 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
                     + ProductionMenuLayout.SLOT + 1;
             graphics.renderOutline(left, top, right - left, bottom - top, COLOR_REFUSED);
         }
+    }
+
+    /** One ghost item at {@code x}, {@code y}, without an amount: a fluid result's bucket on its tab (issue #82). */
+    private static void renderItem(GuiGraphics graphics, ItemKey key, int x, int y) {
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(x, y, 0);
+        GuiGameElement.of(key.toStack()).render(graphics);
+        pose.popPose();
     }
 
     /** The gold "?" of a pattern without a result, centred in the slot at {@code x}, {@code y} (issue #62). */
@@ -630,6 +682,9 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
             int tabPattern = pattern;
             state.result(pattern).ifPresent(view -> renderEntry(graphics, tabPattern, view, tabX + ITEM_INSET,
                     tabY + ITEM_INSET));
+            // A pattern that makes a fluid shows the fluid's bucket on its tab (issue #82).
+            state.fluidResult(pattern).flatMap(made -> FluidResults.bucketOf(made.fluid()))
+                    .ifPresent(bucket -> renderItem(graphics, bucket, tabX + ITEM_INSET, tabY + ITEM_INSET));
             // A pattern with ingredients but no result has nothing to show on its tab but the question (issue #62).
             if (state.lacksResult(pattern))
                 renderNoResultMark(graphics, tabX, tabY);
@@ -793,10 +848,28 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
         graphics.drawString(font, fitTo(item, Math.max(0, room)), x + ProductionMenuLayout.MARGIN, top, color, false);
     }
 
-    /** "Oak Planks x128": what the order makes, the part that gives way when the row is too narrow. */
-    private static Component orderItemText(ProductionScreenState.OrderView order) {
-        return WareworksLang.translateDirect(WareworksLang.GOGGLES_ITEM_COUNT, order.result().toStack().getHoverName(),
-                LangNumberFormat.format(order.amount()));
+    /**
+     * "Oak Planks x128", or "Lava 1 B" for a fluid order: what the order makes, the part that gives way when the row is
+     * too narrow. The terminal's order rows use it too (issue #82).
+     */
+    static Component orderItemText(ProductionScreenState.OrderView order) {
+        return WareworksLang.translateDirect(OrderAmountText.countKey(order.resultFluid().isPresent()),
+                orderName(order), orderAmount(order));
+    }
+
+    /** What the order makes: the item, or for a fluid order the fluid itself (issue #82). */
+    static Component orderName(ProductionScreenState.OrderView order) {
+        if (order.resultFluid().isPresent()) {
+            String id = order.resultFluid().get();
+            return PatternFluids.stackOf(id, FluidCell.MAX_MB).map(FluidStack::getHoverName)
+                    .orElseGet(() -> Component.literal(id));
+        }
+        return order.result().toStack().getHoverName();
+    }
+
+    /** How much the order makes: items, or for a fluid order millibuckets as buckets or mB (issue #82). */
+    static String orderAmount(ProductionScreenState.OrderView order) {
+        return OrderAmountText.amount(order.resultFluid().isPresent(), order.amount(), LangNumberFormat::format);
     }
 
     /**
@@ -849,11 +922,14 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
     private Component stoppedRow() {
         List<StoppedProduct> stopped = state.stopped();
         return fitToRow(stoppedRowText(stopped.size(),
-                stopped.size() == 1 ? stopped.getFirst().key().toStack().getHoverName() : Component.empty()));
+                stopped.size() == 1 ? stopped.getFirst().displayName() : Component.empty()));
     }
 
     /** What the safety stop is holding of the product of pattern slot {@code pattern}, if anything (M20). */
     private Optional<StoppedProduct> stoppedAt(int pattern) {
+        Optional<FluidCell> fluid = state.fluidResult(pattern);
+        if (fluid.isPresent()) // a fluid's own stop (issue #82), never the item stop of its bucket
+            return FluidResults.bucketOf(fluid.get().fluid()).flatMap(state::stoppedFluidOf);
         return state.result(pattern).flatMap(view -> state.stoppedOf(view.key()));
     }
 
@@ -864,8 +940,8 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
      * marker ({@link #orderStateText}).
      */
     private Component orderTooltipLine(ProductionScreenState.OrderView order) {
-        Component name = order.result().toStack().getHoverName();
-        Component amount = Component.literal(LangNumberFormat.format(order.amount()));
+        Component name = orderName(order);
+        Component amount = Component.literal(orderAmount(order));
         // An order that is waiting for an earlier step of its own chain says that rather than its own state (M20,
         // issue #4): it is nominally waiting for ingredients, but the controller hands it nothing at all until the
         // step below it is done, so "waiting for ingredients" would read as a crane that has forgotten it. It is the
@@ -874,9 +950,8 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
                 ? SelectorTexts.waitText(order.selectorWait(), order.selectorItem())
                 : WareworksLang.translateDirect(order.waitingForStep()
                         ? WareworksLang.PRODUCTION_WAITING_FOR_STEP : order.state().langKey());
-        return order.lostIngredients()
-                ? WareworksLang.translateDirect(WareworksLang.PRODUCTION_ORDER_LOST, name, amount, status)
-                : WareworksLang.translateDirect(WareworksLang.PRODUCTION_ORDER, name, amount, status);
+        return WareworksLang.translateDirect(
+                OrderAmountText.orderKey(order.resultFluid().isPresent(), order.lostIngredients()), name, amount, status);
     }
 
     /** The orders the window has room for, newest first — one fewer while the stopped row has a line. */
@@ -1000,6 +1075,8 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
             return tooltip;
         }
         int cell = cellAt(mouseX, mouseY);
+        if (cell == ProductionMenuLayout.RESULT_CELL && state.fluidResult(selectedPattern).isPresent())
+            return fluidResultLines(state.fluidResult(selectedPattern).get(), refusedAt(selectedPattern));
         if (cell != NONE) {
             Optional<ProductionScreenState.EntryView> entry = state.entry(selectedPattern, cell);
             entry.ifPresent(view -> tooltip.addAll(getTooltipFromItem(minecraft, view.key().toStack())));
@@ -1089,6 +1166,39 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
         return lines;
     }
 
+    /**
+     * The result cell's tooltip of a pattern that makes a fluid (issue #82, ADR-096): the fluid's name, what one run
+     * makes of it, the reason in red when a Crafter Feeder skips the pattern, how to turn it into the bucket item, and
+     * what the wheel and a right click do. Public for the dev harness.
+     *
+     * @param refused the Crafter Feeder's refusal of the pattern, if it has one
+     */
+    public static List<Component> fluidResultLines(FluidCell made,
+            Optional<ProductionScreenState.PatternCheckView> refused) {
+        List<Component> lines = new ArrayList<>();
+        Optional<FluidStack> stack = PatternFluids.stackOf(made.fluid(), made.millibuckets());
+        Component name;
+        if (stack.isPresent()) {
+            name = stack.get().getHoverName();
+            lines.add(name);
+        } else {
+            name = Component.literal(made.fluid());
+            lines.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_FLUID_UNKNOWN).copy()
+                    .withStyle(ChatFormatting.RED));
+            lines.add(name.copy().withStyle(ChatFormatting.DARK_GRAY));
+        }
+        lines.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_RESULT_FLUID, name,
+                BucketFormat.bucketsOrMillibuckets(made.millibuckets())).copy().withStyle(ChatFormatting.GRAY));
+        refused.ifPresent(check -> lines.addAll(refusalLines(check)));
+        lines.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_RESULT_FLUID_SWITCH).copy()
+                .withStyle(ChatFormatting.ITALIC, ChatFormatting.DARK_GRAY));
+        lines.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_FLUID_WHEEL_HINT).copy()
+                .withStyle(ChatFormatting.ITALIC, ChatFormatting.DARK_GRAY));
+        lines.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_FLUID_CLEAR_HINT).copy()
+                .withStyle(ChatFormatting.ITALIC, ChatFormatting.DARK_GRAY));
+        return lines;
+    }
+
     /** Why pattern slot {@code pattern} is never ordered, while it has ingredients but no result (issue #62). */
     private List<Component> noResultLines(int pattern) {
         if (!state.lacksResult(pattern))
@@ -1170,8 +1280,7 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
      * safety stop — a player who has read one of the two screens has read both.
      */
     private void addStoppedLines(List<Component> tooltip, StoppedProduct stopped) {
-        tooltip.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_STOPPED_ITEM,
-                stopped.key().toStack().getHoverName(),
+        tooltip.add(WareworksLang.translateDirect(WareworksLang.PRODUCTION_STOPPED_ITEM, stopped.displayName(),
                 WareworksLang.translateDirect(stopped.causeKey())).copy().withStyle(ChatFormatting.RED));
         if (stopped.unrecovered() > 0)
             tooltip.add(WareworksLang.translateDirect(WareworksLang.KEEPER_PAUSED_LOST,

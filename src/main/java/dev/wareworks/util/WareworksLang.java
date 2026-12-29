@@ -48,6 +48,8 @@ public final class WareworksLang {
     public static final String AISLE_SEPARATOR = " · ";
     /** {@code "%1$s x%2$s"}: item name and amount. */
     public static final String GOGGLES_ITEM_COUNT = "gui.goggles.item_count";
+    /** {@code "%1$s %2$s"}: fluid name and amount ({@code "Lava 1 B"}), for an order that makes a fluid (issue #82). */
+    public static final String GOGGLES_FLUID_COUNT = "gui.goggles.fluid_count";
     /** {@code "Empty"}. */
     public static final String GOGGLES_EMPTY = "gui.goggles.empty";
     /** {@code "...and %1$s more"}. */
@@ -543,6 +545,8 @@ public final class WareworksLang {
     public static final String GOGGLES_FLUID_BUFFER_EMPTY = "gui.goggles.fluid_buffer_empty";
     /** {@code "Refused at the pipe: %1$s has no bucket"}: a fluid the intake cannot take (issue #77). */
     public static final String GOGGLES_FLUID_INTAKE_NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
+    /** {@code "An order waits for this fluid"}: an open order makes the fluid the intake holds (issue #82). */
+    public static final String GOGGLES_FLUID_INTAKE_AWAITED = "gui.goggles.fluid_intake_awaited";
     /** {@code "Waiting: %1$s"}: why a fluid station waits for a crane, with a {@link #noJobReasonKey} (issue #77). */
     public static final String GOGGLES_FLUID_STATION_WAITING = "gui.goggles.fluid_station_waiting";
     /** {@code "Fluid Filling Station:"}: goggle header of a fluid filling station (ADR-095). */
@@ -1622,6 +1626,14 @@ public final class WareworksLang {
     public static final String TERMINAL_FLUID_PIPE_HINT = "gui.terminal.fluid.pipe_hint";
     /** {@code "Click to have them made first (%1$s)"}: a red cell whose containers a production pattern makes (M31). */
     public static final String TERMINAL_FLUID_MAKE_HINT = "gui.terminal.fluid.make_hint";
+    /** {@code "Can be made here"}: a fluid cell whose fluid a production pattern of the aisle makes (issue #82). */
+    public static final String TERMINAL_FLUID_MAKEABLE = "gui.terminal.fluid.makeable";
+    /** A fluid cell with nothing left to promise whose fluid a pattern makes: a click orders it (issue #82). */
+    public static final String TERMINAL_FLUID_NO_FLUID_MAKEABLE = "gui.terminal.fluid.no_fluid_makeable";
+    /** {@code "Make %1$s of %2$s first?"}: the fluid question's offer to make the fluid (issue #82). */
+    public static final String TERMINAL_FLUID_MAKE_FLUID = "gui.terminal.fluid.make_fluid";
+    /** {@code "Only %1$s can be made."}: the fluid chain promises less than the bays lack (issue #82). */
+    public static final String TERMINAL_FLUID_MAKE_FLUID_ONLY = "gui.terminal.fluid.make_fluid_only";
     /** How a fluid cell is clicked: the amount is buckets, and there is no skip (M31). */
     public static final String TERMINAL_FLUID_AMOUNT_HINT = "gui.terminal.fluid.amount_hint";
     /** {@code "Fetch %1$s of %2$s?"}: the fluid question's title, with the amount it serves and the fluid (M31). */
@@ -1796,10 +1808,18 @@ public final class WareworksLang {
      * sentence does not fit 216 px in either language ({@code warehouse-system.md} §3.5.4).
      */
     public static final String PRODUCTION_ORDER_LOST = "gui.production.order_lost";
+    /** {@code "%1$s %2$s - %3$s"}: {@link #PRODUCTION_ORDER} for an order that makes a fluid (issue #82). */
+    public static final String PRODUCTION_ORDER_FLUID = "gui.production.order_fluid";
+    /** {@link #PRODUCTION_ORDER_LOST} for an order that makes a fluid (issue #82). */
+    public static final String PRODUCTION_ORDER_FLUID_LOST = "gui.production.order_fluid_lost";
     /** {@code "Ingredient"}: what a grid cell is. */
     public static final String PRODUCTION_INGREDIENT = "gui.production.ingredient";
     /** {@code "Result"}: what the result cell is. */
     public static final String PRODUCTION_RESULT = "gui.production.result";
+    /** {@code "Fluid result: %1$s, %2$s per run"}: the result cell of a pattern that makes a fluid (issue #82). */
+    public static final String PRODUCTION_RESULT_FLUID = "gui.production.result_fluid";
+    /** How the result cell of a fluid result turns into the bucket item instead (issue #82). */
+    public static final String PRODUCTION_RESULT_FLUID_SWITCH = "gui.production.result_fluid_switch";
     /** {@code "Pattern %1$s"}: the tooltip title of a pattern tab. */
     public static final String PRODUCTION_TAB = "gui.production.tab";
     /** What a click and a right-click on a pattern tab do. */
@@ -1830,8 +1850,15 @@ public final class WareworksLang {
     public static final String PRODUCTION_LAY_TOO_MANY_FLUIDS = "gui.production.lay.too_many_fluids";
     /** The same: a fluid input of the recipe needs more than 1000 mB per run (issue #55). */
     public static final String PRODUCTION_LAY_FLUID_TOO_MUCH = "gui.production.lay.fluid_too_much";
-    /** The same: the recipe makes a fluid, which a pattern cannot say (issue #55). */
+    /**
+     * The same: the recipe makes a fluid without a bucket, which no Fluid Intake takes back (issue #55; since issue #82
+     * a pattern may make a fluid, so only this case is left).
+     */
     public static final String PRODUCTION_LAY_FLUID_RESULT = "gui.production.lay.fluid_result";
+    /** The same: the recipe makes an item and a fluid, or two fluids, and a pattern makes one thing (issue #82). */
+    public static final String PRODUCTION_LAY_MIXED_RESULT = "gui.production.lay.mixed_result";
+    /** The same: the recipe makes more than 1000 mB of its fluid per run (issue #82). */
+    public static final String PRODUCTION_LAY_FLUID_RESULT_TOO_MUCH = "gui.production.lay.fluid_result_too_much";
     /** Said over the hotbar if the server finds it: a fluid of the recipe is unknown to the server (issue #55). */
     public static final String PRODUCTION_LAY_UNKNOWN_FLUID = "gui.production.lay.unknown_fluid";
     /** The same: the recipe needs more than the pattern's nine cells. */
@@ -1894,6 +1921,11 @@ public final class WareworksLang {
     public static final String PRODUCTION_FLUID_UNKNOWN = "gui.production.fluid.unknown";
     /** Hotbar line: the other fluid cell of the pattern already holds this fluid. */
     public static final String PRODUCTION_FLUID_SAME = "gui.production.fluid.same";
+    /** Hotbar line: a fluid result without a bucket, which no Fluid Intake could take back (issue #82). */
+    public static final String PRODUCTION_EDIT_FLUID_NO_BUCKET = "gui.production.edit.fluid_no_bucket";
+    /** Hotbar line: a fluid result that is one of the pattern's own fluid cells, or the other way round (issue #82). */
+    public static final String PRODUCTION_EDIT_FLUID_RESULT_IS_INGREDIENT =
+            "gui.production.edit.fluid_result_is_ingredient";
     /**
      * {@code "The recipe makes %1$s x%2$s"}: the reason of a pattern whose grid is a crafting recipe for another result
      * or amount, with what the recipe really makes. The other two reasons have keys of their own
@@ -1915,6 +1947,12 @@ public final class WareworksLang {
     public static final String GOGGLES_PRODUCTION_FLUID_PATTERNS = "gui.goggles.production_fluid_patterns";
     /** {@code "Filled containers left in the buffer: %1$s (take them out)"}: leftovers that count against the cap of two. */
     public static final String GOGGLES_PRODUCTION_FLUID_HELD = "gui.goggles.production_fluid_held";
+    /** {@code "Making %1$s: %2$s of %3$s"}: an open fluid order's progress, fluid name and two amounts (issue #82). */
+    public static final String GOGGLES_PRODUCTION_FLUID_PROGRESS = "gui.goggles.production_fluid_progress";
+    /** {@code "The made fluid must reach a Fluid Intake:"}: first row of the hint for a fluid order (issue #82). */
+    public static final String GOGGLES_PRODUCTION_FLUID_RESULT_HINT = "gui.goggles.production_fluid_result_hint";
+    /** {@code "spout into an Item Drain, pump it into the intake"}: second row of that hint (issue #82). */
+    public static final String GOGGLES_PRODUCTION_FLUID_RESULT_ROUTE = "gui.goggles.production_fluid_result_route";
     /**
      * {@code "Tank %1$s: %2$s %3$s / %4$s mB, pumped out %5$s"}: one compartment of a production station's tank (issue
      * #70, ADR-093): its number, the fluid, the millibuckets, the capacity and the faces it drains at
@@ -1973,6 +2011,8 @@ public final class WareworksLang {
     public static final String TERMINAL_PLAN_STEPS = "gui.terminal.plan.steps";
     /** {@code "Chain for %1$s x%2$s"}: the title of the step panel. */
     public static final String TERMINAL_PLAN_TITLE = "gui.terminal.plan.title";
+    /** {@code "Chain for %1$s %2$s"}: {@link #TERMINAL_PLAN_TITLE} for a chain that makes a fluid (issue #82). */
+    public static final String TERMINAL_PLAN_TITLE_FLUID = "gui.terminal.plan.title_fluid";
     /** {@code "%1$s: %2$s"}: one step of the panel, the address of its station first so the rows read as a list. */
     public static final String TERMINAL_PLAN_STEP_AT = "gui.terminal.plan.step_at";
     /** What a step whose station the aisle cannot name is prefixed with instead of an address. */

@@ -1201,4 +1201,119 @@ class ProductionOrdersTest {
         plans.observeResult(PLANK, 12L, START + 4L, TIMEOUT);
         assertEquals(4L, plans.get(queued.id()).orElseThrow().produced(), "a rise after the switch-off counts");
     }
+
+    // --- Fluid results (issue #82, ADR-096) ---
+
+    private static final String LAVA = "minecraft:lava";
+    private static final String LAVA_BUCKET = "lava_bucket";
+    private static final String CHOCOLATE = "create:chocolate";
+
+    private ProductionOrder<String, String> fluidOrder(String station, String fluid, int mbPerRun, int runs) {
+        ProductionPattern<String> pattern = ProductionPattern.makingFluid(List.of(new ProductionEntry<>(TREE, 1)),
+                Set.of(), List.of(), new FluidCell(fluid, mbPerRun));
+        return ProductionOrder.start(UUID.randomUUID(), station, pattern, runs, lineIds, START, TIMEOUT, 0L, null);
+    }
+
+    /** Hands every line of {@code order} over and lets the machine take it. */
+    private void engage(ProductionOrders<String, String> into, ProductionOrder<String, String> order) {
+        for (SupplyLine<String> line : order.lines())
+            into.deliver(line.id(), line.required(), START, TIMEOUT);
+        into.ingredientsTaken(order.id(), START, TIMEOUT);
+    }
+
+    @Test
+    void fluidArrivalNeverCreditsABucketItemOrder() {
+        ProductionOrder<String, String> bucket = ProductionOrder.start(UUID.randomUUID(), STATION_A,
+                ProductionPattern.of(LOG, 3, LAVA_BUCKET, 1), 1, lineIds, START, TIMEOUT, 0L, null);
+        ProductionOrder<String, String> lava = fluidOrder(STATION_B, LAVA, 1000, 1);
+        plans.add(bucket);
+        plans.add(lava);
+        engage(plans, bucket);
+        engage(plans, lava);
+
+        ProductionOrders.Observation<String, String> fluid = plans.observeStoredFluid(LAVA, 1000L, START + 1L,
+                TIMEOUT);
+        assertEquals(List.of(lava.id()), ids(fluid.changed()));
+        assertEquals(1000L, fluid.credited());
+        assertEquals(0L, plans.get(bucket.id()).orElseThrow().produced(), "the bucket order counted no mB");
+
+        ProductionOrder<String, String> lava2 = fluidOrder(STATION_B, LAVA, 1000, 1);
+        plans.add(lava2);
+        engage(plans, lava2);
+        ProductionOrders.Observation<String, String> item = plans.observeStored(LAVA_BUCKET, 1L, START + 2L, TIMEOUT);
+        assertEquals(List.of(bucket.id()), ids(item.changed()));
+        assertEquals(0L, plans.get(lava2.id()).orElseThrow().produced(), "a stored bucket is no fluid arrival");
+
+        ProductionOrder<String, String> bucket2 = ProductionOrder.start(UUID.randomUUID(), STATION_A,
+                ProductionPattern.of(LOG, 3, LAVA_BUCKET, 1), 1, lineIds, START, TIMEOUT, 0L, null);
+        plans.add(bucket2);
+        List<ProductionOrder<String, String>> levels = plans.observeResult(LAVA_BUCKET, 5L, START + 3L, TIMEOUT);
+        assertTrue(levels.stream().noneMatch(ProductionOrder::makesFluid), "a level rise never reaches a fluid order");
+        assertEquals(0L, plans.get(lava2.id()).orElseThrow().produced());
+        assertEquals(1000L, plans.outstandingFluid(LAVA));
+    }
+
+    @Test
+    void oneFluidArrivalIsSplitOnceByRank() {
+        ProductionOrder<String, String> delivered = fluidOrder(STATION_A, CHOCOLATE, 250, 4);
+        ProductionOrder<String, String> waiting = fluidOrder(STATION_B, CHOCOLATE, 250, 2);
+        plans.add(delivered);
+        plans.add(waiting);
+        for (SupplyLine<String> line : delivered.lines())
+            plans.deliver(line.id(), line.required(), START, TIMEOUT);
+        engage(plans, waiting);
+        assertEquals(ProductionOrderState.DELIVERED, plans.get(delivered.id()).orElseThrow().state());
+        assertEquals(ProductionOrderState.WAITING_FOR_RESULT, plans.get(waiting.id()).orElseThrow().state());
+
+        ProductionOrders.Observation<String, String> first = plans.observeStoredFluid(CHOCOLATE, 1000L, START + 1L,
+                TIMEOUT);
+        assertEquals(1000L, first.credited());
+        assertEquals(ProductionOrderState.COMPLETE, plans.get(waiting.id()).orElseThrow().state(),
+                "the waiting order is served first");
+        assertEquals(500L, plans.get(waiting.id()).orElseThrow().produced());
+        assertEquals(500L, plans.get(delivered.id()).orElseThrow().produced(), "the rest goes to the other");
+
+        ProductionOrders.Observation<String, String> second = plans.observeStoredFluid(CHOCOLATE, 1000L,
+                START + 2L, TIMEOUT);
+        assertEquals(500L, second.credited(), "only what is left is credited");
+        assertEquals(ProductionOrderState.COMPLETE, plans.get(delivered.id()).orElseThrow().state());
+        assertEquals(1000L, plans.get(delivered.id()).orElseThrow().produced());
+    }
+
+    @Test
+    void fluidArrivalBeforeTheMachineWorksCreditsNothing() {
+        ProductionOrder<String, String> order = fluidOrder(STATION_A, CHOCOLATE, 250, 4);
+        plans.add(order);
+        ProductionOrders.Observation<String, String> seen = plans.observeStoredFluid(CHOCOLATE, 1000L, START + 1L,
+                TIMEOUT);
+        assertEquals(0L, seen.credited());
+        assertTrue(seen.isEmpty());
+        assertEquals(0L, plans.get(order.id()).orElseThrow().produced());
+    }
+
+    @Test
+    void outstandingFluidSumsOpenOrders() {
+        ProductionOrder<String, String> a = fluidOrder(STATION_A, CHOCOLATE, 250, 4);
+        ProductionOrder<String, String> b = fluidOrder(STATION_B, CHOCOLATE, 250, 2);
+        ProductionOrder<String, String> other = fluidOrder(STATION_B, LAVA, 1000, 1);
+        plans.add(a);
+        plans.add(b);
+        plans.add(other);
+        assertEquals(1500L, plans.outstandingFluid(CHOCOLATE));
+        assertEquals(1000L, plans.outstandingFluid(LAVA));
+        plans.cancel(b.id(), START + 1L);
+        assertEquals(1000L, plans.outstandingFluid(CHOCOLATE), "a finished order expects nothing");
+        assertEquals(0L, plans.outstandingFluid("minecraft:water"));
+    }
+
+    @Test
+    void outstandingResultIgnoresFluidOrders() {
+        ProductionOrder<String, String> fluid = fluidOrder(STATION_A, LAVA, 1000, 1);
+        plans.add(fluid);
+        plans.add(newOrder(STATION_B, 1));
+        assertEquals(4L, plans.outstandingResult(PLANK));
+        assertEquals(0L, plans.outstandingResult(LAVA), "an item key named like the fluid is not the fluid");
+        assertEquals(0L, plans.outstandingResult(LAVA_BUCKET));
+        assertEquals(0, plans.openRestockCountFor(LAVA_BUCKET));
+    }
 }

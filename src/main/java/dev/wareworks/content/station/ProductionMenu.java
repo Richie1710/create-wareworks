@@ -15,6 +15,7 @@ import com.simibubi.create.foundation.gui.menu.MenuBase;
 
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseRegistry;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.FixedSlotsItemHandler;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.SelectorRecipeCheck;
@@ -229,6 +230,8 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
                 && entry < ProductionPatterns.FLUID_ENTRY_BASE + ProductionPatterns.FLUID_CELLS)
             return Optional.of(menu.editFluid(player, pattern, entry - ProductionPatterns.FLUID_ENTRY_BASE,
                     fluid.orElse(null), count));
+        if (entry == ProductionPatterns.FLUID_RESULT_ENTRY)
+            return Optional.of(menu.editFluidResult(player, pattern, fluid, count));
         return Optional.of(menu.edit(player, pattern, entry, key.orElse(null), count));
     }
 
@@ -294,6 +297,26 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
     }
 
     /**
+     * Server: writes or clears the fluid result of a pattern (issue #82); a refusal (no bucket, one of its own fluids) is
+     * said over the hotbar like a refused fluid cell.
+     */
+    private boolean editFluidResult(Player player, int pattern, Optional<String> fluid, int count) {
+        if (!mayEdit(player))
+            return false;
+        if (fluid.isPresent() && (fluid.get().isBlank() || fluid.get().length() > FluidCell.MAX_ID_LENGTH))
+            return false;
+        WarehouseProductionBlockEntity.EditOutcome outcome = contentHolder.editFluidResult(pattern,
+                fluid.map(id -> FluidCell.sanitized(id, count)));
+        String refusal = outcome.langKey();
+        if (refusal != null)
+            player.displayClientMessage(WareworksLang.translateDirect(refusal), true);
+        boolean changed = outcome == WarehouseProductionBlockEntity.EditOutcome.CHANGED;
+        if (changed)
+            markDirty();
+        return changed;
+    }
+
+    /**
      * Server: the lay of a {@code ProductionPatternLayPayload}, resolved like every edit, and at most one per tick: it
      * reads the buffer and asks the aisle about the candidates it compares, as a lay at a terminal does.
      *
@@ -337,6 +360,21 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
             }
             wanted.forEach((fluid, mb) -> fluids.add(FluidCell.sanitized(fluid, mb)));
         }
+        // The fluid result of a machine recipe (issue #82, ADR-096): a fluid this server has, with a bucket (a Fluid
+        // Intake takes nothing else back), never beside an item result and never one of the recipe's own fluids.
+        Optional<FluidCell> fluidResult = Optional.empty();
+        if (!payload.crafting() && payload.fluidResult().isPresent()) {
+            if (payload.result().isPresent())
+                return LayResult.MIXED_RESULT;
+            Optional<String> valid = PatternFluids.validId(payload.fluidResult().get().fluid());
+            if (valid.isEmpty())
+                return LayResult.UNKNOWN_FLUID;
+            if (!FluidResults.canReturnThroughIntake(valid.get()))
+                return LayResult.FLUID_NO_BUCKET;
+            if (fluids.stream().anyMatch(cell -> cell.fluid().equals(valid.get())))
+                return LayResult.MAKES_ITS_INGREDIENT;
+            fluidResult = Optional.of(FluidCell.sanitized(valid.get(), payload.fluidResult().get().millibuckets()));
+        }
         CraftGrid<ItemKey> picked = IngredientPicker.pick(payload.cells(), TerminalCraftLay.supply(bufferHandler,
                 bufferSlots, WarehouseRegistry.findController(contentHolder.getLevel(), contentHolder.getBlockPos())));
         List<ItemKey> cells = new ArrayList<>(CraftGrid.SIZE);
@@ -348,7 +386,12 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
         ItemKey result;
         int resultCount;
         List<Integer> counts;
-        if (payload.crafting()) {
+        if (fluidResult.isPresent()) {
+            // No item comes out; a tag cell is only kept from holding the fluid's own bucket.
+            result = FluidResults.bucketOf(fluidResult.get().fluid()).orElseThrow();
+            resultCount = ProductionEntry.MIN_COUNT;
+            counts = payload.counts();
+        } else if (payload.crafting()) {
             Optional<ItemStack> made = CrafterRecipeCheck.makes(contentHolder.getLevel(), grid);
             if (made.isEmpty())
                 return LayResult.NOT_A_RECIPE;
@@ -360,7 +403,7 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
             resultCount = payload.result().orElseThrow().count();
             counts = payload.counts();
         }
-        if (cells.contains(result))
+        if (fluidResult.isEmpty() && cells.contains(result))
             return LayResult.MAKES_ITS_INGREDIENT;
         // A cell whose ingredient is one item tag becomes an "is tagged" Attribute Filter (ADR-082, owner decision 3),
         // decided after the concrete grid said what it makes. A tag that is unknown here, does not hold the picked item
@@ -383,8 +426,8 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
                 filterCells[cell] = true;
             }
         }
-        contentHolder.writePattern(payload.pattern(), CrafterGrid.ofNullable(written), filterCells, counts, result,
-                resultCount, fluids);
+        contentHolder.writePattern(payload.pattern(), CrafterGrid.ofNullable(written), filterCells, counts,
+                fluidResult.isPresent() ? Optional.empty() : Optional.of(result), resultCount, fluids, fluidResult);
         markDirty();
         return LayResult.LAID;
     }
@@ -401,7 +444,11 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
     public enum LayResult {
         LAID, NOT_A_RECIPE, MAKES_ITS_INGREDIENT,
         /** A fluid cell names a fluid this server does not have (appended, issue #55). */
-        UNKNOWN_FLUID
+        UNKNOWN_FLUID,
+        /** The fluid result has no bucket, so no Fluid Intake could take it back (appended, issue #82). */
+        FLUID_NO_BUCKET,
+        /** An item result and a fluid result at once (appended, issue #82); a pattern makes one thing. */
+        MIXED_RESULT
     }
 
     /**
@@ -563,7 +610,8 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
                 patterns.keyAt(slot, index).ifPresent(key -> entries.add(new ProductionScreenState.EntryView(index,
                         key, patterns.countAt(slot, index), patterns.isFilterAt(slot, index))));
             }
-            views.add(new ProductionScreenState.PatternView(entries, patterns.fluidCells(slot)));
+            views.add(new ProductionScreenState.PatternView(entries, patterns.fluidCells(slot),
+                    patterns.fluidResultAt(slot)));
         }
         List<ProductionScreenState.OrderView> orders = List.of();
         List<StoppedProduct> stopped = List.of();

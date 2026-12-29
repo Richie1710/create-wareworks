@@ -28,7 +28,9 @@ import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.fluid.CraneFluidPort;
+import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ExtractOnlyItemHandler;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.LocalSelectorLink;
@@ -41,12 +43,14 @@ import dev.wareworks.core.address.StorageAddress;
 import dev.wareworks.core.production.CrafterGrid;
 import dev.wareworks.core.production.CrafterPatternCheck;
 import dev.wareworks.core.production.FluidCell;
+import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.ProductionPattern;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.production.SelectorWait;
+import dev.wareworks.core.terminal.BucketFormat;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.util.WareworksLang;
@@ -351,16 +355,20 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     /**
      * {@link #activePatterns()} with each pattern's slot, in slot order. At a Recipe Selector station whose machine
      * kind is known, a pattern the machine would not make exactly is dropped as well ({@link #selectorCheck}, ADR-085
-     * design §10, the feeder's precedent).
+     * design §10, the feeder's precedent). A pattern that makes a fluid (issue #82) is dropped at every selecting
+     * station, whether its machine kind is known yet or not: a Recipe Selector never serves a fluid result.
      */
     public List<SlotPattern> activeSlots() {
         boolean server = level != null && !level.isClientSide;
         boolean feeder = server && attachedFeeder().isPresent();
-        boolean selector = server && selectorMode.selects() && machineKind.isPresent();
+        boolean selects = server && selectorMode.selects();
+        boolean selector = selects && machineKind.isPresent();
         List<SlotPattern> usable = new ArrayList<>(patterns.size());
         for (int slot = 0; slot < patterns.size(); slot++) {
             Optional<ProductionPattern<ItemKey>> pattern = patterns.patternAt(slot);
             if (pattern.isEmpty() || (feeder && checkOf(slot).check() != CrafterPatternCheck.VALID))
+                continue;
+            if (selects && pattern.get().makesFluid())
                 continue;
             if (selector && selectorCheckOf(slot) != SelectorRecipeCheck.Verdict.VALID)
                 continue;
@@ -423,6 +431,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             // be paid there (issue #55, ADR-089).
             if (pattern.isEmpty())
                 cached = SelectorRecipeCheck.Verdict.NO_RECIPE;
+            else if (pattern.get().makesFluid())
+                cached = SelectorRecipeCheck.Verdict.FLUID; // a selector never serves a fluid result (issue #82)
             else if (selectorMode == SelectorMode.SLIPS && pattern.get().hasFluids())
                 cached = SelectorRecipeCheck.Verdict.FLUID_FAR;
             else
@@ -592,14 +602,17 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         controller().ifPresent(found -> found.onProductionPatternsEdited(worldPosition, fluidsByResult()));
     }
 
-    /** The fluid ids the complete patterns of this station name, by the pattern's result (issue #70); unmodifiable. */
-    public Map<ItemKey, Set<String>> fluidsByResult() {
-        Map<ItemKey, Set<String>> fluids = new HashMap<>();
+    /**
+     * The fluid ids the complete patterns of this station name, by what the pattern makes (issue #70; keyed by
+     * {@link Made} since issue #82, so a fluid result and a filled-bucket item result stay apart); unmodifiable.
+     */
+    public Map<Made<ItemKey>, Set<String>> fluidsByResult() {
+        Map<Made<ItemKey>, Set<String>> fluids = new HashMap<>();
         for (int slot = 0; slot < patterns.size(); slot++) {
             Optional<ProductionPattern<ItemKey>> pattern = patterns.patternAt(slot);
             if (pattern.isEmpty())
                 continue;
-            Set<String> named = fluids.computeIfAbsent(pattern.get().result().key(), key -> new HashSet<>());
+            Set<String> named = fluids.computeIfAbsent(pattern.get().made(), key -> new HashSet<>());
             for (FluidCell cell : patterns.fluidCells(slot))
                 named.add(cell.fluid());
         }
@@ -620,7 +633,11 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         /** A filter cell would let the slot's result through, in either direction of the edit (D12). */
         FILTER_LETS_RESULT,
         /** The other fluid cell of the slot already holds this fluid (issue #55). */
-        FLUID_ALREADY_SET;
+        FLUID_ALREADY_SET,
+        /** A fluid result without a bucket, which no Fluid Intake could take back (issue #82, appended). */
+        FLUID_NO_BUCKET,
+        /** A fluid result that is one of the slot's fluid cells, or a fluid cell that is its result (issue #82). */
+        FLUID_RESULT_IS_INGREDIENT;
 
         /** The hotbar line of a refusal, or {@code null} for an outcome that is none. */
         public String langKey() {
@@ -628,6 +645,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 case FILTER_TOO_LARGE -> WareworksLang.PRODUCTION_FILTER_TOO_LARGE;
                 case FILTER_LETS_RESULT -> WareworksLang.PRODUCTION_FILTER_MAKES_RESULT;
                 case FLUID_ALREADY_SET -> WareworksLang.PRODUCTION_FLUID_SAME;
+                case FLUID_NO_BUCKET -> WareworksLang.PRODUCTION_EDIT_FLUID_NO_BUCKET;
+                case FLUID_RESULT_IS_INGREDIENT -> WareworksLang.PRODUCTION_EDIT_FLUID_RESULT_IS_INGREDIENT;
                 default -> null;
             };
         }
@@ -670,8 +689,41 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             if (cell >= 0 && cell < ProductionPatterns.FLUID_CELLS
                     && patterns.fluidAt(pattern, 1 - cell).filter(other -> other.fluid().equals(valid.get())).isPresent())
                 return EditOutcome.FLUID_ALREADY_SET;
+            if (patterns.fluidResultAt(pattern).filter(made -> made.fluid().equals(valid.get())).isPresent())
+                return EditOutcome.FLUID_RESULT_IS_INGREDIENT;
         }
         if (!patterns.setFluid(pattern, cell, stored, millibuckets))
+            return EditOutcome.UNCHANGED;
+        patternsEdited();
+        setChanged();
+        return EditOutcome.CHANGED;
+    }
+
+    /**
+     * Server: a player's edit of the fluid result of a pattern (issue #82, ADR-096), a ghost like every pattern entry. A
+     * fluid result replaces the slot's item result.
+     *
+     * @param result the fluid and the millibuckets one run makes (clamped to {@code 1..1000}), or empty to clear it. An
+     *               id this server has no fluid for changes nothing, a flowing fluid is stored as its source, a fluid
+     *               without a bucket is refused ({@link FluidResults#canReturnThroughIntake}), and so is the fluid of one
+     *               of the slot's fluid cells
+     */
+    public EditOutcome editFluidResult(int pattern, Optional<FluidCell> result) {
+        if (level == null || level.isClientSide || isRemoved() || pattern < 0 || pattern >= patterns.size()
+                || result == null)
+            return EditOutcome.UNCHANGED;
+        Optional<FluidCell> stored = Optional.empty();
+        if (result.isPresent()) {
+            Optional<String> valid = PatternFluids.validId(result.get().fluid());
+            if (valid.isEmpty())
+                return EditOutcome.UNCHANGED;
+            if (!FluidResults.canReturnThroughIntake(valid.get()))
+                return EditOutcome.FLUID_NO_BUCKET;
+            if (patterns.fluidCells(pattern).stream().anyMatch(cell -> cell.fluid().equals(valid.get())))
+                return EditOutcome.FLUID_RESULT_IS_INGREDIENT;
+            stored = Optional.of(FluidCell.sanitized(valid.get(), result.get().millibuckets()));
+        }
+        if (!patterns.setFluidResult(pattern, stored))
             return EditOutcome.UNCHANGED;
         patternsEdited();
         setChanged();
@@ -697,6 +749,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         boolean follows = pattern >= 0 && pattern < patterns.size() && entry >= 0
                 && entry < ProductionPatterns.GRID_CELLS
                 && !patterns.keyAt(pattern, entry).equals(Optional.ofNullable(key))
+                && patterns.fluidResultAt(pattern).isEmpty() // a fluid result was chosen by the player (issue #82)
                 && (result.isEmpty() || isWhatTheGridMakes(pattern, result.get()));
         if (!follows)
             return setPatternEntry(pattern, entry, key, count) ? EditOutcome.CHANGED : EditOutcome.UNCHANGED;
@@ -801,6 +854,16 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
      */
     public void writePattern(int pattern, CrafterGrid<ItemKey> cells, boolean[] filterCells, List<Integer> counts,
             ItemKey result, int resultCount, List<FluidCell> fluids) {
+        writePattern(pattern, cells, filterCells, counts, Optional.of(result), resultCount, fluids, Optional.empty());
+    }
+
+    /**
+     * {@link #writePattern(int, CrafterGrid, boolean[], List, ItemKey, int, List)} for either kind of result (issue
+     * #82): exactly one of {@code result} and {@code fluidResult} names what one run makes. The caller has checked the
+     * fluid result ({@link FluidResults#canReturnThroughIntake}, not one of {@code fluids}); the model refuses the rest.
+     */
+    public void writePattern(int pattern, CrafterGrid<ItemKey> cells, boolean[] filterCells, List<Integer> counts,
+            Optional<ItemKey> result, int resultCount, List<FluidCell> fluids, Optional<FluidCell> fluidResult) {
         if (level == null || level.isClientSide || isRemoved())
             return;
         patterns.clearPattern(pattern);
@@ -811,7 +874,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             boolean filter = index < filterCells.length && filterCells[index];
             cells.at(cell).ifPresent(key -> patterns.setEntry(pattern, index, key, counts.get(index), filter));
         }
-        patterns.setEntry(pattern, ProductionPatterns.RESULT_ENTRY, result, resultCount);
+        result.ifPresent(key -> patterns.setEntry(pattern, ProductionPatterns.RESULT_ENTRY, key, resultCount));
+        if (result.isEmpty())
+            fluidResult.ifPresent(made -> patterns.setFluidResult(pattern, Optional.of(made)));
         patternsEdited();
         setChanged();
     }
@@ -883,8 +948,20 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             return List.of();
         List<StoppedProduct> stopped = new ArrayList<>(1);
         for (ProductionPattern<ItemKey> pattern : patterns.patterns()) {
+            if (pattern.makesFluid()) {
+                // A fluid result has no item pause: its stop is the controller's fluid pause, named by the fluid's
+                // bucket (issue #82, ADR-096 P4).
+                String fluid = pattern.fluidResult().orElseThrow().fluid();
+                Optional<ItemKey> bucket = FluidResults.bucketOf(fluid);
+                if (bucket.isEmpty() || stopped.stream().anyMatch(entry -> entry.fluid()
+                        && entry.key().equals(bucket.get())))
+                    continue;
+                controller.fluidProductionPause(fluid)
+                        .ifPresent(pause -> stopped.add(StoppedProduct.ofFluid(bucket.get(), pause)));
+                continue;
+            }
             ItemKey result = pattern.result().key();
-            if (stopped.stream().anyMatch(entry -> entry.key().equals(result)))
+            if (stopped.stream().anyMatch(entry -> !entry.fluid() && entry.key().equals(result)))
                 continue; // two patterns may make the same item; it is stopped once
             controller.stockRulePause(result).ifPresent(pause -> stopped.add(StoppedProduct.of(result, pause)));
         }
@@ -921,7 +998,11 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             return List.of();
         List<StoppedProduct> resumed = new ArrayList<>(1);
         for (StoppedProduct stopped : stoppedProducts(controller)) {
-            if (controller.resumeStockRule(stopped.key()))
+            boolean lifted = stopped.fluid()
+                    ? FluidContainers.contents(stopped.key()).map(contents -> PatternFluids.idOf(
+                            contents.fluid().getFluid())).filter(controller::resumeFluidProduction).isPresent()
+                    : controller.resumeStockRule(stopped.key());
+            if (lifted)
                 resumed.add(stopped);
         }
         return List.copyOf(resumed);
@@ -974,7 +1055,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             return;
         }
         for (StoppedProduct stopped : resumed) {
-            Component name = stopped.key().toStack().getHoverName();
+            Component name = stopped.displayName();
             player.displayClientMessage(stopped.unrecovered() > 0L
                     ? WareworksLang.translateDirect(WareworksLang.PRODUCTION_RESUMED_LOST, name,
                             Component.literal(Long.toString(stopped.unrecovered())))
@@ -1587,6 +1668,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         SelectorWait headWait = SelectorWait.NONE;
         Optional<ResourceLocation> headItem = Optional.empty();
         int queued = 0;
+        // Fluid orders (issue #82): their progress in millibuckets, and whether one waits for a result that has no way in.
+        List<ProductionGoggleSummary.FluidProgress> fluidOrders = new ArrayList<>();
+        boolean fluidResultHint = false;
         for (ProductionOrder<ItemKey, RackPosition> order : orders) {
             if (oldest.isEmpty()) {
                 oldest = Optional.of(order.state());
@@ -1596,7 +1680,17 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 continue;
             open++;
             missing += order.outstandingIngredients();
-            awaited += order.outstandingResult();
+            if (order.makesFluid()) {
+                String fluid = order.resultFluid().orElseThrow();
+                if (fluidOrders.size() < ProductionGoggleSummary.MAX_FLUID_ORDERS)
+                    fluidOrders.add(new ProductionGoggleSummary.FluidProgress(fluid, order.produced(),
+                            order.resultAmount()));
+                if (!fluidResultHint && order.state() == ProductionOrderState.WAITING_FOR_RESULT
+                        && order.produced() == 0L && !found.get().fluidAtAnIntake(fluid))
+                    fluidResultHint = true;
+            } else {
+                awaited += order.outstandingResult();
+            }
             if (!selects)
                 continue;
             SelectorWait wait = found.get().waitsForSelector(order);
@@ -1615,7 +1709,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 : ProductionGoggleSummary.SelectorSummary.NONE;
         return new ProductionGoggleSummary(patterns.patternCount(), open, oldest, missing, awaited, stopped.size(),
                 unrecovered, oldestWaitingForStep, feeder, refused, selector, fluidPatternCount(),
-                fluidContainersInBuffer(), noResult.size(), firstNoResult);
+                fluidContainersInBuffer(), noResult.size(), firstNoResult, fluidOrders, fluidResultHint);
     }
 
     /**
@@ -1721,6 +1815,31 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         if (production.awaitedResult() > 0)
             WareworksLang.countLine(WareworksLang.GOGGLES_PRODUCTION_AWAITED, production.awaitedResult())
                     .forGoggles(tooltip, 2);
+        for (LangBuilder row : fluidOrderGoggleRows())
+            row.forGoggles(tooltip, 2);
+    }
+
+    /**
+     * The fluid order rows of the goggles (issue #82, ADR-096), readable without a client font: one "Making Lava: 250 mB
+     * of 1 B" row per open fluid order of the last observation, then, while one of them waits for its result with
+     * nothing produced and no intake holds its fluid, the two rows that say where made fluid has to go (spout into an
+     * Item Drain, pump it into a Fluid Intake; a Basin cannot spout into an intake). Empty without a fluid order.
+     */
+    public List<LangBuilder> fluidOrderGoggleRows() {
+        ProductionGoggleSummary production = productionSummary;
+        List<LangBuilder> rows = new ArrayList<>();
+        for (ProductionGoggleSummary.FluidProgress progress : production.fluidOrders())
+            rows.add(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_FLUID_PROGRESS,
+                    FluidIntakeBlockEntity.fluidName(progress.fluid()),
+                    BucketFormat.bucketsOrMillibuckets(progress.produced()),
+                    BucketFormat.bucketsOrMillibuckets(progress.amount())).style(ChatFormatting.GRAY));
+        if (production.fluidResultHint()) {
+            rows.add(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_HINT)
+                    .style(ChatFormatting.GOLD));
+            rows.add(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_ROUTE)
+                    .style(ChatFormatting.GOLD));
+        }
+        return rows;
     }
 
     /**

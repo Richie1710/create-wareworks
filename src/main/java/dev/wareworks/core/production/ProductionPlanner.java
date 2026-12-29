@@ -134,32 +134,59 @@ public final class ProductionPlanner {
      * @throws IllegalArgumentException if {@code amount < 1}
      */
     public static <K, L> ProductionPlanResult<K, L> plan(ProductionPlanInput<K, L> input, K key, long amount) {
-        Objects.requireNonNull(input, "input");
         Objects.requireNonNull(key, "key");
+        return planMade(input, Made.item(key), amount);
+    }
+
+    /**
+     * The chain that would make {@code millibuckets} of the fluid {@code fluid} (issue #82, ADR-096), or the refusal
+     * that names what is in the way. The same walk as {@link #plan}, rooted at a pattern that makes the fluid
+     * ({@link ProductionPattern#producesFluid}); never at an item pattern whose result is the fluid's bucket. Its
+     * promise ({@link ProductionPlan#rootPromise()}) is in millibuckets.
+     * <p>
+     * Unlike an ordered item, the fluid must fit into the bays ({@link FluidSupply#roomMb}): made fluid that no bay can
+     * take would wait at a Fluid Intake for ever, so a plan is clamped to the room and refused
+     * {@link PlanRefusal#NO_ROOM} when not one run fits. {@link PlanRefusal#PAUSED} when the fluid's own safety stop
+     * holds ({@link FluidSupply#paused}). A refusal about the fluid names it by its bucket
+     * ({@link FluidSupply#bucketOf}), or by nothing when it has none.
+     *
+     * @param fluid        the fluid's registry id
+     * @param millibuckets what the click asked for, at least 1
+     * @throws IllegalArgumentException if {@code millibuckets < 1}
+     */
+    public static <K, L> ProductionPlanResult<K, L> planFluid(ProductionPlanInput<K, L> input, String fluid,
+            long millibuckets) {
+        Objects.requireNonNull(fluid, "fluid");
+        return planMade(input, Made.fluid(fluid), millibuckets);
+    }
+
+    private static <K, L> ProductionPlanResult<K, L> planMade(ProductionPlanInput<K, L> input, Made<K> target,
+            long amount) {
+        Objects.requireNonNull(input, "input");
         if (amount < 1L)
             throw new IllegalArgumentException("amount must be at least 1: " + amount);
         // The ordered item's own two structural answers do not depend on how much was asked for, so they are given
         // without a walk: the warehouse has stopped making it, or nothing here makes it at all.
-        if (input.isPaused(key))
-            return ProductionPlanResult.refused(PlanRefusal.PAUSED, key);
+        if (isPaused(input, target))
+            return ProductionPlanResult.refused(PlanRefusal.PAUSED, aboutOf(input, target));
         PlanCache<K, L> ranked = new PlanCache<>(input.choices());
-        List<StationPattern<K, L>> roots = candidatesFor(input, ranked, key);
+        List<StationPattern<K, L>> roots = candidatesFor(input, ranked, target);
         if (roots.isEmpty())
-            return ProductionPlanResult.refused(PlanRefusal.NO_PATTERN, key);
+            return ProductionPlanResult.refused(PlanRefusal.NO_PATTERN, aboutOf(input, target));
         // The ordered item's own patterns are tried like every other item's: a chest the aisle can build two ways is
         // not refused because the first way happens to be a dead end.
         Reported<K> reported = new Reported<>();
         for (StationPattern<K, L> root : roots) {
             int wanted = root.pattern().runsFor(amount);
-            Attempt<K, L> whole = attempt(input, ranked, root, key, amount, wanted);
+            Attempt<K, L> whole = attempt(input, ranked, root, target, amount, wanted);
             Attempt<K, L> best = whole;
             if (best.failed() && wanted > 1) {
                 // The whole order did not fit. One run of the ordered item is the smallest thing a pattern can make, so
                 // it decides whether anything at all is possible — and its refusal is the one the player is told about,
                 // because it is the one no smaller order can escape.
-                Attempt<K, L> smallest = attempt(input, ranked, root, key, amount, 1);
+                Attempt<K, L> smallest = attempt(input, ranked, root, target, amount, 1);
                 best = smallest.failed() ? smallest
-                        : largestThatFits(input, ranked, root, key, amount, smallest, wanted - 1);
+                        : largestThatFits(input, ranked, root, target, amount, smallest, wanted - 1);
             }
             // A plan smaller than the click keeps what stopped the whole of it, so the player is told why (issue #42).
             if (!best.failed())
@@ -170,6 +197,21 @@ public final class ProductionPlanner {
         return ProductionPlanResult.refused(reported.reason(), reported.about());
     }
 
+    /** Whether the warehouse has stopped making {@code target}: an item's or a fluid's safety stop. */
+    private static <K, L> boolean isPaused(ProductionPlanInput<K, L> input, Made<K> target) {
+        return target instanceof Made.Fluid<K> fluid ? input.fluids().paused(fluid.fluid())
+                : input.isPaused(((Made.Item<K>) target).key());
+    }
+
+    /**
+     * The item a refusal about {@code target} names: the item itself, or a fluid's bucket ({@link FluidSupply#bucketOf});
+     * {@code null} for a fluid without one.
+     */
+    private static <K, L> K aboutOf(ProductionPlanInput<K, L> input, Made<K> target) {
+        return target instanceof Made.Fluid<K> fluid ? input.fluids().bucketOf(fluid.fluid()).orElse(null)
+                : ((Made.Item<K>) target).key();
+    }
+
     /**
      * The largest plan that fits, between one run of the ordered item (which is known to fit) and {@code hi} runs
      * (which is known not to). Cost, step count and room use are all monotone in the ordered item's runs — fewer runs
@@ -177,13 +219,13 @@ public final class ProductionPlanner {
      * the largest one in at most 31 walks instead of walking down run by run.
      */
     private static <K, L> Attempt<K, L> largestThatFits(ProductionPlanInput<K, L> input,
-            PlanCache<K, L> ranked, StationPattern<K, L> root, K key, long amount,
+            PlanCache<K, L> ranked, StationPattern<K, L> root, Made<K> target, long amount,
             Attempt<K, L> fits, int hi) {
         Attempt<K, L> best = fits;
         int lo = fits.rootRuns();
         while (lo < hi) {
             int mid = lo + (hi - lo + 1) / 2;
-            Attempt<K, L> tried = attempt(input, ranked, root, key, amount, mid);
+            Attempt<K, L> tried = attempt(input, ranked, root, target, amount, mid);
             if (tried.failed()) {
                 hi = mid - 1;
             } else {
@@ -195,12 +237,12 @@ public final class ProductionPlanner {
     }
 
     private static <K, L> Attempt<K, L> attempt(ProductionPlanInput<K, L> input,
-            PlanCache<K, L> ranked, StationPattern<K, L> root, K key, long amount, int rootRuns) {
-        return new Walk<>(input, ranked).run(root, key, amount, rootRuns);
+            PlanCache<K, L> ranked, StationPattern<K, L> root, Made<K> target, long amount, int rootRuns) {
+        return new Walk<>(input, ranked).run(root, target, amount, rootRuns);
     }
 
     /**
-     * The patterns of this aisle that make {@code key}, <b>best first</b>: the one that could make the most of it
+     * The patterns of this aisle that make {@code target}, <b>best first</b>: the one that could make the most of it
      * against the plan's starting availability leads, ties keep aisle order, and when none of them can make any right
      * now — the normal case for an item the chain has yet to produce — the order is plain aisle order. Remembered for
      * the whole plan, so the availability is asked once per item however many walks a plan takes.
@@ -211,11 +253,11 @@ public final class ProductionPlanner {
      * stands the very pattern {@code startProductionOrder} picks today.
      */
     private static <K, L> List<StationPattern<K, L>> candidatesFor(ProductionPlanInput<K, L> input,
-            PlanCache<K, L> cache, K key) {
-        List<StationPattern<K, L>> found = cache.ranked.get(key);
+            PlanCache<K, L> cache, Made<K> target) {
+        List<StationPattern<K, L>> found = cache.ranked.get(target);
         if (found == null) {
-            found = rank(input, key);
-            cache.ranked.put(key, found);
+            found = rank(input, target);
+            cache.ranked.put(target, found);
         }
         return found;
     }
@@ -226,7 +268,7 @@ public final class ProductionPlanner {
      * every choice, and the free stock memo of {@link ChoiceAllocator}.
      */
     private static final class PlanCache<K, L> {
-        private final Map<K, List<StationPattern<K, L>>> ranked = new LinkedHashMap<>();
+        private final Map<Made<K>, List<StationPattern<K, L>>> ranked = new LinkedHashMap<>();
         private final Map<ProductionPattern<K>, Map<K, List<K>>> choiceCandidates = new IdentityHashMap<>();
         private final Map<ProductionPattern<K>, Map<K, List<K>>> makeCandidates = new IdentityHashMap<>();
         private final ChoiceAllocator.FreeMemo<K> free;
@@ -259,7 +301,7 @@ public final class ProductionPlanner {
         for (K candidate : choiceCandidates(input, cache, pattern, choice)) {
             if (input.isPaused(candidate) || producible.containsKey(candidate))
                 continue;
-            List<StationPattern<K, L>> patterns = candidatesFor(input, cache, candidate);
+            List<StationPattern<K, L>> patterns = candidatesFor(input, cache, Made.item(candidate));
             if (patterns.isEmpty())
                 continue;
             long best = 0L;
@@ -280,12 +322,12 @@ public final class ProductionPlanner {
         return ProduciblePlanner.FluidRoutes.at(station, input.fluidRouting(), input.stationResidue());
     }
 
-    private static <K, L> List<StationPattern<K, L>> rank(ProductionPlanInput<K, L> input, K key) {
+    private static <K, L> List<StationPattern<K, L>> rank(ProductionPlanInput<K, L> input, Made<K> target) {
         ToLongFunction<K> snapshot = input.budget()::snapshot;
         List<StationPattern<K, L>> candidates = new ArrayList<>(2);
         Map<StationPattern<K, L>, Long> producible = new IdentityHashMap<>();
         for (StationPattern<K, L> candidate : input.patterns()) {
-            if (!candidate.produces(key))
+            if (!candidate.pattern().makes(target))
                 continue;
             candidates.add(candidate);
             producible.put(candidate,
@@ -358,6 +400,11 @@ public final class ProductionPlanner {
         /** The ingredient of the parent this step feeds, and the position within that ingredient's lines. */
         private int feedsIngredient;
         private int feedsPosition;
+        /**
+         * The fluid cell of the parent this step makes the fluid for (issue #82), or -1 for a step that feeds an item
+         * line. The parent's fluid lines follow its item lines, so it is resolved against their count.
+         */
+        private int feedsFluidLine = -1;
         /** The index of the parent's line this step feeds, resolved when the parent's lines are known. */
         private int parentLine = PlanNode.NO_PARENT;
 
@@ -375,12 +422,26 @@ public final class ProductionPlanner {
      * leaves no trace of it: the steps created so far, the ingredient items committed, what the plan means to make of
      * every item, and the budget's ledger.
      */
-    private record Mark<K, L>(int created, long ingredientItems, Map<K, Long> plannedOutput, Map<K, Long> spent,
+    private record Mark<K, L>(int created, long ingredientItems, Map<Made<K>, Long> plannedOutput, Map<K, Long> spent,
                               Map<String, Long> fluidSpent, Map<Residue<L>, Long> residueSpent) {
     }
 
     /** One fluid at one station: the key of the residue a walk has already spent (issue #70). */
     private record Residue<L>(String fluid, L station) {
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the bays cannot pay for fluid line {@code line} (the cell's index) of a step, which a
+     * pattern of this aisle makes first (issue #82, ADR-096).
+     */
+    private record FluidShortfall(int line, String fluid, long millibuckets) {
+    }
+
+    /** The fluid lines of one step and what of them has to be made first (issue #82). */
+    private record FluidPayment<K>(List<NodeLine<K>> lines, List<FluidShortfall> shortfalls) {
+        private static <K> FluidPayment<K> none() {
+            return new FluidPayment<>(List.of(), List.of());
+        }
     }
 
     /**
@@ -402,12 +463,14 @@ public final class ProductionPlanner {
         private final PlanBudget<K> budget;
         private final int stepLimit;
         private final List<Draft<K, L>> created = new ArrayList<>();
-        private final List<K> path = new ArrayList<>();
+        /** What the steps on the current path make: items and fluids, never mixed up (issue #82). */
+        private final List<Made<K>> path = new ArrayList<>();
         /**
-         * Result items the plan already means to make of a key. A second step for the same intermediate has to fit
-         * under the same maximum as the first one, because both of them are the plan asking to store that item.
+         * Result items (or millibuckets of a fluid) the plan already means to make of a target. A second step for the
+         * same intermediate has to fit under the same maximum as the first one, because both of them are the plan asking
+         * to store it.
          */
-        private final Map<K, Long> plannedOutput = new LinkedHashMap<>();
+        private final Map<Made<K>, Long> plannedOutput = new LinkedHashMap<>();
         /**
          * Millibuckets of each fluid (registry id) the plan has already claimed in whole containers (issue #55): the
          * fluid's counterpart of the item budget's ledger, so two steps of one plan never promise the same water twice.
@@ -436,13 +499,13 @@ public final class ProductionPlanner {
                     Math.max(MIN_EXTRA_PATTERN_ATTEMPTS, this.stepLimit));
         }
 
-        private Attempt<K, L> run(StationPattern<K, L> root, K key, long requested, int rootRuns) {
+        private Attempt<K, L> run(StationPattern<K, L> root, Made<K> target, long requested, int rootRuns) {
             // A pattern makes whole runs, so the root regularly yields more than was asked for; what it is created for
             // — and what it promises the request — is never more than the request wanted, and the surplus was asked for
             // by nobody. Asking for that number rather than for the whole run still needs the same runs, because the
             // runs are what it was computed from.
             long promise = Math.min(requested, root.pattern().resultFor(rootRuns));
-            Draft<K, L> top = expand(key, promise, null, 0, root);
+            Draft<K, L> top = expand(target, promise, null, 0, root);
             if (top == null)
                 return Attempt.refused(refusal, about, rootRuns);
             List<PlanNode<K, L>> nodes = flatten(top);
@@ -454,39 +517,40 @@ public final class ProductionPlanner {
         }
 
         /**
-         * The step that makes {@code needed} items of {@code key} for {@code parent}, with the steps it needs itself, or
-         * {@code null} with {@link #refusal} set.
+         * The step that makes {@code needed} items (or millibuckets) of {@code target} for {@code parent}, with the
+         * steps it needs itself, or {@code null} with {@link #refusal} set.
          * <p>
-         * Every pattern for {@code key} is tried in ranking order until one of them yields a subtree, and everything a
+         * Every pattern for {@code target} is tried in ranking order until one of them yields a subtree, and everything a
          * failed attempt did is undone before the next one starts ({@link #tryPattern}).
          *
          * @param preset the pattern to use, for the ordered item, whose pattern is chosen before the walk so that the
          *               attempt can be parameterised by its runs; {@code null} everywhere else
          */
-        private Draft<K, L> expand(K key, long needed, Draft<K, L> parent, int depth, StationPattern<K, L> preset) {
+        private Draft<K, L> expand(Made<K> target, long needed, Draft<K, L> parent, int depth,
+                StationPattern<K, L> preset) {
             // A stopped item is not planned at all (ADR-027, extended by ADR-032): otherwise this very click would
             // rebuild the same chain into the same machine that swallowed the last batch.
-            if (input.isPaused(key))
-                return refuse(PlanRefusal.PAUSED, key);
+            if (isPaused(input, target))
+                return refuse(PlanRefusal.PAUSED, aboutOf(target));
             // The chain has already promised to make this item further up, so making it out of itself is nonsense
             // whatever the racks hold. In practice the scan over the pattern's own ingredients below refuses such a
             // pattern one level earlier, and a pattern may not produce one of its own ingredients (ProductionPattern),
             // so this is the guard that keeps the walk finite if either of those two rules ever moves.
-            if (path.contains(key))
-                return refuse(PlanRefusal.LOOP, key);
+            if (path.contains(target))
+                return refuse(PlanRefusal.LOOP, aboutOf(target));
             List<StationPattern<K, L>> candidates = preset != null ? List.of(preset)
-                    : candidatesFor(input, ranked, key);
+                    : candidatesFor(input, ranked, target);
             if (candidates.isEmpty())
                 // Nothing makes the ordered item at all, or the chain has reached an item the player has to supply.
                 // The difference is the whole point of naming the item.
-                return refuse(depth == 0 ? PlanRefusal.NO_PATTERN : PlanRefusal.MISSING_INGREDIENT, key);
+                return refuse(depth == 0 ? PlanRefusal.NO_PATTERN : PlanRefusal.MISSING_INGREDIENT, aboutOf(target));
             Reported<K> reported = new Reported<>();
             for (int candidate = 0; candidate < candidates.size(); candidate++) {
                 // The preferred pattern is always tried; a fallback costs one of the walk's bounded extra attempts.
                 if (candidate > 0 && extraAttempts-- <= 0)
                     break;
                 Mark<K, L> mark = candidates.size() > 1 ? mark() : null;
-                Draft<K, L> node = tryPattern(key, needed, parent, depth, candidates.get(candidate));
+                Draft<K, L> node = tryPattern(target, needed, parent, depth, candidates.get(candidate));
                 if (node != null)
                     return node;
                 reported.record(refusal, about);
@@ -497,10 +561,10 @@ public final class ProductionPlanner {
         }
 
         /**
-         * One attempt at making {@code needed} items of {@code key} with one given pattern: the node and its whole
+         * One attempt at making {@code needed} of {@code target} with one given pattern: the node and its whole
          * subtree, or {@code null} with {@link #refusal} set. The caller undoes what a failed attempt spent.
          */
-        private Draft<K, L> tryPattern(K key, long needed, Draft<K, L> parent, int depth,
+        private Draft<K, L> tryPattern(Made<K> target, long needed, Draft<K, L> parent, int depth,
                 StationPattern<K, L> station) {
             ProductionPattern<K> pattern = station.pattern();
             // A pattern that would consume what a step further up makes closes the loop the other way round — two
@@ -508,32 +572,42 @@ public final class ProductionPlanner {
             // into itself is never what the click meant. It rules out this pattern, not the item. A choice is never a
             // loop by itself: the items on the path are left out of what may pay it (ADR-082, D9).
             for (ProductionEntry<K> ingredient : pattern.exactIngredients()) {
-                if (path.contains(ingredient.key()))
+                if (path.contains(Made.item(ingredient.key())))
                     return refuse(PlanRefusal.LOOP, ingredient.key());
+            }
+            // The same the other way round for a fluid a step further up makes (issue #82).
+            for (FluidCell cell : pattern.fluids()) {
+                Made<K> fluid = Made.fluid(cell.fluid());
+                if (path.contains(fluid))
+                    return refuse(PlanRefusal.LOOP, aboutOf(fluid));
             }
             int runs = pattern.runsFor(needed);
             // An intermediate that does not fit under its own maximum never comes back: the input would back up, the
             // step above it would starve and the chain would time out with the batch gone. The ordered item itself is
-            // not checked here — a player may order past their own maximum, and the request panel says so.
-            if (depth > 0 && pattern.runsWithin(roomLeftFor(key)) < runs)
-                return refuse(PlanRefusal.NO_ROOM, key);
+            // not checked here — a player may order past their own maximum, and the request panel says so. A fluid is
+            // checked at every depth, the ordered one too (issue #82): made fluid no bay can take waits at a Fluid
+            // Intake for ever instead of landing somewhere a player could still see it.
+            if ((depth > 0 || target.isFluid()) && pattern.runsWithin(roomLeftFor(target)) < runs)
+                return refuse(PlanRefusal.NO_ROOM, aboutOf(target));
             // The fluid lines are decided before any item line (issue #55, ADR-089): the crane must never carry iron to
             // a station that cannot get its water. They are filled containers, so the whole of them is known here.
-            List<NodeLine<K>> fluidLines = payFluids(pattern, key, runs, station.station());
-            if (fluidLines == null)
+            FluidPayment<K> fluidPayment = payFluids(pattern, target, runs, station.station());
+            if (fluidPayment == null)
                 return null;
+            List<NodeLine<K>> fluidLines = fluidPayment.lines();
             if (created.size() >= stepLimit)
-                return refuse(input.slotsBind() ? PlanRefusal.ORDERS_BUSY : PlanRefusal.TOO_MANY_STEPS, key);
+                return refuse(input.slotsBind() ? PlanRefusal.ORDERS_BUSY : PlanRefusal.TOO_MANY_STEPS,
+                        aboutOf(target));
             long cost = (long) pattern.ingredientItems() * runs;
             for (NodeLine<K> line : fluidLines)
                 cost += line.isTank() ? tankLineCost(line.amount()) : line.amount();
             if (ingredientItems + cost > input.limits().maxIngredientItems())
-                return refuse(PlanRefusal.TOO_MANY_INGREDIENT_ITEMS, key);
+                return refuse(PlanRefusal.TOO_MANY_INGREDIENT_ITEMS, aboutOf(target));
             Draft<K, L> node = new Draft<>(station, runs, needed, depth, parent);
             created.add(node);
             ingredientItems += cost;
-            plannedOutput.merge(key, (long) pattern.resultFor(runs), Long::sum);
-            path.add(key);
+            plannedOutput.merge(target, (long) pattern.resultFor(runs), Long::sum);
+            path.add(target);
             try {
                 List<ProductionEntry<K>> ingredients = pattern.ingredients();
                 List<List<NodeLine<K>>> segments = new ArrayList<>(Collections.nCopies(ingredients.size(), null));
@@ -551,11 +625,21 @@ public final class ProductionPlanner {
                     long remainder = need - budget.take(ingredient.key(), need);
                     if (remainder <= 0L)
                         continue;
-                    Draft<K, L> child = expand(ingredient.key(), remainder, node, depth + 1, null);
+                    Draft<K, L> child = expand(Made.item(ingredient.key()), remainder, node, depth + 1, null);
                     if (child == null)
                         return null; // the refusal of the deepest question is the one that is reported
                     child.feedsIngredient = index;
                     child.feedsPosition = 0;
+                    node.children.add(child);
+                }
+                // A fluid cell the bays cannot pay is made first by a pattern that makes the fluid (issue #82): its
+                // step feeds the cell's line, which already owes the whole fluid, so what lands is held for it.
+                for (FluidShortfall shortfall : fluidPayment.shortfalls()) {
+                    Draft<K, L> child = expand(Made.fluid(shortfall.fluid()), shortfall.millibuckets(), node,
+                            depth + 1, null);
+                    if (child == null)
+                        return null;
+                    child.feedsFluidLine = shortfall.line();
                     node.children.add(child);
                 }
                 // The lines in pattern ingredient order, and every child pointed at the line it feeds.
@@ -566,10 +650,12 @@ public final class ProductionPlanner {
                     lines.addAll(segments.get(index));
                 }
                 // The fluid lines come after the item lines, so every offset above is still the line's index.
+                int itemLines = lines.size();
                 lines.addAll(fluidLines);
                 node.lines = List.copyOf(lines);
                 for (Draft<K, L> child : node.children)
-                    child.parentLine = offsets[child.feedsIngredient] + child.feedsPosition;
+                    child.parentLine = child.feedsFluidLine >= 0 ? itemLines + child.feedsFluidLine
+                            : offsets[child.feedsIngredient] + child.feedsPosition;
             } finally {
                 path.remove(path.size() - 1);
             }
@@ -579,28 +665,31 @@ public final class ProductionPlanner {
         /**
          * Pays the fluid cells of {@code pattern} for {@code runs} runs (issue #55, ADR-089): one {@link NodeLine#fluid}
          * per cell, counted in whole filled containers ({@link FluidCell#containersFor}) of the real size the supply
-         * picked. Nothing is expanded into a child step, because no pattern makes fluid: a shortfall ends the plan with a
-         * named reason. Empty for a pattern without fluid cells, which costs nothing.
+         * picked. Empty for a pattern without fluid cells, which costs nothing.
          * <ol>
          * <li>no delivery for a fluid (unknown, or no container): {@link PlanRefusal#FLUID_MISSING};</li>
          * <li>the item stacks of the runs plus the containers that may stand in the buffer at once
          * ({@link FluidSupply#MAX_IN_FLIGHT}) must fit the buffer's slots: {@link PlanRefusal#BUFFER_TOO_SMALL}. More
          * runs need more stacks, so the clamp of the ordered item's runs finds the largest order that fits;</li>
          * <li>the bays hold the containers' millibuckets, less what this plan already claimed:
-         * {@link PlanRefusal#FLUID_MISSING};</li>
-         * <li>the empty containers, paid from the item budget like any item: {@link PlanRefusal#NO_EMPTY_CONTAINER}.</li>
+         * {@link PlanRefusal#FLUID_MISSING} — unless a pattern of this aisle makes the fluid (issue #82, ADR-096): then
+         * the bays' rest is claimed and what they lack is a {@link FluidShortfall}, which the caller expands into a step
+         * that makes it first. The line is the same either way;</li>
+         * <li>the empty containers, paid from the item budget like any item: {@link PlanRefusal#NO_EMPTY_CONTAINER}. Made
+         * fluid needs them as much as stock fluid does.</li>
          * </ol>
          * A cell the input routes to {@code station} by <b>tank</b> ({@link ProductionPlanInput#fluidRouting()}, issue
          * #70, ADR-093) is a line of exactly {@link FluidCell#totalFor} millibuckets instead: it takes no empty container
          * and no buffer slot, and the station's still unspent residue ({@link ProductionPlanInput#stationResidue()}) is
          * counted before the bays are, so only the rest is claimed from them. The line's amount stays the whole need;
-         * the residue is credited as delivered when the order starts.
+         * the residue is credited as delivered when the order starts. What neither the residue nor the bays pay is made
+         * first, as above.
          *
-         * @return the fluid lines, or {@code null} with {@link #refusal} set
+         * @return the fluid lines and their shortfalls, or {@code null} with {@link #refusal} set
          */
-        private List<NodeLine<K>> payFluids(ProductionPattern<K> pattern, K made, int runs, L station) {
+        private FluidPayment<K> payFluids(ProductionPattern<K> pattern, Made<K> target, int runs, L station) {
             if (!pattern.hasFluids())
-                return List.of();
+                return FluidPayment.none();
             FluidSupply<K> supply = input.fluids();
             List<FluidSupply.Delivery<K>> deliveries = new ArrayList<>(pattern.fluids().size());
             List<FluidRoute> routes = new ArrayList<>(pattern.fluids().size());
@@ -608,7 +697,7 @@ public final class ProductionPlanner {
             for (FluidCell cell : pattern.fluids()) {
                 FluidSupply.Delivery<K> delivery = supply.delivery(cell.fluid()).orElse(null);
                 if (delivery == null) {
-                    refuse(PlanRefusal.FLUID_MISSING, made);
+                    refuse(PlanRefusal.FLUID_MISSING, aboutOf(target));
                     return null;
                 }
                 FluidRoute route = Objects.requireNonNull(input.fluidRouting().route(cell.fluid(), station), "route");
@@ -618,21 +707,22 @@ public final class ProductionPlanner {
                     containersAtOnce += cell.containersFor(runs, delivery.containerMb());
             }
             if (!fitsBuffer(pattern, supply, runs, containersAtOnce)) {
-                refuse(PlanRefusal.BUFFER_TOO_SMALL, made);
+                refuse(PlanRefusal.BUFFER_TOO_SMALL, aboutOf(target));
                 return null;
             }
             List<NodeLine<K>> lines = new ArrayList<>(deliveries.size());
+            List<FluidShortfall> shortfalls = new ArrayList<>(0);
             for (int index = 0; index < deliveries.size(); index++) {
                 FluidCell cell = pattern.fluids().get(index);
                 FluidSupply.Delivery<K> delivery = deliveries.get(index);
                 if (routes.get(index) == FluidRoute.TANK) {
-                    if (!payTank(cell, delivery, runs, station, lines))
+                    if (!payTank(cell, delivery, runs, station, index, lines, shortfalls))
                         return null;
                     continue;
                 }
                 long containers = cell.containersFor(runs, delivery.containerMb());
                 long claimed = fluidSpent.getOrDefault(cell.fluid(), 0L) + containers * delivery.containerMb();
-                if (claimed > delivery.fluidMb()) {
+                if (claimed > delivery.fluidMb() && !makeable(cell.fluid())) {
                     refuse(PlanRefusal.FLUID_MISSING, delivery.container());
                     return null;
                 }
@@ -640,29 +730,55 @@ public final class ProductionPlanner {
                     refuse(PlanRefusal.NO_EMPTY_CONTAINER, delivery.container());
                     return null;
                 }
-                fluidSpent.put(cell.fluid(), claimed);
+                fluidSpent.put(cell.fluid(), claimed(cell.fluid(), claimed, delivery, index, shortfalls));
                 lines.add(NodeLine.fluid(delivery.container(), containers, cell.fluid()));
             }
-            return lines;
+            return new FluidPayment<>(lines, List.copyOf(shortfalls));
         }
 
         /**
-         * Pays one fluid cell by tank (issue #70): the station's unspent residue first, the bays for the rest. Adds the
-         * line and returns {@code true}, or refuses with {@link PlanRefusal#FLUID_MISSING}.
+         * Whether a pattern of this aisle makes {@code fluid} and no step further up makes it already (issue #82): only
+         * then may a fluid cell the bays cannot pay be made first. A paused pattern still counts here: the step's
+         * {@link #expand} then refuses with {@link PlanRefusal#PAUSED} about the fluid's bucket, as for an item
+         * ingredient whose pattern is stopped, rather than {@link PlanRefusal#FLUID_MISSING}.
          */
-        private boolean payTank(FluidCell cell, FluidSupply.Delivery<K> delivery, int runs, L station,
-                List<NodeLine<K>> lines) {
+        private boolean makeable(String fluid) {
+            Made<K> made = Made.fluid(fluid);
+            return !path.contains(made) && !candidatesFor(input, ranked, made).isEmpty();
+        }
+
+        /**
+         * What {@code fluidSpent} holds of {@code fluid} once a line has claimed up to {@code claimed}: all of it when the
+         * bays hold that much; otherwise everything the bays hold, with the rest recorded as a shortfall of line
+         * {@code line} (issue #82). The bays' fluid is spent before any is made, so a later step of the same plan sees
+         * none left and makes its own.
+         */
+        private long claimed(String fluid, long claimed, FluidSupply.Delivery<K> delivery, int line,
+                List<FluidShortfall> shortfalls) {
+            if (claimed <= delivery.fluidMb())
+                return claimed;
+            shortfalls.add(new FluidShortfall(line, fluid, claimed - delivery.fluidMb()));
+            return delivery.fluidMb();
+        }
+
+        /**
+         * Pays one fluid cell by tank (issue #70): the station's unspent residue first, the bays for the rest, and what
+         * they lack is made first when a pattern makes it (issue #82, a shortfall). Adds the line and returns
+         * {@code true}, or refuses with {@link PlanRefusal#FLUID_MISSING}.
+         */
+        private boolean payTank(FluidCell cell, FluidSupply.Delivery<K> delivery, int runs, L station, int index,
+                List<NodeLine<K>> lines, List<FluidShortfall> shortfalls) {
             long need = cell.totalFor(runs);
             Residue<L> at = new Residue<>(cell.fluid(), station);
             long spentHere = residueSpent.getOrDefault(at, 0L);
             long usable = Math.max(0L, input.stationResidue().usableMb(cell.fluid(), station) - spentHere);
             long fromResidue = Math.min(usable, need);
             long claimed = fluidSpent.getOrDefault(cell.fluid(), 0L) + (need - fromResidue);
-            if (claimed > delivery.fluidMb()) {
+            if (claimed > delivery.fluidMb() && !makeable(cell.fluid())) {
                 refuse(PlanRefusal.FLUID_MISSING, delivery.container());
                 return false;
             }
-            fluidSpent.put(cell.fluid(), claimed);
+            fluidSpent.put(cell.fluid(), claimed(cell.fluid(), claimed, delivery, index, shortfalls));
             if (fromResidue > 0L)
                 residueSpent.put(at, spentHere + fromResidue);
             lines.add(NodeLine.fluid(delivery.container(), need, cell.fluid(), FluidRoute.TANK));
@@ -712,7 +828,7 @@ public final class ProductionPlanner {
             int count = ingredient.count();
             // Never the step's own result, and never an item the chain is making further up: a filter that allows them
             // is not a loop, it simply cannot use them here (D9).
-            Predicate<K> excluded = path::contains;
+            Predicate<K> excluded = candidate -> path.contains(Made.item(candidate));
             ChoiceAllocator.Payment<K> payment = ChoiceAllocator.pay(count, runs,
                     choiceCandidates(input, ranked, pattern, choice), budget, input.choices(), excluded, ranked.free);
             List<NodeLine<K>> lines = new ArrayList<>(payment.parts().size() + 1);
@@ -734,7 +850,7 @@ public final class ProductionPlanner {
                         break;
                     tried = true;
                     Mark<K, L> mark = mark();
-                    child = expand(candidate, rest, node, depth + 1, null);
+                    child = expand(Made.item(candidate), rest, node, depth + 1, null);
                     if (child != null) {
                         made = candidate;
                         break;
@@ -773,9 +889,19 @@ public final class ProductionPlanner {
             return -1;
         }
 
-        /** Room left under {@code key}'s own maximum, minus what this plan already means to make of it. */
-        private long roomLeftFor(K key) {
-            return Math.max(0L, input.roomFor(key) - plannedOutput.getOrDefault(key, 0L));
+        /**
+         * Room left under {@code target}'s own maximum, minus what this plan already means to make of it: an item's
+         * headroom, or the millibuckets the bays can still take of a fluid ({@link FluidSupply#roomMb}, issue #82).
+         */
+        private long roomLeftFor(Made<K> target) {
+            long room = target instanceof Made.Fluid<K> fluid ? Math.max(0L, input.fluids().roomMb(fluid.fluid()))
+                    : input.roomFor(((Made.Item<K>) target).key());
+            return Math.max(0L, room - plannedOutput.getOrDefault(target, 0L));
+        }
+
+        /** The item a refusal about {@code target} names ({@link ProductionPlanner#aboutOf}). */
+        private K aboutOf(Made<K> target) {
+            return ProductionPlanner.aboutOf(input, target);
         }
 
         private Draft<K, L> refuse(PlanRefusal reason, K item) {

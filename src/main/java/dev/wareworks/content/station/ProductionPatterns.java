@@ -54,6 +54,12 @@ import net.minecraft.resources.ResourceLocation;
  * ({@code FluidCells}, written only for a slot that has one, so every save without fluid cells is byte for byte what it
  * was), their own setter ({@link #setFluid}) and never a filter flag. The same fluid may not sit in both cells.
  * <p>
+ * <b>Fluid result (issue #82, ADR-096).</b> Instead of the item result a slot may name one fluid as its result
+ * ({@link #setFluidResult}): a {@link FluidCell} of the fluid and the millibuckets one run makes. It addresses the wire as
+ * entry {@value #FLUID_RESULT_ENTRY}, is saved as an optional {@code FluidResult} tag (written only when set, so every
+ * save without one is byte for byte what it was), and excludes the item result: setting one clears the other. It must
+ * not be the fluid of one of the slot's fluid cells, in either direction of the edit.
+ * <p>
  * <b>Bounded loading.</b> Save data is untrusted (block entity data on items, {@code /data merge}, schematics), so a
  * load reads at most {@value #MAX_SLOTS} slots with at most {@value #ENTRIES_PER_PATTERN} entries each and clamps every
  * count; reading never throws, and an entry whose item cannot be decoded is dropped like any other unreadable item.
@@ -77,6 +83,11 @@ public final class ProductionPatterns {
      * cells {@code FLUID_ENTRY_BASE + 0..1}. A fluid cell is no {@link #keyAt} entry; the index only names it on the wire.
      */
     public static final int FLUID_ENTRY_BASE = ENTRIES_PER_PATTERN;
+    /**
+     * The entry index of the fluid result in a menu or payload (issue #82): the one after the fluid cells. Like a fluid
+     * cell it is no {@link #keyAt} entry; the index only names it on the wire.
+     */
+    public static final int FLUID_RESULT_ENTRY = FLUID_ENTRY_BASE + FLUID_CELLS;
 
     /** The NBT key the block entity stores {@link #save} under. */
     public static final String PATTERNS_TAG = "Patterns";
@@ -93,6 +104,8 @@ public final class ProductionPatterns {
     private static final String CELL = "Cell";
     private static final String FLUID = "Fluid";
     private static final String MILLIBUCKETS = "Mb";
+    /** The optional per-slot fluid result (issue #82); absent means none, which is every save before ADR-096. */
+    private static final String FLUID_RESULT_TAG = "FluidResult";
 
     /** One pattern slot: {@value #GRID_CELLS} grid cells and one result, each optional. */
     private static final class Draft {
@@ -102,6 +115,8 @@ public final class ProductionPatterns {
         private final boolean[] filters = new boolean[ENTRIES_PER_PATTERN];
         /** The fluid cells (issue #55); a cell is {@code null} while unset. */
         private final FluidCell[] fluids = new FluidCell[FLUID_CELLS];
+        /** The fluid result (issue #82); {@code null} while unset, and always while the item result is set. */
+        private FluidCell fluidResult;
 
         private Draft() {
             Arrays.fill(counts, ProductionEntry.MIN_COUNT);
@@ -112,7 +127,7 @@ public final class ProductionPatterns {
                 if (key != null)
                     return false;
             }
-            return !hasFluids();
+            return !hasFluids() && fluidResult == null;
         }
 
         private boolean hasFluids() {
@@ -128,6 +143,7 @@ public final class ProductionPatterns {
             Arrays.fill(counts, ProductionEntry.MIN_COUNT);
             Arrays.fill(filters, false);
             Arrays.fill(fluids, null);
+            fluidResult = null;
         }
     }
 
@@ -240,6 +256,9 @@ public final class ProductionPatterns {
         FluidCell other = draft.fluids[1 - cell];
         if (other != null && other.fluid().equals(fluid))
             return false;
+        // A pattern must not make one of its own fluids (issue #82), in this direction of the edit too.
+        if (draft.fluidResult != null && draft.fluidResult.fluid().equals(fluid))
+            return false;
         FluidCell next = FluidCell.sanitized(fluid, millibuckets);
         if (next.equals(draft.fluids[cell]))
             return false;
@@ -257,6 +276,57 @@ public final class ProductionPatterns {
             draft.fluids[0] = draft.fluids[1];
             draft.fluids[1] = null;
         }
+    }
+
+    /** The fluid result of pattern slot {@code pattern}, or empty when it has none (issue #82). */
+    public Optional<FluidCell> fluidResultAt(int pattern) {
+        if (pattern < 0 || pattern >= slots.size())
+            return Optional.empty();
+        return Optional.ofNullable(slots.get(pattern).fluidResult);
+    }
+
+    /**
+     * Sets or clears the fluid result of one slot (issue #82). The amount is clamped to {@code 1..}{@value
+     * FluidCell#MAX_MB}. Setting it clears the item result; nothing changes for an out-of-range slot, a blank or
+     * malformed fluid id, or the fluid of one of the slot's fluid cells (a pattern must not make one of its own fluids).
+     * Whether the fluid has a bucket is the caller's question: this model knows no fluids.
+     *
+     * @param result the fluid and the millibuckets one run makes, or empty to clear the fluid result
+     * @return whether the slot changed
+     */
+    public boolean setFluidResult(int pattern, Optional<FluidCell> result) {
+        if (pattern < 0 || pattern >= slots.size() || result == null)
+            return false;
+        Draft draft = slots.get(pattern);
+        if (result.isEmpty()) {
+            if (draft.fluidResult == null)
+                return false;
+            draft.fluidResult = null;
+            return true;
+        }
+        String fluid = result.get().fluid();
+        if (fluid.isBlank() || fluid.length() > FluidCell.MAX_ID_LENGTH || ResourceLocation.tryParse(fluid) == null)
+            return false;
+        for (FluidCell cell : draft.fluids) {
+            if (cell != null && cell.fluid().equals(fluid))
+                return false;
+        }
+        FluidCell next = FluidCell.sanitized(fluid, result.get().millibuckets());
+        if (next.equals(draft.fluidResult) && draft.keys[RESULT_ENTRY] == null)
+            return false;
+        draft.fluidResult = next;
+        draft.keys[RESULT_ENTRY] = null;
+        draft.counts[RESULT_ENTRY] = ProductionEntry.MIN_COUNT;
+        draft.filters[RESULT_ENTRY] = false;
+        return true;
+    }
+
+    /** Whether slot {@code pattern} has a result of either kind: an item or a fluid (issue #82). */
+    public boolean hasResult(int pattern) {
+        if (pattern < 0 || pattern >= slots.size())
+            return false;
+        Draft draft = slots.get(pattern);
+        return draft.keys[RESULT_ENTRY] != null || draft.fluidResult != null;
     }
 
     /** How many grid cells of {@code pattern} are filled. */
@@ -314,6 +384,9 @@ public final class ProductionPatterns {
         draft.keys[entry] = stored;
         draft.counts[entry] = clamped;
         draft.filters[entry] = isFilter;
+        // An item result replaces a fluid result (issue #82): a pattern makes one thing.
+        if (entry == RESULT_ENTRY)
+            draft.fluidResult = null;
         return true;
     }
 
@@ -352,14 +425,15 @@ public final class ProductionPatterns {
     }
 
     /**
-     * The pattern of one slot, if it is complete (at least one filled grid cell and a result). The filled cells are
-     * merged into one ingredient per item ({@link ProductionPattern#fromGrid}).
+     * The pattern of one slot, if it is complete (at least one filled grid cell or fluid cell, and a result: an item or,
+     * since issue #82, a fluid). The filled cells are merged into one ingredient per item
+     * ({@link ProductionPattern#fromGrid}).
      */
     public Optional<ProductionPattern<ItemKey>> patternAt(int pattern) {
         if (pattern < 0 || pattern >= slots.size())
             return Optional.empty();
         Draft draft = slots.get(pattern);
-        if (draft.keys[RESULT_ENTRY] == null)
+        if (draft.keys[RESULT_ENTRY] == null && draft.fluidResult == null)
             return Optional.empty();
         List<ProductionEntry<ItemKey>> cells = new ArrayList<>(GRID_CELLS);
         Set<ItemKey> choices = new LinkedHashSet<>();
@@ -375,6 +449,8 @@ public final class ProductionPatterns {
         if (cells.isEmpty() && fluids.isEmpty())
             return Optional.empty();
         try {
+            if (draft.fluidResult != null)
+                return Optional.of(ProductionPattern.fromGridMakingFluid(cells, choices, fluids, draft.fluidResult));
             return Optional.of(ProductionPattern.fromGrid(cells,
                     new ProductionEntry<>(draft.keys[RESULT_ENTRY], draft.counts[RESULT_ENTRY]), choices, fluids));
         } catch (IllegalArgumentException e) {
@@ -388,7 +464,7 @@ public final class ProductionPatterns {
      * pattern is incomplete: it is never offered or ordered, and the station says so.
      */
     public boolean lacksResult(int pattern) {
-        if (pattern < 0 || pattern >= slots.size() || slots.get(pattern).keys[RESULT_ENTRY] != null)
+        if (pattern < 0 || pattern >= slots.size() || hasResult(pattern))
             return false;
         return filledCells(pattern) > 0 || !fluidCells(pattern).isEmpty();
     }
@@ -420,8 +496,9 @@ public final class ProductionPatterns {
 
     /**
      * NBT form: {@code Patterns: [{Slot: int, Entries: [{Entry: int, Item: <ItemKey>, Count: int, Filter: 1b}],
-     * FluidCells: [{Cell: int, Fluid: string, Mb: int}]}]}, the {@code Filter} flag only on a filter cell (ADR-082) and
-     * {@code FluidCells} only on a slot with a fluid cell (issue #55). Empty slots and unset entries are left out, so an
+     * FluidCells: [{Cell: int, Fluid: string, Mb: int}], FluidResult: {Fluid: string, Mb: int}}]}, the {@code Filter} flag
+     * only on a filter cell (ADR-082), {@code FluidCells} only on a slot with a fluid cell (issue #55) and
+     * {@code FluidResult} only on a slot that makes a fluid (issue #82). Empty slots and unset entries are left out, so an
      * untouched station saves almost nothing. Never throws.
      */
     public ListTag save(HolderLookup.Provider registries) {
@@ -461,7 +538,7 @@ public final class ProductionPatterns {
                 fluidTag.putInt(MILLIBUCKETS, fluid.millibuckets());
                 fluidList.add(fluidTag);
             }
-            if (entries.isEmpty() && fluidList.isEmpty())
+            if (entries.isEmpty() && fluidList.isEmpty() && draft.fluidResult == null)
                 continue;
             CompoundTag slotTag = new CompoundTag();
             slotTag.putInt(SLOT, pattern);
@@ -469,6 +546,13 @@ public final class ProductionPatterns {
             // Only a slot with a fluid cell carries the list, so a save without any is what it always was.
             if (!fluidList.isEmpty())
                 slotTag.put(FLUID_CELLS_TAG, fluidList);
+            // Likewise only a slot that makes a fluid carries its result (issue #82).
+            if (draft.fluidResult != null) {
+                CompoundTag resultTag = new CompoundTag();
+                resultTag.putString(FLUID, draft.fluidResult.fluid());
+                resultTag.putInt(MILLIBUCKETS, draft.fluidResult.millibuckets());
+                slotTag.put(FLUID_RESULT_TAG, resultTag);
+            }
             list.add(slotTag);
         }
         return list;
@@ -514,6 +598,14 @@ public final class ProductionPatterns {
             for (int f = 0; f < fluidList.size() && f < FLUID_CELLS; f++) {
                 CompoundTag fluidTag = fluidList.getCompound(f);
                 setFluid(pattern, fluidTag.getInt(CELL), fluidTag.getString(FLUID), fluidTag.getInt(MILLIBUCKETS));
+            }
+            // Absent in every save before ADR-096. Re-applied through the setter, which clamps and refuses what a
+            // click could not write; a save holding an item result too keeps the fluid one (it is read last).
+            if (slotTag.contains(FLUID_RESULT_TAG, Tag.TAG_COMPOUND)) {
+                CompoundTag resultTag = slotTag.getCompound(FLUID_RESULT_TAG);
+                String fluid = resultTag.getString(FLUID);
+                if (!fluid.isBlank() && fluid.length() <= FluidCell.MAX_ID_LENGTH)
+                    setFluidResult(pattern, Optional.of(FluidCell.sanitized(fluid, resultTag.getInt(MILLIBUCKETS))));
             }
         }
     }

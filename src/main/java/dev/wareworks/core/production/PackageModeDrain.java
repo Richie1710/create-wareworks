@@ -117,7 +117,8 @@ public final class PackageModeDrain<K> {
         Objects.requireNonNull(emptyOf, "emptyOf");
         long total = 0L;
         for (ProductionOrder<K, L> order : orders) {
-            if (order.result().equals(key))
+            // A fluid order's result never leaves an input as an item (issue #82): only item orders let their result in.
+            if (order.makes(Made.item(key)))
                 total = saturatedAdd(total, owedResult(order));
             total = saturatedAdd(total, owedContainers(order, key, emptyOf));
         }
@@ -133,7 +134,7 @@ public final class PackageModeDrain<K> {
         Map<K, Long> allowance = new HashMap<>();
         for (ProductionOrder<K, L> order : orders) {
             long owed = owedResult(order);
-            if (owed > 0L)
+            if (owed > 0L && !order.makesFluid())
                 allowance.merge(order.result(), owed, PackageModeDrain::saturatedAdd);
             for (K container : containersOf(order, emptyOf)) {
                 long containers = owedContainers(order, container, emptyOf);
@@ -177,7 +178,7 @@ public final class PackageModeDrain<K> {
         for (ProductionOrder<K, L> order : orders) {
             if (left <= 0L)
                 return 0L;
-            if (!order.result().equals(key))
+            if (!order.makes(Made.item(key)))
                 continue;
             long taken = Math.min(left, owedResult(order));
             if (taken <= 0L)
@@ -224,7 +225,7 @@ public final class PackageModeDrain<K> {
         for (ProductionOrder<K, L> order : gone) {
             Map<K, Long> rest = new HashMap<>();
             long owed = owedResult(order);
-            if (owed > 0L)
+            if (owed > 0L && !order.makesFluid())
                 rest.merge(order.result(), owed, PackageModeDrain::saturatedAdd);
             for (K container : containersOf(order, emptyOf)) {
                 long containers = owedContainers(order, container, emptyOf);

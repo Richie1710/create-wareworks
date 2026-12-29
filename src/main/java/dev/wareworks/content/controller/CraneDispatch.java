@@ -30,6 +30,7 @@ import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.FluidIntakeBlockEntity;
+import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.core.address.RackPosition;
@@ -231,6 +232,14 @@ final class CraneDispatch {
      * the storing of items. Never saved.
      */
     private final Map<RackPosition, NoJobReason> fluidStationReasons = new HashMap<>();
+    /**
+     * Per fluid intake (issue #82, ADR-096 P5): the game time before which an intake holding a fluid an open order waits
+     * for is not collected <b>ahead of other work</b> again. It may still be collected by an idle crane. Bounds how much
+     * of the crane's time a pipe that keeps filling an awaited intake can take. Pruned with the members, never saved.
+     */
+    private final Map<RackPosition, Long> awaitedCollectAfter = new HashMap<>();
+    /** At most one collect ahead of other work per intake in this many ticks (issue #82, ADR-096 P5). */
+    static final long AWAITED_COLLECT_GAP_TICKS = 100L;
 
     CraneDispatch(WarehouseControllerBlockEntity controller) {
         this.controller = controller;
@@ -404,6 +413,11 @@ final class CraneDispatch {
         }
         if (returnTankFluid(level, layout, dock.get(), reachOf(layout, dock.get()), dock.get().currentSpeeds(), now))
             return;
+        // Made fluid an open order waits for is collected before requests, supplies and stores (issue #82): a full
+        // input must not keep the order from its result until it times out.
+        if (collectAwaitedFluid(level, layout, dock.get(), reachOf(layout, dock.get()), dock.get().currentSpeeds(),
+                now))
+            return;
         // The "warehouse full" back-off holds back storing only. Retrieves serve a waiting player, and supplies take
         // items *out* of storage for a production order, so both free space rather than needing it (ADR-024).
         boolean retrieveOnly = isBackingOff(now);
@@ -575,6 +589,11 @@ final class CraneDispatch {
         tankReturnRetry.keySet().removeIf(dock -> cranes.stream().noneMatch(crane -> crane.getBlockPos().equals(dock)));
         if (free.isEmpty())
             return;
+        // Made fluid an open order waits for goes to the nearest free tank crane before the planner runs (issue #82).
+        if (collectAwaitedForFreeCranes(level, layout, free, now))
+            returned = true;
+        if (free.isEmpty())
+            return;
         // The cranes that were free before the planner ran: whichever of them is still free afterwards may empty an
         // intake (issue #77), including one a round skipped because it could do nothing alone.
         List<StackerCraneBlockEntity> idle = new ArrayList<>(free.size());
@@ -635,6 +654,124 @@ final class CraneDispatch {
             FreeCrane candidate = freeCrane(layout, crane);
             collectIntakeFluid(level, layout, crane, candidate.reach(), candidate.speeds(), now);
         }
+    }
+
+    /**
+     * Gives free crane {@code crane} an <b>awaited collect</b> (issue #82, ADR-096 P5): a collect trip out of a fluid
+     * intake that holds a fluid an open, engaged fluid order waits for ({@code awaitedResultFluids}), planned
+     * <b>before</b> requests, supplies and stores, so the order is not starved of its result by a queue of item work.
+     * The intakes are walked in member order; one with a tracked collect or reclaim, a pending retry or an awaited
+     * collect less than {@link #AWAITED_COLLECT_GAP_TICKS} ago is skipped. The trip itself is the ordinary one
+     * ({@link #planTankCollectFrom}), with the same bay choice, ceiling and wait reasons. Every other intake stays
+     * idle-only ({@link #collectIntakeFluid}, ADR-094).
+     *
+     * @return whether the crane took the collect
+     */
+    private boolean collectAwaitedFluid(Level level, WarehouseLayout layout, StackerCraneBlockEntity crane,
+            Predicate<RackPosition> reach, CraneSpeeds speeds, long now) {
+        if (!crane.hasTank() || !crane.canAcceptJob())
+            return false;
+        for (AwaitedIntake awaited : awaitedIntakes(level, layout, now)) {
+            if (reach.test(awaited.rack()) && collectAwaited(layout, crane, reach, speeds, now, awaited))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * The several-crane form of {@link #collectAwaitedFluid}: each awaited intake goes to the nearest free crane with a
+     * tank that reaches it and has room for the fluid ({@link CraneChoice}), which then leaves {@code free}. The reach
+     * of the cranes left is worked out again after each trip (§8.2).
+     *
+     * @return whether any crane took an awaited collect
+     */
+    private boolean collectAwaitedForFreeCranes(Level level, WarehouseLayout layout, List<FreeCrane> free, long now) {
+        List<AwaitedIntake> intakes = awaitedIntakes(level, layout, now);
+        if (intakes.isEmpty())
+            return false;
+        boolean took = false;
+        RouteTable routes = layout.routes();
+        double penalty = WareworksConfig.turnPenaltyBlocks();
+        for (AwaitedIntake awaited : intakes) {
+            if (free.isEmpty())
+                break;
+            if (took)
+                free.replaceAll(candidate -> freeCrane(layout, candidate.crane()));
+            RackPosition rack = awaited.rack();
+            List<CraneChoice.Offer> offers = new ArrayList<>(free.size());
+            for (FreeCrane candidate : free) {
+                StackerCraneBlockEntity crane = candidate.crane();
+                CranePose pose = candidate.pose();
+                long ticks = travelCost(routes, candidate.speeds()).travelTicks(pose.branch(), pose.x(), pose.y(),
+                        rack.branch(), rack.x(), rack.y());
+                double blocks = pose.branch() == rack.branch() ? Math.abs(pose.x() - rack.x())
+                        : routes.routeBlocks(pose.branch(), pose.x(), rack.branch(), rack.x(), penalty)
+                                .orElse(Double.MAX_VALUE);
+                boolean eligible = crane.hasTank() && crane.canAcceptJob() && candidate.reach().test(rack)
+                        && crane.tank().room(awaited.fluid()) >= 1L && ticks != TravelTimeModel.UNAVAILABLE;
+                offers.add(new CraneChoice.Offer(candidate.number(), eligible, ticks, blocks));
+            }
+            OptionalInt chosen = CraneChoice.choose(offers);
+            if (chosen.isEmpty())
+                continue;
+            for (int i = 0; i < free.size(); i++) {
+                FreeCrane candidate = free.get(i);
+                if (candidate.number() != chosen.getAsInt())
+                    continue;
+                if (collectAwaited(layout, candidate.crane(), candidate.reach(), candidate.speeds(), now, awaited)) {
+                    free.remove(i);
+                    took = true;
+                }
+                break;
+            }
+        }
+        return took;
+    }
+
+    /** One awaited collect out of {@code awaited} for {@code crane}; on success the intake's gap starts. */
+    private boolean collectAwaited(WarehouseLayout layout, StackerCraneBlockEntity crane,
+            Predicate<RackPosition> reach, CraneSpeeds speeds, long now, AwaitedIntake awaited) {
+        if (!planTankCollectFrom(layout, crane, reach, speeds, now, awaited.rack(), awaited.fluid(),
+                awaited.millibuckets(), JobType.TANK_COLLECT))
+            return false;
+        awaitedCollectAfter.put(awaited.rack(), now + AWAITED_COLLECT_GAP_TICKS);
+        return true;
+    }
+
+    /** A loaded fluid intake holding {@code millibuckets} of {@code fluid}, which an open fluid order waits for. */
+    private record AwaitedIntake(RackPosition rack, FluidKey fluid, long millibuckets) {
+    }
+
+    /**
+     * The loaded intakes, in member order, that hold a fluid an open, engaged fluid order waits for and may be collected
+     * ahead of other work now: no tracked collect or reclaim takes from them, no retry is pending and their gap is over.
+     * Nothing at all is looked up without such an order.
+     */
+    private List<AwaitedIntake> awaitedIntakes(Level level, WarehouseLayout layout, long now) {
+        List<LocationRecord> records = controller.fluidInputStations();
+        if (records.isEmpty())
+            return List.of();
+        Set<String> awaited = controller.awaitedResultFluids();
+        if (awaited.isEmpty())
+            return List.of();
+        Set<RackPosition> busy = fluidSourcesInUse();
+        List<AwaitedIntake> found = new ArrayList<>();
+        for (LocationRecord record : records) {
+            RackPosition rack = record.position();
+            Long after = awaitedCollectAfter.get(rack);
+            if (busy.contains(rack) || isRetryPending(rack, now) || after != null && now < after)
+                continue;
+            FluidIntakeBlockEntity intake = loadedIntake(level, layout, rack);
+            if (intake == null || !intake.hasFluid())
+                continue;
+            FluidKey fluid = intake.buffer().fluid().orElseThrow();
+            // A fluid with data components is no pattern's result (the landing credits nothing for it).
+            if (!fluid.equals(FluidKey.of(fluid.getFluid()))
+                    || !awaited.contains(PatternFluids.idOf(fluid.getFluid())))
+                continue;
+            found.add(new AwaitedIntake(rack, fluid, intake.buffer().millibuckets()));
+        }
+        return found;
     }
 
     /**
@@ -827,7 +964,8 @@ final class CraneDispatch {
     private void noteFluidStations(Level level, WarehouseLayout layout) {
         List<LocationRecord> intakes = controller.fluidInputStations();
         List<LocationRecord> outputs = controller.fluidOutputStations();
-        if (intakes.isEmpty() && outputs.isEmpty() && intakeRetry.isEmpty() && fluidStationReasons.isEmpty())
+        if (intakes.isEmpty() && outputs.isEmpty() && intakeRetry.isEmpty() && fluidStationReasons.isEmpty()
+                && awaitedCollectAfter.isEmpty())
             return;
         Set<RackPosition> members = new HashSet<>();
         for (LocationRecord record : intakes)
@@ -836,6 +974,7 @@ final class CraneDispatch {
             members.add(record.position());
         intakeRetry.keySet().retainAll(members);
         fluidStationReasons.keySet().retainAll(members);
+        awaitedCollectAfter.keySet().retainAll(members);
         if (controller.hasTankCrane()) {
             fluidStationReasons.values().removeIf(reason -> reason == NoJobReason.NO_TANK_CRANE);
             return;

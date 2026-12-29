@@ -14,13 +14,16 @@ import com.simibubi.create.content.processing.recipe.ProcessingRecipe;
 import dev.wareworks.Wareworks;
 import dev.wareworks.client.gui.ProductionRecipeLay;
 import dev.wareworks.client.gui.TerminalRecipeLay;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.content.station.RecipeTagCells;
 import dev.wareworks.core.crafting.CraftGrid;
+import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.PatternLay;
 import dev.wareworks.core.production.ProductionEntry;
+import dev.wareworks.core.production.RecipeOutputs;
 import dev.wareworks.util.WareworksLang;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
@@ -30,6 +33,7 @@ import mezz.jei.api.recipe.transfer.IRecipeTransferError;
 import mezz.jei.api.recipe.transfer.IRecipeTransferHandlerHelper;
 import mezz.jei.api.recipe.transfer.IUniversalRecipeTransferHandler;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -57,6 +61,11 @@ import net.neoforged.neoforge.fluids.FluidStack;
  * for one of Create's processing recipes the first that is certain, a by-product with a chance never, and otherwise the
  * first JEI lists, which for Create's Block Cutting category is merely the first of its many. The result cell can be
  * changed by hand afterwards.
+ * <p>
+ * <b>A recipe that makes a fluid</b> (issue #82, ADR-096), such as a Basin mixing chocolate, lays that fluid as the
+ * pattern's result with the amount one run makes. {@link RecipeOutputs} decides: one fluid and nothing else is a fluid
+ * result; a fluid beside an item (a chance by-product counts) or two fluids, a fluid without a bucket and more than
+ * 1000 mB per run are refused with their reason.
  * <p>
  * <b>The button.</b> JEI asks on every client tick a recipe is visible, with {@code doTransfer} false, so that path only
  * reads and stops early. A recipe with no item to name on either side gets JEI's internal error, which hides the "+".
@@ -89,6 +98,8 @@ final class ProductionRecipeTransferHandler implements IUniversalRecipeTransferH
     private final IRecipeTransferError tooManyFluids;
     private final IRecipeTransferError fluidTooMuch;
     private final IRecipeTransferError fluidResult;
+    private final IRecipeTransferError mixedResult;
+    private final IRecipeTransferError fluidResultTooMuch;
 
     ProductionRecipeTransferHandler(IRecipeTransferHandlerHelper helper) {
         this.helper = Objects.requireNonNull(helper, "helper");
@@ -99,6 +110,9 @@ final class ProductionRecipeTransferHandler implements IUniversalRecipeTransferH
         tooManyFluids = helper.createUserErrorWithTooltip(refusal(WareworksLang.PRODUCTION_LAY_TOO_MANY_FLUIDS));
         fluidTooMuch = helper.createUserErrorWithTooltip(refusal(WareworksLang.PRODUCTION_LAY_FLUID_TOO_MUCH));
         fluidResult = helper.createUserErrorWithTooltip(refusal(WareworksLang.PRODUCTION_LAY_FLUID_RESULT));
+        mixedResult = helper.createUserErrorWithTooltip(refusal(WareworksLang.PRODUCTION_LAY_MIXED_RESULT));
+        fluidResultTooMuch = helper.createUserErrorWithTooltip(
+                refusal(WareworksLang.PRODUCTION_LAY_FLUID_RESULT_TOO_MUCH));
     }
 
     private static Component refusal(String key) {
@@ -128,13 +142,22 @@ final class ProductionRecipeTransferHandler implements IUniversalRecipeTransferH
         if (value instanceof CraftingRecipe crafting && inputs.size() == CraftGrid.SIZE
                 && crafting.canCraftInDimensions(CraftGrid.WIDTH, CraftGrid.WIDTH))
             return layCrafting(container, recipe, inputs, doTransfer);
-        // A recipe that makes a fluid cannot be a pattern: nothing would drain what the machine makes (issue #55).
-        if (recipeSlots.getSlotViews(RecipeIngredientRole.OUTPUT).stream()
-                .anyMatch(output -> output.getIngredients(NeoForgeTypes.FLUID_STACK).anyMatch(fluid -> !fluid.isEmpty())))
-            return fluidResult;
-        Optional<ProductionEntry<ItemKey>> result = result(value, recipeSlots);
-        if (result.isEmpty())
-            return hidden;
+        // A recipe that makes a fluid lays a fluid result (issue #82, ADR-096); one that makes a fluid and something
+        // else, or a fluid no Fluid Intake takes back, is refused. The rules are RecipeOutputs'.
+        RecipeOutputs.Classified made = RecipeOutputs.classify(outputs(value, recipeSlots));
+        Optional<FluidCell> fluidMade = Optional.empty();
+        Optional<ProductionEntry<ItemKey>> result = Optional.empty();
+        switch (made) {
+            case RecipeOutputs.Refused refused -> {
+                return refusalError(refused.refusal());
+            }
+            case RecipeOutputs.FluidResult fluid -> fluidMade = Optional.of(fluid.result());
+            case RecipeOutputs.ItemResult item -> {
+                result = result(value, recipeSlots);
+                if (result.isEmpty())
+                    return hidden;
+            }
+        }
         List<PatternLay.Input<ItemKey>> laid = new ArrayList<>(inputs.size());
         List<PatternLay.FluidInput> fluids = new ArrayList<>(2);
         List<IRecipeSlotView> filled = new ArrayList<>(inputs.size());
@@ -152,21 +175,68 @@ final class ProductionRecipeTransferHandler implements IUniversalRecipeTransferH
             laid.add(new PatternLay.Input<>(TerminalRecipeLay.candidates(input.getItemStacks()), count));
             filled.add(input);
         }
-        PatternLay.Layout<ItemKey> layout = PatternLay.layout(laid, fluids, result.get().key());
+        PatternLay.Layout<ItemKey> layout = fluidMade.isPresent()
+                ? PatternLay.layoutMakingFluid(laid, fluids, fluidMade.get())
+                : PatternLay.layout(laid, fluids, result.get().key());
         if (layout.refusal().isPresent())
-            return switch (layout.refusal().get()) {
-                case NOT_ONLY_ITEMS -> notOnlyItems;
-                case TOO_MANY_INPUTS -> tooManyInputs;
-                case MAKES_ITS_INGREDIENT -> makesIngredient;
-                case TOO_MANY_FLUIDS -> tooManyFluids;
-                case FLUID_TOO_MUCH -> fluidTooMuch;
-                case FLUID_RESULT -> fluidResult;
-            };
+            return refusalError(layout.refusal().get());
         if (!doTransfer)
             return null;
-        List<Optional<ResourceLocation>> tags = machineTags(value, laid, filled, result.get().key(), layout.cells());
+        @Nullable ItemKey itemMade = result.map(ProductionEntry::key).orElse(null);
+        List<Optional<ResourceLocation>> tags = machineTags(value, laid, filled, itemMade, layout.cells());
         return ProductionRecipeLay.lay(container, false, layout.cells(), layout.counts(), result, tags,
-                recipeId(recipe), layout.fluids()) ? null : hidden;
+                recipeId(recipe), layout.fluids(), layout.fluidResult()) ? null : hidden;
+    }
+
+    /** The greyed-out "+" with the reason a pattern cannot hold the recipe. */
+    private IRecipeTransferError refusalError(PatternLay.Refusal refusal) {
+        return switch (refusal) {
+            case NOT_ONLY_ITEMS -> notOnlyItems;
+            case TOO_MANY_INPUTS -> tooManyInputs;
+            case MAKES_ITS_INGREDIENT -> makesIngredient;
+            case TOO_MANY_FLUIDS -> tooManyFluids;
+            case FLUID_TOO_MUCH -> fluidTooMuch;
+            case FLUID_RESULT -> fluidResult;
+            case MIXED_RESULT -> mixedResult;
+            case FLUID_RESULT_TOO_MUCH -> fluidResultTooMuch;
+        };
+    }
+
+    /**
+     * Every output of the recipe as {@link RecipeOutputs} reads it (issue #82). One of Create's processing recipes says
+     * its own outputs, with the chance of each item; any other recipe is read from the output slots JEI shows, the first
+     * item and the first fluid of each, all certain. A fluid counts as having a bucket only when a Fluid Intake would
+     * take it back: its source has a bucket that holds exactly it, and it carries no data components (a potion).
+     */
+    private static List<RecipeOutputs.Output> outputs(Object recipe, IRecipeSlotsView recipeSlots) {
+        List<RecipeOutputs.Output> outputs = new ArrayList<>();
+        if (recipe instanceof ProcessingRecipe<?, ?> processing) {
+            for (ProcessingOutput output : processing.getRollableResults()) {
+                ItemStack stack = output.getStack();
+                if (!stack.isEmpty())
+                    outputs.add(RecipeOutputs.Output.item(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),
+                            stack.getCount(), output.getChance() < 1F));
+            }
+            for (FluidStack fluid : processing.getFluidResults())
+                fluidOutput(fluid).ifPresent(outputs::add);
+            return outputs;
+        }
+        for (IRecipeSlotView output : recipeSlots.getSlotViews(RecipeIngredientRole.OUTPUT)) {
+            output.getItemStacks().filter(stack -> !stack.isEmpty()).findFirst().ifPresent(stack -> outputs.add(
+                    RecipeOutputs.Output.item(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),
+                            stack.getCount(), false)));
+            output.getIngredients(NeoForgeTypes.FLUID_STACK).filter(fluid -> !fluid.isEmpty()).findFirst()
+                    .flatMap(ProductionRecipeTransferHandler::fluidOutput).ifPresent(outputs::add);
+        }
+        return outputs;
+    }
+
+    private static Optional<RecipeOutputs.Output> fluidOutput(FluidStack stack) {
+        if (stack.isEmpty())
+            return Optional.empty();
+        String id = PatternFluids.idOf(stack.getFluid());
+        boolean bucket = stack.isComponentsPatchEmpty() && FluidResults.canReturnThroughIntake(id);
+        return Optional.of(RecipeOutputs.Output.fluid(id, stack.getAmount(), bucket));
     }
 
     /**
@@ -188,7 +258,7 @@ final class ProductionRecipeTransferHandler implements IUniversalRecipeTransferH
      * ({@link RecipeTagCells#cellTags}). A recipe that is no {@link Recipe} has no tags.
      */
     private static List<Optional<ResourceLocation>> machineTags(Object recipe, List<PatternLay.Input<ItemKey>> laid,
-            List<IRecipeSlotView> inputs, ItemKey result, List<List<ItemKey>> cells) {
+            List<IRecipeSlotView> inputs, @Nullable ItemKey result, List<List<ItemKey>> cells) {
         List<Ingredient> ingredients = recipe instanceof Recipe<?> known ? known.getIngredients() : List.of();
         List<List<ItemKey>> candidates = new ArrayList<>(laid.size());
         List<Optional<TagKey<Item>>> tags = new ArrayList<>(laid.size());

@@ -18,6 +18,7 @@ import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.inventory.StockView;
 import dev.wareworks.core.production.IngredientChoices;
+import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionPattern;
 import net.minecraft.world.level.Level;
 
@@ -78,7 +79,7 @@ final class AisleChoices implements IngredientChoices<ItemKey> {
         Set<ItemKey> made = new LinkedHashSet<>();
         for (AislePattern candidate : patterns) {
             byPattern.put(candidate.pattern(), candidate);
-            made.add(candidate.pattern().result().key());
+            candidate.pattern().itemResult().ifPresent(result -> made.add(result.key())); // no item for a fluid (#82)
         }
         this.results = List.copyOf(made);
     }
@@ -90,13 +91,13 @@ final class AisleChoices implements IngredientChoices<ItemKey> {
     }
 
     private List<ItemKey> compute(ProductionPattern<ItemKey> pattern, ItemKey choice) {
-        ItemKey result = pattern.result().key();
-        Set<ItemKey> all = new LinkedHashSet<>(stockMatches(choice, Optional.of(result)));
+        Optional<ItemKey> result = pattern.itemResult().map(ProductionEntry::key);
+        Set<ItemKey> all = new LinkedHashSet<>(stockMatches(choice, result));
         int made = 0;
         for (ItemKey key : results) {
             if (made >= MAX_MADE_CANDIDATES)
                 break;
-            if (key.equals(result) || !cache.test(level, choice, key))
+            if (result.filter(key::equals).isPresent() || !cache.test(level, choice, key))
                 continue;
             all.add(key);
             made++;

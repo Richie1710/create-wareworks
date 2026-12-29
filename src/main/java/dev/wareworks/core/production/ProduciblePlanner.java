@@ -53,7 +53,7 @@ public final class ProduciblePlanner {
         Objects.requireNonNull(patterns, "patterns");
         Set<K> keys = new LinkedHashSet<>();
         for (ProductionPattern<K> pattern : patterns)
-            keys.add(pattern.result().key());
+            pattern.itemResult().ifPresent(result -> keys.add(result.key())); // a fluid result is no item key (#82)
         return keys;
     }
 
@@ -201,8 +201,9 @@ public final class ProduciblePlanner {
      */
     private static <K> int runsWithChoices(ProductionPattern<K> pattern, ToLongFunction<? super K> available,
             IngredientChoices<K> choices) {
-        K result = pattern.result().key();
-        Predicate<K> excluded = result::equals;
+        // A pattern never pays a choice with its own item result; a fluid result excludes no item (issue #82).
+        Optional<K> result = pattern.itemResult().map(ProductionEntry::key);
+        Predicate<K> excluded = key -> result.filter(key::equals).isPresent();
         PlanBudget<K> budget = PlanBudget.of(available);
         ChoiceAllocator.FreeMemo<K> free = new ChoiceAllocator.FreeMemo<>(choices);
         Set<K> seen = new HashSet<>();
@@ -327,7 +328,7 @@ public final class ProduciblePlanner {
     public static <K> long producibleAmount(ProductionPattern<K> pattern, ToLongFunction<? super K> available,
             IngredientChoices<K> choices, FluidSupply<K> fluids, FluidRoutes routes) {
         int runs = runsPossible(pattern, available, choices, fluids, routes);
-        return runs == 0 ? 0L : (long) runs * pattern.result().count();
+        return runs == 0 ? 0L : (long) runs * pattern.resultPerRun();
     }
 
     private static long saturatedAdd(long a, long b) {
@@ -456,13 +457,13 @@ public final class ProduciblePlanner {
         Objects.requireNonNull(choices, "choices");
         if (runs < 1)
             return Optional.empty();
-        K result = pattern.result().key();
+        Optional<K> result = pattern.itemResult().map(ProductionEntry::key);
         for (ProductionEntry<K> ingredient : pattern.ingredients()) {
             if (pattern.isChoice(ingredient.key())) {
                 long whole = 0L;
                 Set<K> seen = new HashSet<>();
                 for (K key : choices.candidates(pattern, ingredient.key())) {
-                    if (key.equals(result) || !seen.add(key))
+                    if (result.filter(key::equals).isPresent() || !seen.add(key))
                         continue;
                     whole += Math.max(0L, available.applyAsLong(key)) / ingredient.count();
                 }

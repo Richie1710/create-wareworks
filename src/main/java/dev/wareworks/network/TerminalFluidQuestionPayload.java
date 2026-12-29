@@ -24,7 +24,8 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * The numbers are the server's: a screen knows neither which empty containers the racks hold and are promised, nor
  * what the open requests owe of the fluid, nor the aisle's production patterns. Reading is bounded at
  * {@value ContainerPlan#MAX_PORTIONS} portions and reserve lines, whatever the length prefixes claim; the shortfall
- * travels by name, so one a build does not know reads as {@code NONE} rather than as a shifted one.
+ * travels by name, so one a build does not know reads as {@code NONE} rather than as a shifted one. Since issue #82 an
+ * optional fluid make is appended: the fluid that would be made first and the containers it is filled into.
  *
  * @param containerId the menu the question belongs to; the screen ignores one for another menu
  * @param question    what the request would mean
@@ -89,6 +90,26 @@ public record TerminalFluidQuestionPayload(int containerId, FluidQuestion<ItemKe
             buffer.writeVarLong(reserve.fromReserve());
             buffer.writeVarLong(reserve.reserved());
         }
+        // Appended (issue #82, ADR-096): the fluid that would be made first and the containers it is filled into.
+        buffer.writeBoolean(question.makeFluid().isPresent());
+        question.makeFluid().ifPresent(make -> {
+            buffer.writeVarInt(make.portions().size());
+            for (ContainerPlan.Portion<ItemKey> portion : make.portions())
+                writePortion(buffer, portion);
+            buffer.writeVarInt(make.madeContainers());
+        });
+    }
+
+    private static void writePortion(RegistryFriendlyByteBuf buffer, ContainerPlan.Portion<ItemKey> portion) {
+        ItemKey.STREAM_CODEC.encode(buffer, portion.container());
+        ItemKey.STREAM_CODEC.encode(buffer, portion.filled());
+        buffer.writeVarInt(portion.capacityMb());
+        buffer.writeVarInt(portion.count());
+    }
+
+    private static ContainerPlan.Portion<ItemKey> readPortion(RegistryFriendlyByteBuf buffer) {
+        return new ContainerPlan.Portion<>(ItemKey.STREAM_CODEC.decode(buffer), ItemKey.STREAM_CODEC.decode(buffer),
+                Math.max(1, buffer.readVarInt()), Math.max(1, buffer.readVarInt()));
     }
 
     static FluidQuestion<ItemKey, FluidKey> readQuestion(RegistryFriendlyByteBuf buffer) {
@@ -98,9 +119,7 @@ public record TerminalFluidQuestionPayload(int containerId, FluidQuestion<ItemKe
         int portionCount = Math.min(Math.max(0, buffer.readVarInt()), ContainerPlan.MAX_PORTIONS);
         List<ContainerPlan.Portion<ItemKey>> portions = new ArrayList<>(portionCount);
         for (int i = 0; i < portionCount; i++)
-            portions.add(new ContainerPlan.Portion<>(ItemKey.STREAM_CODEC.decode(buffer),
-                    ItemKey.STREAM_CODEC.decode(buffer), Math.max(1, buffer.readVarInt()),
-                    Math.max(1, buffer.readVarInt())));
+            portions.add(readPortion(buffer));
         Optional<FluidQuestion.MakeOffer<ItemKey>> make = Optional.empty();
         if (buffer.readBoolean())
             make = Optional.of(new FluidQuestion.MakeOffer<>(ItemKey.STREAM_CODEC.decode(buffer),
@@ -119,8 +138,19 @@ public record TerminalFluidQuestionPayload(int containerId, FluidQuestion<ItemKe
         for (int i = 0; i < reserveCount; i++)
             reserves.add(new FluidQuestion.ReservedEmpties<>(ItemKey.STREAM_CODEC.decode(buffer),
                     buffer.readVarLong(), buffer.readVarLong()));
+        Optional<FluidQuestion.FluidMake<ItemKey>> makeFluid = Optional.empty();
+        if (buffer.readBoolean()) {
+            int count = Math.min(Math.max(0, buffer.readVarInt()), FluidQuestion.FluidMake.MAX_PORTIONS);
+            List<ContainerPlan.Portion<ItemKey>> made = new ArrayList<>(count);
+            for (int i = 0; i < count; i++)
+                made.add(readPortion(buffer));
+            int madeContainers = buffer.readVarInt();
+            if (!made.isEmpty())
+                makeFluid = Optional.of(FluidQuestion.FluidMake.of(made, Math.max(0, Math.min(madeContainers,
+                        made.getLast().count()))));
+        }
         return new FluidQuestion<>(fluid, asked, served, portions, make, trips, perTrip, shortfall, fluidAvailable,
-                containers, smallest, stationSlots, fluidFromReserve, fluidReserved, reserves);
+                containers, smallest, stationSlots, fluidFromReserve, fluidReserved, reserves, makeFluid);
     }
 
     private static ContainerPlan.Shortfall shortfall(String name) {

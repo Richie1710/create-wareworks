@@ -150,7 +150,25 @@ public final class SequentialPlans<K, L> {
         Objects.requireNonNull(key, "key");
         if (amount < 1L)
             throw new IllegalArgumentException("amount must be at least 1: " + amount);
-        ProductionPlanResult<K, L> result = ProductionPlanner.plan(remaining(), key, amount);
+        return recorded(ProductionPlanner.plan(remaining(), key, amount));
+    }
+
+    /**
+     * {@link #plan} for a chain that makes {@code millibuckets} of the fluid {@code fluid} (issue #82,
+     * {@link ProductionPlanner#planFluid}): planned against what is left, and on success its item leaf demand and its
+     * orders are recorded like any chain's, so the next chain is planned against the rest. A refusal records nothing.
+     *
+     * @throws IllegalArgumentException if {@code millibuckets < 1}
+     */
+    public ProductionPlanResult<K, L> planFluid(String fluid, long millibuckets) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (millibuckets < 1L)
+            throw new IllegalArgumentException("millibuckets must be at least 1: " + millibuckets);
+        return recorded(ProductionPlanner.planFluid(remaining(), fluid, millibuckets));
+    }
+
+    /** Records what an accepted chain spends and the orders it opens; a refusal records nothing. */
+    private ProductionPlanResult<K, L> recorded(ProductionPlanResult<K, L> result) {
         result.plan().ifPresent(plan -> {
             plan.leafDemand().forEach((leaf, items) -> spent.merge(leaf, items, SequentialPlans::saturatedAdd));
             usedSlots += plan.steps();

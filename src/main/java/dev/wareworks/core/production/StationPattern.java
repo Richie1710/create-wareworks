@@ -50,8 +50,17 @@ public record StationPattern<K, L>(L station, ProductionPattern<K> pattern) {
         return pattern.produces(key);
     }
 
-    /** What one run yields. */
+    /**
+     * The item one run yields.
+     *
+     * @throws IllegalStateException for a pattern that makes a fluid (issue #82): use {@link #made()}
+     */
     public K result() {
         return pattern.result().key();
+    }
+
+    /** What one run makes, an item or a fluid (issue #82). */
+    public Made<K> made() {
+        return pattern.made();
     }
 }

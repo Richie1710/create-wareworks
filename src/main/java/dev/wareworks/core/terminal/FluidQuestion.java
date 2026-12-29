@@ -34,6 +34,8 @@ import java.util.Optional;
  * @param fluidFromReserve   mB of the fluid that would come out of a stock rule's reserve
  * @param fluidReserved      mB of the fluid that reserve holds back in all
  * @param emptiesFromReserve per container kind, what would come out of a reserve on that container
+ * @param makeFluid          the fluid the warehouse would make first for what its bays lack, and the containers it is
+ *                           filled into (issue #82, ADR-096); empty when the bays serve the request or nothing makes it
  * @param <K>                item key type
  * @param <F>                fluid key type
  */
@@ -41,7 +43,7 @@ public record FluidQuestion<K, F>(F fluid, long askedMb, long servedMb, List<Con
                                   Optional<MakeOffer<K>> make, int trips, int perTrip,
                                   ContainerPlan.Shortfall shortfall, long fluidAvailableMb, long containersInStock,
                                   int smallestStep, int stationSlots, long fluidFromReserve, long fluidReserved,
-                                  List<ReservedEmpties<K>> emptiesFromReserve) {
+                                  List<ReservedEmpties<K>> emptiesFromReserve, Optional<FluidMake<K>> makeFluid) {
     public FluidQuestion {
         Objects.requireNonNull(fluid, "fluid");
         askedMb = Math.max(0L, askedMb);
@@ -58,6 +60,62 @@ public record FluidQuestion<K, F>(F fluid, long askedMb, long servedMb, List<Con
         fluidFromReserve = Math.max(0L, fluidFromReserve);
         fluidReserved = Math.max(0L, fluidReserved);
         emptiesFromReserve = bounded(emptiesFromReserve);
+        makeFluid = makeFluid == null ? Optional.empty() : makeFluid;
+    }
+
+    /** A question that makes no fluid: the shape of every question before issue #82. */
+    public FluidQuestion(F fluid, long askedMb, long servedMb, List<ContainerPlan.Portion<K>> portions,
+            Optional<MakeOffer<K>> make, int trips, int perTrip, ContainerPlan.Shortfall shortfall,
+            long fluidAvailableMb, long containersInStock, int smallestStep, int stationSlots, long fluidFromReserve,
+            long fluidReserved, List<ReservedEmpties<K>> emptiesFromReserve) {
+        this(fluid, askedMb, servedMb, portions, make, trips, perTrip, shortfall, fluidAvailableMb, containersInStock,
+                smallestStep, stationSlots, fluidFromReserve, fluidReserved, emptiesFromReserve, Optional.empty());
+    }
+
+    /**
+     * The fluid a production pattern of the aisle would make first, because the bays hold less than was asked for
+     * (issue #82, ADR-096): partial service, "serve what is there now, make the rest". The made fluid is filled into
+     * {@code portions}: the empty containers the stock portions left over first, then — the last portion — containers
+     * a pattern makes as well ({@code madeContainers}), when the racks hold too few.
+     *
+     * @param millibuckets   the fluid to be made: exactly what {@code portions} hold, at least one container
+     * @param portions       the containers it is filled into, in plan order; the made containers, if any, last
+     * @param madeContainers how many of the last portion's containers a pattern makes first; 0 for none
+     */
+    public record FluidMake<K>(long millibuckets, List<ContainerPlan.Portion<K>> portions, int madeContainers) {
+        /** Most portions: every container kind of the racks, and the made containers. */
+        public static final int MAX_PORTIONS = ContainerPlan.MAX_PORTIONS + 1;
+
+        public FluidMake {
+            Objects.requireNonNull(portions, "portions");
+            if (portions.isEmpty() || portions.size() > MAX_PORTIONS)
+                throw new IllegalArgumentException("a fluid make fills 1.." + MAX_PORTIONS + " portions: "
+                        + portions.size());
+            portions = List.copyOf(portions);
+            long sum = 0L;
+            for (ContainerPlan.Portion<K> portion : portions)
+                sum += portion.millibuckets();
+            if (millibuckets != sum)
+                throw new IllegalArgumentException("a fluid make of " + millibuckets + " mB fills " + sum + " mB");
+            if (madeContainers < 0 || madeContainers > portions.getLast().count())
+                throw new IllegalArgumentException("made containers out of range: " + madeContainers);
+        }
+
+        /** A fluid make of exactly what {@code portions} hold. */
+        public static <K> FluidMake<K> of(List<ContainerPlan.Portion<K>> portions, int madeContainers) {
+            long sum = 0L;
+            for (ContainerPlan.Portion<K> portion : portions)
+                sum += portion.millibuckets();
+            return new FluidMake<>(sum, portions, madeContainers);
+        }
+
+        /** The containers the made fluid is filled into, made ones included. */
+        public long containers() {
+            long total = 0L;
+            for (ContainerPlan.Portion<K> portion : portions)
+                total += portion.count();
+            return total;
+        }
     }
 
     /**
@@ -81,6 +139,15 @@ public record FluidQuestion<K, F>(F fluid, long askedMb, long servedMb, List<Con
         /** The fluid the made containers take, in mB. */
         public long millibuckets() {
             return (long) capacityMb * count;
+        }
+
+        /**
+         * This offer's container kind as a plan row with nothing available, when one of it fits {@code restMb}: the
+         * kind the made fluid's containers take (issue #82), so one chain makes every container of a click.
+         */
+        public Optional<ContainerPlan.Row<K>> rowFor(long restMb) {
+            return capacityMb > restMb ? Optional.empty()
+                    : Optional.of(new ContainerPlan.Row<>(container, filled, capacityMb, 0L));
         }
     }
 
@@ -117,7 +184,7 @@ public record FluidQuestion<K, F>(F fluid, long askedMb, long servedMb, List<Con
         long total = make.map(MakeOffer::count).orElse(0);
         for (ContainerPlan.Portion<K> portion : portions)
             total += portion.count();
-        return total;
+        return total + makeFluid.map(FluidMake::containers).orElse(0L);
     }
 
     /** The containers per portion, in plan order: what an answer names. */
@@ -128,17 +195,43 @@ public record FluidQuestion<K, F>(F fluid, long askedMb, long servedMb, List<Con
         return List.copyOf(counts);
     }
 
+    /** The containers per portion of the made fluid, in plan order: what an answer names of it (issue #82). */
+    public List<Integer> madePortionCounts() {
+        List<ContainerPlan.Portion<K>> made = makeFluid.map(FluidMake::portions).orElse(List.of());
+        List<Integer> counts = new ArrayList<>(made.size());
+        for (ContainerPlan.Portion<K> portion : made)
+            counts.add(portion.count());
+        return List.copyOf(counts);
+    }
+
     /** How many containers would be made first; 0 without an offer. */
     public int makeCount() {
         return make.map(MakeOffer::count).orElse(0);
     }
 
+    /** The fluid that would be made first, in mB; 0 without a fluid make (issue #82). */
+    public long makeFluidMb() {
+        return makeFluid.map(FluidMake::millibuckets).orElse(0L);
+    }
+
+    /** How many containers a pattern would make for the made fluid; 0 without (issue #82). */
+    public int madeContainers() {
+        return makeFluid.map(FluidMake::madeContainers).orElse(0);
+    }
+
+    /** Whether anything would be made first: containers, fluid, or both. */
+    public boolean makesAnything() {
+        return make.isPresent() || makeFluid.isPresent();
+    }
+
     /**
      * What is left of the asked amount that no container in stock is small enough for:
-     * {@code min(asked, fluidAvailable) − served}; the number the "smallest step" line names.
+     * {@code min(asked, fluidAvailable) − served}, or {@code asked − served} when fluid is made first (issue #82), since
+     * the made fluid reaches past the bays; the number the "smallest step" line names.
      */
     public long unservedMb() {
-        return Math.max(0L, Math.min(askedMb, fluidAvailableMb) - servedMb);
+        long reach = makeFluid.isPresent() ? askedMb : Math.min(askedMb, fluidAvailableMb);
+        return Math.max(0L, reach - servedMb);
     }
 
     /** Whether more containers would arrive than the destination holds right now, so the crane would wait. */

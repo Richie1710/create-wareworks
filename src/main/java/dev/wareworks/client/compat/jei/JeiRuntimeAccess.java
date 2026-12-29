@@ -18,6 +18,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.RecipeHolder;
 
 /**
  * JEI's runtime for as long as JEI has one, behind methods that name no JEI type (issue #24, slice 4, ADR-063).
@@ -80,6 +81,30 @@ public final class JeiRuntimeAccess {
             return false;
         Optional<RecipeType<?>> type = current.getJeiHelpers().getRecipeType(category);
         return type.isPresent() && showRecipes(current, type.get(), output);
+    }
+
+    /**
+     * Opens JEI's recipe screen on the one recipe {@code recipe} of category {@code category}, for a harness that has to
+     * reach a recipe whose output is a fluid (issue #82), which no item focus finds.
+     *
+     * @return whether JEI knows the category and holds that recipe
+     */
+    public static boolean showRecipe(ResourceLocation category, ResourceLocation recipe) {
+        IJeiRuntime current = runtime;
+        if (current == null)
+            return false;
+        Optional<RecipeType<?>> type = current.getJeiHelpers().getRecipeType(category);
+        return type.isPresent() && showRecipe(current, type.get(), recipe);
+    }
+
+    private static <T> boolean showRecipe(IJeiRuntime current, RecipeType<T> type, ResourceLocation recipe) {
+        List<T> recipes = current.getRecipeManager().createRecipeLookup(type).get()
+                .filter(candidate -> candidate instanceof RecipeHolder<?> holder && holder.id().equals(recipe))
+                .toList();
+        if (recipes.isEmpty())
+            return false;
+        current.getRecipesGui().showRecipes(current.getRecipeManager().getRecipeCategory(type), recipes, List.of());
+        return true;
     }
 
     /** Whether the running JEI knows the recipe category {@code category}, for a harness that skips what JEI lacks. */

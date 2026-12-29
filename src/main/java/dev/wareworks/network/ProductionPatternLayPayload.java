@@ -49,11 +49,14 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
  * @param fluids      the fluid cells the recipe needs (issue #55, ADR-089), at most {@value FluidCell#MAX_PER_PATTERN}
  *                    with distinct fluids; the server keeps only fluids it has and replaces the slot's fluid cells with
  *                    them. Empty for a crafting recipe and for a recipe without a fluid
+ * @param fluidResult the fluid one run makes (issue #82, ADR-096), instead of {@code result}: never both. Empty for a
+ *                    crafting recipe and for every recipe that makes an item. It is the last section on the wire, so a
+ *                    payload written without it reads as empty
  */
 public record ProductionPatternLayPayload(int containerId, int pattern, boolean crafting, List<List<ItemKey>> cells,
                                           List<Integer> counts, Optional<ProductionEntry<ItemKey>> result,
                                           List<Optional<ResourceLocation>> tags, Optional<ResourceLocation> recipe,
-                                          List<FluidCell> fluids)
+                                          List<FluidCell> fluids, Optional<FluidCell> fluidResult)
         implements CustomPacketPayload {
     public static final CustomPacketPayload.Type<ProductionPatternLayPayload> TYPE =
             new CustomPacketPayload.Type<>(Wareworks.asResource("production_pattern_lay"));
@@ -73,6 +76,14 @@ public record ProductionPatternLayPayload(int containerId, int pattern, boolean 
         tags = List.copyOf(Objects.requireNonNull(tags, "tags"));
         Objects.requireNonNull(recipe, "recipe");
         fluids = List.copyOf(Objects.requireNonNull(fluids, "fluids"));
+        Objects.requireNonNull(fluidResult, "fluidResult");
+    }
+
+    /** A lay of a recipe that makes an item: every lay before issue #82. */
+    public ProductionPatternLayPayload(int containerId, int pattern, boolean crafting, List<List<ItemKey>> cells,
+            List<Integer> counts, Optional<ProductionEntry<ItemKey>> result, List<Optional<ResourceLocation>> tags,
+            Optional<ResourceLocation> recipe, List<FluidCell> fluids) {
+        this(containerId, pattern, crafting, cells, counts, result, tags, recipe, fluids, Optional.empty());
     }
 
     /** A lay without fluid cells: every recipe before issue #55. */
@@ -91,11 +102,13 @@ public record ProductionPatternLayPayload(int containerId, int pattern, boolean 
 
     /**
      * Whether the payload has the one shape the server accepts ({@link TerminalCraftLayPayload#wellFormed(List)}, one
-     * count per cell, and a result unless the server finds it itself). A decoded payload always has it.
+     * count per cell, and exactly one result, an item or a fluid, unless the server finds it itself).
      */
     public boolean wellFormed() {
         return TerminalCraftLayPayload.wellFormed(cells) && counts.size() == cells.size()
-                && tags.size() == cells.size() && (crafting || result.isPresent())
+                && tags.size() == cells.size() && (crafting || result.isPresent() || fluidResult.isPresent())
+                && !(result.isPresent() && fluidResult.isPresent())
+                && fluidResult.map(fluid -> fluid.fluid().length() <= FluidCell.MAX_ID_LENGTH).orElse(true)
                 && tags.stream().allMatch(tag -> tag.isEmpty()
                         || tag.get().toString().length() <= RecipeTagCells.MAX_TAG_LENGTH)
                 && recipe.map(id -> id.toString().length() <= RecipeTagCells.MAX_TAG_LENGTH).orElse(true)
@@ -116,11 +129,20 @@ public record ProductionPatternLayPayload(int containerId, int pattern, boolean 
                 connectionType);
     }
 
-    /** {@link #fitted} with the recipe's fluid cells (issue #55). */
+    /** {@link #fitted} with the recipe's fluid cells (issue #55), for a recipe that makes an item. */
     public static Optional<ProductionPatternLayPayload> fitted(int containerId, int pattern, boolean crafting,
             List<? extends List<ItemKey>> cells, List<Integer> counts, Optional<ProductionEntry<ItemKey>> result,
             List<Optional<ResourceLocation>> tags, Optional<ResourceLocation> recipe, List<FluidCell> fluids,
             RegistryAccess registries, ConnectionType connectionType) {
+        return fitted(containerId, pattern, crafting, cells, counts, result, tags, recipe, fluids, Optional.empty(),
+                registries, connectionType);
+    }
+
+    /** {@link #fitted} with the recipe's fluid cells (issue #55) and its fluid result (issue #82). */
+    public static Optional<ProductionPatternLayPayload> fitted(int containerId, int pattern, boolean crafting,
+            List<? extends List<ItemKey>> cells, List<Integer> counts, Optional<ProductionEntry<ItemKey>> result,
+            List<Optional<ResourceLocation>> tags, Optional<ResourceLocation> recipe, List<FluidCell> fluids,
+            Optional<FluidCell> fluidResult, RegistryAccess registries, ConnectionType connectionType) {
         Objects.requireNonNull(registries, "registries");
         Objects.requireNonNull(connectionType, "connectionType");
         if (!TerminalCraftLayPayload.wellFormed(cells))
@@ -134,7 +156,7 @@ public record ProductionPatternLayPayload(int containerId, int pattern, boolean 
                 cut.add(cell.subList(0, Math.min(cell.size(), limit)));
             ProductionPatternLayPayload payload =
                     new ProductionPatternLayPayload(containerId, pattern, crafting, cut, counts, result, tags, recipe,
-                            fluids);
+                            fluids, fluidResult);
             if (!payload.wellFormed())
                 return Optional.empty();
             RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries, connectionType);
@@ -204,8 +226,16 @@ public record ProductionPatternLayPayload(int containerId, int pattern, boolean 
             if (!fluid.isBlank() && fluids.stream().noneMatch(other -> other.fluid().equals(fluid)))
                 fluids.add(FluidCell.sanitized(fluid, amount));
         }
+        // The fluid result is appended after the fluid cells (issue #82); a payload written before it ends here.
+        Optional<FluidCell> fluidResult = Optional.empty();
+        if (buffer.isReadable() && buffer.readBoolean()) {
+            String fluid = buffer.readUtf(FluidCell.MAX_ID_LENGTH);
+            int amount = buffer.readVarInt();
+            if (!fluid.isBlank())
+                fluidResult = Optional.of(FluidCell.sanitized(fluid, amount));
+        }
         return new ProductionPatternLayPayload(containerId, pattern, crafting, cells, counts, result, tags, recipe,
-                fluids);
+                fluids, fluidResult);
     }
 
     /** @throws EncoderException when the payload is not well-formed; {@link #fitted} never builds such a payload */
@@ -241,6 +271,11 @@ public record ProductionPatternLayPayload(int containerId, int pattern, boolean 
             buffer.writeUtf(fluid.fluid(), FluidCell.MAX_ID_LENGTH);
             buffer.writeVarInt(fluid.millibuckets());
         }
+        buffer.writeBoolean(fluidResult.isPresent());
+        fluidResult.ifPresent(fluid -> {
+            buffer.writeUtf(fluid.fluid(), FluidCell.MAX_ID_LENGTH);
+            buffer.writeVarInt(fluid.millibuckets());
+        });
     }
 
     @Override

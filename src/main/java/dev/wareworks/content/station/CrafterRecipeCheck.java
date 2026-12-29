@@ -82,6 +82,9 @@ public final class CrafterRecipeCheck {
         Objects.requireNonNull(patterns, "patterns");
         if (patterns.patternAt(slot).isEmpty())
             return Result.INCOMPLETE;
+        // A Crafter makes items only (issue #82): a pattern that makes a fluid is refused like one with a fluid cell.
+        if (patterns.fluidResultAt(slot).isPresent())
+            return new Result(CrafterPatternCheck.FLUID_CELL, Optional.empty());
         Optional<ItemKey> result = patterns.keyAt(slot, ProductionPatterns.RESULT_ENTRY);
         if (result.isEmpty())
             return Result.INCOMPLETE;

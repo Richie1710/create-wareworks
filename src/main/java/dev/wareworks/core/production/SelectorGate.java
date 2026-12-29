@@ -116,35 +116,52 @@ public final class SelectorGate {
             if (order != null && order.isOpen())
                 open.add(order);
         }
-        List<ProductionOrder<K, L>> candidates = new ArrayList<>(open.size());
+        List<ProductionOrder<K, L>> all = new ArrayList<>(open.size());
         for (ProductionOrder<K, L> order : open) {
             if (!chainBlocked.test(order.id()))
+                all.add(order);
+        }
+        if (all.isEmpty())
+            return Decision.empty();
+        // A fluid order is never selector-bound (issue #82, ADR-096 P1a): a selector station offers no fluid pattern,
+        // so one open here was created before the selector was switched on. It never takes part in a switch (its
+        // result is no item the line could be set to) and only a hold stops it; while it has something in the line it
+        // still keeps the line from switching to another result ({@link #engagedOther}).
+        List<ProductionOrder<K, L>> candidates = new ArrayList<>(all.size());
+        List<UUID> fluidOrders = new ArrayList<>();
+        for (ProductionOrder<K, L> order : all) {
+            if (order.makesFluid())
+                fluidOrders.add(order.id());
+            else
                 candidates.add(order);
         }
-        if (candidates.isEmpty())
-            return Decision.empty();
-        ProductionOrder<K, L> head = candidates.getFirst();
         Optional<K> selection = facts.selection();
+        Optional<K> headResult = candidates.isEmpty() ? Optional.empty()
+                : Optional.of(candidates.getFirst().result());
         Set<UUID> admitted = new LinkedHashSet<>();
         Map<UUID, SelectorWait> waits = new LinkedHashMap<>();
         Map<UUID, Integer> runCaps = new LinkedHashMap<>();
         Set<UUID> paused = new LinkedHashSet<>();
 
         if (!facts.mode().selects()) {
-            for (ProductionOrder<K, L> order : candidates)
+            for (ProductionOrder<K, L> order : all)
                 admitted.add(order.id());
-            return new Decision<>(admitted, waits, runCaps, paused, Optional.empty(), Optional.of(head.result()));
+            return new Decision<>(admitted, waits, runCaps, paused, Optional.empty(), headResult);
         }
 
         // A hold stops the whole station (design I5, §8): nothing fetches, nothing switches, no deadline runs.
         if (facts.hold()) {
-            for (ProductionOrder<K, L> order : candidates) {
+            for (ProductionOrder<K, L> order : all) {
                 waits.put(order.id(), SelectorWait.HOLD);
                 paused.add(order.id());
             }
-            return new Decision<>(admitted, waits, runCaps, paused, Optional.empty(),
-                    Optional.of(selection.orElse(head.result())));
+            return new Decision<>(admitted, waits, runCaps, paused, Optional.empty(), selection.or(() -> headResult));
         }
+
+        admitted.addAll(fluidOrders);
+        if (candidates.isEmpty())
+            return new Decision<>(admitted, waits, runCaps, paused, Optional.empty(), selection);
+        ProductionOrder<K, L> head = candidates.getFirst();
 
         Optional<SelectorWait> fault = facts.fault();
         if (facts.mode() == SelectorMode.LOCAL && !facts.armed() && fault.isEmpty())
@@ -162,7 +179,7 @@ public final class SelectorGate {
                 SelectorWait restoring = otherFault.orElse(fault.filter(SelectorWait.MACHINE_BUSY::equals).isPresent()
                         ? SelectorWait.MACHINE_BUSY : SelectorWait.SWITCHING);
                 for (ProductionOrder<K, L> order : candidates) {
-                    waits.put(order.id(), order.result().equals(inLine.get()) ? restoring : SelectorWait.BEHIND);
+                    waits.put(order.id(), order.makes(Made.item(inLine.get())) ? restoring : SelectorWait.BEHIND);
                     paused.add(order.id());
                 }
                 return new Decision<>(admitted, waits, runCaps, paused, inLine, inLine);
@@ -262,7 +279,8 @@ public final class SelectorGate {
     public static <K, L> boolean inLine(ProductionOrder<K, L> order, Optional<K> selection) {
         Objects.requireNonNull(order, "order");
         Objects.requireNonNull(selection, "selection");
-        return order.handedOver() || order.engaged() && selection.filter(order.result()::equals).isPresent();
+        return order.handedOver() || order.engaged() && selection.isPresent()
+                && selection.equals(order.itemResult());
     }
 
     /**
@@ -271,7 +289,7 @@ public final class SelectorGate {
      */
     private static <K, L> boolean engagedOther(List<ProductionOrder<K, L>> open, K result, Optional<K> selection) {
         for (ProductionOrder<K, L> order : open) {
-            if (inLine(order, selection) && !order.result().equals(result))
+            if (inLine(order, selection) && !order.makes(Made.item(result)))
                 return true;
         }
         return false;
@@ -280,7 +298,7 @@ public final class SelectorGate {
     /** The result of the oldest open order of the station that has handed something over, if any. */
     private static <K, L> Optional<K> oldestEngagedResult(List<ProductionOrder<K, L>> open) {
         for (ProductionOrder<K, L> order : open) {
-            if (order.handedOver())
+            if (order.handedOver() && !order.makesFluid())
                 return Optional.of(order.result());
         }
         return Optional.empty();

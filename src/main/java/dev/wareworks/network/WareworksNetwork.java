@@ -285,8 +285,23 @@ public final class WareworksNetwork {
      * and menu type an older client does not know, whose client packet carries new tags ({@code Selected},
      * {@code LastFill}, {@code FillSummary}), and two new payloads: {@link FluidFillingSelectPayload} (client → server)
      * and {@link FluidFillingRowsPayload} (server → client).
+     * <p>
+     * <b>{@code "38"} is production patterns with a fluid result</b> (issue #82, ADR-096): {@link ProductionPatternPayload}
+     * gained entry {@code 12} (the fluid result, {@code count} in mB), {@link ProductionPatternLayPayload} an appended
+     * optional fluid result after its fluid cells, and {@code ProductionScreenState} an appended section of the slots
+     * that make a fluid ({@code PatternView#fluidResult}). Saves gained the optional {@code FluidResult} tag on a pattern
+     * slot; an older build ignores it and reads such a slot as a pattern without a result. A
+     * {@code StoppedProduct} gained an appended {@code fluid} flag (a fluid's own safety stop) and
+     * {@code ProductionScreenState.OrderView} an appended optional fluid id (an order that makes a fluid, its amounts in
+     * mB), which the terminal's order payload carries too. Saves gained the order tag {@code ResultFluid} (written
+     * instead of {@code Result}, so an older build drops such an order) and the controller tag {@code FluidPauses}.
+     * The terminal's fluid make offer appends to three more: {@link TerminalFluidQuestionPayload} an optional fluid make
+     * (the made fluid's container portions and the containers made for it), the acknowledgement of
+     * {@link TerminalFluidRequestPayload} the made fluid in mB and the made container count, and
+     * {@code TerminalFluids.Row} (in {@link TerminalStockPayload}) a {@code makeableFluid} flag; its state travels by
+     * name, so the appended {@code MAKEABLE} reads as {@code OK} on a build that does not know it.
      */
-    public static final String VERSION = "37";
+    public static final String VERSION = "38";
 
     private WareworksNetwork() {
     }

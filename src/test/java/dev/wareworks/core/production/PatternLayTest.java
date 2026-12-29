@@ -123,12 +123,49 @@ class PatternLayTest {
     @Test
     void theRefusalsKeepTheirOrdinalsAndNewOnesComeLast() {
         assertEquals(List.of("NOT_ONLY_ITEMS", "TOO_MANY_INPUTS", "MAKES_ITS_INGREDIENT", "TOO_MANY_FLUIDS",
-                "FLUID_TOO_MUCH", "FLUID_RESULT"),
+                "FLUID_TOO_MUCH", "FLUID_RESULT", "MIXED_RESULT", "FLUID_RESULT_TOO_MUCH"),
                 java.util.Arrays.stream(PatternLay.Refusal.values()).map(Enum::name).toList());
+        assertEquals(5, PatternLay.Refusal.FLUID_RESULT.ordinal());
+        assertEquals(6, PatternLay.Refusal.MIXED_RESULT.ordinal());
+        assertEquals(7, PatternLay.Refusal.FLUID_RESULT_TOO_MUCH.ordinal());
     }
 
     @Test
     void aRecipeWithoutFluidsLaysNoFluidCell() {
         assertTrue(PatternLay.layout(List.of(input(1, "log")), "stripped_log").fluids().isEmpty());
+    }
+
+    // --- Fluid results (issue #82) ---
+
+    @Test
+    void layoutMakingFluidKeepsTheFluidResult() {
+        PatternLay.Layout<String> layout = PatternLay.layoutMakingFluid(List.of(input(4, "sugar"), input(4, "cocoa")),
+                List.of(fluid(1000, "minecraft:milk")), new FluidCell("create:chocolate", 1000));
+        assertTrue(layout.refusal().isEmpty());
+        assertEquals(Optional.of(new FluidCell("create:chocolate", 1000)), layout.fluidResult());
+        assertEquals(List.of("sugar"), layout.cells().get(0));
+        assertEquals(List.of("cocoa"), layout.cells().get(1));
+        assertEquals(List.of(new FluidCell("minecraft:milk", 1000)), layout.fluids());
+        assertTrue(PatternLay.layout(List.of(input(1, "log")), "stripped_log").fluidResult().isEmpty(),
+                "an item layout names no fluid result");
+    }
+
+    @Test
+    void fluidResultThatIsAnInputIsRefused() {
+        assertEquals(Optional.of(PatternLay.Refusal.MAKES_ITS_INGREDIENT), PatternLay.layoutMakingFluid(
+                List.of(input(1, "sugar")), List.of(fluid(250, "minecraft:milk")),
+                new FluidCell("minecraft:milk", 1000)).refusal());
+        PatternLay.Layout<String> other = PatternLay.layoutMakingFluid(List.of(input(1, "sugar")),
+                List.of(fluid(250, "minecraft:milk", "a:other_milk")), new FluidCell("minecraft:milk", 1000));
+        assertTrue(other.refusal().isEmpty(), "another candidate of the input still makes a pattern");
+        assertEquals(List.of(new FluidCell("a:other_milk", 250)), other.fluids());
+    }
+
+    @Test
+    void aFluidResultFromItemsAloneIsALayout() {
+        PatternLay.Layout<String> layout = PatternLay.layoutMakingFluid(List.of(input(1, "magma_block")), List.of(),
+                new FluidCell("minecraft:lava", 1000));
+        assertTrue(layout.refusal().isEmpty());
+        assertTrue(layout.fluids().isEmpty());
     }
 }

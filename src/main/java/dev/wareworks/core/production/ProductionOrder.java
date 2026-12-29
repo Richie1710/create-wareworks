@@ -82,14 +82,22 @@ import org.jetbrains.annotations.Nullable;
  *                       {@linkplain #selectorBound() selector-bound}, 0 for every other order. It is the order's own
  *                       record of its pattern's yield, so neither a probe cap nor a trim ever reads the station's
  *                       current pattern
+ * @param resultFluid    the fluid the machine is expected to make (issue #82, ADR-096), by registry id; empty for an
+ *                       item order, which is every order before ADR-096. Exactly one of {@code result} and this is
+ *                       present: for a fluid order {@code result} is {@code null} and {@link #result()} throws, and
+ *                       {@link #resultAmount()}, {@link #produced()}, {@link #promisedToRequest()} and
+ *                       {@link #outstandingResult()} are millibuckets. What an order makes is asked through
+ *                       {@link #made()}. A fluid order is completed only by fluid a crane collected out of a Fluid
+ *                       Intake into a bay ({@link ProductionOrders#observeStoredFluid}), never by a stock level
+ *                       ({@link #countsStockLevels()}); it is never automatic and never selector-bound
  * @param <K>            item key type
  * @param <L>            location type
  */
-public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmount, List<SupplyLine<K>> lines,
-                                    ProductionOrderState state, long deadlineTick, long produced,
-                                    long resultStockSeen, Optional<UUID> backingRequest, long promisedToRequest,
-                                    boolean restock, Optional<UUID> parentLine, Optional<L> selectorReturn,
-                                    int selectorRuns) {
+public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int resultAmount,
+                                    List<SupplyLine<K>> lines, ProductionOrderState state, long deadlineTick,
+                                    long produced, long resultStockSeen, Optional<UUID> backingRequest,
+                                    long promisedToRequest, boolean restock, Optional<UUID> parentLine,
+                                    Optional<L> selectorReturn, int selectorRuns, Optional<String> resultFluid) {
     /**
      * A {@link #resultStockSeen()} that means "no baseline yet": {@link #observableGain} answers 0 for it and the next
      * observation adopts the level that is really there instead of counting all of it as progress. It is what
@@ -106,7 +114,10 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
     public ProductionOrder {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(station, "station");
-        Objects.requireNonNull(result, "result");
+        Objects.requireNonNull(resultFluid, "resultFluid");
+        if ((result == null) == resultFluid.isEmpty())
+            throw new IllegalArgumentException("a production order makes exactly one item or one fluid");
+        resultFluid.ifPresent(Made::fluid);
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(backingRequest, "backingRequest");
         Objects.requireNonNull(parentLine, "parentLine");
@@ -141,6 +152,25 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
             selectorRuns = 0;
             selectorReturn = Optional.empty();
         }
+        // A fluid order is never automatic and never selector-bound (issue #82, ADR-096): no stock rule names a fluid,
+        // and a selector station offers no fluid pattern, so save data cannot describe either.
+        if (resultFluid.isPresent()) {
+            restock = false;
+            selectorRuns = 0;
+            selectorReturn = Optional.empty();
+        }
+    }
+
+    /**
+     * An item order (every order before ADR-096): {@code result} is the item it waits for.
+     */
+    public ProductionOrder(UUID id, L station, K result, int resultAmount, List<SupplyLine<K>> lines,
+            ProductionOrderState state, long deadlineTick, long produced, long resultStockSeen,
+            Optional<UUID> backingRequest, long promisedToRequest, boolean restock, Optional<UUID> parentLine,
+            Optional<L> selectorReturn, int selectorRuns) {
+        this(id, station, Objects.requireNonNull(result, "result"), resultAmount, lines, state, deadlineTick,
+                produced, resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn,
+                selectorRuns, Optional.empty());
     }
 
     /**
@@ -150,8 +180,41 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
     public ProductionOrder(UUID id, L station, K result, int resultAmount, List<SupplyLine<K>> lines,
             ProductionOrderState state, long deadlineTick, long produced, long resultStockSeen,
             Optional<UUID> backingRequest, long promisedToRequest, boolean restock, Optional<UUID> parentLine) {
-        this(id, station, result, resultAmount, lines, state, deadlineTick, produced, resultStockSeen, backingRequest,
-                promisedToRequest, restock, parentLine, Optional.empty(), 0);
+        this(id, station, Objects.requireNonNull(result, "result"), resultAmount, lines, state, deadlineTick,
+                produced, resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, Optional.empty(), 0,
+                Optional.empty());
+    }
+
+    /**
+     * The item this order waits for.
+     *
+     * @throws IllegalStateException for an order that makes a fluid: use {@link #made()} or {@link #itemResult()}
+     */
+    @Override
+    public K result() {
+        if (result == null)
+            throw new IllegalStateException("makes a fluid: use made()");
+        return result;
+    }
+
+    /** What this order makes: its item, or its fluid (issue #82). */
+    public Made<K> made() {
+        return result != null ? Made.item(result) : Made.fluid(resultFluid.get());
+    }
+
+    /** Whether this order makes {@code target}; an item and a fluid never match, not even a fluid's own bucket. */
+    public boolean makes(Made<K> target) {
+        return made().equals(Objects.requireNonNull(target, "target"));
+    }
+
+    /** Whether this order makes a fluid, counted in millibuckets. */
+    public boolean makesFluid() {
+        return resultFluid.isPresent();
+    }
+
+    /** The item this order makes, empty for a fluid order. */
+    public Optional<K> itemResult() {
+        return Optional.ofNullable(result);
     }
 
     /**
@@ -261,11 +324,11 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
         Objects.requireNonNull(pattern, "pattern");
         // A choice is a filter no rack holds; an order of it must be built from the keys a plan chose (ADR-082, D11).
         if (pattern.hasChoices())
-            throw new IllegalArgumentException("a pattern with choices needs planned lines: " + pattern.result());
+            throw new IllegalArgumentException("a pattern with choices needs planned lines: " + pattern.made());
         // A fluid cell is delivered as filled containers a plan chose (issue #55): an order built from the ingredients
         // alone would forget the fluid, and the machine would never get it.
         if (pattern.hasFluids())
-            throw new IllegalArgumentException("a pattern with fluid cells needs planned lines: " + pattern.result());
+            throw new IllegalArgumentException("a pattern with fluid cells needs planned lines: " + pattern.made());
         return build(id, station, pattern, runs, null, lineIds, now, timeoutTicks, resultStockNow, backingRequest,
                 promisedToRequest, restock, parentLine);
     }
@@ -291,10 +354,13 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
                         (int) Math.min(Integer.MAX_VALUE, line.amount()), 0, line.choice(), line.fluid(),
                         line.route()));
         }
-        return new ProductionOrder<>(id, station, pattern.result().key(), pattern.resultFor(runs), lines,
-                ProductionOrderState.WAITING_FOR_INGREDIENTS, deadline(now, timeoutTicks), 0L,
-                Math.max(0L, resultStockNow), Optional.ofNullable(backingRequest), promisedToRequest, restock,
-                Optional.ofNullable(parentLine), Optional.empty(), 0);
+        // A fluid pattern makes a fluid order (issue #82): no item result, the fluid in millibuckets, never restock
+        // (the canonical constructor clears it).
+        return new ProductionOrder<K, L>(id, station, pattern.itemResult().map(ProductionEntry::key).orElse(null),
+                pattern.resultFor(runs), lines, ProductionOrderState.WAITING_FOR_INGREDIENTS,
+                deadline(now, timeoutTicks), 0L, Math.max(0L, resultStockNow), Optional.ofNullable(backingRequest),
+                promisedToRequest, restock, Optional.ofNullable(parentLine), Optional.empty(), 0,
+                pattern.fluidResult().map(FluidCell::fluid));
     }
 
     /** Whether the order still promises ingredients and can still finish. */
@@ -335,9 +401,13 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      * unrelated source would set a whole chain going on the strength of items no machine of this plan made. A
      * <b>root</b> keeps the channel: somebody is waiting for the root, and an item that turns up from anywhere
      * satisfies them just as well (§3.5.3).
+     * <p>
+     * A <b>fluid order</b> never does (issue #82, ADR-096): a bay's level also rises by a pipe into its back face or a
+     * reclaimed output, so only fluid a crane collected out of a Fluid Intake counts
+     * ({@link ProductionOrders#observeStoredFluid}).
      */
     public boolean countsStockLevels() {
-        return !restock && !isStep() && !selectorBound();
+        return !restock && !isStep() && !selectorBound() && !makesFluid();
     }
 
     /**
@@ -360,10 +430,14 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      * rise since then, including items other selector orders were already credited with, as its own product.
      */
     public ProductionOrder<K, L> withSelector(@Nullable L returnInput, int runs) {
+        // A fluid order is never selector-bound (issue #82, P1a): returned unchanged rather than thrown at, so a
+        // station whose selector was switched on does not fail a tick over an order it cannot bind.
+        if (makesFluid())
+            return this;
         long baseline = runs < 1 && selectorBound() ? BASELINE_PENDING : resultStockSeen;
-        return new ProductionOrder<>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
                 baseline, backingRequest, promisedToRequest, restock, parentLine,
-                Optional.ofNullable(returnInput), runs);
+                Optional.ofNullable(returnInput), runs, resultFluid);
     }
 
     /**
@@ -373,7 +447,7 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      */
     public ProductionOrder<K, L> withSelectorReturn(L returnInput) {
         Objects.requireNonNull(returnInput, "returnInput");
-        if (!selectorBound() || selectorReturn.filter(returnInput::equals).isPresent())
+        if (makesFluid() || !selectorBound() || selectorReturn.filter(returnInput::equals).isPresent())
             return this;
         return withSelector(returnInput, selectorRuns);
     }
@@ -568,8 +642,9 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
 
     /** This order with another deadline (a world reload gives every restored order its full timeout again). */
     public ProductionOrder<K, L> withDeadline(long newDeadline) {
-        return new ProductionOrder<>(id, station, result, resultAmount, lines, state, newDeadline, produced,
-                resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns);
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines, state, newDeadline, produced,
+                resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns,
+                resultFluid);
     }
 
     /**
@@ -633,15 +708,16 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
         if (!changed)
             return this;
         if (!isOpen())
-            return new ProductionOrder<>(id, station, result, resultAmount, updated, state, deadlineTick, produced,
+            return new ProductionOrder<K, L>(id, station, result, resultAmount, updated, state, deadlineTick, produced,
                     resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn,
-                    selectorRuns);
+                    selectorRuns, resultFluid);
         boolean complete = true;
         for (SupplyLine<K> line : updated)
             complete &= line.isComplete();
-        return new ProductionOrder<>(id, station, result, resultAmount, updated,
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, updated,
                 complete ? ProductionOrderState.DELIVERED : state, deadline(now, timeoutTicks), produced,
-                resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns);
+                resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns,
+                resultFluid);
     }
 
     /**
@@ -652,9 +728,10 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
     public ProductionOrder<K, L> withIngredientsTaken(long now, long timeoutTicks) {
         if (state != ProductionOrderState.DELIVERED)
             return this;
-        return new ProductionOrder<>(id, station, result, resultAmount, lines, ProductionOrderState.WAITING_FOR_RESULT,
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines,
+                ProductionOrderState.WAITING_FOR_RESULT,
                 deadline(now, timeoutTicks), produced, resultStockSeen, backingRequest, promisedToRequest, restock,
-                parentLine, selectorReturn, selectorRuns);
+                parentLine, selectorReturn, selectorRuns, resultFluid);
     }
 
     /**
@@ -690,9 +767,10 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
             return this;
         long total = saturatedAdd(produced, counted);
         boolean complete = total >= resultAmount;
-        return new ProductionOrder<>(id, station, result, resultAmount, lines,
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines,
                 complete ? ProductionOrderState.COMPLETE : state, complete ? now : deadline(now, timeoutTicks), total,
-                resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns);
+                resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns,
+                resultFluid);
     }
 
     /**
@@ -729,9 +807,9 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
         // (ProductionOrders#prune); an open one's deadline is pushed out by every arrival it really counted — an
         // arrival that went to another order is no progress of this one and must not extend its timeout.
         long nextDeadline = complete ? now : counted > 0L ? deadline(now, timeoutTicks) : deadlineTick;
-        return new ProductionOrder<>(id, station, result, resultAmount, lines,
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines,
                 complete ? ProductionOrderState.COMPLETE : state, nextDeadline, total, current, backingRequest,
-                promisedToRequest, restock, parentLine, selectorReturn, selectorRuns);
+                promisedToRequest, restock, parentLine, selectorReturn, selectorRuns, resultFluid);
     }
 
     /**
@@ -791,9 +869,9 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
         ProductionOrderState next = complete ? ProductionOrderState.COMPLETE
                 : state == ProductionOrderState.WAITING_FOR_INGREDIENTS ? ProductionOrderState.DELIVERED
                 : state;
-        return new ProductionOrder<>(id, station, result, amount, trimmed, next,
+        return new ProductionOrder<K, L>(id, station, result, amount, trimmed, next,
                 complete ? now : Math.max(deadlineTick, deadline(now, timeoutTicks)), produced, resultStockSeen,
-                backingRequest, promisedToRequest, restock, parentLine, selectorReturn, runs);
+                backingRequest, promisedToRequest, restock, parentLine, selectorReturn, runs, resultFluid);
     }
 
     /**
@@ -808,8 +886,9 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
         Objects.requireNonNull(newStation, "newStation");
         if (newStation.equals(station))
             return this;
-        return new ProductionOrder<>(id, newStation, result, resultAmount, lines, state, deadlineTick, produced,
-                resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns);
+        return new ProductionOrder<K, L>(id, newStation, result, resultAmount, lines, state, deadlineTick, produced,
+                resultStockSeen, backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns,
+                resultFluid);
     }
 
     /**
@@ -819,8 +898,8 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
     public ProductionOrder<K, L> withoutBackingRequest() {
         if (backingRequest.isEmpty())
             return this;
-        return new ProductionOrder<>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
-                resultStockSeen, Optional.empty(), 0L, restock, parentLine, selectorReturn, selectorRuns);
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
+                resultStockSeen, Optional.empty(), 0L, restock, parentLine, selectorReturn, selectorRuns, resultFluid);
     }
 
     /**
@@ -833,9 +912,9 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
         long take = Math.min(Math.max(0L, amount), unfulfilledPromise());
         if (take == 0L)
             return this;
-        return new ProductionOrder<>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
                 resultStockSeen, backingRequest, promisedToRequest - take, restock, parentLine, selectorReturn,
-                selectorRuns);
+                selectorRuns, resultFluid);
     }
 
     /**
@@ -860,9 +939,9 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
     public ProductionOrder<K, L> withoutParentLine() {
         if (parentLine.isEmpty())
             return this;
-        return new ProductionOrder<>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
                 BASELINE_PENDING, backingRequest, promisedToRequest, restock, Optional.empty(), selectorReturn,
-                selectorRuns);
+                selectorRuns, resultFluid);
     }
 
     /**
@@ -870,8 +949,8 @@ public record ProductionOrder<K, L>(UUID id, L station, K result, int resultAmou
      * longer a timeout but the timestamp {@link ProductionOrders#prune} forgets it from.
      */
     private ProductionOrder<K, L> endedAt(ProductionOrderState next, long now) {
-        return new ProductionOrder<>(id, station, result, resultAmount, lines, next, now, produced, resultStockSeen,
-                backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns);
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines, next, now, produced, resultStockSeen,
+                backingRequest, promisedToRequest, restock, parentLine, selectorReturn, selectorRuns, resultFluid);
     }
 
     /** The deadline {@code timeoutTicks} after {@code now}, saturating instead of overflowing. */

@@ -5648,7 +5648,7 @@ factory far away: the recipe travels as a slip in the package.
   and gets a new one), a station that already has the other tier, a machine that already has a selector, and the
   machine's top face. A Mixer or Press click points at the Basin below it.
 * **The pattern check.** At a selector station every pattern is checked against the machine's real recipes: one
-  output, no chance outputs, no fluid results (a fluid ingredient needs matching fluid cells, §3.13), whole runs, Create's `allowStonecuttingOnSaw` and its automation filter. A
+  output, no chance outputs, no fluid results (a selecting station offers no pattern that makes a fluid at all, §3.13.4; a fluid ingredient needs matching fluid cells, §3.13), whole runs, Create's `allowStonecuttingOnSaw` and its automation filter. A
   pattern that fails (also one with List or Attribute Filter cells) is drawn red with the reason in the station's
   screen and never ordered there.
 * **Switching off and breaking.** The selector row of the station's screen switches the selector (or the slips) off
@@ -5688,7 +5688,7 @@ factory far away: the recipe travels as a slip in the package.
 * **Layouts that work:** saw facing up fed by a chute or hopper from the station, output into the return input; a
   basin under a Mixer or Press with a funnel into the return input; a far factory with an unpacking Packager, a chest,
   a chute and the saw, the products packed and sent back to a Packager behind the return input. **Layouts that do
-  not:** a press on a belt, Deployers, fluid results, fluid recipes at the Ender tier, two stations on one machine, two selectors on one machine, a
+  not:** a press on a belt, Deployers, fluid results (issue #82 left them out of selector stations), fluid recipes at the Ender tier, two stations on one machine, two selectors on one machine, a
   Crafter Feeder at a selector station, a long belt between the unpack target and the machine (not inspected).
 * **Where it shows.** The terminal's order rows and tooltips, the station screen's selector row (machine, setting,
   switches, holds and the Resume affordance) and the goggles of the station and of the selector (setting, set-backs,
@@ -5745,8 +5745,9 @@ numbers by the container's capacity, rounding down (10 buckets ↔ 10 000 mB). F
 * **maximum:** caps what the **crane** stores into the bays. A bay at the cap takes no more, and the filled container is
   shelved as an item. Pipes are not held to it, because they are the player's own plumbing.
 * **reserve:** holds fluid back from redstone ports (`StockAccess.AUTOMATION`), and a player's fluid question names it.
-* **minimum:** counts toward the keeper's lamp, comparator and "below minimum" lines, and is **never** acted on: no
-  pattern makes fluid ("Only shown: nothing makes fluid").
+* **minimum:** counts toward the keeper's lamp, comparator and "below minimum" lines, and is **never** acted on: a
+  pattern can make a fluid on order since issue #82 (§3.13.4), but the keeper does not restock a fluid (issue #83),
+  so the minimum is only shown ("Only shown: fluid is not restocked").
 
 The controller keeps a fluid row in its saved copy at the row's own place, as an empty item rule that governs and
 shadows nothing, so every keeper's row positions (screen, lamp, goggles, resume) stay as they were. The fluid
@@ -7630,7 +7631,8 @@ warehouse interface it still counts the containers as items.
 
 A stock keeper row whose ghost is a filled container can count **fluid** instead of containers (§3.6, "Fluid rules").
 Its maximum caps what the crane stores into the bays, its reserve holds fluid back from redstone ports, and its
-minimum is shown and never acted on, because no pattern makes fluid.
+minimum is shown and never acted on: the Stock Keeper does not restock fluid, even where a pattern makes it
+(§3.13.4; [issue #83](https://github.com/Richie1710/create-wareworks/issues/83)).
 
 ##### Interruptions
 
@@ -8413,6 +8415,76 @@ trip to it is a `TANK_DELIVER` from a Fluid Bay, reached through `content.fluid.
   Rows are pushed every 10 ticks while the menu is open, only on change.
 * **The stream.** Each pour sends a fill record to clients; the renderer draws every filled container for 20 ticks on
   the grate, with a stream from the nozzle for the first 15. The station has no ticker.
+
+#### 3.13.4 Production patterns with a fluid result ([issue #82](https://github.com/Richie1710/create-wareworks/issues/82), M45, ADR-096)
+
+A production pattern may make **one fluid** instead of an item. Everything else about the pattern (items, fluid cells,
+whole runs, the station's buffer and return path for ingredients) is as in §3.5 and §3.13.
+
+* **The pattern.** `ProductionPattern` keeps its item result and gains an optional `FluidCell` result (1 to 1000 mB per
+  run); exactly one of the two is set. What a pattern or an order makes is `core.production.Made<K>`: `Item(K)` or
+  `Fluid(String id)`. For a fluid pattern or order the item component is `null` and `result()` throws, so a reader that
+  still assumes an item fails loudly; new code reads `made()`, `itemResult()` and `resultFluid()`. The bucket `ItemKey`
+  stays only the identity of a fluid in jobs and ledgers, so an item pattern whose result is a **filled bucket** keeps
+  its meaning and never meets a fluid order's counters.
+* **Rules.** The fluid must have a bucket that names it back exactly (`FluidContainers#roundTripsThroughBucket`), since
+  a Fluid Intake takes nothing else: `create:tea` and potion fluids are refused (`EditOutcome.FLUID_NO_BUCKET`, the
+  lay's `FLUID_NO_BUCKET`, JEI's `PatternLay.Refusal.FLUID_RESULT`, which now means "a fluid without a bucket"). The
+  fluid result must not be one of the pattern's own fluid cells (`fluid_result_is_ingredient`). A recipe with an item
+  and a fluid output, two fluid outputs, or an item output with a chance beside a fluid is `MIXED_RESULT`; more than
+  1000 mB per run is `FLUID_RESULT_TOO_MUCH` (the pure classifier `core.production.RecipeOutputs`).
+* **Screen and JEI.** A filled bucket clicked onto the result cell sets a fluid result of 1000 mB; the wheel steps it
+  like a fluid cell; a second click with the same bucket sets the bucket item instead, so both stay reachable without
+  Shift. The cell and the pattern's tab draw the fluid with its amount; the tooltip reads "Fluid result: <fluid>, <mB>
+  per run". JEI's "+" lays a Create recipe with exactly one fluid output and no item output as a fluid result of the
+  recipe's amount (Create's `mixing/chocolate` gives 250 mB).
+* **The player's build.** A Basin cannot spout into an intake. The tested layout: the Basin's spout pours into an
+  **Item Drain**, a **Mechanical Pump** draws the drain into a **Fluid Intake** (§3.13.2), and a crane with a Crane
+  Fluid Tank collects the intake into a Fluid Bay. The ingredients reach the Basin as for any pattern (a filtered
+  funnel for items, the station's tank route or buckets for fluid cells).
+* **Completion.** A fluid order is credited **only** when a `TANK_COLLECT` out of a Fluid Intake (source kind
+  `FLUID_INPUT`) lands in a bay: in mB, once, ranked over open orders of that fluid like item arrivals (ADR-026
+  channel A). `TANK_RECLAIM` out of a Fluid Output, a pour's leftover, a pipe into a bay's back and any other rise of
+  the fluid stock credit nothing; there is no stock-level channel for fluid. Any intake counts, so another machine
+  feeding the same fluid into an intake is credited as well (the same accepted risk as an item arriving at an input).
+* **Planning.** `makeFluid(fluid, mB, access)` plans a fluid root like an item root, in whole runs. A fluid root
+  **may not** be ordered past the room the bays have for it (`FluidSupply.roomMb`: the room of the bays a tank return
+  may use, capped by a Stock Keeper's maximum); the plan is refused `NO_ROOM`. The room is checked only when planning:
+  a bay that fills up later makes the order wait, it never cancels it. A missing tank crane is no planning refusal.
+* **Collect priority.** An intake holding a fluid that an open, engaged fluid order awaits is collected **before** the
+  planner runs, at most once per 100 ticks per intake (`CraneDispatch.AWAITED_COLLECT_GAP_TICKS`); other intakes stay
+  idle-only (ADR-094). Its goggles say "An order waits for this fluid".
+* **Planned waits.** A fluid order does not time out while its fluid is held at an intake because the warehouse is
+  full, the bay is at a keeper's maximum or no crane has a tank, nor while no crane of the aisle has a tank at all.
+  Rebuilt every tick, never saved. Every partial landing refreshes the deadline.
+* **Terminal.** A fluid that a pattern of the aisle makes is listed even at 0 mB ("Can be made here"). Asking a
+  player terminal for more than the stock holds gives a make offer with partial service: "serve what is there now,
+  make the rest first". The made fluid is sized in whole containers and filled into the empties the stock portions
+  left, then into containers a pattern makes. The container chain and the fluid chain are checked together and shrink
+  to what both promise; with no empty container to hold it the request is refused `NO_EMPTY_CONTAINERS`. On consent
+  the chains start unbacked and the fill request is granted the made fluid, so the fill ledger holds it for that
+  request as it lands. When the stock holds enough fluid and only containers are short, today's container offer
+  (§3.9.6) is unchanged.
+* **Chains.** An item order whose fluid cell is short gets the fluid made first by a fluid-result pattern (a child
+  step in mB, ranked like item candidates, loops guarded). A new fluid line whose fluid the bays do not hold at all but
+  a pattern makes goes **by tank** when a tank crane reaches the station and a bay that may take the made fluid
+  (`tankCraneServesMade`, `FluidRoute#forNewLine`); stock that no tank crane reaches keeps it a bucket line. A bucket
+  line still needs empty buckets in stock. A parent waiting for its fluid step owes its empties and fluid in the fill
+  ledger, so nothing else takes them.
+* **Safety stop and goggles.** A lost batch stops only that fluid (`fluidPauses`, saved as `FluidPauses`, never the
+  bucket's `ItemKey`); the station lists it as a stopped product and resumes it with the same gesture as an item. The
+  station's goggles show each fluid order's progress in buckets or mB ("Making <fluid>: <done> of <total>"), and while
+  an order waits with nothing produced and no intake holds its fluid they say "The made fluid must reach a Fluid
+  Intake: spout into an Item Drain, pump it into the intake".
+* **Saved.** A fluid order is written with `ResultFluid` and its `ResultAmount`/`Produced` in mB and **without** a
+  `Result` tag, so an older build drops it cleanly; a station pattern gets an optional `FluidResult` tag. Nothing new
+  is saved for fluid on its way: the crane saves its `TANK_COLLECT`, the intake its buffer, the order its `Produced`.
+  Old worlds load unchanged.
+* **Out of scope.** Stock Keeper restock of a fluid ([issue #83](https://github.com/Richie1710/create-wareworks/issues/83),
+  `RestockOutcome.FLUID_PATTERN` stays), a Fluid Output pulse that starts production
+  ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)), fluid results at a Recipe Selector station
+  (a selecting station offers no fluid pattern at all, and the selector's check still answers `FLUID`/`FLUID_FAR`), the
+  Crafter Feeder (refuses), fluids without a bucket and mixed results.
 
 ### 3.14 List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59), M40, ADR-091)
 

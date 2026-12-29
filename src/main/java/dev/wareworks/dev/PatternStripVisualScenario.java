@@ -568,7 +568,7 @@ public final class PatternStripVisualScenario implements VisualScenario {
         player.inventoryMenu.broadcastChanges();
     }
 
-    private static void setPatterns(int count) {
+    static void setPatterns(int count) {
         ModConfigSpec.IntValue value = WareworksConfig.SERVER.maxProductionPatterns;
         if (!WareworksConfig.isServerConfigLoaded())
             throw new VisualTestException("the server config is not loaded, so overriding it would be a silent no-op");

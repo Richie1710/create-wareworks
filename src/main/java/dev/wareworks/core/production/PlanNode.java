@@ -90,12 +90,36 @@ public record PlanNode<K, L>(int index, int parent, int depth, L station, Produc
         return parent == NO_PARENT;
     }
 
-    /** The item this step makes. */
+    /**
+     * The item this step makes.
+     *
+     * @throws IllegalStateException for a step that makes a fluid (issue #82): use {@link #made()}
+     */
     public K result() {
         return pattern.result().key();
     }
 
-    /** Result items {@link #runs()} runs are expected to yield, which is at least {@link #needed()}. */
+    /** What this step makes, an item or a fluid (issue #82). */
+    public Made<K> made() {
+        return pattern.made();
+    }
+
+    /**
+     * Whether this step makes what the parent's {@code line} asks for (issue #82): an item step feeds an item line of
+     * its own key, a fluid step a fluid line of its own fluid. An item step never feeds a fluid line, even when its item
+     * is that line's bucket, and a fluid step never feeds an item line.
+     */
+    public boolean feeds(NodeLine<K> line) {
+        Made<K> made = made();
+        if (made instanceof Made.Fluid<K> fluid)
+            return line.fluid().filter(fluid.fluid()::equals).isPresent();
+        return !line.isFluid() && line.key().equals(((Made.Item<K>) made).key());
+    }
+
+    /**
+     * What {@link #runs()} runs are expected to yield, which is at least {@link #needed()}: items, or millibuckets for a
+     * step that makes a fluid.
+     */
     public int output() {
         return pattern.resultFor(runs);
     }

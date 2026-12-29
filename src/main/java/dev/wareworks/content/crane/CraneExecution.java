@@ -23,6 +23,7 @@ import dev.wareworks.content.crane.head.TransferContexts;
 import dev.wareworks.content.fluid.CraneFluidPort;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.fluid.TankJobs;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
 import dev.wareworks.core.address.BranchGeometry;
@@ -1003,9 +1004,9 @@ final class CraneExecution {
         return fits > 0 ? Math.max(0, Math.min(fits, port.cranePour(fluid, fits, false))) : 0;
     }
 
-    /** The fluid a pour trip carries: the one its key, the fluid's filled bucket, holds. */
+    /** The fluid a pour trip carries: the one its key, the fluid's filled bucket, holds ({@link TankJobs#fluidOf}). */
     private static Optional<FluidKey> fluidOf(TransportJob<ItemKey, RackPosition> job) {
-        return FluidContainers.contents(job.key()).map(FluidContainers.Contents::fluid);
+        return TankJobs.fluidOf(job);
     }
 
     /**

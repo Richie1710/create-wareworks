@@ -10216,6 +10216,139 @@ tank lines and filling stations share one fluid ledger and never promise the sam
 (both censuses on every tick), the `FluidOutput*` tests unchanged; visual scenarios `fillingstation`, `blocks`,
 `tooltips`, `ponder`, `fluidio`, `cranes`; `runRobustnessTest`.
 
+### ADR-096 — A production pattern may make a fluid, completed only by a tank crane's collect out of a Fluid Intake ([issue #82](https://github.com/Richie1710/create-wareworks/issues/82), extends ADR-089, ADR-093 and ADR-094)
+
+*Context:* until now a pattern could use fluids as ingredients (ADR-089) but had to make an item
+(`PatternLay.Refusal.FLUID_RESULT`). A warehouse could order a Bar of Chocolate from 250 mB of chocolate in stock,
+but not 1000 mB of chocolate made from milk, sugar and cocoa beans. Since ADR-094 fluid can come into a Fluid Bay
+without a bucket, through a Fluid Intake and a crane with a Crane Fluid Tank, so made fluid has a way back. The owner
+let the design be decided without him ("bitte selbstständig"; spec `2026-12-29-fluid-result-patterns-design`). Three
+outcomes would make the feature a failure even if it worked: a fluid credited twice (or fluid from a reclaim or a
+pipe into a bay's back counted as a product), an item pattern whose result is a filled bucket silently changing
+meaning, and an order timed out while its made fluid waits at an intake for a full warehouse or a missing tank crane.
+
+*Decision:*
+
+* **D1 Result model.** `ProductionPattern` keeps its item result and gains an optional `FluidCell` result (1 to
+  1000 mB per run, the cell's own bound; every bundled Create fluid result per run fits). Exactly one is present. The
+  planner and the orders work on a small sealed target `core.production.Made<K>` = `Item(K)` | `Fluid(String id)`.
+  The bucket `ItemKey` stays only the content-layer identity of a fluid in jobs and ledgers. Rejected: the fluid as
+  its bucket key plus a unit flag (collides with legal patterns whose item result is a filled bucket; every lookup
+  would need the flag); a separate fluid pattern type and planner (duplicates the walk and cannot chain).
+* **D2 Completion: any intake, by fluid identity, on landing.** A `TANK_COLLECT` whose source kind is `FLUID_INPUT`
+  and whose target is STORAGE credits open fluid orders of that fluid in mB when it lands, once, ranked like item
+  arrivals (the analogue of ADR-026 channel A). `TANK_RECLAIM` (source `FLUID_OUTPUT`) never credits; there is no
+  stock-level channel for fluid, since bays also rise from reclaims, pour leftovers and pipes into their backs.
+  `TANK_COLLECT` keeps no request id (ADR-094 D2 intact). Accepted risk, as for items: another machine feeding the
+  same fluid into any intake is credited. Rejected for this version: an intake bound to the station, or one intake
+  per pattern (an extra player step, a binding UI, quarantine questions); a station-bound intake stays a possible
+  follow-up.
+* **D3 Mixed results are refused.** A recipe with an item and a fluid output, two fluid outputs, or a chance-only
+  item output beside a fluid is `MIXED_RESULT` (appended). `FLUID_RESULT` keeps its ordinal 5 and now means "a fluid
+  without a bucket"; `FLUID_RESULT_TOO_MUCH` (appended) refuses more than 1000 mB per run. No bundled Create Basin
+  recipe mixes results, and two return paths with two counters per order would buy nothing.
+* **D4 Persistence.** An order that makes a fluid is saved with `ResultFluid` and its `ResultAmount`/`Produced` in mB
+  and **no** `Result` tag, so an older build drops it cleanly instead of reading millibuckets as items. A station
+  pattern gets an optional `FluidResult` tag (an older build reads a pattern without a result as empty). The fluid
+  safety stops are saved as `FluidPauses`. Each tag is written only when present, so old saves stay byte-identical.
+  Wire formats grow by appended sections only (`ProductionPatternPayload` entry 12, `ProductionPatternLayPayload`,
+  `ProductionScreenState.PatternView` and `OrderView`, the `StoppedProduct` codec, the terminal's fluid question and
+  acknowledgement payloads and `TerminalFluids.Row`); network version 38. Nothing new is saved for fluid on its way:
+  the crane saves its `TANK_COLLECT`, the intake its buffer, the order its `Produced`; ledger terms are rebuilt.
+* **D5 Terminal.** A fluid a pattern of the aisle makes is a row even at 0 mB (`producibleFluids()`, "Can be made
+  here"). Asking for more than the stock holds gives a make offer with partial service, "serve X now, make Y first"
+  (`FluidQuestion.FluidMake`); the chain is started unbacked and the fill request is granted the extra fluid, so the
+  fill ledger holds the made fluid for it as it lands. The acknowledgement binds the fluid amount. When a container
+  offer and a fluid offer are both needed, both are offered only as far as both chains fit one sequential preview.
+* **D6 Chains.** `payFluids` turns a fluid shortfall into a child step for a fluid-result pattern (mB, ranked like
+  item candidates, the loop path guarded). On the tank route the parent's tank line already owes the fluid in the
+  `PourLedger`; on the bucket route the empties are still needed (`NO_EMPTY_CONTAINER` as before). The child's
+  promise counts in `fluidSpent`; the parent waits through `blockedOrderIds`.
+* **D7 Screen and JEI.** A click on the result cell with a filled bucket whose fluid has a bucket sets a fluid result
+  of 1000 mB; the wheel steps it like a fluid cell; a second click with the same bucket switches to the bucket item,
+  so both stay reachable without Shift. The cell draws the fluid with its amount. JEI's "+" lays a Create recipe with
+  exactly one fluid output and no item output as a fluid result. A pattern cannot make one of its own fluid cells
+  (the analogue of `MAKES_ITS_INGREDIENT`).
+* **D8 Goggles.** The station's goggles show each fluid order's progress. While an order waits with nothing made and
+  no intake holds its fluid, they name the build: spout into an Item Drain, pump it into a Fluid Intake (a Basin
+  cannot spout into an intake). An intake holding an awaited fluid says so.
+
+*Decisions taken while building (the spec left them open):*
+
+* **P1 Null item component and a throwing accessor.** `ProductionPattern.result` and `ProductionOrder.result` stay
+  record components, so every existing constructor call compiles unchanged, but are `null` for a fluid pattern or
+  order, and their accessors throw `IllegalStateException("makes a fluid: use made()")`. A forgotten call site fails
+  in tests instead of mixing units; new code reads `made()`, `itemResult()`, `resultFluid()`. Every `result()` reader
+  was audited twice (the commits list them), and `FluidResultOrderGameTests#openFluidOrderSurvivesHotPaths` runs the
+  hot paths with a fluid order open. Rejected: a sum-typed component (touches every caller at once for no gain over
+  failing fast).
+* **P1a Selector stations.** A fluid order is never selector-bound: `withSelector` and `withSelectorReturn` return it
+  unchanged, `selectorBound` returns it before reading the station, and `activeSlots()` drops fluid-result patterns at
+  every station whose selector mode selects, so such a station offers no fluid pattern to the planner at all.
+* **P2 The fluid result is a `FluidCell`.** `resultPerRun()` is the count or the mB, so `runsFor`, `runsWithin` and
+  `resultFor` keep one body.
+* **P3 Room is checked at every depth.** An item root may be ordered past its maximum; a fluid root may not, because
+  made fluid no bay can take would stall at the intake under a planned wait for ever. `FluidSupply.roomMb` = the room
+  of the bays a tank return may use, capped by the keeper headroom, less what open fluid orders still owe of the fluid
+  (`ProductionOrders.outstandingFluid`) and what the Fluid Intakes hold of it with no collect planned yet
+  (`core.production.MadeFluidRoom`); refusal `NO_ROOM`. Both are taken off in full, so a made fluid already in an
+  intake counts twice until its collect is planned: that only refuses a plan, never strands fluid. Checked only when
+  planning: a bay that fills later makes the order wait (P6). A missing tank crane is no planning refusal. A player's
+  fluid click that can make nothing carries the fluid chain's refusal and the item it names (sugar missing, no room),
+  as an item click does; a partly made click carries it on the accepted result. The answer to a fluid question names
+  the containers per made portion too (`FluidAcknowledgement.madePortionCounts`), so the same mB made into four
+  bottles instead of one bucket is asked about again.
+* **P4 A fluid pause key.** The safety stop for a fluid order is `Map<String, StockRulePause> fluidPauses`, never the
+  bucket `ItemKey`, which would stop an item pattern whose result is a filled bucket. The station lists it as a
+  `StoppedProduct` with an appended `fluid` flag and resumes it with the same gesture.
+* **P5 Collect priority.** An intake holding a fluid an open, engaged fluid order awaits is collected before the
+  planner runs, at most once per `CraneDispatch.AWAITED_COLLECT_GAP_TICKS` (100) per intake, on the single-crane
+  path after `returnTankFluid` and on the multi-crane path for the nearest free tank crane before `planAll`. Other
+  intakes stay idle-only (ADR-094 unchanged), so an endless pipe still never holds a crane.
+* **P6 Planned wait.** A fluid order is exempt from the timeout while (a) it is engaged and an intake of the aisle
+  holds its fluid and the dispatch's reason for that intake is `WAREHOUSE_FULL`, `AT_MAXIMUM` or `NO_TANK_CRANE`, or
+  (b) no crane of the aisle has a tank. Rebuilt every tick, never saved; every partial landing refreshes the deadline.
+* **P7 Terminal make offer.** Player access only. The existing container-only make offer is unchanged: when the
+  stock holds enough fluid and only containers are short, nothing new runs. The fluid make part is added only when
+  the fluid itself is short and producible. Its containers come first from the stocked empties the stock portions
+  left, then from containers a pattern makes; the made fluid is sized in whole containers. Both chains are checked
+  together with `SequentialPlans.over(snapshot)` and shrink to the largest whole-container amount both promise (one
+  retry, then the made part is given up). With no empty container at all the request is refused
+  `NO_EMPTY_CONTAINERS`. *Known limit:* the made portion's fill request is unbacked; if the fluid chain fails later,
+  the fill request waits (as the container offer's does) until the player cancels it at the terminal.
+* **P8 Ponder.** No new scene: it would need a Basin, drain and intake schematic and a fluid storyboard. The manual
+  checks 589 to 600 cover what only eyes can judge.
+* **P9 The route of a line whose fluid will be made.** `tankCraneServes` answers TANK only when the bays hold the
+  fluid, so with 0 mB in stock every new line went by bucket and a tank chain could never form.
+  `FluidRoute#forNewLine` now also answers TANK for a fluid a pattern makes that the bays do not hold at all, when
+  `tankCraneServesMade` is true (a tank crane reaches the station and a bay the made fluid may land in). Stock that
+  no tank crane reaches keeps the line a bucket line (the planner counts that stock and makes nothing). Fluids no
+  pattern makes keep the old rule exactly. The route is still decided once, when the line is created.
+* **P10 JEI classification is pure.** The JEI handler adapts slot views into plain records and
+  `core.production.RecipeOutputs` decides; a chance-only item output counts as an item output.
+* **P11 Editing a fluid result while its order runs.** Open fluid orders keep running when the station's fluid result
+  is edited or removed, exactly like item orders (they finish, time out or are cancelled). `fluidPatternMarks` is not
+  involved.
+
+*Not in this version:* Stock Keeper restock of a fluid
+([issue #83](https://github.com/Richie1710/create-wareworks/issues/83); `RestockOutcome.FLUID_PATTERN` stays), a
+Fluid Output pulse that starts production ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)),
+fluid results at Recipe Selector stations (the check stays `FLUID`/`FLUID_FAR`), the Crafter Feeder (refuses), fluids
+without a bucket (tea, potions: no intake takes them, ADR-094 D9) and mixed results.
+
+*Consequences:* a warehouse can make a fluid on order and in a chain, with the intake as the only way back, so the
+item and fluid accounting stay exact across a save and rejoin. Tests: JUnit `MadeTest`, `ProductionPatternTest`,
+`PatternLayTest` (ordinals), `RecipeOutputsTest`, `ProductionPlannerFluidResultTest`, `ProductionPlanTest`,
+`SequentialPlansTest`, `ProductionOrderTest`, `ProductionOrdersTest` (`fluidArrivalNeverCreditsABucketItemOrder`,
+`oneFluidArrivalIsSplitOnceByRank`), `SelectorGateTest`, `FluidQuestionTest`, `FluidRouteTest`,
+`OrderAmountTextTest` and the text width tests; GameTests `FluidResultPatternGameTests`
+(`bucketlessFluidResultIsRefusedEverywhere`), `FluidResultOrderGameTests` (`bucketItemOrderAndLavaFluidOrderStayApart`,
+`reclaimIntoTheBayCreditsNoOrder`, `twoOrdersShareOneCollectOnce`, `fluidResultCreditedOnceAfterSaveMidCarry`,
+`openFluidOrderSurvivesHotPaths`, `madeFluidLineGoesByTank`), `TerminalFluidRequestGameTests`; the robustness phase
+"fluid result in flight"; visual scenarios `fluidresult` (new) and `patternjei` (Create's chocolate laid as a fluid
+result, tea refused), and the reruns of `fluidrequest`, `fluidpattern`, `fluidio`, `cranetank`, `fluidworld`,
+`fillingstation`, `ponder` and `tooltips`.
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).
@@ -10366,6 +10499,10 @@ tank lines and filling stations share one fluid ledger and never promise the sam
   in the screen does. It holds no fluid, so there is no fluid key. The client packet carries
   the selection, the last fill (`LastFill`, for the stream), one container of the input (`ShownInput`) and the goggle
   summary (`FillSummary`); network version 37.
+* **Fluid results** (ADR-096) add an optional `FluidResult` tag to a station pattern and save an order that makes a
+  fluid with `ResultFluid` and `ResultAmount`/`Produced` in mB and no `Result` tag, so an older build drops it; the
+  controller saves its fluid safety stops under `FluidPauses`. All three are written only when present. Fluid on its
+  way is saved by the crane's `TANK_COLLECT` and the intake's buffer as before; network version 38.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules

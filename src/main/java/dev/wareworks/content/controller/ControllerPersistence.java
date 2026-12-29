@@ -30,6 +30,7 @@ import dev.wareworks.core.job.RetrievalRequest;
 import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.optimizer.OptimizerLimits;
 import dev.wareworks.core.optimizer.OptimizerOrder;
+import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.ProductionPattern;
@@ -118,6 +119,8 @@ final class ControllerPersistence {
     static final String PRODUCTION_ORDERS_TAG = "ProductionOrders";
     static final String STOCK_RULES_TAG = "StockRules";
     static final String STOCK_PAUSES_TAG = "StockPauses";
+    /** The fluids' own safety stop (issue #82, ADR-096 P4), written only while one exists. */
+    static final String FLUID_PAUSES_TAG = "FluidPauses";
     static final String CHUNK_KEEP_TAG = "ChunkKeep";
     /** The cranes of a warehouse with several and the last claim this controller knew of each (issue #14, ADR-075). */
     static final String CRANES_TAG = "Cranes";
@@ -174,6 +177,8 @@ final class ControllerPersistence {
     private static final String ID = "Id";
     private static final String STATION = "Station";
     private static final String RESULT = "Result";
+    /** A fluid order's fluid (issue #82): such an order has no {@link #RESULT}, so an older build drops it. */
+    private static final String RESULT_FLUID = "ResultFluid";
     private static final String RESULT_AMOUNT = "ResultAmount";
     private static final String STATE = "State";
     private static final String PRODUCED = "Produced";
@@ -649,7 +654,9 @@ final class ControllerPersistence {
         ListTag list = new ListTag();
         for (ProductionOrder<ItemKey, RackPosition> order : orders) {
             try {
-                Tag resultTag = order.result().save(registries);
+                // A fluid order (issue #82, ADR-096 D4) writes its fluid instead of a Result: an older build, which
+                // requires a Result, drops it cleanly rather than reading millibuckets as items.
+                Tag resultTag = order.makesFluid() ? null : order.result().save(registries);
                 if (resultTag instanceof CompoundTag compound && compound.isEmpty())
                     continue; // unencodable key (already logged by ItemKey); the order is lost, no items are
                 ListTag lines = new ListTag();
@@ -688,7 +695,9 @@ final class ControllerPersistence {
                 CompoundTag entry = new CompoundTag();
                 entry.putUUID(ID, order.id());
                 entry.put(STATION, writeRack(order.station()));
-                entry.put(RESULT, resultTag);
+                if (resultTag != null)
+                    entry.put(RESULT, resultTag);
+                order.resultFluid().ifPresent(fluid -> entry.putString(RESULT_FLUID, fluid));
                 entry.putInt(RESULT_AMOUNT, order.resultAmount());
                 entry.putString(STATE, order.state().name());
                 entry.putLong(PRODUCED, order.produced());
@@ -740,8 +749,13 @@ final class ControllerPersistence {
                                                                                         HolderLookup.Provider registries) {
         int resultAmount = entry.getInt(RESULT_AMOUNT);
         Optional<RackPosition> station = readRack(entry.getCompound(STATION));
-        Optional<ItemKey> result = ItemKey.load(registries, entry.get(RESULT));
-        if (!entry.hasUUID(ID) || station.isEmpty() || result.isEmpty() || resultAmount < 1)
+        // A fluid order (issue #82) names its fluid and has no Result. An id this installation does not know is kept:
+        // no intake ever collects it, and the order ends by its timeout, never by a crash.
+        Optional<String> resultFluid = entry.contains(RESULT_FLUID, Tag.TAG_STRING)
+                ? Optional.of(entry.getString(RESULT_FLUID)).filter(id -> !id.isBlank()) : Optional.empty();
+        Optional<ItemKey> result = resultFluid.isPresent() ? Optional.empty()
+                : ItemKey.load(registries, entry.get(RESULT));
+        if (!entry.hasUUID(ID) || station.isEmpty() || result.isEmpty() && resultFluid.isEmpty() || resultAmount < 1)
             return Optional.empty();
         List<SupplyLine<ItemKey>> lines = new ArrayList<>();
         ListTag lineTags = entry.getList(LINES, Tag.TAG_COMPOUND);
@@ -788,9 +802,10 @@ final class ControllerPersistence {
         int selectorRuns = Math.max(0, entry.getInt(SELECTOR_RUNS));
         Optional<RackPosition> selectorReturn = entry.contains(SELECTOR_RETURN, Tag.TAG_COMPOUND)
                 ? readRack(entry.getCompound(SELECTOR_RETURN)) : Optional.empty();
-        return Optional.of(new ProductionOrder<>(entry.getUUID(ID), station.get(), result.get(), resultAmount, lines,
-                state, 0L, Math.max(0L, entry.getLong(PRODUCED)), Math.max(0L, entry.getLong(STOCK_SEEN)), request,
-                promised, entry.getBoolean(RESTOCK), parent, selectorReturn, selectorRuns));
+        return Optional.of(new ProductionOrder<ItemKey, RackPosition>(entry.getUUID(ID), station.get(),
+                result.orElse(null), resultAmount, lines, state, 0L, Math.max(0L, entry.getLong(PRODUCED)),
+                Math.max(0L, entry.getLong(STOCK_SEEN)), request, promised, entry.getBoolean(RESTOCK), parent,
+                selectorReturn, selectorRuns, resultFluid));
     }
 
     /**
@@ -1018,6 +1033,44 @@ final class ControllerPersistence {
             } catch (RuntimeException e) {
                 Wareworks.LOGGER.warn("Skipping unreadable stock rule pause {}", pauseTag, e);
             }
+        }
+        return pauses;
+    }
+
+    /**
+     * Writes the fluids' own safety stop (issue #82, ADR-096 P4):
+     * {@code FluidPauses: [ { Fluid: "<id>", Cause: "TIMED_OUT", Unrecovered: long } ]}, and nothing at all while there
+     * is none, so every other controller saves what it did. Never throws.
+     */
+    static void writeFluidPauses(CompoundTag tag, Map<String, StockRulePause> pauses) {
+        if (pauses.isEmpty())
+            return;
+        ListTag list = new ListTag();
+        for (Map.Entry<String, StockRulePause> entry : pauses.entrySet()) {
+            CompoundTag pauseTag = new CompoundTag();
+            pauseTag.putString(FLUID, entry.getKey());
+            pauseTag.putString(CAUSE, entry.getValue().cause().name());
+            pauseTag.putLong(UNRECOVERED, entry.getValue().unrecovered());
+            list.add(pauseTag);
+        }
+        tag.put(FLUID_PAUSES_TAG, list);
+    }
+
+    /**
+     * Reads the pauses written by {@link #writeFluidPauses}, in saved order. Never throws; a blank fluid is skipped, an
+     * unknown cause reads as {@link StockRulePause.Cause#TIMED_OUT}, and the list is bounded by
+     * {@code StockRules.MAX_RULES}.
+     */
+    static Map<String, StockRulePause> readFluidPauses(CompoundTag tag) {
+        Map<String, StockRulePause> pauses = new LinkedHashMap<>();
+        ListTag list = tag.getList(FLUID_PAUSES_TAG, Tag.TAG_COMPOUND);
+        for (int i = 0; i < list.size() && pauses.size() < StockRules.MAX_RULES; i++) {
+            CompoundTag pauseTag = list.getCompound(i);
+            String fluid = pauseTag.getString(FLUID);
+            if (fluid.isBlank() || fluid.length() > FluidCell.MAX_ID_LENGTH)
+                continue;
+            pauses.put(fluid, new StockRulePause(StockRulePause.Cause.byName(pauseTag.getString(CAUSE))
+                    .orElse(StockRulePause.Cause.TIMED_OUT), pauseTag.getLong(UNRECOVERED)));
         }
         return pauses;
     }

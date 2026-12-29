@@ -22,6 +22,7 @@ import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.inventory.SlotView;
+import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.ProductionOrders;
@@ -375,7 +376,7 @@ final class SelectorStations {
     private Optional<UUID> headOf(RackPosition rack, ItemKey result) {
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
             if (order.isOpen() && !orders.hasOpenChildren(order.id()))
-                return order.result().equals(result) ? Optional.of(order.id()) : Optional.empty();
+                return order.makes(Made.item(result)) ? Optional.of(order.id()) : Optional.empty();
         }
         return Optional.empty();
     }
@@ -730,7 +731,8 @@ final class SelectorStations {
 
     private Optional<ItemKey> firstOpenResult(RackPosition rack) {
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
-            if (order.isOpen() && order.state() != ProductionOrderState.COMPLETE)
+            // A fluid order (issue #82) makes no item the line could be set to; it was created before the selector.
+            if (order.isOpen() && order.state() != ProductionOrderState.COMPLETE && !order.makesFluid())
                 return Optional.of(order.result());
         }
         return Optional.empty();

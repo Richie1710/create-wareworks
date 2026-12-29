@@ -3,8 +3,9 @@ package dev.wareworks.core.production;
 import java.util.Objects;
 
 /**
- * One fluid ingredient of a production pattern (issue #55, ADR-089): which fluid and how many millibuckets one run of
- * the machine takes of it, e.g. "water, 250 mB" for a Basin recipe that wants a quarter bucket per run.
+ * One fluid ingredient or a fluid result of a production pattern (issue #55, ADR-089; results issue #82, ADR-096):
+ * which fluid and how many millibuckets one run of the machine takes of it, e.g. "water, 250 mB" for a Basin recipe
+ * that wants a quarter bucket per run, or makes of it ({@link ProductionPattern#fluidResult()}).
  * <p>
  * <b>A fluid cell is not an item cell.</b> It lives beside the 3 x 3 grid ({@link ProductionPattern#fluids()}), is never
  * a key of the item grid, never takes part in the filter choices of ADR-082 and is never merged with anything. The

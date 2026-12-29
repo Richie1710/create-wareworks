@@ -54,6 +54,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksCreativeTabs.BASE_TITLE_KEY, Wareworks.NAME);
 
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_ITEM_COUNT), "%1$s x%2$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_COUNT), "%1$s %2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_EMPTY), "Empty");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_MORE_ENTRIES), "...and %1$s more");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_SLOTS_USED), "Slots: %1$s / %2$s");
@@ -299,6 +300,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_BUFFER_EMPTY), "Buffer: empty");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_INTAKE_NO_BUCKET),
                 "Refused at the pipe: %1$s has no bucket");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_INTAKE_AWAITED), "An order waits for this fluid");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_STATION_WAITING), "Waiting: %1$s");
         // ADR-095: the fluid filling station's goggles.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_FILLING_STATION), "Fluid Filling Station:");
@@ -375,6 +377,12 @@ public final class WareworksLangGen {
                 "Patterns with a fluid: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_HELD),
                 "Filled containers left in the buffer: %1$s (take them out)");
+        // Issue #82: a fluid order's progress, and where its made fluid has to go while none has arrived.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_PROGRESS), "Making %1$s: %2$s of %3$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_HINT),
+                "The made fluid must reach a Fluid Intake:");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_ROUTE),
+                "spout into an Item Drain, pump it into the intake");
         // The station's own tank (issue #70, ADR-093): one row per compartment, with the faces it is pumped out at.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK),
                 "Tank %1$s: %2$s %3$s / %4$s mB, pumped out %5$s");
@@ -1009,6 +1017,12 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_PIPE_HINT),
                 "A pipe at the back of a fluid bay draws it off without containers");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKE_HINT), "Click to have them made first (%1$s)");
+        // A fluid a production pattern makes (issue #82, ADR-096): its cell, the offer to make it and its limit.
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKEABLE), "Can be made here");
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_NO_FLUID_MAKEABLE),
+                "None in stock, but it can be made: click to order it");
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKE_FLUID), "Make %1$s of %2$s first?");
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKE_FLUID_ONLY), "Only %1$s can be made.");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_AMOUNT_HINT),
                 "Amount in buckets; Shift 16, Ctrl all");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_QUESTION_TITLE), "Fetch %1$s of %2$s?");
@@ -1233,8 +1247,14 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_ORDER), "%1$s x%2$s - %3$s");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_ORDER_LOST),
                 "%1$s x%2$s - %3$s, ingredients not recovered");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_ORDER_FLUID), "%1$s %2$s - %3$s");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_ORDER_FLUID_LOST),
+                "%1$s %2$s - %3$s, ingredients not recovered");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_INGREDIENT), "Ingredient of one run");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_RESULT), "Result of one run");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_RESULT_FLUID), "Fluid result: %1$s, %2$s per run");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_RESULT_FLUID_SWITCH),
+                "Click again with the bucket for the bucket item");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_TAB), "Pattern %1$s");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_TAB_HINT), "Click to edit, Right-click to clear");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_CANCEL_HINT), "Click to give up on this order");
@@ -1254,7 +1274,11 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_FLUID_TOO_MUCH),
                 "This recipe needs more than 1000 mB of a fluid per run: a fluid cell holds 1000");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_FLUID_RESULT),
-                "This recipe makes a fluid: a pattern makes items only");
+                "Makes a fluid without a bucket: no Fluid Intake takes it");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_MIXED_RESULT),
+                "Makes more than one result: a pattern makes one");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_FLUID_RESULT_TOO_MUCH),
+                "Makes more than 1000 mB per run: a result holds 1000");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_UNKNOWN_FLUID),
                 "This server does not know a fluid of this recipe");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_TOO_MANY_INPUTS),
@@ -1313,6 +1337,10 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_FLUID_UNKNOWN), "Unknown fluid (its mod is missing?)");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_FLUID_SAME),
                 "The other fluid cell already holds this fluid");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_EDIT_FLUID_NO_BUCKET),
+                "This fluid has no bucket, so it cannot come back through a Fluid Intake");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_EDIT_FLUID_RESULT_IS_INGREDIENT),
+                "A pattern cannot make one of its own fluids");
         // A filled bucket in the grid while a fluid cell asks for the same fluid (issue #62), measured with the above.
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_FLUID_PAID_TWICE),
                 "A fluid cell asks for it too: you pay both");
@@ -1410,7 +1438,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_PIPES),
                 "Pipes at the back of a fluid bay are not held to it");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_MINIMUM_SHOWN),
-                "Only shown: nothing makes fluid");
+                "Only shown: fluid is not restocked");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_NUMBER_HINT),
                 "Scroll to change by a bucket, Shift for 16, Right-click to switch it off");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_AMOUNT), "%1$s buckets (%2$s mB)");
@@ -1434,6 +1462,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_FRONTIER), "now: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_STEPS), "%1$s steps");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_TITLE), "Chain for %1$s x%2$s");
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_TITLE_FLUID), "Chain for %1$s %2$s");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_STEP_AT), "%1$s: %2$s");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_NO_ADDRESS), "no address");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_CANCEL_COST), "Steps that would end: %1$s");

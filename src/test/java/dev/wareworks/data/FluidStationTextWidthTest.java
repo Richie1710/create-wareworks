@@ -47,6 +47,8 @@ class FluidStationTextWidthTest {
     private static final String BUFFER_EMPTY = "gui.goggles.fluid_buffer_empty";
     private static final String NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
     private static final String WAITING = "gui.goggles.fluid_station_waiting";
+    /** An open order waits for the fluid the intake holds (issue #82). */
+    private static final String AWAITED = "gui.goggles.fluid_intake_awaited";
     /**
      * The reasons an output waits for: nothing in stock, no tank crane, no room at the output, and (for a reclaim of old
      * fluid) no bay that takes it.
@@ -81,6 +83,7 @@ class FluidStationTextWidthTest {
                     WIDEST_AMOUNT));
             rows.add(text(lang, BUFFER_EMPTY, tooWide, language.getKey()));
             rows.add(String.format(text(lang, NO_BUCKET, tooWide, language.getKey()), fluid));
+            rows.add(text(lang, AWAITED, tooWide, language.getKey()));
             for (String reason : WAIT_REASONS)
                 rows.add(String.format(text(lang, WAITING, tooWide, language.getKey()),
                         text(lang, reason, tooWide, language.getKey())));
@@ -92,7 +95,7 @@ class FluidStationTextWidthTest {
                             width, GOGGLE_ROW));
             }
         }
-        assertTrue(measured >= 3 * 7 || !tooWide.isEmpty(), "too few texts were measured");
+        assertTrue(measured >= 3 * 8 || !tooWide.isEmpty(), "too few texts were measured");
         if (!tooWide.isEmpty())
             fail("These fluid intake goggle rows do not fit; shorten them:\n  " + String.join("\n  ", tooWide));
     }
@@ -140,7 +143,7 @@ class FluidStationTextWidthTest {
                 if (key.startsWith(MOD + prefix))
                     present.add(key.substring(MOD.length()));
         }
-        Set<String> measured = new TreeSet<>(List.of(HEADER, BUFFER, BUFFER_EMPTY, NO_BUCKET, WAITING, OUTPUT_HEADER,
+        Set<String> measured = new TreeSet<>(List.of(HEADER, BUFFER, BUFFER_EMPTY, NO_BUCKET, WAITING, AWAITED, OUTPUT_HEADER,
                 OUTPUT_AMOUNT, OUTPUT_PENDING, OUTPUT_RELEASED, OUTPUT_NO_FILTER, OUTPUT_NO_STOCK, OUTPUT_STOCK,
                 OUTPUT_STOCK_EMPTY, OUTPUT_RECLAIMING, OUTPUT_RECLAIMING_UNFILTERED));
         assertTrue(!present.isEmpty(), "the generated lang has no fluid station goggle key; run ./gradlew runData");

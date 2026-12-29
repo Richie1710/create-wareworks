@@ -477,4 +477,29 @@ class SequentialPlansTest {
         assertEquals(40L, list.available(oak), "the oak the first entry left is untouched");
         assertEquals(0L, list.available(birch));
     }
+
+    /**
+     * A chain that makes a fluid (issue #82) spends its items out of the same ledger: two of three logs go into 500 mB
+     * of resin, so the planks' chain after it finds one log and is clamped to one run.
+     */
+    @Test
+    void fluidChainSpendsTheItemsTheNextChainSees() {
+        String resin = "create:resin";
+        ProductionPattern<String> resins = ProductionPattern.makingFluid(List.of(new ProductionEntry<>(LOG, 1)),
+                Set.of(), List.of(), new FluidCell(resin, 250));
+        stock.put(LOG, 3L);
+        SequentialPlans<String, String> plans = SequentialPlans.over(ProductionPlanInput.of(
+                List.of(StationPattern.of(SAW, PLANKS), StationPattern.of(KILN, resins)), PlanBudget.ofMap(stock),
+                PlanLimits.UNBOUNDED, 16));
+        ProductionPlan<String, String> fluid = plans.planFluid(resin, 500L).orElseThrow();
+        assertEquals(500L, fluid.rootPromise());
+        assertEquals(Made.<String>fluid(resin), fluid.made());
+        assertEquals(2L, plans.spent(LOG));
+        assertEquals(1, plans.usedSlots());
+        assertEquals(1L, plans.available(LOG));
+        ProductionPlan<String, String> planks = plans.plan(PLANK, 8L).orElseThrow();
+        assertEquals(4L, planks.rootPromise(), "one log is left for one run of four planks");
+        assertEquals(0L, plans.available(LOG));
+        assertEquals(2, plans.usedSlots());
+    }
 }

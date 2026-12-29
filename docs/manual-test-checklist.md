@@ -4519,3 +4519,56 @@ you get tired of waiting, and put it back before judging check 160.
      in the left slot between trips with its contents growing (its own tooltip or bar), and does it land full in the
      right slot after the last trip, with the bays down by exactly its capacity?** Take a half filled one out: **does
      it keep what it got?** Try an item with a lava tank and a water tank: **is each fluid filled into its own tank?**
+
+## CJ. Fluid result patterns ([issue #82](https://github.com/Richie1710/create-wareworks/issues/82))
+
+> A production pattern may make one fluid instead of an item; the made fluid comes back through a Fluid Intake, and a
+> tank crane's collect into a Fluid Bay completes the order (ADR-096, `docs/warehouse-system.md` §3.13.4).
+> `RecipeOutputsTest`, `ProductionPlannerFluidResultTest`, `ProductionOrdersTest`, `FluidQuestionTest` and
+> `FluidRouteTest` check the rules, `FluidResultPatternGameTests`, `FluidResultOrderGameTests` and
+> `TerminalFluidRequestGameTests` the server side, the `fluidresult` scenario real clicks, the make offer, a chain and a
+> save and rejoin mid carry with both ledgers on every tick, `patternjei` the JEI "+", and `runRobustnessTest` a fluid
+> result in flight. There is no Ponder scene for it. What only eyes and hands can judge is below.
+
+589. **Setting a fluid result by click.** Open a production station, hold a chocolate bucket and click the result
+     cell. **Does the cell show chocolate with "1000 mB" (or "1 B"), the pattern's tab the chocolate bucket, and does
+     the tooltip read "Fluid result: Chocolate, 1000 mB per run" plus the hint to click again?** Turn the wheel (also
+     with Shift and Ctrl): **does it step like a fluid cell and stay between 1 and 1000 mB?**
+590. **Back to the bucket item.** Click the same cell again with the same chocolate bucket. **Does the result become
+     the Chocolate Bucket item (count 1), and a third click the fluid again?** Click with a lava bucket on a chocolate
+     result: **does lava replace it as a fluid result?**
+591. **Refusals.** Try a fluid without a bucket (Create's tea via JEI or a potion fluid) and a pattern whose fluid cell
+     is the same fluid as its result. **Is each refused with a clear red line, and does nothing change in the
+     pattern?** In German and Spanish: **are the lines readable and do they fit the screen at GUI scale 4?**
+592. **JEI's "+".** With JEI, open Create's mixing recipe for chocolate and press "+" at the station. **Do the item
+     cells, the milk cell and a fluid result of 250 mB of chocolate appear?** Open the tea recipe: **is the "+" greyed
+     with "Makes a fluid without a bucket", and does a click lay nothing?**
+593. **The build.** Build a heated Basin under a Mechanical Mixer, its spout into an Item Drain, a pump from the drain
+     into a Fluid Intake in the rack wall, and a crane with a Crane Fluid Tank. Order chocolate. **Does the chocolate
+     flow Basin -> drain -> intake, does the crane collect it into the chocolate bay, and does the order complete with
+     the bay up by exactly the ordered mB?** Is anything about the build hard to find out without this list?
+594. **Terminal row at 0.** Empty the chocolate bay. **Does the terminal still list chocolate with "Can be made here",
+     and does its tooltip say it can be ordered?** Is the row easy to tell from a fluid in stock?
+595. **Make offer with partial service.** Put 2 buckets' worth of chocolate into the bay, keep 8 empty buckets in
+     stock and ask for 5 buckets. **Does the question say it serves 2 now and makes 3000 mB first, and after Yes do
+     two filled buckets come at once and three more once the chocolate is made?** Ask with no empty bucket in stock and
+     no pattern for buckets: **is it refused with a clear reason?**
+596. **A chain of bars.** With the chocolate bay empty, the chocolate pattern at 1000 mB per run (set by click as in
+     589, not JEI's 250 mB) and a press station (250 mB chocolate -> 1 Bar of Chocolate, tank route), order 2 bars.
+     **Does the producing line name the chain, is the chocolate made first, does the crane pour 500 mB into the press
+     station's tank and do 2 bars arrive, with 500 mB left in the bay?** (With 250 mB per run, two runs make exactly
+     500 mB and the bay ends at 0 mB.)
+597. **Goggles.** Look at the chocolate station with goggles while an order runs and while nothing reaches an intake
+     (remove the pump). **Do they show "Making Chocolate: x of y" and then the hint "The made fluid must reach a Fluid
+     Intake: spout into an Item Drain, pump it into the intake"?** At the intake while it holds awaited chocolate:
+     **"An order waits for this fluid"?** English, German and Spanish.
+598. **Safety stop and resume.** Let an order of chocolate fail after its ingredients went in (break the Mixer and
+     wait for the timeout). **Does the station list chocolate as a stopped product with its fluid, and does the same
+     resume gesture as for an item bring it back?** Is a pattern whose item result is a chocolate bucket left alone?
+599. **Save and rejoin mid carry.** Order chocolate and save and quit while the crane carries collected chocolate out
+     of the intake. Rejoin: **does the crane finish the trip, the order complete once, and the bay hold exactly the
+     ordered amount more, never twice?** Also on a dedicated server.
+600. **A wrong build counts nothing.** Pipe the drain straight into a Fluid Bay's back instead of an intake, and set a
+     Fluid Output's filter from chocolate to another fluid while it holds chocolate (a reclaim). **Does the bay rise
+     while the order stays at 0 and, once the made fluid cannot reach an intake, show the goggles hint instead of
+     completing?** Is it clear enough to a player why nothing happens?

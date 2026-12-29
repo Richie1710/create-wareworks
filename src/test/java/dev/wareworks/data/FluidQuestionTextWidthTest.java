@@ -20,7 +20,7 @@ import dev.wareworks.content.station.TerminalMenuLayout;
 
 /**
  * Keeps the texts of asking the warehouse for a fluid (M31, issue #21, ADR-073) inside the room the terminal draws them
- * in, in English and German, with the real advance of every glyph of Minecraft 1.21.1's default font
+ * in, in English, German and Spanish, with the real advance of every glyph of Minecraft 1.21.1's default font
  * ({@link ItemTooltipLengthTest}):
  * <ul>
  * <li>the fluid cell's <b>tooltip</b> lines, each within the window's row, every amount at its widest — except the
@@ -36,6 +36,7 @@ import dev.wareworks.content.station.TerminalMenuLayout;
 class FluidQuestionTextWidthTest {
     private static final Path GENERATED_EN_US = Path.of("src/generated/resources/assets/wareworks/lang/en_us.json");
     private static final Path HAND_WRITTEN_DE_DE = Path.of("src/main/resources/assets/wareworks/lang/de_de.json");
+    private static final Path HAND_WRITTEN_ES_ES = Path.of("src/main/resources/assets/wareworks/lang/es_es.json");
     private static final String PREFIX = "wareworks.gui.terminal.fluid.";
     private static final int ROW_WIDTH = TerminalMenuLayout.WIDTH - 2 * TerminalMenuLayout.MARGIN;
     /** The confirmation panel's text width ({@code WarehouseTerminalScreen#confirmTextWidth}). */
@@ -46,23 +47,29 @@ class FluidQuestionTextWidthTest {
     private static final int LINE_PITCH = 9 + 2;
     /** The tallest the panel may be: the default terminal window without a margin above and below. */
     private static final int DIALOG_HEIGHT = new TerminalMenuLayout(9).height() - 2 * TerminalMenuLayout.MARGIN;
-    private static final Map<String, String> WIDEST_NUMBER = Map.of("en_us", "65,536", "de_de", "65.536");
-    private static final Map<String, String> WIDEST_MB = Map.of("en_us", "65,536,000", "de_de", "65.536.000");
+    private static final Map<String, String> WIDEST_NUMBER = Map.of("en_us", "65,536", "de_de", "65.536", "es_es",
+            "65.536");
+    private static final Map<String, String> WIDEST_MB = Map.of("en_us", "65,536,000", "de_de", "65.536.000",
+            "es_es", "65.536.000");
     /** A realistic container or fluid name in the dialog: a name never wraps by itself, but it takes room. */
-    private static final Map<String, String> NAME = Map.of("en_us", "Lava Bucket", "de_de", "Lavaeimer");
+    private static final Map<String, String> NAME = Map.of("en_us", "Lava Bucket", "de_de", "Lavaeimer", "es_es",
+            "Cubo de lava");
     private static final char NUMBER = '#';
     private static final char AMOUNT = 'a';
     private static final char BUCKETS = 'b';
     private static final char EMPTY_NAME = 'n';
     /** Tooltip lines and their argument kinds. */
     private static final Map<String, String> TOOLTIP_LINES = Map.of("stored", "a", "available", "a", "fills", "n#",
-            "all_promised", "", "no_empties", "", "make_hint", "n", "amount", "#b", "buckets", "#", "amount_hint", "");
+            "all_promised", "", "no_empties", "", "make_hint", "n", "amount", "#b", "buckets", "#", "amount_hint", "",
+            "makeable", "");
     /** Tooltip lines the screen wraps to the row: each word has to fit. */
-    private static final Set<String> WRAPPED_TOOLTIP_LINES = Set.of("pipe_hint");
+    private static final Set<String> WRAPPED_TOOLTIP_LINES = Set.of("pipe_hint", "no_fluid_makeable");
     /** Question lines that carry no name: each has to fit the panel without wrapping. */
     private static final Map<String, String> DIALOG_LINES = new LinkedHashMap<>();
     /** Every question line, in the order of a worst-case question, with its argument kinds. */
     private static final Map<String, String> WORST_QUESTION = new LinkedHashMap<>();
+    /** The worst question that makes fluid (issue #82), with its argument kinds. */
+    private static final Map<String, String> WORST_FLUID_MAKE = new LinkedHashMap<>();
 
     static {
         DIALOG_LINES.put("question.uses", "");
@@ -73,6 +80,7 @@ class FluidQuestionTextWidthTest {
         DIALOG_LINES.put("question.fetch", "");
         DIALOG_LINES.put("question.make_and_fetch", "");
         DIALOG_LINES.put("question.cancel", "");
+        DIALOG_LINES.put("make_fluid_only", "b");
         WORST_QUESTION.put("question.title", "bN");
         WORST_QUESTION.put("question.uses", "");
         WORST_QUESTION.put("question.portion", "#N#");
@@ -84,12 +92,26 @@ class FluidQuestionTextWidthTest {
         WORST_QUESTION.put("question.fluid_reserve", "bbN");
         WORST_QUESTION.put("question.container_reserve", "##N");
         WORST_QUESTION.put("question.make_more", "#N");
+        // Issue #82: a question that makes fluid has no "no container fits" (the made fluid is sized in whole
+        // containers); it names the made fluid's portion, why less is made, the made containers and the made fluid.
+        WORST_FLUID_MAKE.put("question.title", "bN");
+        WORST_FLUID_MAKE.put("question.uses", "");
+        WORST_FLUID_MAKE.put("question.portion", "#N#");
+        WORST_FLUID_MAKE.put("question.portion ", "#N#");
+        WORST_FLUID_MAKE.put("question.trips", "##");
+        WORST_FLUID_MAKE.put("question.only", "b");
+        WORST_FLUID_MAKE.put("make_fluid_only", "b");
+        WORST_FLUID_MAKE.put("question.station_room", "#");
+        WORST_FLUID_MAKE.put("question.fluid_reserve", "bbN");
+        WORST_FLUID_MAKE.put("question.container_reserve", "##N");
+        WORST_FLUID_MAKE.put("question.make_more", "#N");
+        WORST_FLUID_MAKE.put("make_fluid", "bN");
     }
 
     /** Question keys measured only inside the worst case: they carry a name or a sentence the panel wraps. */
     private static final Set<String> WRAPPED_DIALOG_LINES = Set.of("question.title", "question.portion",
             "question.no_container_fits", "question.station_room", "question.fluid_reserve",
-            "question.container_reserve", "question.make", "question.make_more");
+            "question.container_reserve", "question.make", "question.make_more", "make_fluid");
     private static final Pattern PLACEHOLDER = Pattern.compile("%(\\d+)\\$s");
 
     @Test
@@ -115,15 +137,18 @@ class FluidQuestionTextWidthTest {
             measured += check(tooWide, code, "order line", "order.filling",
                     fill(text(lang, "wareworks.gui.terminal.order.filling"), ""), ROW_WIDTH, advances);
             // The whole question at its worst, wrapped as the panel wraps it: it has to stay inside the window.
-            int rows = 0;
-            for (Map.Entry<String, String> line : WORST_QUESTION.entrySet())
-                rows += wrap(fill(text(lang, PREFIX + line.getKey().trim()), arguments(lang, code, line.getValue(),
-                        false)), advances);
-            int height = 2 * PADDING + rows * LINE_PITCH + BUTTON_HEIGHT + PADDING;
-            measured++;
-            if (height > DIALOG_HEIGHT)
-                tooWide.add(String.format("%s the worst fluid question is %d rows, %d px high; the window has %d px",
-                        code, rows, height, DIALOG_HEIGHT));
+            for (Map<String, String> worst : List.of(WORST_QUESTION, WORST_FLUID_MAKE)) {
+                int rows = 0;
+                for (Map.Entry<String, String> line : worst.entrySet())
+                    rows += wrap(fill(text(lang, PREFIX + line.getKey().trim()), arguments(lang, code,
+                            line.getValue(), false)), advances);
+                int height = 2 * PADDING + rows * LINE_PITCH + BUTTON_HEIGHT + PADDING;
+                measured++;
+                if (height > DIALOG_HEIGHT)
+                    tooWide.add(String.format("%s the worst fluid question%s is %d rows, %d px high; the window has"
+                            + " %d px", code, worst == WORST_FLUID_MAKE ? " that makes fluid" : "", rows, height,
+                            DIALOG_HEIGHT));
+            }
         }
         assertTrue(measured > 2 * TOOLTIP_LINES.size(), "too few texts were measured; did the lang keys move?");
         if (!tooWide.isEmpty())
@@ -139,6 +164,8 @@ class FluidQuestionTextWidthTest {
         measured.addAll(DIALOG_LINES.keySet());
         measured.addAll(WRAPPED_DIALOG_LINES);
         for (String key : WORST_QUESTION.keySet())
+            measured.add(key.trim());
+        for (String key : WORST_FLUID_MAKE.keySet())
             measured.add(key.trim());
         measured.add("question.make");
         Set<String> present = new TreeSet<>();
@@ -215,6 +242,7 @@ class FluidQuestionTextWidthTest {
         Map<String, Path> languages = new LinkedHashMap<>();
         languages.put("en_us", GENERATED_EN_US);
         languages.put("de_de", HAND_WRITTEN_DE_DE);
+        languages.put("es_es", HAND_WRITTEN_ES_ES);
         return languages;
     }
 

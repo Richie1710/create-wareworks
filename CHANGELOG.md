@@ -24,6 +24,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the crane takes its load back to a bay. Fluid Outputs, terminal fills, production and filling stations never
   promise the same fluid twice. Recipe: a Spout over a Copper Casing between two brass nuggets. A Ponder scene and
   English, German and Spanish texts.
+- **Production patterns can make a fluid
+  ([issue #82](https://github.com/Richie1710/create-wareworks/issues/82)).** Click the result cell of a pattern with a
+  filled bucket and the pattern makes that fluid, 1000 mB per run at first; the mouse wheel sets 1 to 1000 mB, and a
+  second click with the same bucket makes the bucket item the result again. JEI's "+" lays a Create recipe that makes
+  one fluid, such as chocolate from milk, sugar and cocoa beans in a Basin. Your machine sends the made fluid back
+  through a **Fluid Intake**: the Basin's spout into an Item Drain, and a pump from the drain into the intake. A crane
+  with a Crane Fluid Tank collects it into a Fluid Bay, and only that landing counts for the order, once, in mB; fluid
+  taken back from a Fluid Output or piped into a bay's back never counts. The terminal lists a fluid that can be made
+  even when none is in stock ("Can be made here"), and asking for more than the stock holds offers to serve what is
+  there now and make the rest first, into empty buckets in stock or buckets a pattern makes. An order whose pattern
+  needs a fluid that is short gets that fluid made first, by tank or by bucket. While the made fluid waits at an intake
+  for room in a bay or for a tank crane, the order does not time out. The station's goggles show each fluid order's
+  progress and, while nothing arrives, say where the made fluid must go; a lost batch stops only that fluid, shown and
+  resumed at the station like an item. A pattern with two results, a fluid without a bucket (such as tea) or more than
+  1000 mB per run is refused. Not yet: Stock Keeper restock of a fluid, a Fluid Output pulse starting production,
+  Recipe Selector stations and the Crafter Feeder. English, German and Spanish texts.
 
 ## [0.32.0-beta] - 2026-12-29
 
