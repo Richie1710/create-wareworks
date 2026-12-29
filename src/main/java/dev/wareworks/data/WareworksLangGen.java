@@ -1313,6 +1313,10 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_FLUID_UNKNOWN), "Unknown fluid (its mod is missing?)");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_FLUID_SAME),
                 "The other fluid cell already holds this fluid");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_EDIT_FLUID_NO_BUCKET),
+                "This fluid has no bucket, so it cannot come back through a Fluid Intake");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_EDIT_FLUID_RESULT_IS_INGREDIENT),
+                "A pattern cannot make one of its own fluids");
         // A filled bucket in the grid while a fluid cell asks for the same fluid (issue #62), measured with the above.
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_FLUID_PAID_TWICE),
                 "A fluid cell asks for it too: you pay both");

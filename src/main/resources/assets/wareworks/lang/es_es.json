@@ -853,6 +853,8 @@
   "wareworks.gui.production.fluid.clear_hint": "Clic derecho limpia",
   "wareworks.gui.production.fluid.rest": "No divide 1000 mB: queda un resto en tu máquina",
   "wareworks.gui.production.fluid.same": "La otra casilla de fluido ya contiene este fluido",
+  "wareworks.gui.production.edit.fluid_no_bucket": "Este fluido no tiene cubo, así que no puede volver por una entrada de fluidos",
+  "wareworks.gui.production.edit.fluid_result_is_ingredient": "Un patrón no puede fabricar uno de sus propios fluidos",
   "wareworks.gui.production.fluid.paid_twice": "También en una casilla de fluido: pagas ambos",
   "wareworks.gui.production.fluid.also_in_grid": "También como cubo en la cuadrícula: pagas ambos",
   "wareworks.gui.production.fluid.twice_hint": "¿Solo quieres el fluido? Vacía la casilla del cubo",

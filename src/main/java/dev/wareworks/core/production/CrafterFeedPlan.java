@@ -55,8 +55,8 @@ public final class CrafterFeedPlan {
     public static <K> OptionalInt runsFor(ProductionOrder<K, ?> order, ProductionPattern<K> pattern) {
         Objects.requireNonNull(order, "order");
         Objects.requireNonNull(pattern, "pattern");
-        if (!pattern.result().key().equals(order.result()))
-            return OptionalInt.empty();
+        if (!pattern.produces(order.result()))
+            return OptionalInt.empty(); // another result, or a pattern that makes a fluid (issue #82)
         int perRun = pattern.result().count();
         if (order.resultAmount() < perRun || order.resultAmount() % perRun != 0)
             return OptionalInt.empty();

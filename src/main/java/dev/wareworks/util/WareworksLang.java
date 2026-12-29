@@ -1894,6 +1894,11 @@ public final class WareworksLang {
     public static final String PRODUCTION_FLUID_UNKNOWN = "gui.production.fluid.unknown";
     /** Hotbar line: the other fluid cell of the pattern already holds this fluid. */
     public static final String PRODUCTION_FLUID_SAME = "gui.production.fluid.same";
+    /** Hotbar line: a fluid result without a bucket, which no Fluid Intake could take back (issue #82). */
+    public static final String PRODUCTION_EDIT_FLUID_NO_BUCKET = "gui.production.edit.fluid_no_bucket";
+    /** Hotbar line: a fluid result that is one of the pattern's own fluid cells, or the other way round (issue #82). */
+    public static final String PRODUCTION_EDIT_FLUID_RESULT_IS_INGREDIENT =
+            "gui.production.edit.fluid_result_is_ingredient";
     /**
      * {@code "The recipe makes %1$s x%2$s"}: the reason of a pattern whose grid is a crafting recipe for another result
      * or amount, with what the recipe really makes. The other two reasons have keys of their own

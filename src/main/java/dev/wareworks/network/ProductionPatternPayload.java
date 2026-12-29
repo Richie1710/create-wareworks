@@ -30,7 +30,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * @param fluid       issue #55: for a <b>fluid cell</b> ({@code entry} is {@value ProductionPatterns#FLUID_ENTRY_BASE} or
  *                    the next one) the fluid's registry id to set, or empty to clear the cell; {@code key} is then
  *                    ignored. Empty for every other entry. The server resolves the id against its own registry and
- *                    ignores one it has no fluid for, and clamps the amount to {@code 1..1000}
+ *                    ignores one it has no fluid for, and clamps the amount to {@code 1..1000}. Issue #82: for the
+ *                    <b>fluid result</b> ({@code entry} is {@value ProductionPatterns#FLUID_RESULT_ENTRY}) the fluid one
+ *                    run makes, {@code count} its millibuckets, or empty to clear the fluid result
  */
 public record ProductionPatternPayload(int containerId, int pattern, int entry, Optional<ItemKey> key, int count,
                                        Optional<String> fluid) implements CustomPacketPayload {
@@ -65,6 +67,27 @@ public record ProductionPatternPayload(int containerId, int pattern, int entry, 
     public static ProductionPatternPayload clearFluid(int containerId, int pattern, int cell) {
         return new ProductionPatternPayload(containerId, pattern, ProductionPatterns.FLUID_ENTRY_BASE + cell,
                 Optional.empty(), 1, Optional.empty());
+    }
+
+    /**
+     * Sets the fluid result of a slot to {@code fluid} with {@code millibuckets} per run (issue #82); the item result is
+     * cleared with it. It names the fluid and moves none.
+     */
+    public static ProductionPatternPayload setFluidResult(int containerId, int pattern, String fluid,
+            int millibuckets) {
+        return new ProductionPatternPayload(containerId, pattern, ProductionPatterns.FLUID_RESULT_ENTRY,
+                Optional.empty(), millibuckets, Optional.of(Objects.requireNonNull(fluid, "fluid")));
+    }
+
+    /** Clears the fluid result of a slot (issue #82). */
+    public static ProductionPatternPayload clearFluidResult(int containerId, int pattern) {
+        return new ProductionPatternPayload(containerId, pattern, ProductionPatterns.FLUID_RESULT_ENTRY,
+                Optional.empty(), 1, Optional.empty());
+    }
+
+    /** Whether this payload addresses the fluid result (issue #82). */
+    public boolean isFluidResult() {
+        return entry == ProductionPatterns.FLUID_RESULT_ENTRY;
     }
 
     /** Whether this payload addresses a fluid cell rather than an item entry. */

@@ -291,13 +291,20 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
      * @param entries the item cells and the result
      * @param fluids  the slot's fluid cells in cell order, at most {@value FluidCell#MAX_PER_PATTERN} (issue #55); empty
      *                for a pattern without one. Their screen position is their list position
+     * @param fluidResult the fluid the slot makes instead of an item (issue #82); empty for every other slot
      */
-    public record PatternView(List<EntryView> entries, List<FluidCell> fluids) {
+    public record PatternView(List<EntryView> entries, List<FluidCell> fluids, Optional<FluidCell> fluidResult) {
         public PatternView {
             entries = List.copyOf(Objects.requireNonNull(entries, "entries"));
             fluids = List.copyOf(Objects.requireNonNull(fluids, "fluids"));
             if (fluids.size() > FluidCell.MAX_PER_PATTERN)
                 fluids = fluids.subList(0, FluidCell.MAX_PER_PATTERN);
+            Objects.requireNonNull(fluidResult, "fluidResult");
+        }
+
+        /** A pattern that makes no fluid: the shape every view had before issue #82. */
+        public PatternView(List<EntryView> entries, List<FluidCell> fluids) {
+            this(entries, fluids, Optional.empty());
         }
 
         /** A pattern without a fluid cell: the shape every view had before issue #55. */
@@ -546,6 +553,22 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
                 buffer.writeVarInt(fluid.millibuckets());
             }
         }
+        // Appended after the fluid cells (issue #82): the slots that make a fluid, as (slot, fluid, mB); a station
+        // without one pays one zero byte.
+        int withFluidResult = 0;
+        for (int i = 0; i < patternCount; i++) {
+            if (patterns.get(i).fluidResult().isPresent())
+                withFluidResult++;
+        }
+        buffer.writeVarInt(withFluidResult);
+        for (int i = 0; i < patternCount; i++) {
+            Optional<FluidCell> made = patterns.get(i).fluidResult();
+            if (made.isEmpty())
+                continue;
+            buffer.writeVarInt(i);
+            buffer.writeUtf(made.get().fluid(), FluidCell.MAX_ID_LENGTH);
+            buffer.writeVarInt(made.get().millibuckets());
+        }
     }
 
     /** Reads a state written by {@link #write}; bounded, and unknown ordinals fall back to the first state. */
@@ -602,6 +625,15 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
             }
             if (slot >= 0 && slot < patterns.size())
                 patterns.set(slot, new PatternView(patterns.get(slot).entries(), fluids));
+        }
+        int withFluidResult = Math.min(Math.max(0, buffer.readVarInt()), ProductionPatterns.MAX_SLOTS);
+        for (int i = 0; i < withFluidResult; i++) {
+            int slot = buffer.readVarInt();
+            String fluid = buffer.readUtf(FluidCell.MAX_ID_LENGTH);
+            int amount = buffer.readVarInt();
+            if (!fluid.isBlank() && slot >= 0 && slot < patterns.size())
+                patterns.set(slot, new PatternView(patterns.get(slot).entries(), patterns.get(slot).fluids(),
+                        Optional.of(FluidCell.sanitized(fluid, amount))));
         }
         return new ProductionScreenState(patterns, orders, stopped, feeder, checks, choices, selector,
                 selectorChecks);
@@ -789,17 +821,25 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
         return cell < fluids.size() ? Optional.of(fluids.get(cell)) : Optional.empty();
     }
 
-    /** The result entry of a pattern slot, i.e. what its tab shows. */
+    /** The item result entry of a pattern slot, i.e. what its tab shows; empty for a slot that makes a fluid. */
     public Optional<EntryView> result(int pattern) {
         return entry(pattern, ProductionPatterns.RESULT_ENTRY);
     }
 
+    /** The fluid result of a pattern slot (issue #82), or empty for a slot that makes an item or nothing. */
+    public Optional<FluidCell> fluidResult(int pattern) {
+        if (pattern < 0 || pattern >= patterns.size())
+            return Optional.empty();
+        return patterns.get(pattern).fluidResult();
+    }
+
     /**
-     * Whether pattern slot {@code pattern} holds an ingredient (an item or a fluid) but no result (issue #62): it is
-     * never offered or ordered, and the screen says so.
+     * Whether pattern slot {@code pattern} holds an ingredient (an item or a fluid) but no result of either kind (issue
+     * #62, issue #82): it is never offered or ordered, and the screen says so.
      */
     public boolean lacksResult(int pattern) {
-        if (pattern < 0 || pattern >= patterns.size() || result(pattern).isPresent())
+        if (pattern < 0 || pattern >= patterns.size() || result(pattern).isPresent()
+                || fluidResult(pattern).isPresent())
             return false;
         return !patterns.get(pattern).entries().isEmpty() || !patterns.get(pattern).fluids().isEmpty();
     }

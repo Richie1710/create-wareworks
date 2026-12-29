@@ -187,7 +187,7 @@ public record ListOrderConfirmation<K>(List<Line<K>> lines, int entriesDropped) 
         SequentialPlans<K, L> plans = SequentialPlans.forList(base);
         Set<K> made = new HashSet<>();
         for (StationPattern<K, L> pattern : base.patterns())
-            made.add(pattern.result());
+            pattern.pattern().itemResult().ifPresent(result -> made.add(result.key())); // a fluid is no line (#82)
         List<Line<K>> measured = new ArrayList<>(Math.min(lines.size(), MAX_LINES));
         for (int order = 0; order < lines.size() && measured.size() < MAX_LINES; order++) {
             ListLine<K> line = Objects.requireNonNull(lines.get(order), "line");

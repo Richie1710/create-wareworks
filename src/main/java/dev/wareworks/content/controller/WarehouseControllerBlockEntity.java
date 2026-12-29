@@ -107,6 +107,7 @@ import dev.wareworks.core.production.CrafterPatternCheck;
 import dev.wareworks.core.production.FetchPreview;
 import dev.wareworks.core.production.FluidSupply;
 import dev.wareworks.core.production.IngredientChoices;
+import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.NodeLine;
 import dev.wareworks.core.production.PlanBudget;
 import dev.wareworks.core.production.PlanLimits;
@@ -1996,7 +1997,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     public Set<ItemKey> producibleKeys() {
         Set<ItemKey> keys = new LinkedHashSet<>();
         for (AislePattern candidate : aislePatterns())
-            keys.add(candidate.pattern().result().key());
+            candidate.pattern().itemResult().ifPresent(result -> keys.add(result.key())); // a fluid is no key (#82)
         return keys;
     }
 
@@ -2105,6 +2106,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         IngredientChoices<ItemKey> choices = full ? IngredientChoices.none() : ingredientChoices(patterns, available);
         FluidSupply<ItemKey> fluids = full ? FluidSupply.none() : fluidSupplyFor(patterns, StockAccess.PLAYER);
         for (AislePattern candidate : patterns) {
+            // A pattern that makes a fluid has no item amount; the terminal's fluid rows answer it (issue #82).
+            if (candidate.pattern().makesFluid())
+                continue;
             long amount = full ? 0L
                     : ProduciblePlanner.producibleAmount(candidate.pattern(), available, choices, fluids,
                             fluidRoutesAt(fluids, candidate.station()));
@@ -2304,9 +2308,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * using the same fluid for another result does not. An edit that names the fluid again clears the mark. Bucket lines
      * and item lines keep the rule they always had: an edited pattern does not end their order.
      *
-     * @param fluidsByResult the fluid ids the station's complete patterns name after the edit, by the pattern's result
+     * @param fluidsByResult the fluid ids the station's complete patterns name after the edit, by what the pattern makes
      */
-    public void onProductionPatternsEdited(BlockPos station, Map<ItemKey, Set<String>> fluidsByResult) {
+    public void onProductionPatternsEdited(BlockPos station, Map<Made<ItemKey>, Set<String>> fluidsByResult) {
         Objects.requireNonNull(station, "station");
         Objects.requireNonNull(fluidsByResult, "fluidsByResult");
         if (level == null || level.isClientSide || layout == null)
@@ -2324,10 +2328,11 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * The open orders at {@code rack} with an unfinished tank line whose fluid no complete pattern with the order's
      * result names in {@code fluidsByResult}.
      */
-    private List<UUID> ordersWithoutTheirFluid(RackPosition rack, Map<ItemKey, Set<String>> fluidsByResult) {
+    private List<UUID> ordersWithoutTheirFluid(RackPosition rack, Map<Made<ItemKey>, Set<String>> fluidsByResult) {
         List<UUID> orphaned = new ArrayList<>();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.ordersFor(rack)) {
-            Set<String> fluidsInUse = fluidsByResult.getOrDefault(order.result(), Set.of());
+            // Every order makes an item until fluid orders exist (issue #82, ADR-096); keyed by Made like the patterns.
+            Set<String> fluidsInUse = fluidsByResult.getOrDefault(Made.item(order.result()), Set.of());
             if (order.isOpen() && order.lines().stream().anyMatch(line -> line.isTank() && !line.isComplete()
                     && line.fluid().filter(fluid -> !fluidsInUse.contains(fluid)).isPresent()))
                 orphaned.add(order.id());
@@ -6568,12 +6573,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // A pattern with a fluid cell is never restocked automatically (issue #55, ADR-089): an automatic order is built
         // from the pattern alone and would forget its fluid. The terminal and the ports plan it ({@code planProduction}).
         List<AislePattern> offered = anyShort && limits.enabled() ? aislePatterns() : List.of();
-        List<AislePattern> patterns = offered.stream().filter(candidate -> !candidate.pattern().hasFluids()).toList();
+        // Nor is a pattern that makes a fluid (issue #82, ADR-096; fluid restock is issue #83): no item rule asks for it.
+        List<AislePattern> patterns = offered.stream()
+                .filter(candidate -> !candidate.pattern().hasFluids() && !candidate.pattern().makesFluid()).toList();
         // What was skipped only for its fluid: a rule left without a pattern says so (RestockOutcome.FLUID_PATTERN).
         Set<ItemKey> fluidResults = new HashSet<>();
         for (AislePattern candidate : offered) {
             if (candidate.pattern().hasFluids())
-                fluidResults.add(candidate.pattern().result().key());
+                candidate.pattern().itemResult().ifPresent(result -> fluidResults.add(result.key()));
         }
         Map<ItemKey, List<ProductionPattern<ItemKey>>> byResult = patternsByResult(patterns);
         ToLongFunction<ItemKey> available = patterns.isEmpty() ? key -> 0L

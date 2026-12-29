@@ -883,6 +883,8 @@
   "wareworks.gui.production.check.not_a_recipe": "Not a crafting recipe",
   "wareworks.gui.production.check.result_differs": "The recipe makes %1$s x%2$s",
   "wareworks.gui.production.check.skipped": "The Crafter Feeder skips this pattern",
+  "wareworks.gui.production.edit.fluid_no_bucket": "This fluid has no bucket, so it cannot come back through a Fluid Intake",
+  "wareworks.gui.production.edit.fluid_result_is_ingredient": "A pattern cannot make one of its own fluids",
   "wareworks.gui.production.feeder": "Crafter Feeder",
   "wareworks.gui.production.filter.cell": "Any item this filter allows",
   "wareworks.gui.production.filter.crafter": "Only items the Crafter takes in this grid",

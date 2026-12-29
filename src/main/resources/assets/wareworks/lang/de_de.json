@@ -860,6 +860,8 @@
   "wareworks.gui.production.fluid.clear_hint": "Rechtsklick leert",
   "wareworks.gui.production.fluid.unknown": "Unbekannte Flüssigkeit (Mod fehlt?)",
   "wareworks.gui.production.fluid.same": "Das andere Flüssigkeitsfeld enthält diese Flüssigkeit schon",
+  "wareworks.gui.production.edit.fluid_no_bucket": "Diese Flüssigkeit hat keinen Eimer und kann daher nicht durch einen Flüssigkeitseinlass zurückkommen",
+  "wareworks.gui.production.edit.fluid_result_is_ingredient": "Ein Muster kann keine seiner eigenen Flüssigkeiten herstellen",
   "wareworks.gui.production.fluid.paid_twice": "Auch in einem Flüssigkeitsfeld: Du zahlst doppelt",
   "wareworks.gui.production.fluid.also_in_grid": "Auch als Eimer im Raster: Du zahlst doppelt",
   "wareworks.gui.production.fluid.twice_hint": "Nur die Flüssigkeit nötig? Leere das Eimerfeld",

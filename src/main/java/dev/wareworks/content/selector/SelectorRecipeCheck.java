@@ -172,6 +172,9 @@ public final class SelectorRecipeCheck {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(pattern, "pattern");
         Objects.requireNonNull(options, "options");
+        // A Recipe Selector never serves a fluid result (issue #82): judged before anything reads an item result.
+        if (pattern.makesFluid())
+            return Verdict.FLUID;
         if (pattern.hasChoices())
             return Verdict.NO_RECIPE;
         return judge(kind, candidatesFor(level, kind, pattern.result().key().getItem(), options), pattern, options);
@@ -184,6 +187,8 @@ public final class SelectorRecipeCheck {
      */
     public static Verdict judge(SelectorMachine.Kind kind, List<Candidate> candidates, ProductionPattern<ItemKey> pattern,
             Options options) {
+        if (pattern.makesFluid())
+            return Verdict.FLUID;
         Item result = pattern.result().key().getItem();
         int perRun = pattern.result().count();
         Map<ItemKey, Integer> items = aggregate(pattern.ingredients());

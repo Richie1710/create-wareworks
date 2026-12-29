@@ -883,6 +883,8 @@
   "wareworks.gui.production.check.not_a_recipe": "ǝdıɔǝɹ buıʇɟɐɹɔ ɐ ʇoN",
   "wareworks.gui.production.check.result_differs": "%2$sx %1$s sǝʞɐɯ ǝdıɔǝɹ ǝɥ⟘",
   "wareworks.gui.production.check.skipped": "uɹǝʇʇɐd sıɥʇ sdıʞs ɹǝpǝǝℲ ɹǝʇɟɐɹƆ ǝɥ⟘",
+  "wareworks.gui.production.edit.fluid_no_bucket": "ǝʞɐʇuI pınןℲ ɐ ɥbnoɹɥʇ ʞɔɐq ǝɯoɔ ʇouuɐɔ ʇı os 'ʇǝʞɔnq ou sɐɥ pınןɟ sıɥ⟘",
+  "wareworks.gui.production.edit.fluid_result_is_ingredient": "spınןɟ uʍo sʇı ɟo ǝuo ǝʞɐɯ ʇouuɐɔ uɹǝʇʇɐd Ɐ",
   "wareworks.gui.production.feeder": "ɹǝpǝǝℲ ɹǝʇɟɐɹƆ",
   "wareworks.gui.production.filter.cell": "sʍoןןɐ ɹǝʇןıɟ sıɥʇ ɯǝʇı ʎuⱯ",
   "wareworks.gui.production.filter.crafter": "pıɹb sıɥʇ uı sǝʞɐʇ ɹǝʇɟɐɹƆ ǝɥʇ sɯǝʇı ʎןuO",
