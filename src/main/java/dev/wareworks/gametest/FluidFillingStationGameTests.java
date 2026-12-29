@@ -1,0 +1,662 @@
+package dev.wareworks.gametest;
+
+import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
+import static dev.wareworks.gametest.WareworksGameTests.BASE_Y;
+import static dev.wareworks.gametest.WareworksGameTests.EMPTY_7X5X7;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import com.simibubi.create.AllFluids;
+
+import dev.wareworks.Wareworks;
+import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.crane.StackerCraneBlockEntity;
+import dev.wareworks.content.fluid.FluidDemandStation;
+import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.FluidFillingStationBlock;
+import dev.wareworks.content.station.FluidFillingStationBlockEntity;
+import dev.wareworks.content.storage.FluidBayBlock;
+import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.address.Side;
+import dev.wareworks.core.job.NoJobReason;
+import dev.wareworks.core.job.TransportJob;
+import dev.wareworks.core.warehouse.LocationKind;
+import dev.wareworks.registry.WareworksBlockEntityTypes;
+import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Clearable;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.items.IItemHandler;
+
+/**
+ * GameTests of the fluid filling station (ADR-095, Task 3): it joins an aisle as a {@code FLUID_OUTPUT} through the
+ * shared delivery interface, its input takes only containers the selected fluid fills whole from one crane tank, a
+ * tank crane fills buckets and bottles from a fluid bay (several containers per trip, at most one tank), a full output
+ * slot owes nothing, a container taken out or a new selection while the crane carries sends the fluid back into a
+ * bay, it waits for a tank crane with a reason, and its slots, selection and demand survive a save, a break and a
+ * schematic print as they should.
+ * <p>
+ * Every crane test watches the item census and the fluid census on every tick ({@link Ledger}); each filled container
+ * that appears in the output slot is declared in the same check (one empty container less, one filled more, and for a
+ * glass bottle the 250 mB of water a census cannot see in a water bottle).
+ * <p>
+ * Layout ({@code aisle_16x10x7}, aisle along +X at z = 3, six rails): the station at rack 3 level 1 on the right,
+ * copper bays at 1 (and 5) on the left.
+ */
+@GameTestHolder(Wareworks.ID)
+@PrefixGameTestTemplate(false)
+public final class FluidFillingStationGameTests {
+    private static final BlockPos LONE = new BlockPos(3, BASE_Y, 3);
+    private static final int AISLE_Z = 3;
+    private static final int RAILS = 6;
+    private static final int TIMEOUT_TICKS = FluidOutputDeliveryGameTests.TIMEOUT_TICKS;
+    private static final int LONG_TIMEOUT_TICKS = 4800;
+    private static final int LOG_TICKS = 3;
+
+    private static final RackPosition STATION = new RackPosition(3, 1, Side.RIGHT);
+    private static final RackPosition BAY = new RackPosition(1, 0, Side.LEFT);
+    private static final RackPosition BAY_2 = new RackPosition(5, 0, Side.LEFT);
+
+    private static final FluidKey WATER = FluidKey.of(Fluids.WATER);
+    private static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
+    private static final ItemKey BUCKET = ItemKey.of(Items.BUCKET);
+    private static final ItemKey WATER_BUCKET = ItemKey.of(Items.WATER_BUCKET);
+    private static final ItemKey BOTTLE = ItemKey.of(Items.GLASS_BOTTLE);
+    private static final ItemKey WATER_BOTTLE = ItemKey.of(PotionContents.createItemStack(Items.POTION,
+            Potions.WATER));
+
+    private FluidFillingStationGameTests() {
+    }
+
+    // --- the block ----------------------------------------------------------------------------------------------------
+
+    /** An aligned station joins the aisle as a fluid output with a live demand, and leaves it when it is broken. */
+    @GameTest(template = AISLE_16X10X7)
+    public static void stationJoinsAsFluidOutput(GameTestHelper helper) {
+        AisleFixture aisle = new AisleFixture(helper, AISLE_Z, RAILS).build(false);
+        aisle.fillingStation(STATION);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    CraneTankPlanGameTests.ready(helper, aisle);
+                    helper.assertValueEqual(aisle.controller().fluidOutputStations().size(), 1, "one fluid output");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().fluidOutputStations().getFirst().position(), STATION,
+                            "at its rack position");
+                    FluidFillingStationBlockEntity station = aisle.fillingStationAt(STATION);
+                    helper.assertValueEqual(station.locationKind(), LocationKind.FLUID_OUTPUT, "of kind FLUID_OUTPUT");
+                    helper.assertTrue(station instanceof FluidDemandStation, "reached through the delivery interface");
+                    helper.assertTrue(aisle.controller().isLiveFluidDemand(station.demandId()), "its demand is live");
+                    helper.assertValueEqual(aisle.controller().outputStations().size(), 0, "and no item output");
+                    aisle.breakBlock(aisle.rackPos(STATION));
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().fluidOutputStations().size(), 0,
+                        "the broken station left the aisle"))
+                .thenSucceed();
+    }
+
+    /**
+     * With honey selected a glass bottle is refused (only water fills a bottle), and so is stone; a bucket is
+     * accepted. With water selected a glass bottle goes in. Nothing goes in at the aisle face, nothing comes out of the
+     * input, and a fluid without a bucket cannot be selected.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void insertRefusesUnfillableContainers(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        IItemHandler view = viewAt(helper, Direction.UP);
+        helper.assertTrue(view != null, "the top face has an item view");
+        helper.assertTrue(viewAt(helper, Direction.NORTH) == null, "the aisle face has none");
+        FluidKey honey = FluidKey.of(AllFluids.HONEY.get().getSource());
+        helper.assertTrue(station.select(Optional.of(honey)), "honey is selected");
+        helper.assertFalse(station.select(Optional.of(FluidKey.of(AllFluids.TEA.get().getSource()))),
+                "tea has no bucket and cannot be selected");
+        helper.assertValueEqual(station.selectedFluid(), Optional.of(honey), "honey stays selected");
+        helper.assertValueEqual(view.insertItem(FluidFillingStationBlockEntity.INPUT,
+                new ItemStack(Items.GLASS_BOTTLE), false).getCount(), 1, "a glass bottle cannot take honey");
+        helper.assertValueEqual(view.insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.STONE),
+                false).getCount(), 1, "stone is no container");
+        helper.assertTrue(view.insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.BUCKET), false)
+                .isEmpty(), "a bucket is accepted");
+        helper.assertValueEqual(station.pendingMb(), 1000, "and owes a bucket of honey");
+        helper.assertTrue(view.extractItem(FluidFillingStationBlockEntity.INPUT, 1, false).isEmpty(),
+                "the input gives nothing back to automation");
+        helper.assertTrue(view.insertItem(FluidFillingStationBlockEntity.OUTPUT, new ItemStack(Items.WATER_BUCKET),
+                false).getCount() == 1, "nothing is inserted into the output");
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.INPUT, ItemStack.EMPTY);
+        helper.assertTrue(station.select(Optional.of(WATER)), "water is selected");
+        helper.assertTrue(view.insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.GLASS_BOTTLE, 4),
+                false).isEmpty(), "glass bottles take water");
+        helper.assertValueEqual(station.pendingMb(), 1000, "four bottles owe 1000 mB");
+        helper.succeed();
+    }
+
+    /**
+     * The output slot decides what is owed: another item in it owes nothing (and a crane's delivery is refused), room
+     * for one water bucket owes one bucket, a full slot owes nothing, an empty one a whole tank.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void outputFullOwesNothing(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        station.slots().insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.BUCKET, 4), false);
+        helper.assertValueEqual(station.pendingMb(), 4000, "four buckets owe 4000 mB");
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.OUTPUT, new ItemStack(Items.STONE));
+        helper.assertValueEqual(station.pendingMb(), 0, "stone in the output: nothing owed");
+        helper.assertFalse(station.acceptsDelivery(station.demandId(), WATER), "and no delivery wanted");
+        helper.assertValueEqual(station.cranePour(WATER, 1000, true), 0, "nor a pour");
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.OUTPUT, new ItemStack(Items.WATER_BUCKET, 63));
+        helper.assertValueEqual(station.pendingMb(), 1000, "room for one water bucket owes one bucket");
+        helper.assertValueEqual(station.cranePour(WATER, 4000, true), 1000, "and a pour fills just that");
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.OUTPUT,
+                new ItemStack(Items.WATER_BUCKET, FluidFillingStationBlockEntity.OUTPUT_LIMIT));
+        helper.assertValueEqual(station.pendingMb(), 0, "a full output owes nothing");
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.OUTPUT, ItemStack.EMPTY);
+        helper.assertValueEqual(station.pendingMb(), 4000, "an empty output owes the four again");
+        helper.assertValueEqual(station.cranePour(LAVA, 4000, true), 0, "another fluid is never poured");
+        helper.assertTrue(station.acceptsDelivery(station.demandId(), WATER, 2500), "2500 mB fill two buckets");
+        helper.assertFalse(station.acceptsDelivery(station.demandId(), WATER, 999), "999 mB fill none");
+        helper.assertFalse(station.acceptsDelivery(UUID.randomUUID(), WATER, 1000), "another demand is refused");
+        helper.succeed();
+    }
+
+    /** Slots, selection and demand id load back exactly; what is owed is worked out again. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void stationSurvivesSaveAndLoad(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        station.select(Optional.of(WATER));
+        station.slots().insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.BUCKET, 3), false);
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.OUTPUT, new ItemStack(Items.WATER_BUCKET, 20));
+        CompoundTag saved = station.saveWithFullMetadata(registries);
+        FluidFillingStationBlockEntity loaded = fresh(helper);
+        loaded.loadWithComponents(saved, registries);
+        helper.assertValueEqual(loaded.selectedFluid(), Optional.of(WATER), "the selection loads");
+        helper.assertValueEqual(loaded.demandId(), station.demandId(), "the demand id loads");
+        helper.assertTrue(ItemStack.matches(loaded.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT),
+                new ItemStack(Items.BUCKET, 3)), "three buckets in the input");
+        helper.assertTrue(ItemStack.matches(loaded.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT),
+                new ItemStack(Items.WATER_BUCKET, 20)), "twenty water buckets in the output");
+        helper.assertValueEqual(loaded.pendingMb(), 3000, "and 3000 mB owed");
+        helper.succeed();
+    }
+
+    /** Breaking the station drops both slots (an oversized output stack as stacks the item allows) and itself. */
+    @GameTest(template = EMPTY_7X5X7, timeoutTicks = 40)
+    public static void breakingDropsTheContainers(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        station.slots().insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.BUCKET, 3), false);
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.OUTPUT, new ItemStack(Items.WATER_BUCKET, 2));
+        Map<ItemKey, Long> items = ItemCensus.of(BUCKET, 3L, WATER_BUCKET, 2L);
+        ItemCensus.assertEquals(helper, items, "before the break");
+        FluidCensus.assertEquals(helper, FluidCensus.of(WATER, 2000), "two water buckets of water");
+        helper.assertTrue(helper.getLevel().destroyBlock(helper.absolutePos(LONE), true), "the station is broken");
+        helper.runAfterDelay(LOG_TICKS, () -> {
+            ItemCensus.change(items, ItemKey.of(WareworksBlocks.FLUID_FILLING_STATION.asItem()), 1);
+            ItemCensus.assertEquals(helper, items, "everything dropped, the station too");
+            FluidCensus.assertEquals(helper, FluidCensus.of(WATER, 2000), "no water lost");
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A schematic carries only the selection: a fresh station hands a print nothing, a configured one its selected
+     * fluid. A print onto a standing station keeps its slots and demand; a print naming another fluid selects it and
+     * renews the demand; a print without a selection leaves the standing one's alone.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void schematicPrintKeepsOnlyTheSelection(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        CompoundTag empty = new CompoundTag();
+        station.writeSafe(empty, registries);
+        helper.assertTrue(empty.isEmpty(), "a fresh station hands a print nothing: " + empty);
+        station.select(Optional.of(WATER));
+        station.slots().insertItem(FluidFillingStationBlockEntity.INPUT, new ItemStack(Items.BUCKET, 2), false);
+        UUID demand = station.demandId();
+        CompoundTag safe = new CompoundTag();
+        station.writeSafe(safe, registries);
+        helper.assertTrue(safe.contains(FluidFillingStationBlockEntity.SELECTED_TAG), "the selection travels");
+        helper.assertFalse(safe.contains(FluidFillingStationBlockEntity.SLOTS_TAG), "the slots do not");
+        helper.assertFalse(safe.contains(FluidFillingStationBlockEntity.DEMAND_TAG), "nor the demand id");
+        station.loadWithComponents(safe, registries);
+        helper.assertValueEqual(station.selectedFluid(), Optional.of(WATER), "the print kept the selection");
+        helper.assertValueEqual(station.demandId(), demand, "and the demand");
+        helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).getCount(), 2,
+                "and the buckets");
+        station.loadWithComponents(new CompoundTag(), registries);
+        helper.assertValueEqual(station.selectedFluid(), Optional.of(WATER), "a print without a selection keeps it");
+        CompoundTag lava = new CompoundTag();
+        LAVA.saveTo(lava, FluidFillingStationBlockEntity.SELECTED_TAG, registries);
+        station.loadWithComponents(lava, registries);
+        helper.assertValueEqual(station.selectedFluid(), Optional.of(LAVA), "a print naming lava selects it");
+        helper.assertFalse(station.demandId().equals(demand), "and renews the demand");
+        helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).getCount(), 2,
+                "the buckets stay");
+        helper.succeed();
+    }
+
+    // --- the crane ----------------------------------------------------------------------------------------------------
+
+    /** One empty bucket: one trip of 1000 mB for the station's demand, one water bucket in the output. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void bucketIsFilledFromTheBay(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 8000))
+                .thenWaitUntil(() -> indexed(helper, aisle, 8000))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> filled(helper, aisle, Items.WATER_BUCKET, 1))
+                .thenExecute(() -> {
+                    FluidFillingStationBlockEntity station = station(aisle);
+                    helper.assertValueEqual(delivers.count(), 1, "one trip: " + delivers.all());
+                    TransportJob<ItemKey, RackPosition> job = delivers.all().getFirst();
+                    helper.assertValueEqual(job.plannedAmount(), 1000, "of 1000 mB");
+                    helper.assertValueEqual(job.requestId(), Optional.of(station.demandId()), "for the demand id");
+                    helper.assertTrue(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).isEmpty(),
+                            "the input is empty");
+                    helper.assertValueEqual(station.pendingMb(), 0, "nothing owed");
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 7000, "the bay lost 1000");
+                    helper.assertValueEqual(station.lastFill().count(), 1, "the fill is recorded");
+                })
+                .thenSucceed();
+    }
+
+    /** Four glass bottles: one trip of 1000 mB, four water bottles; the 1000 mB leave the fluid count. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void bottlesTakeWater(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        Ledger ledger = Ledger.watch(helper, aisle, BOTTLE, WATER_BOTTLE, 250);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 8000))
+                .thenWaitUntil(() -> indexed(helper, aisle, 8000))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.GLASS_BOTTLE, 4), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> filled(helper, aisle, Items.POTION, 4))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one trip: " + delivers.all());
+                    helper.assertValueEqual(delivers.all().getFirst().plannedAmount(), 1000, "of 1000 mB");
+                    helper.assertTrue(ItemKey.of(station(aisle).slots().getStackInSlot(
+                            FluidFillingStationBlockEntity.OUTPUT)).equals(WATER_BOTTLE), "water bottles");
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 7000, "the bay lost 1000");
+                    helper.assertValueEqual(ledger.vanished(), 1000L, "1000 mB went into the bottles");
+                })
+                .thenSucceed();
+    }
+
+    /** Sixteen empty buckets: exactly four trips of 4000 mB, sixteen water buckets, the two bays empty. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void sixteenBucketsInFourTrips(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY, BAY_2);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    fillBay(helper, aisle, BAY, 8000);
+                    fillBay(helper, aisle, BAY_2, 8000);
+                })
+                .thenWaitUntil(() -> indexed(helper, aisle, 16000))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET, 16), false);
+                    helper.assertValueEqual(station(aisle).pendingMb(), 4000, "one tank owed at a time");
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> filled(helper, aisle, Items.WATER_BUCKET, 16))
+                .thenExecuteAfter(40, () -> {
+                    helper.assertValueEqual(delivers.count(), 4, "four trips: " + delivers.all());
+                    for (TransportJob<ItemKey, RackPosition> job : delivers.all())
+                        helper.assertValueEqual(job.plannedAmount(), 4000, "each of 4000 mB: " + job);
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets()
+                            + bayAt(helper, aisle, BAY_2).millibuckets(), 0, "both bays are empty");
+                    helper.assertValueEqual(station(aisle).pendingMb(), 0, "nothing owed");
+                })
+                .thenSucceed();
+    }
+
+    /** The bucket is taken out while the crane carries its 1000 mB: the crane pours them back into the bay. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void containerTakenOutMidTripReroutes(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 8000))
+                .thenWaitUntil(() -> indexed(helper, aisle, 8000))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> FluidOutputDeliveryGameTests.carrying(helper, aisle, 1000))
+                .thenExecute(() -> {
+                    ItemStack taken = station(aisle).slots().extractItem(FluidFillingStationBlockEntity.INPUT, 1,
+                            false);
+                    helper.assertValueEqual(taken.getCount(), 1, "the bucket is taken out");
+                    ledger.item(BUCKET, -1);
+                    helper.assertValueEqual(station(aisle).pendingMb(), 0, "nothing is owed any more");
+                })
+                .thenWaitUntil(() -> idleWithBay(helper, aisle, 8000))
+                .thenExecute(() -> helper.assertTrue(station(aisle).slots().getStackInSlot(
+                        FluidFillingStationBlockEntity.OUTPUT).isEmpty(), "nothing was filled"))
+                .thenSucceed();
+    }
+
+    /** The selection changes to lava while the crane carries water: the demand ends and the water goes back. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectionChangeMidTripReroutes(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 8000))
+                .thenWaitUntil(() -> indexed(helper, aisle, 8000))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> FluidOutputDeliveryGameTests.carrying(helper, aisle, 1000))
+                .thenExecute(() -> {
+                    FluidFillingStationBlockEntity station = station(aisle);
+                    UUID old = station.demandId();
+                    helper.assertTrue(station.select(Optional.of(LAVA)), "lava is selected");
+                    helper.assertFalse(aisle.controller().hasOpenJobOwner(old), "the old demand is over");
+                })
+                .thenWaitUntil(() -> idleWithBay(helper, aisle, 8000))
+                .thenExecuteAfter(40, () -> {
+                    FluidFillingStationBlockEntity station = station(aisle);
+                    helper.assertTrue(station.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT).isEmpty(),
+                            "no bucket was filled with the old fluid");
+                    helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT)
+                            .getCount(), 1, "the bucket still waits");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "no lava trip without lava in stock");
+                })
+                .thenSucceed();
+    }
+
+    /** No crane has a tank: the bucket waits with {@code NO_TANK_CRANE}; a tank fitted fills it. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void noTankCraneWaitsWithReason(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, false, BAY);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 8000))
+                .thenWaitUntil(() -> indexed(helper, aisle, 8000))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().outputWaitReason(STATION),
+                        Optional.of(NoJobReason.NO_TANK_CRANE), "the station waits for a tank crane"))
+                .thenExecuteAfter(40, () -> {
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "no job");
+                    aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                    ledger.item(ItemKey.of(aisle.dock().fluidTankItem()), 1);
+                })
+                .thenWaitUntil(() -> filled(helper, aisle, Items.WATER_BUCKET, 1))
+                .thenExecute(() -> helper.assertValueEqual(aisle.controller().outputWaitReason(STATION),
+                        Optional.empty(), "the reason is gone"))
+                .thenSucceed();
+    }
+
+    /**
+     * Dock, station and controller saved and loaded while the crane carries 1000 mB: the same job and demand id, the
+     * reloaded controller learns the demand again, and the bucket is filled once.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void deliverSurvivesSaveMidTrip(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY);
+        Ledger ledger = Ledger.watch(helper, aisle, BUCKET, WATER_BUCKET, 0);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fillBay(helper, aisle, BAY, 8000))
+                .thenWaitUntil(() -> indexed(helper, aisle, 8000))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            new ItemStack(Items.BUCKET), false);
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> FluidOutputDeliveryGameTests.carrying(helper, aisle, 1000))
+                .thenExecute(() -> {
+                    ServerLevel level = helper.getLevel();
+                    HolderLookup.Provider registries = level.registryAccess();
+                    StackerCraneBlockEntity dock = aisle.dock();
+                    FluidFillingStationBlockEntity station = station(aisle);
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    TransportJob<ItemKey, RackPosition> job = dock.currentJob().orElseThrow();
+                    UUID demand = station.demandId();
+                    CompoundTag dockTag = dock.saveWithFullMetadata(registries);
+                    CompoundTag stationTag = station.saveWithFullMetadata(registries);
+                    CompoundTag controllerTag = controller.saveWithFullMetadata(registries);
+                    StackerCraneBlockEntity dockCopy = loadCopy(helper, dock, dockTag, StackerCraneBlockEntity.class);
+                    helper.assertValueEqual(dockCopy.currentJob().orElse(null), job, "the job reads back");
+                    FluidFillingStationBlockEntity stationCopy = loadCopy(helper, station, stationTag,
+                            FluidFillingStationBlockEntity.class);
+                    helper.assertValueEqual(stationCopy.demandId(), demand, "the demand id reads back");
+                    helper.assertValueEqual(stationCopy.pendingMb(), 1000, "and the bucket's need");
+                    level.setBlockEntity(dockCopy);
+                    // An unload, not a removal: the old station must not end its demand.
+                    station.onChunkUnloaded();
+                    level.setBlockEntity(stationCopy);
+                    level.setBlockEntity(loadCopy(helper, controller, controllerTag,
+                            WarehouseControllerBlockEntity.class));
+                    helper.assertTrue(aisle.dock() != dock && station(aisle) != station
+                            && aisle.controller() != controller, "all three replaced");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(aisle.controller().isLiveFluidDemand(station(aisle).demandId()),
+                        "the reloaded controller knows the demand"))
+                .thenWaitUntil(() -> filled(helper, aisle, Items.WATER_BUCKET, 1))
+                .thenExecuteAfter(60, () -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one trip: " + delivers.all());
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), 7000, "filled once");
+                    helper.assertValueEqual(station(aisle).slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT)
+                            .getCount(), 1, "one water bucket");
+                })
+                .thenSucceed();
+    }
+
+    // --- helpers ------------------------------------------------------------------------------------------------------
+
+    private static FluidFillingStationBlockEntity place(GameTestHelper helper, Direction facing) {
+        Clearable.tryClear(helper.getLevel().getBlockEntity(helper.absolutePos(LONE)));
+        helper.setBlock(LONE, Blocks.AIR);
+        helper.setBlock(LONE, WareworksBlocks.FLUID_FILLING_STATION.getDefaultState()
+                .setValue(FluidFillingStationBlock.FACING, facing));
+        FluidFillingStationBlockEntity be = WareworksBlockEntityTypes.FLUID_FILLING_STATION.getNullable(
+                helper.getLevel(), helper.absolutePos(LONE));
+        if (be == null)
+            throw new AssertionError("no fluid filling station at " + LONE);
+        return be;
+    }
+
+    private static FluidFillingStationBlockEntity fresh(GameTestHelper helper) {
+        return new FluidFillingStationBlockEntity(WareworksBlockEntityTypes.FLUID_FILLING_STATION.get(),
+                helper.absolutePos(LONE), helper.getBlockState(LONE));
+    }
+
+    private static IItemHandler viewAt(GameTestHelper helper, Direction side) {
+        return helper.getLevel().getCapability(Capabilities.ItemHandler.BLOCK, helper.absolutePos(LONE), side);
+    }
+
+    /** A warehouse with a tank crane (or not), copper bays at {@code bays} and a water station at {@link #STATION}. */
+    private static AisleFixture warehouse(GameTestHelper helper, boolean tank, RackPosition... bays) {
+        AisleFixture aisle = new AisleFixture(helper, AISLE_Z, RAILS);
+        for (RackPosition bay : bays)
+            helper.setBlock(aisle.rackPos(bay), WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                    .setValue(FluidBayBlock.FACING, aisle.sideDirection(bay)));
+        aisle.build(true);
+        aisle.motor().generatedSpeed.setValue(CraneTankPlanGameTests.TEST_RPM);
+        aisle.fillingStation(STATION);
+        aisle.fillingStationAt(STATION).select(Optional.of(WATER));
+        if (tank)
+            aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+        return aisle;
+    }
+
+    private static void ready(GameTestHelper helper, AisleFixture aisle) {
+        CraneTankPlanGameTests.ready(helper, aisle);
+        helper.assertValueEqual(aisle.controller().fluidOutputStations().size(), 1, "the station joined");
+        helper.assertTrue(aisle.controller().isLiveFluidDemand(station(aisle).demandId()), "its demand is live");
+    }
+
+    private static void indexed(GameTestHelper helper, AisleFixture aisle, long mb) {
+        helper.assertValueEqual(aisle.controller().availableFluid(WATER), mb, "the water is indexed");
+    }
+
+    private static FluidFillingStationBlockEntity station(AisleFixture aisle) {
+        return aisle.fillingStationAt(STATION);
+    }
+
+    private static dev.wareworks.content.storage.FluidBayBlockEntity bayAt(GameTestHelper helper, AisleFixture aisle,
+            RackPosition rack) {
+        return CraneTankPlanGameTests.bayAt(helper, aisle, rack);
+    }
+
+    private static void fillBay(GameTestHelper helper, AisleFixture aisle, RackPosition rack, int mb) {
+        CraneTankPlanGameTests.fill(helper, bayAt(helper, aisle, rack), Fluids.WATER, mb);
+    }
+
+    /** The output holds {@code count} of {@code item}, and the crane is idle with an empty tank. */
+    private static void filled(GameTestHelper helper, AisleFixture aisle, net.minecraft.world.item.Item item,
+            int count) {
+        ItemStack output = station(aisle).slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT);
+        helper.assertTrue(output.is(item) && output.getCount() == count, "the output holds " + count + " " + item
+                + ": " + output);
+        helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");
+        helper.assertTrue(aisle.dock().tank().isEmpty(), "with an empty tank");
+    }
+
+    /** The crane is idle with an empty tank and the bay holds {@code mb} again. */
+    private static void idleWithBay(GameTestHelper helper, AisleFixture aisle, int mb) {
+        helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is free");
+        helper.assertTrue(aisle.dock().tank().isEmpty(), "with an empty tank");
+        helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets(), mb, "the fluid came back");
+    }
+
+    private static <T extends BlockEntity> T loadCopy(GameTestHelper helper, T live, CompoundTag tag, Class<T> type) {
+        BlockEntity loaded = BlockEntity.loadStatic(live.getBlockPos(), live.getBlockState(), tag,
+                helper.getLevel().registryAccess());
+        if (!type.isInstance(loaded)) {
+            helper.fail("a saved " + type.getSimpleName() + " must load again as one");
+            return live;
+        }
+        return type.cast(loaded);
+    }
+
+    /**
+     * The item census and the fluid census, checked on every tick once {@link #start()} took them. Each filled
+     * container that appears in the station's output slot is declared before the check in the same tick: one
+     * {@code empty} less, one {@code filled} more, and {@code vanishMb} of water less for a container a fluid census
+     * cannot see into (a water bottle).
+     */
+    private static final class Ledger {
+        private final GameTestHelper helper;
+        private final Supplier<FluidFillingStationBlockEntity> station;
+        private final ItemKey empty;
+        private final ItemKey filled;
+        private final int vanishMb;
+        private Map<ItemKey, Long> items;
+        private Map<FluidKey, Long> fluid;
+        private int seen;
+        private long vanished;
+
+        private Ledger(GameTestHelper helper, Supplier<FluidFillingStationBlockEntity> station, ItemKey empty,
+                ItemKey filled, int vanishMb) {
+            this.helper = helper;
+            this.station = station;
+            this.empty = empty;
+            this.filled = filled;
+            this.vanishMb = vanishMb;
+        }
+
+        static Ledger watch(GameTestHelper helper, AisleFixture aisle, ItemKey empty, ItemKey filled, int vanishMb) {
+            Ledger ledger = new Ledger(helper, () -> WareworksBlockEntityTypes.FLUID_FILLING_STATION.getNullable(
+                    helper.getLevel(), aisle.absoluteRackPos(STATION)), empty, filled, vanishMb);
+            helper.onEachTick(() -> {
+                if (ledger.items != null)
+                    ledger.check();
+            });
+            return ledger;
+        }
+
+        void start() {
+            items = ItemCensus.take(helper);
+            fluid = FluidCensus.take(helper, items);
+            seen = outputCount();
+        }
+
+        void item(ItemKey key, long delta) {
+            if (items != null)
+                ItemCensus.change(items, key, delta);
+        }
+
+        long vanished() {
+            return vanished;
+        }
+
+        private int outputCount() {
+            FluidFillingStationBlockEntity be = station.get();
+            if (be == null)
+                return seen;
+            ItemStack output = be.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT);
+            return filled.matches(output) ? output.getCount() : 0;
+        }
+
+        private void check() {
+            int now = outputCount();
+            if (now != seen) {
+                int delta = now - seen;
+                ItemCensus.change(items, empty, -delta);
+                ItemCensus.change(items, filled, delta);
+                if (vanishMb > 0) {
+                    FluidCensus.change(fluid, WATER, -(long) vanishMb * delta);
+                    vanished += (long) vanishMb * delta;
+                }
+                seen = now;
+            }
+            Map<ItemKey, Long> actualItems = ItemCensus.take(helper);
+            Map<FluidKey, Long> actualFluid = FluidCensus.take(helper, actualItems);
+            if (!actualItems.equals(items) || !actualFluid.equals(fluid))
+                helper.fail("conservation violated: items expected " + ItemCensus.describe(items) + " but found "
+                        + ItemCensus.describe(actualItems) + "; fluid expected " + FluidCensus.describe(fluid)
+                        + " but found " + FluidCensus.describe(actualFluid) + ", in millibuckets");
+        }
+    }
+}

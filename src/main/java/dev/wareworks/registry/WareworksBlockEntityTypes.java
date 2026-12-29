@@ -23,6 +23,7 @@ import dev.wareworks.content.requester.SchematicannonRequesterBlockEntity;
 import dev.wareworks.content.station.WarehouseCrafterFeederBlockEntity;
 import dev.wareworks.content.station.WarehouseHomePointBlockEntity;
 import dev.wareworks.content.station.FluidIntakeBlockEntity;
+import dev.wareworks.content.station.FluidFillingStationBlockEntity;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
@@ -162,6 +163,15 @@ public final class WareworksBlockEntityTypes {
             .blockEntity("fluid_output", FluidOutputBlockEntity::new)
             .validBlocks(WareworksBlocks.FLUID_OUTPUT)
             .renderer(() -> FluidOutputRenderer::new)
+            .register();
+
+    /**
+     * Fluid filling station (ADR-095): no renderer yet; item capability only (insert into the input, extract the
+     * output, none at the aisle), and no fluid capability, since it holds no fluid.
+     */
+    public static final BlockEntityEntry<FluidFillingStationBlockEntity> FLUID_FILLING_STATION = REGISTRATE
+            .blockEntity("fluid_filling_station", FluidFillingStationBlockEntity::new)
+            .validBlocks(WareworksBlocks.FLUID_FILLING_STATION)
             .register();
 
     /**

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "wareworks:block/fluid_filling_station/block",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "wareworks:block/fluid_filling_station/block"
+    },
+    "facing=south": {
+      "model": "wareworks:block/fluid_filling_station/block",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "wareworks:block/fluid_filling_station/block",
+      "y": 270
+    }
+  }
+}

@@ -300,6 +300,8 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_INTAKE_NO_BUCKET),
                 "Refused at the pipe: %1$s has no bucket");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_STATION_WAITING), "Waiting: %1$s");
+        // ADR-095: the fluid filling station's goggles.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_FILLING_STATION), "Fluid Filling Station:");
         // Issue #77: the fluid output's goggles and its amount box.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT), "Fluid Output:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_AMOUNT), "Per pulse: %1$s mB");
@@ -1640,6 +1642,12 @@ public final class WareworksLangGen {
                 "Hold use on the small box to set _1 to 4000 mB_ per pulse.",
                 "With a Crane Fluid Tank",
                 "Fitted in, it keeps a _stock_ of the fluid, so a pulse is served at once.");
+
+        // ADR-095: the fluid filling station, where a player's own containers are filled from the fluid stock.
+        tooltip(lang, "block.wareworks.fluid_filling_station",
+                "Fills your own _buckets_ and _bottles_ with _fluid_ from the warehouse, brought by a tank crane.",
+                "Whole containers only",
+                "A container that needs more than _4000 mB_ is refused.");
 
         tooltip(lang, "block.wareworks.warehouse_terminal",
                 "Orders _items_ from the connected _warehouse_. Works with _funnels_ and _Mechanical Arms_.",

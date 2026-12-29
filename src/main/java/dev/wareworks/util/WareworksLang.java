@@ -545,6 +545,8 @@ public final class WareworksLang {
     public static final String GOGGLES_FLUID_INTAKE_NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
     /** {@code "Waiting: %1$s"}: why a fluid station waits for a crane, with a {@link #noJobReasonKey} (issue #77). */
     public static final String GOGGLES_FLUID_STATION_WAITING = "gui.goggles.fluid_station_waiting";
+    /** {@code "Fluid Filling Station:"}: goggle header of a fluid filling station (ADR-095). */
+    public static final String GOGGLES_FLUID_FILLING_STATION = "gui.goggles.fluid_filling_station";
     /** {@code "Fluid Output:"}: goggle header of a fluid output (issue #77). */
     public static final String GOGGLES_FLUID_OUTPUT = "gui.goggles.fluid_output";
     /** {@code "Per pulse: %1$s mB"}: what one redstone pulse at a fluid output orders (issue #77). */

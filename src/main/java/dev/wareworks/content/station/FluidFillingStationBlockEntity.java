@@ -1,0 +1,665 @@
+package dev.wareworks.content.station;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.jetbrains.annotations.Nullable;
+
+import com.simibubi.create.content.fluids.transfer.GenericItemFilling;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+
+import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.controller.WarehouseRegistry;
+import dev.wareworks.content.fluid.CraneFluidPort;
+import dev.wareworks.content.fluid.FluidContainers;
+import dev.wareworks.content.fluid.FluidDemandStation;
+import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.item.ItemHandlerSnapshots;
+import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.item.ItemTypeSummaries;
+import dev.wareworks.core.inventory.InventorySnapshot;
+import dev.wareworks.core.port.FillingQueue;
+import dev.wareworks.core.warehouse.LocationKind;
+import dev.wareworks.registry.WareworksBlockEntityTypes;
+import dev.wareworks.util.WareworksLang;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Containers;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.items.IItemHandlerModifiable;
+import net.neoforged.neoforge.items.ItemStackHandler;
+
+/**
+ * Block entity of the fluid filling station (ADR-095): the player's own empty containers are filled here with the
+ * selected fluid, which a crane with a Crane Fluid Tank brings from the warehouse's fluid bays.
+ * <p>
+ * <b>No tank.</b> The station holds no fluid at all. A crane's pour ({@link #cranePour}) fills as many <b>whole</b>
+ * containers of the input slot as the poured amount covers, in one call, with Create's {@code GenericItemFilling}, and
+ * moves them into the output slot; whatever does not fill a whole container stays in the crane. So nothing is ever
+ * left over, a break loses no fluid, and a fluid census sees the fluid only in the crane, the bays and the filled
+ * containers. A glass bottle of water is no fluid container to a census ({@code FluidContainers}): its 250 mB leave
+ * the fluid count when it is filled.
+ * <p>
+ * <b>The demand.</b> What the station owes ({@link #pendingMb()}) is the pure {@link FillingQueue} over the input
+ * stack, the selected fluid and the output slot's room: the whole needs of as many containers as one crane tank fills.
+ * It is cached and recomputed on every slot change and selection change, never inside a ledger question. The station
+ * orders under a saved {@link #demandId()}, which a crane delivery carries as its request; a new selection renews it
+ * ({@link #renewDemand()}), so a crane carrying the old fluid pours it back into a bay. A crane that holds less than
+ * the next container needs is refused ({@link #acceptsDelivery(UUID, FluidKey, int)}) and reroutes its rest.
+ * <p>
+ * <b>Slots.</b> Two: slot {@value #INPUT} takes empty containers of one kind that the selected fluid can fill (or, with
+ * no fluid selected, any container with room), slot {@value #OUTPUT} holds the filled ones. The output holds up to
+ * {@value #OUTPUT_LIMIT} filled containers even when they do not stack (a water bucket), so one trip of a crane tank
+ * fills a stack of buckets; automation and players take them out one stack size at a time. Automation sees
+ * {@link #automationView}: insert into the input only, extract from the output only, on every face but the aisle and
+ * for a {@code null} query. The base class's buffer stays empty; {@link #bufferedItems()} lists both slots, so every
+ * census counts them.
+ * <p>
+ * <b>Persistence.</b> Full saves carry the slots, the selection and the demand id; a schematic carries only the
+ * selection ({@link #writeSafe}), and a print onto a standing station leaves its slots and demand alone. The last fill
+ * ({@link FillRecord}) travels only in the client packet, for the stream the renderer draws.
+ */
+public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity implements FluidDemandStation {
+    /** The input slot: empty containers. */
+    public static final int INPUT = 0;
+    /** The output slot: filled containers. */
+    public static final int OUTPUT = 1;
+    /** Filled containers the output slot holds, whatever their own stack size. */
+    public static final int OUTPUT_LIMIT = 64;
+    /** NBT key of the two slots (full saves only). */
+    public static final String SLOTS_TAG = "Slots";
+    /** NBT key of the selected fluid (full saves, schematics and the client packet). */
+    public static final String SELECTED_TAG = "Selected";
+    /** NBT key of the station's demand id (full saves only). */
+    public static final String DEMAND_TAG = "DemandId";
+    /** NBT key of the last fill (client packet only). */
+    public static final String LAST_FILL_TAG = "LastFill";
+    private static final String INPUT_TAG = "Input";
+    private static final String OUTPUT_TAG = "Output";
+
+    private final Slots slots = new Slots();
+    private final IItemHandler automationView = new AutomationView();
+    private Optional<FluidKey> selected = Optional.empty();
+    private UUID demandId = UUID.randomUUID();
+    /** The input stack as the selected fluid fills it, recomputed by {@link #recomputeQueue()}. */
+    private FillingQueue queue = new FillingQueue(-1, 0, 0);
+    /** One filled container of the input slot's kind, or empty while it cannot be filled. */
+    private ItemStack filledSample = ItemStack.EMPTY;
+    /** True while the station itself moves items between its slots, so a slot change does not recompute midway. */
+    private boolean moving;
+    private FillRecord lastFill = FillRecord.NONE;
+
+    /**
+     * One real pour as the client draws it: {@code count} containers filled from {@code startGameTime} on.
+     *
+     * @param startGameTime the game time of the pour
+     * @param count         containers filled by it
+     * @param emptyItem     one empty container as it went in
+     * @param filledItem    one filled container as it came out
+     * @param fluid         the fluid poured
+     */
+    public record FillRecord(long startGameTime, int count, ItemStack emptyItem, ItemStack filledItem,
+                             Optional<FluidKey> fluid) {
+        /** No fill yet. */
+        public static final FillRecord NONE = new FillRecord(0L, 0, ItemStack.EMPTY, ItemStack.EMPTY,
+                Optional.empty());
+
+        CompoundTag save(HolderLookup.Provider registries) {
+            CompoundTag tag = new CompoundTag();
+            tag.putLong("Start", startGameTime);
+            tag.putInt("Count", count);
+            if (!emptyItem.isEmpty())
+                tag.put("Empty", emptyItem.save(registries));
+            if (!filledItem.isEmpty())
+                tag.put("Filled", filledItem.save(registries));
+            fluid.ifPresent(key -> key.saveTo(tag, "Fluid", registries));
+            return tag;
+        }
+
+        static FillRecord load(CompoundTag tag, HolderLookup.Provider registries) {
+            if (tag.isEmpty())
+                return NONE;
+            return new FillRecord(tag.getLong("Start"), Math.max(0, tag.getInt("Count")),
+                    ItemStack.parseOptional(registries, tag.getCompound("Empty")),
+                    ItemStack.parseOptional(registries, tag.getCompound("Filled")),
+                    FluidKey.loadFrom(tag, "Fluid", registries));
+        }
+    }
+
+    public FluidFillingStationBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+        super(type, pos, state, StationBuffer.MIN_SLOTS);
+    }
+
+    /** Registers the item view (listed in {@code WareworksCapabilities}); no fluid capability, the station holds none. */
+    public static void registerCapabilities(RegisterCapabilitiesEvent event) {
+        event.registerBlockEntity(Capabilities.ItemHandler.BLOCK, WareworksBlockEntityTypes.FLUID_FILLING_STATION.get(),
+                (be, side) -> be.itemView(side));
+    }
+
+    /** The view automation at {@code side} sees: none at the aisle, else insert into the input, extract the output. */
+    @Nullable
+    private IItemHandler itemView(@Nullable Direction side) {
+        return side != null && side == facing() ? null : automationView;
+    }
+
+    /** Rotated (wrench, structure placement): the aisle face moved, so a cached view may be the wrong one. */
+    @SuppressWarnings("deprecation")
+    @Override
+    public void setBlockState(BlockState state) {
+        Direction before = facing();
+        super.setBlockState(state);
+        if (facing() != before && level != null)
+            invalidateCapabilities();
+    }
+
+    @Override
+    public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
+    }
+
+    /** Shares the fluid output's kind (ADR-095): the controller reaches both through {@link FluidDemandStation}. */
+    @Override
+    public LocationKind locationKind() {
+        return LocationKind.FLUID_OUTPUT;
+    }
+
+    @Override
+    public IItemHandler externalHandler() {
+        return automationView;
+    }
+
+    // --- state ----------------------------------------------------------------------------------------------------
+
+    /** Both slots, unrestricted beyond what a slot takes at all: for the station's own screen and for tests. */
+    public IItemHandlerModifiable slots() {
+        return slots;
+    }
+
+    /** The fluid the station fills with; empty while none is selected. */
+    public Optional<FluidKey> selectedFluid() {
+        return selected;
+    }
+
+    /** The input stack as the selected fluid fills it (cached). */
+    public FillingQueue queue() {
+        return queue;
+    }
+
+    /** The last real pour, for the renderer; {@link FillRecord#NONE} before the first. */
+    public FillRecord lastFill() {
+        return lastFill;
+    }
+
+    /** Both slots, for every census. */
+    @Override
+    public InventorySnapshot<ItemKey> bufferedItems() {
+        return ItemHandlerSnapshots.capture(slots);
+    }
+
+    /**
+     * Server: selects {@code fluid} (empty clears the selection). Only a fluid a crane can carry (one that travels
+     * through its bucket) is accepted. A different selection renews the demand, so a crane carrying the old fluid pours
+     * it back into a bay; selecting the same fluid again changes nothing.
+     *
+     * @return whether the selection is now {@code fluid}
+     */
+    public boolean select(Optional<FluidKey> fluid) {
+        if (fluid.isPresent() && !FluidOutputFilterBehaviour.acceptsFluid(fluid.get()))
+            return false;
+        if (fluid.equals(selected))
+            return true;
+        selected = fluid;
+        renewDemand();
+        recomputeQueue();
+        stateChanged();
+        return true;
+    }
+
+    /**
+     * Whether {@code stack} may go into the input slot: with a fluid selected, a container that needs more than 0 and
+     * at most one crane tank of it and comes out filled with it; with none selected, any container with room.
+     */
+    public boolean acceptsContainer(ItemStack stack) {
+        if (stack.isEmpty())
+            return false;
+        ItemStack one = stack.copyWithCount(1);
+        if (selected.isEmpty())
+            return GenericItemFilling.canItemBeFilled(level, one);
+        int need = needOf(one, selected.get());
+        return need > 0 && need <= FillingQueue.MAX_NEED_MB && !filledOf(one, selected.get(), need).isEmpty();
+    }
+
+    /**
+     * Millibuckets one container of {@code one} takes of {@code fluid}, or -1. Probed with one tank and a millibucket
+     * more, so a container that takes more than a tank answers more than {@link FillingQueue#MAX_NEED_MB}.
+     */
+    private int needOf(ItemStack one, FluidKey fluid) {
+        return GenericItemFilling.getRequiredAmountForItem(level, one.copy(),
+                fluid.toStack(FillingQueue.MAX_NEED_MB + 1));
+    }
+
+    /**
+     * One container of {@code one} filled with {@code need} of {@code fluid}, or empty when the fill would not give a
+     * container of that fluid (Create's fill trusts the amount and never checks it).
+     */
+    private ItemStack filledOf(ItemStack one, FluidKey fluid, int need) {
+        ItemStack probe = one.copyWithCount(1);
+        ItemStack filled = GenericItemFilling.fillItem(level, need, probe, fluid.toStack(need));
+        if (filled.isEmpty() || ItemStack.isSameItemSameComponents(filled, one))
+            return ItemStack.EMPTY;
+        Optional<FluidContainers.Contents> contents = FluidContainers.contentsOf(filled);
+        if (contents.isPresent() && !contents.get().fluid().equals(fluid))
+            return ItemStack.EMPTY;
+        return filled;
+    }
+
+    /** Recomputes {@link #queue} and {@link #filledSample} from the slots and the selection. */
+    private void recomputeQueue() {
+        ItemStack input = slots.getStackInSlot(INPUT);
+        filledSample = ItemStack.EMPTY;
+        if (input.isEmpty() || selected.isEmpty()) {
+            queue = new FillingQueue(-1, input.getCount(), 0);
+            return;
+        }
+        ItemStack one = input.copyWithCount(1);
+        int need = needOf(one, selected.get());
+        if (need < 1 || need > FillingQueue.MAX_NEED_MB) {
+            queue = new FillingQueue(-1, input.getCount(), 0);
+            return;
+        }
+        ItemStack filled = filledOf(one, selected.get(), need);
+        if (filled.isEmpty()) {
+            queue = new FillingQueue(-1, input.getCount(), 0);
+            return;
+        }
+        filledSample = filled;
+        queue = new FillingQueue(need, input.getCount(), outputRoomFor(filled));
+    }
+
+    /** How many of {@code filled} the output slot can still take. */
+    private int outputRoomFor(ItemStack filled) {
+        ItemStack output = slots.getStackInSlot(OUTPUT);
+        if (output.isEmpty())
+            return OUTPUT_LIMIT;
+        return ItemStack.isSameItemSameComponents(output, filled) ? Math.max(0, OUTPUT_LIMIT - output.getCount()) : 0;
+    }
+
+    // --- FluidDemandStation ---------------------------------------------------------------------------------------
+
+    @Override
+    public BlockPos stationPos() {
+        return worldPosition;
+    }
+
+    @Override
+    public UUID demandId() {
+        return demandId;
+    }
+
+    /** The selected fluid: what the station asks the cranes for. */
+    @Override
+    public Optional<FluidKey> demandFluid() {
+        return selected;
+    }
+
+    /** The whole needs of the containers one crane tank fills ({@link FillingQueue#demandMb()}). */
+    @Override
+    public int pendingMb() {
+        return queue.demandMb();
+    }
+
+    /** A pour may bring exactly what the station owes. */
+    @Override
+    public int pourRoomMb() {
+        return queue.demandMb();
+    }
+
+    /** The station never holds fluid, so nothing ever goes back. */
+    @Override
+    public boolean needsReclaim() {
+        return false;
+    }
+
+    @Override
+    public Optional<FluidKey> reclaimFluid() {
+        return Optional.empty();
+    }
+
+    // --- the crane ------------------------------------------------------------------------------------------------
+
+    /** {@link CraneFluidPort}: the station holds no fluid and gives none back. */
+    @Override
+    public int craneDrain(FluidKey fluid, int maxMb, boolean simulate) {
+        return 0;
+    }
+
+    /**
+     * {@link CraneFluidPort}: only the selected fluid; fills as many whole containers as {@code mb} covers (at most one
+     * tank's worth and the output's room), moves them into the output slot and answers their total need. A remainder
+     * smaller than the next container stays in the crane.
+     */
+    @Override
+    public int cranePour(FluidKey fluid, int mb, boolean simulate) {
+        if (mb < 1 || selected.filter(fluid::equals).isEmpty())
+            return 0;
+        int count = queue.fillable(mb);
+        if (count < 1 || filledSample.isEmpty())
+            return 0;
+        int need = queue.needMb();
+        if (simulate)
+            return count * need;
+        ItemStack empty = slots.getStackInSlot(INPUT).copyWithCount(1);
+        ItemStack lastFilled = ItemStack.EMPTY;
+        int filled = 0;
+        moving = true;
+        try {
+            for (int i = 0; i < count; i++) {
+                if (slots.getStackInSlot(INPUT).isEmpty())
+                    break;
+                ItemStack result = filledOf(empty, fluid, need);
+                if (result.isEmpty() || !slots.insertItem(OUTPUT, result, true).isEmpty())
+                    break;
+                slots.extractItem(INPUT, 1, false);
+                slots.insertItem(OUTPUT, result.copy(), false);
+                lastFilled = result;
+                filled++;
+            }
+        } finally {
+            moving = false;
+        }
+        if (filled > 0 && level != null)
+            lastFill = new FillRecord(level.getGameTime(), filled, empty, lastFilled.copyWithCount(1),
+                    Optional.of(fluid));
+        recomputeQueue();
+        stateChanged();
+        return filled * need;
+    }
+
+    /** {@link CraneFluidPort}: the station wants exactly its selected fluid. */
+    @Override
+    public boolean wantsFluid(FluidKey fluid) {
+        return selected.filter(fluid::equals).isPresent();
+    }
+
+    /** {@link CraneFluidPort}: wanted while it serves the current demand with the selected fluid and something is owed. */
+    @Override
+    public boolean acceptsDelivery(UUID requestId, FluidKey fluid) {
+        return demandId.equals(requestId) && wantsFluid(fluid) && queue.demandMb() > 0;
+    }
+
+    /**
+     * {@link CraneFluidPort}: a crane holding {@code heldMb} is wanted only while that fills at least the first queued
+     * container; a smaller remainder is refused, so the crane pours it back into a bay instead of waiting here.
+     */
+    @Override
+    public boolean acceptsDelivery(UUID requestId, FluidKey fluid, int heldMb) {
+        if (heldMb <= 0)
+            return acceptsDelivery(requestId, fluid);
+        return demandId.equals(requestId) && wantsFluid(fluid) && queue.fits(heldMb);
+    }
+
+    // --- changes --------------------------------------------------------------------------------------------------
+
+    private void onSlotsChanged() {
+        setChanged();
+        if (moving)
+            return;
+        int before = queue.demandMb();
+        recomputeQueue();
+        if (queue.demandMb() != before)
+            stateChanged();
+    }
+
+    /** Saved, synced and told to the warehouse. */
+    private void stateChanged() {
+        setChanged();
+        if (level == null)
+            return;
+        sendData();
+        if (level instanceof ServerLevel && !isRemoved())
+            WarehouseRegistry.contentChanged(level, worldPosition);
+    }
+
+    /**
+     * Server: the station now orders under a fresh id. The controller forgets the old one and cancels every crane job
+     * working for it.
+     */
+    public void renewDemand() {
+        UUID old = demandId;
+        demandId = UUID.randomUUID();
+        setChanged();
+        if (level instanceof ServerLevel && !isRemoved())
+            WarehouseRegistry.findController(level, worldPosition)
+                    .ifPresent(controller -> controller.setFluidDemandAt(old, demandId, worldPosition));
+    }
+
+    private Optional<WarehouseControllerBlockEntity> controller() {
+        if (level == null || level.isClientSide || isRemoved())
+            return Optional.empty();
+        return WarehouseRegistry.findController(level, worldPosition);
+    }
+
+    // --- lifecycle ------------------------------------------------------------------------------------------------
+
+    /** Registers the saved demand id with the warehouse, so a delivery for it counts as live after a reload. */
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        recomputeQueue();
+        if (level instanceof ServerLevel)
+            controller().ifPresent(c -> c.setFluidDemandAt(null, demandId, worldPosition));
+    }
+
+    /** Real removal (not a chunk unload): the demand is over, and a crane carrying for it pours back into a bay. */
+    @Override
+    public void remove() {
+        super.remove();
+        if (level instanceof ServerLevel)
+            WarehouseRegistry.findController(level, worldPosition)
+                    .ifPresent(controller -> controller.clearFluidDemand(demandId));
+    }
+
+    /** Block broken or replaced (server): both slots drop; there is no fluid to lose. */
+    @Override
+    public void destroy() {
+        super.destroy();
+        if (level == null || level.isClientSide)
+            return;
+        moving = true;
+        try {
+            for (int slot = 0; slot < slots.getSlots(); slot++) {
+                ItemStack stack = slots.getStackInSlot(slot);
+                if (stack.isEmpty())
+                    continue;
+                slots.setStackInSlot(slot, ItemStack.EMPTY);
+                // An output stack larger than the item's own stack size drops as several item stacks.
+                int max = Math.max(1, stack.getMaxStackSize());
+                for (int left = stack.getCount(); left > 0; left -= max)
+                    Containers.dropItemStack(level, worldPosition.getX(), worldPosition.getY(), worldPosition.getZ(),
+                            stack.copyWithCount(Math.min(max, left)));
+            }
+        } finally {
+            moving = false;
+        }
+    }
+
+    /** Commands and structure placement empty both slots without a drop. */
+    @Override
+    public void clearContent() {
+        super.clearContent();
+        moving = true;
+        try {
+            for (int slot = 0; slot < slots.getSlots(); slot++)
+                slots.setStackInSlot(slot, ItemStack.EMPTY);
+        } finally {
+            moving = false;
+        }
+        recomputeQueue();
+    }
+
+    // --- goggles --------------------------------------------------------------------------------------------------
+
+    @Override
+    protected StationGoggleSummary createSummary() {
+        return new StationGoggleSummary(WarehouseRegistry.assignmentOf(level, worldPosition, this),
+                ItemTypeSummaries.of(bufferedItems(), GOGGLE_TOP_ENTRIES), 0, 0L, 0L, Optional.empty(), 0L, false,
+                PortCollectSummary.NONE, PackageUnpackSummary.NONE);
+    }
+
+    @Override
+    protected String goggleHeaderKey() {
+        return WareworksLang.GOGGLES_FLUID_FILLING_STATION;
+    }
+
+    // --- persistence and sync -------------------------------------------------------------------------------------
+
+    @Override
+    protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.write(tag, registries, clientPacket);
+        selected.ifPresent(fluid -> fluid.saveTo(tag, SELECTED_TAG, registries));
+        if (clientPacket) {
+            if (lastFill.count() > 0)
+                tag.put(LAST_FILL_TAG, lastFill.save(registries));
+            return;
+        }
+        CompoundTag slotsTag = new CompoundTag();
+        ItemStack input = slots.getStackInSlot(INPUT);
+        ItemStack output = slots.getStackInSlot(OUTPUT);
+        if (!input.isEmpty())
+            slotsTag.put(INPUT_TAG, input.save(registries));
+        if (!output.isEmpty())
+            slotsTag.put(OUTPUT_TAG, output.save(registries));
+        tag.put(SLOTS_TAG, slotsTag);
+        tag.putUUID(DEMAND_TAG, demandId);
+    }
+
+    /**
+     * What a schematic carries along: the selected fluid and nothing else. A station without a selection writes
+     * nothing, so an unconfigured one adds nothing to a schematic.
+     */
+    @Override
+    public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeSafe(tag, registries);
+        selected.ifPresent(fluid -> fluid.saveTo(tag, SELECTED_TAG, registries));
+    }
+
+    @Override
+    protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.read(tag, registries, clientPacket);
+        if (clientPacket) {
+            selected = FluidKey.loadFrom(tag, SELECTED_TAG, registries);
+            lastFill = FillRecord.load(tag.getCompound(LAST_FILL_TAG), registries);
+            return;
+        }
+        if (isFullSave(tag)) {
+            readFullSave(tag, registries);
+            return;
+        }
+        // A schematic print onto a standing station: only its selection, and only when the print names one.
+        Optional<FluidKey> printed = FluidKey.loadFrom(tag, SELECTED_TAG, registries);
+        if (printed.isEmpty())
+            return;
+        if (level instanceof ServerLevel && !isRemoved())
+            select(printed);
+        else
+            selected = printed;
+    }
+
+    private void readFullSave(CompoundTag tag, HolderLookup.Provider registries) {
+        Optional<FluidKey> loadedSelection = FluidKey.loadFrom(tag, SELECTED_TAG, registries);
+        selected = loadedSelection.filter(FluidOutputFilterBehaviour::acceptsFluid);
+        CompoundTag slotsTag = tag.getCompound(SLOTS_TAG);
+        moving = true;
+        try {
+            slots.setStackInSlot(INPUT, slotsTag.contains(INPUT_TAG, Tag.TAG_COMPOUND)
+                    ? ItemStack.parseOptional(registries, slotsTag.getCompound(INPUT_TAG)) : ItemStack.EMPTY);
+            slots.setStackInSlot(OUTPUT, slotsTag.contains(OUTPUT_TAG, Tag.TAG_COMPOUND)
+                    ? ItemStack.parseOptional(registries, slotsTag.getCompound(OUTPUT_TAG)) : ItemStack.EMPTY);
+        } finally {
+            moving = false;
+        }
+        if (tag.hasUUID(DEMAND_TAG)) {
+            UUID loaded = tag.getUUID(DEMAND_TAG);
+            UUID old = demandId;
+            demandId = loaded;
+            // A load onto a standing station (a data merge) replaces its demand: the warehouse hears about it.
+            if (!loaded.equals(old) && level instanceof ServerLevel && !isRemoved())
+                WarehouseRegistry.findController(level, worldPosition)
+                        .ifPresent(controller -> controller.setFluidDemandAt(old, loaded, worldPosition));
+        }
+        recomputeQueue();
+        if (level instanceof ServerLevel && !isRemoved())
+            stateChanged();
+    }
+
+    // --- item handlers --------------------------------------------------------------------------------------------
+
+    /** The two slots: the input takes only fillable containers, the output holds up to {@value #OUTPUT_LIMIT}. */
+    private final class Slots extends ItemStackHandler {
+        Slots() {
+            super(2);
+        }
+
+        @Override
+        public boolean isItemValid(int slot, ItemStack stack) {
+            return slot == OUTPUT || acceptsContainer(stack);
+        }
+
+        @Override
+        public int getSlotLimit(int slot) {
+            return OUTPUT_LIMIT;
+        }
+
+        @Override
+        protected int getStackLimit(int slot, ItemStack stack) {
+            return slot == OUTPUT ? OUTPUT_LIMIT : super.getStackLimit(slot, stack);
+        }
+
+        @Override
+        protected void onContentsChanged(int slot) {
+            onSlotsChanged();
+        }
+    }
+
+    /** What automation sees: insert into the input only, extract from the output only. */
+    private final class AutomationView implements IItemHandler {
+        @Override
+        public int getSlots() {
+            return slots.getSlots();
+        }
+
+        @Override
+        public ItemStack getStackInSlot(int slot) {
+            return slots.getStackInSlot(slot);
+        }
+
+        @Override
+        public ItemStack insertItem(int slot, ItemStack stack, boolean simulate) {
+            return slot == INPUT ? slots.insertItem(slot, stack, simulate) : stack;
+        }
+
+        @Override
+        public ItemStack extractItem(int slot, int amount, boolean simulate) {
+            return slot == OUTPUT ? slots.extractItem(slot, amount, simulate) : ItemStack.EMPTY;
+        }
+
+        @Override
+        public int getSlotLimit(int slot) {
+            return slots.getSlotLimit(slot);
+        }
+
+        @Override
+        public boolean isItemValid(int slot, ItemStack stack) {
+            return slot == INPUT && slots.isItemValid(slot, stack);
+        }
+    }
+}

@@ -24,6 +24,7 @@ import dev.wareworks.content.selector.RecipeSelectorBlockItem;
 import dev.wareworks.content.station.WarehouseCrafterFeederBlock;
 import dev.wareworks.content.station.WarehouseHomePointBlock;
 import dev.wareworks.content.station.FluidIntakeBlock;
+import dev.wareworks.content.station.FluidFillingStationBlock;
 import dev.wareworks.content.station.FluidOutputBlock;
 import dev.wareworks.content.station.WarehouseInputBlock;
 import dev.wareworks.content.station.WarehouseOutputBlock;
@@ -299,6 +300,24 @@ public final class WareworksBlocks {
      */
     public static final BlockEntry<FluidOutputBlock> FLUID_OUTPUT =
             REGISTRATE.block("fluid_output", FluidOutputBlock::new)
+                    .initialProperties(SharedProperties::copperMetal)
+                    .properties(p -> p.mapColor(MapColor.COLOR_ORANGE).sound(SoundType.COPPER)
+                            .isRedstoneConductor((state, level, pos) -> false))
+                    .transform(TagGen.pickaxeOnly())
+                    .transform(WareworksTags.relocationProtected())
+                    .blockstate(BlockStateGen.horizontalBlockProvider(true))
+                    .item()
+                    .transform(ModelGen.customItemModel("_", "block"))
+                    .register();
+
+    /**
+     * Fluid filling station (ADR-095): fills a player's own containers with fluid a tank crane brings. Horizontal
+     * blockstate over the hand-made {@code models/block/fluid_filling_station/block.json} (aisle opening facing north,
+     * an open chamber with a nozzle on the back). Copper like the fluid output, declared right after it so it follows it
+     * in the creative tab. Does not conduct redstone, like the other stations. Protected from contraptions; drops itself.
+     */
+    public static final BlockEntry<FluidFillingStationBlock> FLUID_FILLING_STATION =
+            REGISTRATE.block("fluid_filling_station", FluidFillingStationBlock::new)
                     .initialProperties(SharedProperties::copperMetal)
                     .properties(p -> p.mapColor(MapColor.COLOR_ORANGE).sound(SoundType.COPPER)
                             .isRedstoneConductor((state, level, pos) -> false))

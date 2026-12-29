@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 import dev.wareworks.compat.computercraft.ComputerCraftCompat;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.station.FluidIntakeBlockEntity;
+import dev.wareworks.content.station.FluidFillingStationBlockEntity;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.WarehouseInputBlockEntity;
 import dev.wareworks.content.station.WarehouseOutputBlockEntity;
@@ -71,6 +72,10 @@ import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
  * <b>drain-only</b> view on every face but the aisle (a pipe never reaches the stock tank), a read-only view over the
  * released and the stock tank for a {@code null} query, and nothing at the aisle.
  * <p>
+ * <b>The fluid filling station registers an item handler and no fluid handler</b> (ADR-095): it holds no fluid, a
+ * crane's pour fills whole containers at once. Its view inserts empty containers into the input slot and extracts
+ * filled ones from the output slot, on every face but the aisle and for a {@code null} query.
+ * <p>
  * <b>The stacker crane dock registers a read-only fluid handler for a {@code null} query only</b> (issue #70,
  * ADR-093), while a Crane Fluid Tank is fitted: a fluid census sees the crane's tank through it, and no pipe ever does,
  * because a pipe asks with a real face. It fills nothing and drains nothing; only the crane moves its fluid.
@@ -94,6 +99,7 @@ public final class WareworksCapabilities {
             WarehouseProductionBlockEntity::registerCapabilities,
             FluidIntakeBlockEntity::registerCapabilities,
             FluidOutputBlockEntity::registerCapabilities,
+            FluidFillingStationBlockEntity::registerCapabilities,
             RackBayBlockEntity::registerCapabilities,
             FluidBayBlockEntity::registerCapabilities,
             StackerCraneBlockEntity::registerCapabilities,
