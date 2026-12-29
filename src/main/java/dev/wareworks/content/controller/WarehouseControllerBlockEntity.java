@@ -5367,6 +5367,39 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         return false;
     }
 
+    /** Millibuckets of the fluid {@code fluidId} the open fluid orders still expect to be produced (issue #82). */
+    long outstandingFluid(String fluidId) {
+        return productionOrders.outstandingFluid(Objects.requireNonNull(fluidId, "fluidId"));
+    }
+
+    /**
+     * Server: millibuckets of {@code fluid} the loaded Fluid Intakes of the aisle hold that no collect trip has been
+     * planned for yet (issue #82, ADR-096): what they hold less what the collects not yet picked up will take. A picked
+     * collect has already left the intake, and every collect on its way is counted by the bays' own room
+     * ({@link #tankReturnBays}). 0 on a client or without an aisle.
+     */
+    long uncollectedAtIntakes(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || level.isClientSide || layout == null)
+            return 0L;
+        long held = 0L;
+        for (LocationRecord record : fluidInputStations()) {
+            BlockPos pos = layout.rackPos(record.position());
+            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof FluidIntakeBlockEntity intake
+                    && !intake.isRemoved() && intake.buffer().fluid().filter(fluid::equals).isPresent())
+                held += intake.buffer().millibuckets();
+        }
+        if (held <= 0L)
+            return 0L;
+        long planned = 0L;
+        for (TransportJob<ItemKey, RackPosition> job : dispatch.jobsOnTheirWay()) {
+            if (job.type() == JobType.TANK_COLLECT && !job.picked()
+                    && TankJobs.fluidOf(job).filter(fluid::equals).isPresent())
+                planned += Math.max(0, job.plannedAmount());
+        }
+        return Math.max(0L, held - planned);
+    }
+
     /**
      * Server: the open orders whose tank line waits for a reason that is planned, not a fault (issue #70, ADR-093): no
      * crane with a tank ({@code NO_TANK_CRANE}), no tank crane that could take this line's pour now (not turning,

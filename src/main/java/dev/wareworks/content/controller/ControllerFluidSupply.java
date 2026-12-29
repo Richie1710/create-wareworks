@@ -12,6 +12,7 @@ import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.job.PlannerInput;
 import dev.wareworks.core.production.FluidSupply;
+import dev.wareworks.core.production.MadeFluidRoom;
 import dev.wareworks.core.production.ProductionPlanInput;
 import dev.wareworks.core.stock.StockAccess;
 import dev.wareworks.core.warehouse.FluidRoute;
@@ -105,8 +106,10 @@ final class ControllerFluidSupply implements FluidSupply<ItemKey>, ProductionPla
     /**
      * Millibuckets of the fluid the bays can still take in (issue #82, ADR-096): the room of every bay a tank may return
      * it to ({@link WarehouseControllerBlockEntity#tankReturnBays}), capped by a fluid keeper's maximum
-     * ({@link WarehouseControllerBlockEntity#fluidKeeperHeadroom}). Whether a tank crane exists does not matter here: an
-     * order made without one waits for one. 0 for an unknown fluid.
+     * ({@link WarehouseControllerBlockEntity#fluidKeeperHeadroom}), less what open fluid orders still owe of it and what
+     * the Fluid Intakes hold of it with no collect trip planned yet ({@link MadeFluidRoom}): that fluid lands in the same
+     * room. Whether a tank crane exists does not matter here: an order made without one waits for one. 0 for an unknown
+     * fluid.
      */
     @Override
     public long roomMb(String fluidId) {
@@ -116,7 +119,8 @@ final class ControllerFluidSupply implements FluidSupply<ItemKey>, ProductionPla
                     long room = 0L;
                     for (PlannerInput.TankBay<RackPosition> bay : controller.tankReturnBays(key))
                         room = saturatedAdd(room, bay.millibuckets());
-                    return Math.min(room, controller.fluidKeeperHeadroom(key));
+                    return MadeFluidRoom.roomMb(room, controller.fluidKeeperHeadroom(key),
+                            controller.outstandingFluid(id), controller.uncollectedAtIntakes(key));
                 }).orElse(0L));
     }
 

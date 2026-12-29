@@ -164,6 +164,41 @@ public final class FluidResultOrderGameTests {
     }
 
     /**
+     * The bay has 3000 mB of room and a Fluid Intake already holds 1000 mB of lava no collect is planned for: an order
+     * for 3000 mB is made 2000, and a second order then finds no room at all, because the first still owes its lava.
+     * Without that, the second order's lava would wait at the intake for a bay that is full, for ever.
+     * <p>
+     * <b>Teeth:</b> drop {@code outstandingFluid} from {@code ControllerFluidSupply#roomMb}: the second order is planned
+     * for 1000 mB. Drop {@code uncollectedAtIntakes}: the first is planned for 3000.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void madeFluidRoomCountsWhatIsAlreadyComing(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        AtomicLong stocked = new AtomicLong();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    FluidBayBlockEntity bay = bay(helper, aisle);
+                    int lava = (int) (bay.capacity() - 3000L);
+                    helper.assertValueEqual(bay.fill(new FluidStack(Fluids.LAVA, lava), false), lava,
+                            "the bay keeps 3000 mB of room");
+                    stocked.set(lava);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().fluidStockIndex().count(LAVA),
+                        stocked.get(), "the lava is indexed"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.fluidIntakeAt(INTAKE).buffer().fill(LAVA, 1000, false), 1000,
+                            "1000 mB wait in the intake");
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 3000, StockAccess.PLAYER), 2000L,
+                            "the intake's lava takes 1000 mB of the room");
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 0L,
+                            "the first order owes the rest of the room");
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "one order");
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Two landings of 500 mB, each within the shortened timeout of the one before but together longer than it: each
      * partial landing gives the order a fresh deadline, so it completes and never times out.
      */
