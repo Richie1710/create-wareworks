@@ -195,6 +195,15 @@ public record FluidQuestion<K, F>(F fluid, long askedMb, long servedMb, List<Con
         return List.copyOf(counts);
     }
 
+    /** The containers per portion of the made fluid, in plan order: what an answer names of it (issue #82). */
+    public List<Integer> madePortionCounts() {
+        List<ContainerPlan.Portion<K>> made = makeFluid.map(FluidMake::portions).orElse(List.of());
+        List<Integer> counts = new ArrayList<>(made.size());
+        for (ContainerPlan.Portion<K> portion : made)
+            counts.add(portion.count());
+        return List.copyOf(counts);
+    }
+
     /** How many containers would be made first; 0 without an offer. */
     public int makeCount() {
         return make.map(MakeOffer::count).orElse(0);

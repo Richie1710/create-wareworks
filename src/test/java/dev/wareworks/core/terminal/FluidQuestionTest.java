@@ -159,6 +159,28 @@ class FluidQuestionTest {
     }
 
     @Test
+    void acknowledgementBindsTheMadeFluidsContainers() {
+        // No water in stock: 1000 mB made into one bucket, then the bucket is taken and the same 1000 mB would be made
+        // into four bottles. Same served amount, same made mB, no made containers: still another question.
+        FluidQuestion<String, String> bucket = madeOnly(new ContainerPlan.Portion<>("bucket", "water_bucket", 1000, 1));
+        FluidQuestion<String, String> bottles = madeOnly(new ContainerPlan.Portion<>("bottle", "water_bottle", 250,
+                4));
+        assertEquals(bucket.makeFluidMb(), bottles.makeFluidMb());
+        assertEquals(bucket.madeContainers(), bottles.madeContainers());
+        assertEquals(List.of(1), bucket.madePortionCounts());
+        assertTrue(bucket.acknowledgement().covers(bucket));
+        assertFalse(bucket.acknowledgement().covers(bottles), "four bottles were never agreed to");
+        assertFalse(new FluidAcknowledgement(true, 1_000, List.of(), 0, 1_000, 0).covers(bucket),
+                "an answer naming no made portion accepts none");
+    }
+
+    private static FluidQuestion<String, String> madeOnly(ContainerPlan.Portion<String> portion) {
+        return new FluidQuestion<>("water", 1_000, 1_000, List.of(), Optional.empty(), 1, 1,
+                ContainerPlan.Shortfall.NONE, 0, 9, portion.capacityMb(), 9, 0, 0, List.of(), Optional.of(
+                FluidQuestion.FluidMake.of(List.of(portion), 0)));
+    }
+
+    @Test
     void acknowledgementBindsMadeContainers() {
         FluidAcknowledgement oneMade = withMake(3_000, 1, 2).acknowledgement();
         assertEquals(1, oneMade.madeContainers());

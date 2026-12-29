@@ -10289,8 +10289,15 @@ meaning, and an order timed out while its made fluid waits at an intake for a fu
   `resultFor` keep one body.
 * **P3 Room is checked at every depth.** An item root may be ordered past its maximum; a fluid root may not, because
   made fluid no bay can take would stall at the intake under a planned wait for ever. `FluidSupply.roomMb` = the room
-  of the bays a tank return may use, capped by the keeper headroom; refusal `NO_ROOM`. Checked only when planning: a
-  bay that fills later makes the order wait (P6). A missing tank crane is no planning refusal.
+  of the bays a tank return may use, capped by the keeper headroom, less what open fluid orders still owe of the fluid
+  (`ProductionOrders.outstandingFluid`) and what the Fluid Intakes hold of it with no collect planned yet
+  (`core.production.MadeFluidRoom`); refusal `NO_ROOM`. Both are taken off in full, so a made fluid already in an
+  intake counts twice until its collect is planned: that only refuses a plan, never strands fluid. Checked only when
+  planning: a bay that fills later makes the order wait (P6). A missing tank crane is no planning refusal. A player's
+  fluid click that can make nothing carries the fluid chain's refusal and the item it names (sugar missing, no room),
+  as an item click does; a partly made click carries it on the accepted result. The answer to a fluid question names
+  the containers per made portion too (`FluidAcknowledgement.madePortionCounts`), so the same mB made into four
+  bottles instead of one bucket is asked about again.
 * **P4 A fluid pause key.** The safety stop for a fluid order is `Map<String, StockRulePause> fluidPauses`, never the
   bucket `ItemKey`, which would stop an item pattern whose result is a filled bucket. The station lists it as a
   `StoppedProduct` with an appended `fluid` flag and resumes it with the same gesture.

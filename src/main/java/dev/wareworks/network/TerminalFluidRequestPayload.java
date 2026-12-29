@@ -9,6 +9,7 @@ import dev.wareworks.Wareworks;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.core.terminal.ContainerPlan;
 import dev.wareworks.core.terminal.FluidAcknowledgement;
+import dev.wareworks.core.terminal.FluidQuestion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -63,7 +64,7 @@ public record TerminalFluidRequestPayload(int containerId, FluidKey fluid, long 
 
     /**
      * A first click is one zero byte; an answer is a one, the served amount, the portions, the made count and (issue #82)
-     * the made fluid and the containers made for it.
+     * the made fluid, the containers made for it and the containers per made portion.
      */
     static void writeAcknowledgement(RegistryFriendlyByteBuf buffer, FluidAcknowledgement acknowledged) {
         buffer.writeBoolean(acknowledged.given());
@@ -77,6 +78,9 @@ public record TerminalFluidRequestPayload(int containerId, FluidKey fluid, long 
         // Appended (issue #82, ADR-096): the made fluid and the containers made for it.
         buffer.writeVarLong(acknowledged.makeFluidMb());
         buffer.writeVarInt(acknowledged.madeContainers());
+        buffer.writeVarInt(acknowledged.madePortionCounts().size());
+        for (int count : acknowledged.madePortionCounts())
+            buffer.writeVarInt(count);
     }
 
     /** Reads what {@link #writeAcknowledgement} wrote, bounded at {@value ContainerPlan#MAX_PORTIONS} portions. */
@@ -90,7 +94,12 @@ public record TerminalFluidRequestPayload(int containerId, FluidKey fluid, long 
             counts.add(buffer.readVarInt());
         int makeCount = buffer.readVarInt();
         long makeFluidMb = buffer.readVarLong();
-        return new FluidAcknowledgement(true, served, counts, makeCount, makeFluidMb, buffer.readVarInt());
+        int madeContainers = buffer.readVarInt();
+        int madePortions = Math.min(Math.max(0, buffer.readVarInt()), FluidQuestion.FluidMake.MAX_PORTIONS);
+        List<Integer> madeCounts = new ArrayList<>(madePortions);
+        for (int i = 0; i < madePortions; i++)
+            madeCounts.add(buffer.readVarInt());
+        return new FluidAcknowledgement(true, served, counts, makeCount, makeFluidMb, madeContainers, madeCounts);
     }
 
     @Override
