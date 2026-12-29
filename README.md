@@ -944,7 +944,7 @@ mB of water. Order the product at the terminal as always:
   ordered: the empty result cell and its tab show a gold "?", their tooltips and the arrow's say why, and the
   station's goggles name the pattern. Put what the machine makes there (it fills in by itself only for a crafting
   recipe).
-* **What it does not do:** a pattern cannot **make** a fluid, a Crafter Feeder refuses a pattern with a fluid cell
+* **What it does not do:** a Crafter Feeder refuses a pattern with a fluid cell
   (a Crafter cannot take one), package mode makes nothing so the cells stay inert, and an automatic stock-rule restock
   skips such a pattern: a Stock Keeper rule that has no other pattern for its item says "Uses a fluid: not
   auto-restocked. Order it at the terminal". JEI's "+" lays a recipe's fluid inputs as fluid cells. **Downgrading** to an older Wareworks
@@ -985,6 +985,29 @@ output, and are served only by cranes with a **Crane Fluid Tank**:
   aisle. Without a tank crane, without enough of the fluid in one bay for a container, or with a full output, the
   screen and the goggles say why in red. Take the containers out or choose another fluid while a crane is on its way,
   and the crane takes its load back to a bay. The Ponder scene **The Fluid Filling Station** shows it.
+
+**A pattern can make a fluid.** Click the result cell of a pattern with a **filled bucket** and the pattern makes that
+fluid, 1000 mB per run at first; the mouse wheel sets 1 to 1000 mB, and a second click with the same bucket makes the
+bucket item the result again. JEI's "+" lays a Create recipe that makes one fluid, such as chocolate from milk, sugar
+and cocoa beans in a heated Basin under a Mixer (250 mB per run).
+
+* **Send the fluid back through a Fluid Intake.** A Basin cannot pour into an intake: let its spout pour into an
+  **Item Drain** and pump the drain into a **Fluid Intake** in the rack wall. A crane with a **Crane Fluid Tank**
+  collects it into a Fluid Bay, and only that counts for the order, once. Fluid piped straight into a bay's back, or
+  taken back from a Fluid Output, counts for nothing. Any intake will do, so another machine feeding the same fluid
+  into an intake counts too.
+* **At the terminal** a fluid that can be made is listed even when none is in stock ("Can be made here"). Ask for more
+  than the stock holds and the terminal offers to serve what is there now and make the rest first, into empty buckets
+  in stock (or buckets a pattern makes). An order needs room in a Fluid Bay for what it makes.
+* **In a chain** an item whose pattern needs a fluid that is short gets that fluid made first, for example two Bars of
+  Chocolate from an empty chocolate bay. With a tank crane the made fluid goes by tank; without one it still needs
+  empty buckets in stock.
+* **Waiting and stopping.** While the made fluid waits at an intake for room in a bay or for a tank crane, the order
+  does not time out. The station's goggles show the progress, and while nothing arrives they say where the made
+  fluid has to go. A lost batch stops only that fluid, shown and resumed at the station like an item.
+* **Not yet:** a pattern with two results (an item and a fluid, or two fluids), a fluid without a bucket (tea) or more
+  than 1000 mB per run is refused. A Stock Keeper does not restock a fluid, a Fluid Output pulse does not start
+  production, and Recipe Selector stations and the Crafter Feeder do not take such patterns.
 
 **One machine, several products: the Recipe Selector.** Sneak-click the production station with a **Recipe
 Selector**, place it against the saw (facing up) or against the Basin under a Mixer or Press, and sneak-click the
