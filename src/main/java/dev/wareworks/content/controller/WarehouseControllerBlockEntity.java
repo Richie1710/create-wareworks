@@ -42,6 +42,7 @@ import dev.wareworks.content.crane.head.InventoryGrabber;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.packagemode.PackageRuleKeys;
@@ -2331,8 +2332,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     private List<UUID> ordersWithoutTheirFluid(RackPosition rack, Map<Made<ItemKey>, Set<String>> fluidsByResult) {
         List<UUID> orphaned = new ArrayList<>();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.ordersFor(rack)) {
-            // Every order makes an item until fluid orders exist (issue #82, ADR-096); keyed by Made like the patterns.
-            Set<String> fluidsInUse = fluidsByResult.getOrDefault(Made.item(order.result()), Set.of());
+            // Keyed by what the order makes (issue #82, ADR-096), like the patterns: a fluid order and an item order
+            // for the fluid's bucket are different results.
+            Set<String> fluidsInUse = fluidsByResult.getOrDefault(order.made(), Set.of());
             if (order.isOpen() && order.lines().stream().anyMatch(line -> line.isTank() && !line.isComplete()
                     && line.fluid().filter(fluid -> !fluidsInUse.contains(fluid)).isPresent()))
                 orphaned.add(order.id());
@@ -2608,6 +2610,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     private ProductionOrder<ItemKey, RackPosition> selectorBound(ProductionOrder<ItemKey, RackPosition> order,
             int runs) {
+        // A fluid order is never selector-bound (issue #82, ADR-096 P1a); the station is not even read for it.
+        if (order.makesFluid())
+            return order;
         Optional<WarehouseProductionBlockEntity> station = productionStationAt(order.station());
         if (station.isEmpty() || !station.get().selectorMode().selects())
             return order;
@@ -2796,7 +2801,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
             // Why it waits at its Recipe Selector station (ADR-085), and the item the wait text names.
             SelectorWait selectorWait = waiting ? SelectorWait.NONE : waitsForSelector(order);
-            views.add(new ProductionScreenState.OrderView(order.id(), order.state(), order.result(),
+            // A fluid order (issue #82) is shown by its fluid's bucket until the view carries the fluid itself.
+            ItemKey shown = order.itemResult().or(() -> order.resultFluid().flatMap(FluidResults::bucketOf))
+                    .orElseGet(() -> ItemKey.of(Items.BUCKET));
+            views.add(new ProductionScreenState.OrderView(order.id(), order.state(), shown,
                     order.resultAmount(), order.produced(), order.outstandingIngredients(),
                     order.ingredientsAtMachine(), plan, depth, stationAddress(order.station()), waiting, uses,
                     usesMore, selectorWait, selectorWaitItem(order, selectorWait)));
@@ -3383,8 +3391,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             }
         }
         Set<ItemKey> results = new HashSet<>();
+        // Item orders only: a fluid order never counts a stock level (ProductionOrder#countsStockLevels, issue #82).
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open())
-            results.add(order.result());
+            order.itemResult().ifPresent(results::add);
         for (ItemKey result : results) {
             // Items the warehouse really stored out of one of its inputs since the last observation are already
             // counted (onCraneDelivered) and are in this level too: crediting them a second time would complete an
@@ -3437,7 +3446,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * would complete without its machine. Only noted while such an order is open; the next observation uses it up.
      */
     private void discountStockRise(ItemKey key, int delivered) {
-        if (productionOrders.open().stream().anyMatch(order -> order.result().equals(key)))
+        if (productionOrders.open().stream().anyMatch(order -> order.makes(Made.item(key))))
             storedCredits.merge(key, (long) delivered, Long::sum);
     }
 
@@ -3458,7 +3467,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return;
         Map<UUID, ProductionOrder<ItemKey, RackPosition>> before = new HashMap<>();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
-            if (order.selectorBound() && order.result().equals(key))
+            if (order.selectorBound() && order.makes(Made.item(key)))
                 before.put(order.id(), order);
         }
         ProductionOrders.Observation<ItemKey, RackPosition> observed = productionOrders.observeDiverted(key, delivered,
@@ -3584,7 +3593,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // repeated. A plan repeats just as well — a click, a redstone pulse or a rule can all send the same chain into
         // the same machine again — so the first loss of ANY order now stops that item for everyone, and the pause's
         // cause is what says which kind of order it was (StockRulePause.Cause, ADR-032).
-        if (order.endedWithLostIngredients())
+        // A fluid order's safety stop is keyed by its fluid, never by the bucket (ADR-096 P4): the item pause would stop
+        // an item pattern whose result is that filled bucket. It is not armed here.
+        if (order.endedWithLostIngredients() && !order.makesFluid())
             pauseProduction(order.result(),
                     StockRulePause.Cause.of(order.isRestock(), order.state() == ProductionOrderState.CANCELLED),
                     order.lostIngredients());
@@ -6938,7 +6949,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return;
         long now = level.getGameTime();
         for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
-            if (!order.result().equals(key))
+            if (!order.makes(Made.item(key)))
                 continue;
             Optional<ProductionOrder<ItemKey, RackPosition>> cancelled = productionOrders.cancel(order.id(), now,
                     productionTimeoutTicks());

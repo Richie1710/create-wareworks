@@ -338,9 +338,31 @@ public final class ProductionOrders<K, L> {
         return credit(key, amount, now, timeoutTicks, Optional.of(source), true);
     }
 
+    /**
+     * Credits {@code millibuckets} of {@code fluid} that a crane really collected out of a Fluid Intake and landed in a
+     * Fluid Bay (issue #82, ADR-096): the one channel a fluid order is completed by, the analogue of
+     * {@link #observeStored} for items (ADR-026 channel A).
+     * <p>
+     * Only orders that make this <b>fluid</b> are offered it ({@link ProductionOrder#makes}), never an item order whose
+     * result is the fluid's filled bucket, and only once their machine may have begun
+     * ({@link ProductionOrder#countsArrivals()}). A fluid order is never selector-bound and never counts a stock level,
+     * so the rank is that of {@link #observeStored}: an order whose machine took its ingredients first, creation order
+     * within each group. Each millibucket is credited once; what no order waits for is left over
+     * ({@link Observation#credited()} is what was counted).
+     */
+    public Observation<K, L> observeStoredFluid(String fluid, long millibuckets, long now, long timeoutTicks) {
+        Objects.requireNonNull(fluid, "fluid");
+        return credit(Made.fluid(fluid), millibuckets, now, timeoutTicks, Optional.empty(), false);
+    }
+
     private Observation<K, L> credit(K key, long amount, long now, long timeoutTicks, Optional<L> source,
             boolean selectorOnly) {
         Objects.requireNonNull(key, "key");
+        return credit(Made.item(key), amount, now, timeoutTicks, source, selectorOnly);
+    }
+
+    private Observation<K, L> credit(Made<K> key, long amount, long now, long timeoutTicks, Optional<L> source,
+            boolean selectorOnly) {
         Objects.requireNonNull(source, "source");
         if (amount <= 0L)
             return Observation.none();
@@ -366,10 +388,10 @@ public final class ProductionOrders<K, L> {
      * ({@link #observeStored}): those without a second channel first, the ones whose machine has taken the ingredients
      * before the ones it has not, and creation order within each group (the sort is stable).
      */
-    private List<ProductionOrder<K, L>> arrivalOrder(K key, Optional<L> source) {
+    private List<ProductionOrder<K, L>> arrivalOrder(Made<K> key, Optional<L> source) {
         List<ProductionOrder<K, L>> candidates = new ArrayList<>();
         for (ProductionOrder<K, L> order : orders.values()) {
-            if (order.result().equals(key) && order.countsArrivals() && creditableFrom(order, source))
+            if (order.makes(key) && order.countsArrivals() && creditableFrom(order, source))
                 candidates.add(order);
         }
         if (candidates.size() > 1)
@@ -429,10 +451,11 @@ public final class ProductionOrders<K, L> {
     public List<ProductionOrder<K, L>> observeResult(K key, long stockNow, long now, long timeoutTicks,
             long alreadyCredited) {
         Objects.requireNonNull(key, "key");
+        Made<K> target = Made.item(key);
         List<ProductionOrder<K, L>> changed = new ArrayList<>();
         long credited = Math.max(0L, alreadyCredited);
         for (ProductionOrder<K, L> order : List.copyOf(orders.values())) {
-            if (!order.isOpen() || !order.result().equals(key))
+            if (!order.isOpen() || !order.makes(target))
                 continue;
             // One arrival is credited once, to the open orders in creation order: the oldest takes what it still
             // waits for, the next only what is left of that same increase. Crediting every order with the full
@@ -1280,13 +1303,23 @@ public final class ProductionOrders<K, L> {
         return Collections.unmodifiableMap(byKey);
     }
 
-    /** Result items of {@code key} the open orders still expect to be produced. */
+    /** Result items of {@code key} the open orders still expect to be produced; fluid orders never count here. */
     public long outstandingResult(K key) {
         Objects.requireNonNull(key, "key");
+        return outstandingOf(Made.item(key));
+    }
+
+    /** Millibuckets of {@code fluid} the open fluid orders still expect to be produced (issue #82). */
+    public long outstandingFluid(String fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        return outstandingOf(Made.fluid(fluid));
+    }
+
+    private long outstandingOf(Made<K> target) {
         long total = 0L;
         for (ProductionOrder<K, L> order : orders.values()) {
-            if (order.result().equals(key))
-                total += order.outstandingResult();
+            if (order.makes(target))
+                total = saturatedAdd(total, order.outstandingResult());
         }
         return total;
     }
@@ -1316,7 +1349,7 @@ public final class ProductionOrders<K, L> {
         Objects.requireNonNull(key, "key");
         int count = 0;
         for (ProductionOrder<K, L> order : orders.values()) {
-            if (order.isOpen() && order.isRestock() && order.result().equals(key))
+            if (order.isOpen() && order.isRestock() && order.makes(Made.item(key)))
                 count++;
         }
         return count;

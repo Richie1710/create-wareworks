@@ -400,4 +400,36 @@ class SelectorGateTest {
         assertEquals(Map.of(), decision.waits());
         assertEquals(Optional.empty(), decision.switchTo());
     }
+
+    /**
+     * Issue #82, ADR-096 P1a: a fluid order is never selector-bound, so one still open at a selecting station (created
+     * before the selector was switched on) runs outside the gate: admitted, never the head of a switch, stopped only by
+     * a hold, and while it has something in the line it keeps the line from switching.
+     */
+    @Test
+    void aFluidOrderRunsOutsideTheGate() {
+        ProductionOrder<String, String> chocolate = ProductionOrder.start(UUID.randomUUID(), STATION,
+                ProductionPattern.makingFluid(List.of(new ProductionEntry<>(LOG, 1)), Set.of(), List.of(),
+                        new FluidCell("create:chocolate", 250)), 2, lineIds, START, TIMEOUT, 0L, null);
+        ProductionOrder<String, String> stairs = order(STAIRS, 2);
+
+        SelectorGate.Decision<String> alone = decide(List.of(chocolate), local(Optional.empty()));
+        assertEquals(Set.of(chocolate.id()), alone.admitted());
+        assertEquals(Optional.empty(), alone.switchTo(), "a fluid is nothing the line could be set to");
+
+        SelectorGate.Decision<String> withStairs = decide(List.of(chocolate, stairs), local(Optional.empty()));
+        assertTrue(withStairs.admitted().contains(chocolate.id()));
+        assertEquals(Optional.of(STAIRS), withStairs.switchTo(), "the first item order is the head");
+
+        ProductionOrder<String, String> inLine = delivered(chocolate, 1);
+        SelectorGate.Decision<String> busy = decide(List.of(inLine, stairs), local(Optional.of(SLAB)));
+        assertEquals(Optional.empty(), busy.switchTo(), "the fluid order's ingredients are in the line");
+        assertEquals(SelectorWait.LINE_BUSY, busy.waitOf(stairs.id()));
+
+        SelectorGate.Decision<String> held = decide(List.of(chocolate, stairs), facts(SelectorMode.LOCAL,
+                Optional.of(STAIRS), true, Optional.empty(), true, Optional.empty(), true, true, true));
+        assertEquals(Set.of(), held.admitted());
+        assertEquals(SelectorWait.HOLD, held.waitOf(chocolate.id()));
+        assertTrue(held.paused().contains(chocolate.id()));
+    }
 }

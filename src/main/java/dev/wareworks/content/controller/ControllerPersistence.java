@@ -649,6 +649,10 @@ final class ControllerPersistence {
         ListTag list = new ListTag();
         for (ProductionOrder<ItemKey, RackPosition> order : orders) {
             try {
+                // A fluid order (issue #82) has no Result tag; until its own section exists it is not written, which
+                // an older build would do as well (no item result, the order is dropped).
+                if (order.makesFluid())
+                    continue;
                 Tag resultTag = order.result().save(registries);
                 if (resultTag instanceof CompoundTag compound && compound.isEmpty())
                     continue; // unencodable key (already logged by ItemKey); the order is lost, no items are
