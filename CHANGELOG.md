@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waiting containers need, up to 4000 mB a trip, and the station fills them one after the other under its nozzle: you
   see the container on the grate and the fluid running into it. The filled containers wait in the right slot.
   Buckets, glass bottles (water only) and anything a Create Spout can fill work, one kind at a time; a container that
-  needs more than 4000 mB, or that cannot hold the chosen fluid, is refused. Only whole containers are filled, so no
+  cannot hold the chosen fluid is refused. Tank items such as jetpacks that need more than one crane tank are filled
+  over several trips and stay in the input until full, one at a time. Only whole containers are filled, so no
   fluid is ever left in the station, and breaking it drops its containers. Funnels and hoppers can fill and empty it
   on any face but the aisle. The screen and the goggles say in red why it waits (no tank crane, not enough of the
   fluid in one bay, output full). If you take the containers out or choose another fluid while a crane is on its way,

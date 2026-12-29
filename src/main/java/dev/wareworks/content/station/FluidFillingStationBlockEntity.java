@@ -43,11 +43,16 @@ import net.minecraft.world.MenuProvider;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
+import net.neoforged.neoforge.fluids.capability.IFluidHandlerItem;
+import net.neoforged.neoforge.fluids.capability.wrappers.FluidBucketWrapper;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.IItemHandlerModifiable;
 import net.neoforged.neoforge.items.ItemStackHandler;
@@ -62,6 +67,14 @@ import net.neoforged.neoforge.items.ItemStackHandler;
  * left over, a break loses no fluid, and a fluid census sees the fluid only in the crane, the bays and the filled
  * containers. A glass bottle of water is no fluid container to a census ({@code FluidContainers}): its 250 mB leave
  * the fluid count when it is filled.
+ * <p>
+ * <b>Tank items</b> (ADR-095 D5 amendment): a container that needs more than one crane tank of the selected fluid and
+ * takes any partial amount (a jetpack, a portable tank; its item fluid handler is no bucket wrapper and takes exactly
+ * one tank when offered one) is filled over several trips. Each pour puts what the crane brings, up to one tank, into
+ * that one item, which stays in the input slot with its new contents; once at most one tank of room is left it is an
+ * ordinary whole container again, and the last pour fills it and moves it into the output. The input then holds at
+ * most one tank item ({@link #inputLimit}). Every partial fill is checked: the selected fluid must have grown by
+ * exactly the poured amount in one of the item's tanks, or nothing is poured.
  * <p>
  * <b>The demand.</b> What the station owes ({@link #pendingMb()}) is the pure {@link FillingQueue} over the input
  * stack, the selected fluid and the output slot's room: the whole needs of as many containers as one crane tank fills.
@@ -103,6 +116,8 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     /** NBT key of the input slot's next container, one of it (client packet only), for the renderer. */
     public static final String SHOWN_INPUT_TAG = "ShownInput";
     private static final String INPUT_TAG = "Input";
+    /** The most a tank item is asked to take when its remaining room is measured. */
+    private static final int ROOM_PROBE_MB = 1_000_000;
     private static final String OUTPUT_TAG = "Output";
 
     private final Slots slots = new Slots();
@@ -321,19 +336,142 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
 
     /**
      * Whether {@code stack} may go into the input slot: with a fluid selected, a container that needs more than 0 and
-     * at most one crane tank of it and comes out filled with it; with none selected, any container with room that does
-     * not need more than one crane tank of water (a container that takes no water is not measured), so a container no
-     * trip could ever fill does not block the insert-only input slot.
+     * at most one crane tank of it and comes out filled with it, or a tank item of it (filled over several trips);
+     * with none selected, any container with room that does not need more than one crane tank of water or is a tank
+     * item of water (a container that takes no water is not measured), so a container no trip could ever fill does not
+     * block the insert-only input slot.
      */
     public boolean acceptsContainer(ItemStack stack) {
         if (stack.isEmpty())
             return false;
         ItemStack one = stack.copyWithCount(1);
-        if (selected.isEmpty())
+        if (selected.isEmpty()) {
+            FluidKey water = FluidKey.of(Fluids.WATER);
             return GenericItemFilling.canItemBeFilled(level, one)
-                    && needOf(one, FluidKey.of(Fluids.WATER)) <= FillingQueue.MAX_NEED_MB;
-        int need = needOf(one, selected.get());
-        return need > 0 && need <= FillingQueue.MAX_NEED_MB && !filledOf(one, selected.get(), need).isEmpty();
+                    && (needOf(one, water) <= FillingQueue.MAX_NEED_MB || tankRoomOf(one, water) > 0);
+        }
+        FluidKey fluid = selected.get();
+        int need = needOf(one, fluid);
+        if (need > FillingQueue.MAX_NEED_MB) {
+            int room = tankRoomOf(one, fluid);
+            return room > 0 && !filledOf(one, fluid, room).isEmpty();
+        }
+        return need > 0 && !filledOf(one, fluid, need).isEmpty();
+    }
+
+    /**
+     * How many of {@code stack} the input slot holds: one of a tank item (for the selected fluid, or water with none
+     * selected, or any item with more than one crane tank of room in a tank), else the item's own stack size. A
+     * partially filled tank item differs in its components from its siblings, so a stack of them could never be filled
+     * one by one.
+     */
+    public int inputLimit(ItemStack stack) {
+        if (stack.isEmpty())
+            return stack.getMaxStackSize();
+        ItemStack one = stack.copyWithCount(1);
+        boolean tank = tankRoomOf(one, selected.orElseGet(() -> FluidKey.of(Fluids.WATER))) > 0
+                || hasRoomOverOneTank(one);
+        return tank ? 1 : stack.getMaxStackSize();
+    }
+
+    /**
+     * The remaining room of {@code one} for {@code fluid} if it is a <b>tank item</b> of it: no glass bottle or vanilla
+     * bucket, an item fluid handler that is no bucket wrapper (and valid by Create's rule), more than one crane tank of
+     * room, and exactly one tank taken when one tank is offered (so it takes partial amounts). Else -1.
+     */
+    private static int tankRoomOf(ItemStack one, FluidKey fluid) {
+        if (one.is(Items.GLASS_BOTTLE) || one.is(Items.BUCKET))
+            return -1;
+        try {
+            IFluidHandlerItem handler = tankHandlerOf(one);
+            if (handler == null)
+                return -1;
+            int room = handler.fill(fluid.toStack(ROOM_PROBE_MB), FluidAction.SIMULATE);
+            if (room <= FillingQueue.MAX_NEED_MB)
+                return -1;
+            IFluidHandlerItem fresh = tankHandlerOf(one);
+            if (fresh == null
+                    || fresh.fill(fluid.toStack(FillingQueue.MAX_NEED_MB), FluidAction.SIMULATE)
+                            != FillingQueue.MAX_NEED_MB)
+                return -1;
+            return room;
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /** Whether one of {@code one}'s tanks has more than one crane tank of room, whatever the fluid. */
+    private static boolean hasRoomOverOneTank(ItemStack one) {
+        try {
+            IFluidHandlerItem handler = tankHandlerOf(one);
+            if (handler == null)
+                return false;
+            for (int tank = 0; tank < handler.getTanks(); tank++)
+                if ((long) handler.getTankCapacity(tank) - handler.getFluidInTank(tank).getAmount()
+                        > FillingQueue.MAX_NEED_MB)
+                    return true;
+            return false;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The item fluid handler of a fresh copy of one {@code one}, or null when it is none, a bucket wrapper or invalid. */
+    @Nullable
+    private static IFluidHandlerItem tankHandlerOf(ItemStack one) {
+        if (one.is(Items.GLASS_BOTTLE) || one.is(Items.BUCKET))
+            return null;
+        ItemStack probe = one.copyWithCount(1);
+        IFluidHandlerItem handler = probe.getCapability(Capabilities.FluidHandler.ITEM);
+        if (handler == null || handler instanceof FluidBucketWrapper
+                || !GenericItemFilling.isFluidHandlerValid(probe, handler))
+            return null;
+        return handler;
+    }
+
+    /** Millibuckets of {@code fluid} in all tanks of {@code handler}. */
+    private static long amountIn(IFluidHandlerItem handler, FluidKey fluid) {
+        long total = 0L;
+        for (int tank = 0; tank < handler.getTanks(); tank++) {
+            FluidStack inTank = handler.getFluidInTank(tank);
+            if (!inTank.isEmpty() && FluidKey.of(inTank).equals(fluid))
+                total += inTank.getAmount();
+        }
+        return total;
+    }
+
+    /**
+     * Whether {@code after} holds exactly {@code mb} more of {@code fluid} than {@code before}, summed over the tanks of
+     * its item fluid handler; false for an item without one.
+     */
+    private static boolean grewBy(ItemStack before, ItemStack after, FluidKey fluid, int mb) {
+        try {
+            IFluidHandlerItem was = before.copyWithCount(1).getCapability(Capabilities.FluidHandler.ITEM);
+            IFluidHandlerItem now = after.copyWithCount(1).getCapability(Capabilities.FluidHandler.ITEM);
+            if (was == null || now == null)
+                return false;
+            return amountIn(now, fluid) - amountIn(was, fluid) == mb;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * One tank item {@code one} with {@code mb} more of {@code fluid}, through its own handler's fill (which picks the
+     * matching tank of an item with several), or empty unless exactly {@code mb} went in and the fluid grew by it.
+     */
+    private static ItemStack partialFill(ItemStack one, FluidKey fluid, int mb) {
+        try {
+            IFluidHandlerItem handler = tankHandlerOf(one);
+            if (handler == null || handler.fill(fluid.toStack(mb), FluidAction.EXECUTE) != mb)
+                return ItemStack.EMPTY;
+            ItemStack result = handler.getContainer().copy();
+            if (result.getCount() != 1 || !grewBy(one, result, fluid, mb))
+                return ItemStack.EMPTY;
+            return result;
+        } catch (RuntimeException e) {
+            return ItemStack.EMPTY;
+        }
     }
 
     /**
@@ -347,13 +485,17 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
 
     /**
      * One container of {@code one} filled with {@code need} of {@code fluid}, or empty when the fill would not give a
-     * container of that fluid (Create's fill trusts the amount and never checks it).
+     * container of that fluid (Create's fill trusts the amount and never checks it). A container whose item fluid
+     * handler shows the fluid grown by exactly {@code need} in some tank passes (an item with a second fluid in another
+     * tank, such as a jetpack with a lava and a water tank); else the filled container's contents must be the fluid.
      */
     private ItemStack filledOf(ItemStack one, FluidKey fluid, int need) {
         ItemStack probe = one.copyWithCount(1);
         ItemStack filled = GenericItemFilling.fillItem(level, need, probe, fluid.toStack(need));
         if (filled.isEmpty() || ItemStack.isSameItemSameComponents(filled, one))
             return ItemStack.EMPTY;
+        if (grewBy(one, filled, fluid, need))
+            return filled;
         Optional<FluidContainers.Contents> contents = FluidContainers.contentsOf(filled);
         if (contents.isPresent() && !contents.get().fluid().equals(fluid))
             return ItemStack.EMPTY;
@@ -370,7 +512,11 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         }
         ItemStack one = input.copyWithCount(1);
         int need = needOf(one, selected.get());
-        if (need < 1 || need > FillingQueue.MAX_NEED_MB) {
+        if (need > FillingQueue.MAX_NEED_MB) {
+            recomputeTankQueue(input, one, selected.get());
+            return;
+        }
+        if (need < 1) {
             queue = new FillingQueue(-1, input.getCount(), 0);
             return;
         }
@@ -381,6 +527,22 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         }
         filledSample = filled;
         queue = new FillingQueue(need, input.getCount(), outputRoomFor(filled));
+    }
+
+    /**
+     * The queue of a container needing more than one crane tank: a tank item (exactly one of it in the input) owes up
+     * to one tank of its remaining room while the output has room for it filled; anything else cannot be filled.
+     * {@link #filledSample} is the item filled to full, which is what the output will have to take at the end.
+     */
+    private void recomputeTankQueue(ItemStack input, ItemStack one, FluidKey fluid) {
+        int room = tankRoomOf(one, fluid);
+        ItemStack full = room > 0 && input.getCount() == 1 ? filledOf(one, fluid, room) : ItemStack.EMPTY;
+        if (full.isEmpty()) {
+            queue = new FillingQueue(-1, input.getCount(), 0);
+            return;
+        }
+        filledSample = full;
+        queue = FillingQueue.tankItem(room, input.getCount(), outputRoomFor(full));
     }
 
     /** How many of {@code filled} the output slot can still take. */
@@ -417,11 +579,12 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
 
     /**
      * One container's need: the station fills whole containers only, so a trip smaller than this, or not a multiple of
-     * it, would be refused at the station. 1 while nothing is fillable (and nothing is owed).
+     * it, would be refused at the station. 1 for a tank item (any amount serves) and while nothing is fillable (and
+     * nothing is owed).
      */
     @Override
     public int portionMb() {
-        return queue.fillableContainer() ? queue.needMb() : 1;
+        return queue.portionMb();
     }
 
     /** A pour may bring exactly what the station owes. */
@@ -458,6 +621,8 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     public int cranePour(FluidKey fluid, int mb, boolean simulate) {
         if (mb < 1 || selected.filter(fluid::equals).isEmpty())
             return 0;
+        if (queue.tankItem())
+            return pourIntoTankItem(fluid, mb, simulate);
         int count = queue.fillable(mb);
         if (count < 1 || filledSample.isEmpty())
             return 0;
@@ -492,6 +657,35 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         return filled * need;
     }
 
+    /**
+     * A pour into the tank item in the input slot: up to one tank of its remaining room goes into that one item, which
+     * stays in the input with its new contents; the crane keeps the rest. Nothing is poured unless the fill is exact.
+     */
+    private int pourIntoTankItem(FluidKey fluid, int mb, boolean simulate) {
+        int amount = queue.pourMb(mb);
+        ItemStack input = slots.getStackInSlot(INPUT);
+        if (amount < 1 || input.getCount() != 1)
+            return 0;
+        ItemStack before = input.copy();
+        ItemStack after = partialFill(before, fluid, amount);
+        if (after.isEmpty())
+            return 0;
+        if (simulate)
+            return amount;
+        moving = true;
+        try {
+            slots.setStackInSlot(INPUT, after);
+        } finally {
+            moving = false;
+        }
+        if (level != null)
+            lastFill = new FillRecord(level.getGameTime(), 1, before, after.copy(), Optional.of(fluid));
+        recomputeQueue();
+        refreshShownInput();
+        stateChanged();
+        return amount;
+    }
+
     /** {@link CraneFluidPort}: the station wants exactly its selected fluid. */
     @Override
     public boolean wantsFluid(FluidKey fluid) {
@@ -506,7 +700,8 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
 
     /**
      * {@link CraneFluidPort}: a crane holding {@code heldMb} is wanted only while that fills at least the first queued
-     * container; a smaller remainder is refused, so the crane pours it back into a bay instead of waiting here.
+     * container (any amount for a tank item); a smaller remainder is refused, so the crane pours it back into a bay
+     * instead of waiting here.
      */
     @Override
     public boolean acceptsDelivery(UUID requestId, FluidKey fluid, int heldMb) {
@@ -819,6 +1014,7 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
             fill.putInt("Need", queue.needMb());
             fill.putInt("Count", queue.count());
             fill.putInt("Room", queue.outputRoom());
+            fill.putBoolean("Tank", queue.tankItem());
             fill.putString("Status", shownStatus.name());
             fill.putLong("InFlight", inFlightMb);
             tag.put(FILL_SUMMARY_TAG, fill);
@@ -854,7 +1050,7 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
             shownInput = ItemStack.parseOptional(registries, tag.getCompound(SHOWN_INPUT_TAG));
             CompoundTag fill = tag.getCompound(FILL_SUMMARY_TAG);
             queue = new FillingQueue(fill.getInt("Need"), Math.max(0, fill.getInt("Count")),
-                    Math.max(0, fill.getInt("Room")));
+                    Math.max(0, fill.getInt("Room")), fill.getBoolean("Tank"));
             shownStatus = Status.byName(fill.getString("Status")).orElse(Status.WAITING);
             inFlightMb = Math.max(0L, fill.getLong("InFlight"));
             return;
@@ -903,8 +1099,12 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
 
     // --- item handlers --------------------------------------------------------------------------------------------
 
-    /** The two slots: the input takes only fillable containers, the output holds up to {@value #OUTPUT_LIMIT}. */
-    private final class Slots extends ItemStackHandler implements FluidFillingMenu.Touchable {
+    /**
+     * The two slots: the input takes only fillable containers (one tank item at most, {@link #inputLimit}), the output
+     * holds up to {@value #OUTPUT_LIMIT}.
+     */
+    private final class Slots extends ItemStackHandler
+            implements FluidFillingMenu.Touchable, FluidFillingMenu.InputLimit {
         Slots() {
             super(2);
         }
@@ -921,7 +1121,12 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
 
         @Override
         protected int getStackLimit(int slot, ItemStack stack) {
-            return slot == OUTPUT ? OUTPUT_LIMIT : super.getStackLimit(slot, stack);
+            return slot == OUTPUT ? OUTPUT_LIMIT : Math.min(super.getStackLimit(slot, stack), inputLimit(stack));
+        }
+
+        @Override
+        public int inputLimit(ItemStack stack) {
+            return FluidFillingStationBlockEntity.this.inputLimit(stack);
         }
 
         @Override

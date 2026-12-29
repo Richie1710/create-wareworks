@@ -58,4 +58,61 @@ class FillingQueueTest {
         assertEquals(0, buckets.fillable(0));
         assertEquals(0, buckets.fillable(-1000));
     }
+
+    // --- tank items over several trips (ADR-095 D5 amendment) ---------------------------------------------------------
+
+    @Test
+    void emptyTankItemOwesOneCraneTankWithPortionOne() {
+        FillingQueue tank = FillingQueue.tankItem(16000, 1, 64);
+        assertTrue(tank.tankItem());
+        assertTrue(tank.fillableContainer(), "a tank item over one tank is fillable");
+        assertEquals(4000, tank.demandMb(), "one crane tank at a time");
+        assertEquals(1, tank.portionMb(), "any amount serves");
+        assertEquals(4000, tank.pourMb(9000), "a pour above one tank puts in one tank");
+        assertEquals(1500, tank.pourMb(1500), "a smaller pour goes in whole");
+        assertEquals(1, tank.fillable(1), "one item takes it");
+        assertTrue(tank.fits(1), "a crane holding 1 mB is wanted");
+        assertFalse(tank.fits(0));
+        assertEquals(0, tank.pourMb(-5));
+    }
+
+    @Test
+    void tankItemDemandFollowsItsRoom() {
+        assertEquals(4000, FillingQueue.tankItem(4001, 1, 1).demandMb(), "4001 left: one more tank");
+        assertEquals(4000, FillingQueue.tankItem(12000, 1, 1).demandMb(), "12000 left: one tank");
+    }
+
+    @Test
+    void tankItemNeedsOutputRoomAndAnItem() {
+        assertEquals(0, FillingQueue.tankItem(16000, 1, 0).demandMb(), "no room for the filled item at the end");
+        assertEquals(0, FillingQueue.tankItem(16000, 1, 0).pourMb(4000));
+        assertFalse(FillingQueue.tankItem(16000, 1, 0).fits(4000));
+        assertEquals(0, FillingQueue.tankItem(16000, 0, 64).demandMb(), "an empty input owes nothing");
+    }
+
+    @Test
+    void tankItemCountIsCappedAtOne() {
+        FillingQueue two = FillingQueue.tankItem(16000, 2, 64);
+        assertEquals(4000, two.demandMb(), "never more than one item's share");
+        assertEquals(1, two.fillable(8000));
+    }
+
+    @Test
+    void tankItemWithinOneTankIsNotATankItem() {
+        assertFalse(FillingQueue.tankItem(4000, 1, 1).fillableContainer(),
+                "at most one tank left is a whole container, never a tank item");
+        assertEquals(0, FillingQueue.tankItem(-1, 1, 1).demandMb());
+        assertEquals(1, FillingQueue.tankItem(-1, 1, 1).portionMb());
+    }
+
+    @Test
+    void wholeContainersKeepTheirPortionAndPour() {
+        FillingQueue buckets = new FillingQueue(1000, 4, 4);
+        assertFalse(buckets.tankItem());
+        assertEquals(1000, buckets.portionMb());
+        assertEquals(2000, buckets.pourMb(2500), "whole containers only, the rest stays in the crane");
+        assertEquals(0, buckets.pourMb(999));
+        assertEquals(1, new FillingQueue(5000, 1, 1).portionMb(), "a whole container over one tank has no portion");
+        assertEquals(1, new FillingQueue(-1, 1, 1).portionMb());
+    }
 }

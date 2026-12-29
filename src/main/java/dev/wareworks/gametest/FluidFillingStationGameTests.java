@@ -4,6 +4,7 @@ import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
 import static dev.wareworks.gametest.WareworksGameTests.BASE_Y;
 import static dev.wareworks.gametest.WareworksGameTests.EMPTY_7X5X7;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -54,6 +55,7 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.SimpleFluidContent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -65,6 +67,10 @@ import net.neoforged.neoforge.items.IItemHandler;
  * slot owes nothing, a container taken out or a new selection while the crane carries sends the fluid back into a
  * bay, it waits for a tank crane with a reason, and its slots, selection and demand survive a save, a break and a
  * schematic print as they should.
+ * <p>
+ * Tank items (ADR-095 D5 amendment) are tested with the dev-only test tank of {@link GameTestComponents#testTank()}:
+ * a nautilus shell that holds {@value GameTestComponents#TEST_TANK_MB} mB of any fluid in any partial amount. It is
+ * filled over several pours and stays in the input until full, one at a time, and survives a save half filled.
  * <p>
  * Every crane test watches the item census and the fluid census on every tick ({@link Ledger}); each filled container
  * that appears in the output slot is declared in the same check (one empty container less, one filled more, and for a
@@ -588,6 +594,273 @@ public final class FluidFillingStationGameTests {
                             .getCount(), 1, "one water bucket");
                 })
                 .thenSucceed();
+    }
+
+    // --- tank items over several trips (ADR-095 D5 amendment) -----------------------------------------------------------
+
+    /**
+     * An empty test tank (16000 mB) with water selected is accepted, owes one crane tank at a time with a portion of 1,
+     * and four pours of 4000 fill it: after pours 1 to 3 it stays in the input holding 4000, 8000 and 12000, the last
+     * moves it into the output holding 16000, and nothing is left over.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void tankItemIsFilledOverFourPours(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        IItemHandler view = viewAt(helper, Direction.UP);
+        helper.assertTrue(view.insertItem(FluidFillingStationBlockEntity.INPUT, GameTestComponents.testTank(), false)
+                .isEmpty(), "the empty test tank is accepted");
+        helper.assertTrue(station.queue().tankItem(), "as a tank item");
+        helper.assertValueEqual(station.pendingMb(), 4000, "it owes one crane tank");
+        helper.assertValueEqual(station.pourRoomMb(), 4000, "and takes one");
+        helper.assertValueEqual(station.portionMb(), 1, "in any amount");
+        int poured = 0;
+        for (int pour = 1; pour <= 4; pour++) {
+            int in = station.cranePour(WATER, 4000, false);
+            helper.assertValueEqual(in, 4000, "pour " + pour + " goes in whole");
+            poured += in;
+            if (pour < 4) {
+                ItemStack input = station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT);
+                helper.assertTrue(input.is(Items.NAUTILUS_SHELL) && input.getCount() == 1,
+                        "after pour " + pour + " the tank stays in the input: " + input);
+                helper.assertValueEqual(waterIn(input), pour * 4000, "holding " + pour * 4000 + " mB");
+                helper.assertTrue(station.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT).isEmpty(),
+                        "the output is still empty");
+                helper.assertValueEqual(station.lastFill().count(), 1, "the partial pour is recorded");
+                helper.assertTrue(ItemStack.isSameItemSameComponents(station.lastFill().filledItem(), input),
+                        "with the tank as it came out");
+                helper.assertValueEqual(station.pendingMb(), 4000, "and owes another tank");
+            }
+        }
+        helper.assertTrue(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).isEmpty(),
+                "the full tank left the input");
+        ItemStack output = station.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT);
+        helper.assertTrue(output.is(Items.NAUTILUS_SHELL) && output.getCount() == 1, "it is in the output: " + output);
+        helper.assertValueEqual(waterIn(output), GameTestComponents.TEST_TANK_MB, "full");
+        helper.assertValueEqual(poured, GameTestComponents.TEST_TANK_MB, "everything poured is in the tank");
+        helper.assertValueEqual(station.pendingMb(), 0, "nothing owed");
+        helper.succeed();
+    }
+
+    /**
+     * A pour smaller than a crane tank goes wholly into the tank item; a crane holding 1 mB is wanted, one holding more
+     * than is owed keeps the rest, and lava is never poured while water is selected.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void tankItemTakesAnyAmount(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        station.slots().insertItem(FluidFillingStationBlockEntity.INPUT, GameTestComponents.testTank(), false);
+        helper.assertTrue(station.acceptsDelivery(station.demandId(), WATER, 1), "1 mB is wanted");
+        helper.assertTrue(station.acceptsDelivery(station.demandId(), WATER, 1500), "1500 mB are wanted");
+        helper.assertFalse(station.acceptsDelivery(UUID.randomUUID(), WATER, 1500), "another demand is refused");
+        helper.assertValueEqual(station.cranePour(LAVA, 1500, true), 0, "lava is never poured");
+        helper.assertValueEqual(station.cranePour(WATER, 9000, true), 4000, "a crane keeps what is over one tank");
+        helper.assertValueEqual(station.cranePour(WATER, 1500, false), 1500, "1500 go in");
+        ItemStack input = station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT);
+        helper.assertValueEqual(waterIn(input), 1500, "the tank holds 1500");
+        helper.assertValueEqual(station.pendingMb(), 4000, "14500 of room left: one more tank owed");
+        helper.assertValueEqual(station.portionMb(), 1, "still in any amount");
+        station.slots().setStackInSlot(FluidFillingStationBlockEntity.OUTPUT, new ItemStack(Items.STONE));
+        helper.assertValueEqual(station.pendingMb(), 0, "stone in the output: no room for the full tank, nothing owed");
+        helper.assertFalse(station.acceptsDelivery(station.demandId(), WATER, 1000), "and no delivery wanted");
+        helper.succeed();
+    }
+
+    /**
+     * One tank item at a time: two test tanks inserted give one, a second insert is refused while one waits, a
+     * shift-click moves none, and the menu's input slot takes at most one tank item (but a stack of buckets).
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void oneTankItemAtATime(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        IItemHandler view = viewAt(helper, Direction.UP);
+        Player player = playerAt(helper);
+        FluidFillingMenu menu = openMenu(player, station);
+        helper.assertValueEqual(menu.getSlot(FluidFillingMenu.INPUT_SLOT).getMaxStackSize(
+                GameTestComponents.testTank().copyWithCount(5)), 1, "the menu slot takes one tank item");
+        helper.assertValueEqual(menu.getSlot(FluidFillingMenu.INPUT_SLOT).getMaxStackSize(
+                new ItemStack(Items.BUCKET, 16)), 16, "but a stack of buckets");
+        ItemStack rest = view.insertItem(FluidFillingStationBlockEntity.INPUT,
+                GameTestComponents.testTank().copyWithCount(2), false);
+        helper.assertValueEqual(rest.getCount(), 1, "of two test tanks one goes in");
+        helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).getCount(), 1,
+                "the input holds one");
+        helper.assertValueEqual(view.insertItem(FluidFillingStationBlockEntity.INPUT, GameTestComponents.testTank(),
+                false).getCount(), 1, "a second is refused while one waits");
+        helper.assertValueEqual(station.slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                GameTestComponents.testTank(), false).getCount(), 1, "also through the slots");
+        player.getInventory().setItem(9, GameTestComponents.testTank().copyWithCount(3));
+        menu.quickMoveStack(player, 2);
+        helper.assertValueEqual(player.getInventory().getItem(9).getCount(), 3, "a shift-click moves none");
+        helper.assertValueEqual(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).getCount(), 1,
+                "the input still holds one");
+        helper.succeed();
+    }
+
+    /**
+     * A test tank already holding 13000 mB needs 3000: an ordinary whole container, filled in one pour and moved into
+     * the output; a crane holding less than 3000 is refused.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void nearlyFullTankItemIsAWholeContainer(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        station.select(Optional.of(WATER));
+        station.slots().insertItem(FluidFillingStationBlockEntity.INPUT, testTankHolding(13000), false);
+        helper.assertFalse(station.queue().tankItem(), "no tank item: at most one tank of room left");
+        helper.assertValueEqual(station.pendingMb(), 3000, "it owes 3000");
+        helper.assertValueEqual(station.portionMb(), 3000, "in one piece");
+        helper.assertFalse(station.acceptsDelivery(station.demandId(), WATER, 2999), "2999 mB fill nothing");
+        helper.assertValueEqual(station.cranePour(WATER, 4000, false), 3000, "one pour of 3000");
+        helper.assertTrue(station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).isEmpty(),
+                "the input is empty");
+        ItemStack output = station.slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT);
+        helper.assertTrue(output.is(Items.NAUTILUS_SHELL), "the tank is in the output: " + output);
+        helper.assertValueEqual(waterIn(output), GameTestComponents.TEST_TANK_MB, "full");
+        helper.succeed();
+    }
+
+    /** A half filled tank item in the input survives a save and load: its contents and what is owed. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void halfFilledTankItemSurvivesSaveAndLoad(GameTestHelper helper) {
+        FluidFillingStationBlockEntity station = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        station.select(Optional.of(WATER));
+        station.slots().insertItem(FluidFillingStationBlockEntity.INPUT, GameTestComponents.testTank(), false);
+        station.cranePour(WATER, 4000, false);
+        station.cranePour(WATER, 2000, false);
+        ItemStack half = station.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT).copy();
+        helper.assertValueEqual(waterIn(half), 6000, "6000 mB poured");
+        CompoundTag saved = station.saveWithFullMetadata(registries);
+        FluidFillingStationBlockEntity loaded = fresh(helper);
+        loaded.loadWithComponents(saved, registries);
+        ItemStack input = loaded.slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT);
+        helper.assertTrue(ItemStack.matches(input, half), "the half filled tank loads: " + input);
+        helper.assertValueEqual(waterIn(input), 6000, "with its 6000 mB");
+        helper.assertTrue(loaded.queue().tankItem(), "still a tank item");
+        helper.assertValueEqual(loaded.queue().needMb(), 10000, "with 10000 mB of room");
+        helper.assertValueEqual(loaded.pendingMb(), 4000, "owing one tank");
+        helper.succeed();
+    }
+
+    /**
+     * The real crane fills an empty test tank from two bays of 8000 mB over four trips of 4000: the tank stays in the
+     * input at 4000, 8000 and 12000, lands full in the output, the bays are empty, and on every tick the water is
+     * conserved (out of the bays, the crane, into the tank) and exactly one test tank exists, all else unchanged.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void testTankIsFilledOverSeveralTrips(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, BAY, BAY_2);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        TankLedger ledger = TankLedger.watch(helper);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    fillBay(helper, aisle, BAY, 8000);
+                    fillBay(helper, aisle, BAY_2, 8000);
+                })
+                .thenWaitUntil(() -> indexed(helper, aisle, 16000))
+                .thenExecute(() -> {
+                    station(aisle).slots().insertItem(FluidFillingStationBlockEntity.INPUT,
+                            GameTestComponents.testTank(), false);
+                    helper.assertValueEqual(station(aisle).pendingMb(), 4000, "one tank owed");
+                    ledger.start();
+                })
+                .thenWaitUntil(() -> inputHolds(helper, aisle, 4000))
+                .thenWaitUntil(() -> inputHolds(helper, aisle, 8000))
+                .thenWaitUntil(() -> inputHolds(helper, aisle, 12000))
+                .thenWaitUntil(() -> filled(helper, aisle, Items.NAUTILUS_SHELL, 1))
+                .thenExecuteAfter(40, () -> {
+                    ItemStack output = station(aisle).slots().getStackInSlot(FluidFillingStationBlockEntity.OUTPUT);
+                    helper.assertValueEqual(waterIn(output), GameTestComponents.TEST_TANK_MB, "the tank is full");
+                    helper.assertTrue(station(aisle).slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT)
+                            .isEmpty(), "the input is empty");
+                    helper.assertValueEqual(delivers.count(), 4, "four trips: " + delivers.all());
+                    for (TransportJob<ItemKey, RackPosition> job : delivers.all())
+                        helper.assertValueEqual(job.plannedAmount(), 4000, "each of 4000 mB: " + job);
+                    helper.assertValueEqual(bayAt(helper, aisle, BAY).millibuckets()
+                            + bayAt(helper, aisle, BAY_2).millibuckets(), 0, "the bays gave all 16000 mB");
+                    helper.assertValueEqual(station(aisle).pendingMb(), 0, "nothing owed");
+                    helper.assertValueEqual(ledger.checks() > 0, true, "the ledger watched every tick");
+                })
+                .thenSucceed();
+    }
+
+    /** The input holds one test tank with exactly {@code mb} of water. */
+    private static void inputHolds(GameTestHelper helper, AisleFixture aisle, int mb) {
+        ItemStack input = station(aisle).slots().getStackInSlot(FluidFillingStationBlockEntity.INPUT);
+        helper.assertTrue(input.is(Items.NAUTILUS_SHELL) && input.getCount() == 1, "the tank waits in the input: "
+                + input);
+        helper.assertValueEqual(waterIn(input), mb, "it holds " + mb + " mB");
+    }
+
+    /** Millibuckets of water in one item of {@code stack}, 0 for none. */
+    private static int waterIn(ItemStack stack) {
+        return dev.wareworks.content.fluid.FluidContainers.contentsOf(stack)
+                .filter(contents -> contents.fluid().equals(WATER))
+                .map(dev.wareworks.content.fluid.FluidContainers.Contents::millibuckets).orElse(0);
+    }
+
+    /** A test tank already holding {@code mb} of water. */
+    private static ItemStack testTankHolding(int mb) {
+        ItemStack tank = GameTestComponents.testTank();
+        tank.set(GameTestComponents.FLUID_CONTENT.get(), SimpleFluidContent.copyOf(new FluidStack(Fluids.WATER, mb)));
+        return tank;
+    }
+
+    /**
+     * The census while a test tank fills: the fluid census is constant on every tick (a partly filled tank is a
+     * container the census sees into), and the item census is constant once all test tanks are counted as one key,
+     * since every pour gives the tank new components.
+     */
+    private static final class TankLedger {
+        private final GameTestHelper helper;
+        private Map<ItemKey, Long> items;
+        private Map<FluidKey, Long> fluid;
+        private int checks;
+
+        private TankLedger(GameTestHelper helper) {
+            this.helper = helper;
+        }
+
+        static TankLedger watch(GameTestHelper helper) {
+            TankLedger ledger = new TankLedger(helper);
+            helper.onEachTick(() -> {
+                if (ledger.items != null)
+                    ledger.check();
+            });
+            return ledger;
+        }
+
+        void start() {
+            Map<ItemKey, Long> taken = ItemCensus.take(helper);
+            fluid = FluidCensus.take(helper, taken);
+            items = folded(taken);
+        }
+
+        int checks() {
+            return checks;
+        }
+
+        private static Map<ItemKey, Long> folded(Map<ItemKey, Long> census) {
+            Map<ItemKey, Long> result = new HashMap<>();
+            ItemKey tank = ItemKey.of(GameTestComponents.testTank());
+            census.forEach((key, count) -> result.merge(key.getItem() == Items.NAUTILUS_SHELL ? tank : key, count,
+                    Long::sum));
+            return result;
+        }
+
+        private void check() {
+            Map<ItemKey, Long> actualItems = ItemCensus.take(helper);
+            Map<FluidKey, Long> actualFluid = FluidCensus.take(helper, actualItems);
+            Map<ItemKey, Long> actualFolded = folded(actualItems);
+            checks++;
+            if (!actualFolded.equals(items) || !actualFluid.equals(fluid))
+                helper.fail("conservation violated: items expected " + ItemCensus.describe(items) + " but found "
+                        + ItemCensus.describe(actualFolded) + "; fluid expected " + FluidCensus.describe(fluid)
+                        + " but found " + FluidCensus.describe(actualFluid) + ", in millibuckets");
+        }
     }
 
     // --- helpers ------------------------------------------------------------------------------------------------------

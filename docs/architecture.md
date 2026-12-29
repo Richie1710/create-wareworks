@@ -10139,8 +10139,9 @@ tank"); a station with **no tank at all**, served like a Fluid Output, that fill
   complete. Instead `cranePour(fluid, mb, simulate)` fills as many **whole** containers of the input slot as `mb`
   covers, in queue order, in the one call, and returns their total (0 if not even one); the rest stays in the crane.
   So nothing is ever left over, there is no "locked nozzle slot", a break loses no fluid, and the fluid census sees
-  the fluid only in bays, crane tanks and filled containers. A container whose need for the selected fluid is above
-  4000 mB (`TankTrip.CRANE_TANK_MB`) or which the fluid cannot fill is refused at insert.
+  the fluid only in bays, crane tanks and filled containers. A container which the fluid cannot fill is refused at
+  insert; one whose need for the selected fluid is above 4000 mB (`TankTrip.CRANE_TANK_MB`) is refused too unless it
+  is a tank item (D5 amendment).
 * **D3 The demand.** `pendingMb` is the pure `core.port.FillingQueue` over the input stack, the selected fluid and the
   output slot's room: the whole needs of as many containers as one crane tank fills (16 buckets are four trips of
   4000 mB, 16 bottles one trip). It is cached and recomputed on every slot or selection change, never inside a ledger
@@ -10152,8 +10153,8 @@ tank"); a station with **no tank at all**, served like a Fluid Output, that fill
   cannot fill the first queued container, so a crane whose containers were taken out on its way pours its load back
   into a bay. A new selection renews the demand id (`renewDemand`), so a crane carrying the old fluid reroutes too.
 * **D5 Two slots.** Slot 0 takes empty containers of one kind that the selected fluid can fill (with no fluid
-  selected, any container with room that needs at most 4000 mB of water), slot 1 holds the filled ones, up to 64 even when they do not stack, and hands
-  them out one stack size at a time. Automation inserts into slot 0 and extracts from slot 1 on every face but the
+  selected, any container with room that needs at most 4000 mB of water, or a tank item of water), slot 1 holds the
+  filled ones, up to 64 even when they do not stack, and hands them out one stack size at a time. Automation inserts into slot 0 and extracts from slot 1 on every face but the
   aisle and for a `null` query; the aisle face has no item handler. `bufferedItems()` lists both slots, so both
   censuses and the ComputerCraft `inventory` peripheral see them.
 * **D6 The click opens the screen** whatever is in hand (ADR-060, issue #26). Containers go in through the screen's
@@ -10181,8 +10182,32 @@ tank"); a station with **no tank at all**, served like a Fluid Output, that fill
   rejoin; the run is required for this change. A save in the middle of a trip to the station is the GameTest
   `FluidFillingStationGameTests#deliverSurvivesSaveMidTrip`.
 
+* **D5 amendment: tank items over several trips** (owner's yes 2026-12-29; Create Stuff & Additions has jetpacks,
+  tanks and tools that need 8000 to 32000 mB, a Diesel Generators canister 5000 to 7000, all of them taking any
+  partial amount). A container in slot 0 whose need for the selected fluid is above one crane tank **and** that takes
+  a partial amount is a **tank item**: no glass bottle or vanilla bucket, an item fluid handler (on one copy) that is
+  no `FluidBucketWrapper` and valid by Create's `isFluidHandlerValid`, and `fill(4000 mB, SIMULATE)` answers exactly
+  4000. It is filled over several trips: `FillingQueue.tankItem(room, count, outputRoom)` owes `min(4000, room)`
+  while the output has room for the item filled to full (and a slot holds exactly one), with `portionMb` 1, and
+  `acceptsDelivery(id, fluid, heldMb)` takes any `heldMb > 0`. Each pour puts `min(poured, 4000, room)` into that one
+  item through its own handler's `fill` (which picks the matching tank of an item with a lava and a water tank); the
+  item stays in slot 0 with its new contents, the crane keeps the rest and the reroute path handles it. A partial
+  fill counts only if the selected fluid grew by exactly the poured amount in the item's tanks, else nothing is
+  poured. Once at most 4000 mB of room is left the item is an ordinary whole container (need = remaining room, as
+  Create measures it), and the last pour fills it and moves it into slot 1; the whole fill now also passes on the same
+  "the fluid grew by the need" check, since the contents check misreads an item holding a second fluid. Nothing is
+  left over: what the crane pours is in the item. **One at a time:** slot 0 holds at most one tank item
+  (`inputLimit`, also for the menu's clicks and drags); a partly filled item differs in components from its siblings,
+  so a stack could never be filled one by one, and a slot holding more than one (a command) is `UNFILLABLE`. A need
+  above 4000 without partial acceptance stays refused. Every pour records a `FillRecord` of count 1 (the item before
+  and after), so the stream shows on every trip. Nothing new is saved: the contents live in the item's own
+  components. A half filled tank item taken out keeps its contents. Tests: `FillingQueueTest` (tank mode) and
+  GameTests with a dev-only test tank (`GameTestComponents`: a nautilus shell with NeoForge's
+  `FluidHandlerItemStack`, 16000 mB, dev runs only), among them a real crane filling it over four trips with both
+  censuses on every tick.
+
 *Not in this version:* the terminal as a filling target, a filter slot (the selected fluid is the filter), a
-container of more than 4000 mB.
+container of more than 4000 mB that takes only whole fills.
 
 *Consequences:* a player needs no empty buckets in storage to take fluid out; outputs, terminal fills, production
 tank lines and filling stations share one fluid ledger and never promise the same fluid twice. Tests: JUnit

@@ -1675,8 +1675,8 @@ public final class WareworksLangGen {
         // ADR-095: the fluid filling station, where a player's own containers are filled from the fluid stock.
         tooltip(lang, "block.wareworks.fluid_filling_station",
                 "Fills your own _buckets_ and _bottles_ with _fluid_ from the warehouse, brought by a tank crane.",
-                "Whole containers only",
-                "A container that needs more than _4000 mB_ is refused.");
+                "Large tanks",
+                "A tank item that needs more than _4000 mB_ stays in and is filled over several trips.");
 
         tooltip(lang, "block.wareworks.warehouse_terminal",
                 "Orders _items_ from the connected _warehouse_. Works with _funnels_ and _Mechanical Arms_.",

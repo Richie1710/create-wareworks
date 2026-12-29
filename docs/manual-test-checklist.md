@@ -4499,8 +4499,7 @@ you get tired of waiting, and put it back before judging check 160.
      stream coloured like the fluid?** Is the animation too fast or too slow?
 582. **Bottles and other containers.** Put 16 glass bottles in with water chosen: **one trip of 4000 mB fills all
      sixteen.** Choose lava: **the bottles are refused (they stay in your hand or the funnel).** With a mod that adds a
-     portable tank or flask a Spout can fill, put one in: **is it filled with its own need, and is a container over
-     4000 mB refused?**
+     portable tank or flask a Spout can fill, put one in: **is it filled with its own need?**
 583. **The screen.** Open it with an empty hand and with an item in hand. **Is the fluid grid easy to read (amounts in
      buckets, in mB below one bucket), does the search find a fluid by part of its name, is the chosen fluid clearly
      framed, and does a right-click clear it?** At GUI scale 4 in a 1280x960 window: **does everything fit?** Is a
@@ -4514,3 +4513,9 @@ you get tired of waiting, and put it back before judging check 160.
      another fluid). **Does the crane take its load back to a bay, with the bay's level back where it was?**
 587. **The Ponder scene.** Hold W on the Fluid Filling Station. **Does the scene show the screen, the crane, the stream,
      the slots and the red reasons, and is every text readable in German and Spanish?**
+588. **Tank items over several trips.** With Create Stuff & Additions, choose water (or lava) and put one empty
+     jetpack, filling tank or other large tank item in (or a Diesel Generators canister of more than 4000 mB). **Does
+     it go in alone (a second one is refused), does the crane come several times with up to 4000 mB, does the item stay
+     in the left slot between trips with its contents growing (its own tooltip or bar), and does it land full in the
+     right slot after the last trip, with the bays down by exactly its capacity?** Take a half filled one out: **does
+     it keep what it got?** Try an item with a lava tank and a water tank: **is each fluid filled into its own tank?**

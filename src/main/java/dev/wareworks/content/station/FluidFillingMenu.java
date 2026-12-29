@@ -323,6 +323,13 @@ public class FluidFillingMenu extends MenuBase<FluidFillingStationBlockEntity> {
             super(handler, FluidFillingStationBlockEntity.INPUT, x, y);
         }
 
+        /** A click or a drag places at most one tank item, like an insert (the vanilla paths bypass the handler). */
+        @Override
+        public int getMaxStackSize(ItemStack stack) {
+            int max = super.getMaxStackSize(stack);
+            return getItemHandler() instanceof InputLimit limit ? Math.min(max, limit.inputLimit(stack)) : max;
+        }
+
         @Override
         public void setChanged() {
             super.setChanged();
@@ -355,8 +362,13 @@ public class FluidFillingMenu extends MenuBase<FluidFillingStationBlockEntity> {
         void touched();
     }
 
+    /** A handler whose input slot holds fewer of some items than their stack size (one tank item at a time). */
+    interface InputLimit {
+        int inputLimit(ItemStack stack);
+    }
+
     /** The client's stand-in for the station's slots, filled by the menu's slot sync. */
-    private static final class ClientSlots extends ItemStackHandler {
+    private static final class ClientSlots extends ItemStackHandler implements InputLimit {
         @Nullable
         private final FluidFillingStationBlockEntity station;
 
@@ -378,7 +390,12 @@ public class FluidFillingMenu extends MenuBase<FluidFillingStationBlockEntity> {
         @Override
         protected int getStackLimit(int slot, ItemStack stack) {
             return slot == FluidFillingStationBlockEntity.OUTPUT ? FluidFillingStationBlockEntity.OUTPUT_LIMIT
-                    : super.getStackLimit(slot, stack);
+                    : Math.min(super.getStackLimit(slot, stack), inputLimit(stack));
+        }
+
+        @Override
+        public int inputLimit(ItemStack stack) {
+            return station == null ? stack.getMaxStackSize() : station.inputLimit(stack);
         }
     }
 }

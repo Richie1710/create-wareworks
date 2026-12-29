@@ -8389,8 +8389,8 @@ trip to it is a `TANK_DELIVER` from a Fluid Bay, reached through `content.fluid.
 * **No tank.** The station holds no fluid. A crane's pour fills as many **whole** containers of the input slot as the
   poured amount covers, with Create's `GenericItemFilling`, in the one call, and moves them into the output slot; the
   rest stays in the crane. A break loses no fluid and drops both slots.
-* **Slots.** Slot 0: empty containers of one kind the selected fluid can fill (need at most 4000 mB); slot 1: the filled
-  ones, up to 64 even when they do not stack. Funnels and hoppers insert into slot 0 and extract from slot 1 on every
+* **Slots.** Slot 0: empty containers of one kind the selected fluid can fill (need at most 4000 mB, or a tank item,
+  below); slot 1: the filled ones, up to 64 even when they do not stack. Funnels and hoppers insert into slot 0 and extract from slot 1 on every
   face but the aisle; the aisle face has no item handler. `bufferedItems()` lists both slots for the censuses.
 * **Demand.** `pendingMb` is `core.port.FillingQueue`: the whole needs of as many queued containers as one 4000 mB
   tank and the output's room allow, cached and recomputed on every slot or selection change. Trips come in whole
@@ -8398,6 +8398,15 @@ trip to it is a `TANK_DELIVER` from a Fluid Bay, reached through `content.fluid.
   then the station waits with `NOT_IN_STOCK`. The demand id is renewed when the selection changes, and a crane that
   cannot fill the first queued container is refused (`acceptsDelivery` with the held amount) and pours its load back
   into a bay.
+* **Tank items** (ADR-095 D5 amendment). A container that needs more than one crane tank of the selected fluid and
+  takes any partial amount (a jetpack, a portable tank: an item fluid handler that is no bucket wrapper and takes
+  exactly 4000 mB when offered 4000) is filled over several trips. It owes up to one tank of its remaining room while
+  the output has room for it filled, and any amount serves it (portion 1). Each pour puts what the crane brings, up to
+  one tank, into that one item through its own handler, and the item stays in slot 0 with its new contents; a fill
+  counts only if the selected fluid grew by exactly the poured amount in the item's tanks. Once at most one tank of
+  room is left it is an ordinary whole container, and the last pour fills it and moves it into slot 1. Slot 0 holds one
+  tank item at a time (insert, menu click and drag alike). A need above one tank without partial fills stays refused.
+  A half filled item taken out keeps its contents; nothing new is saved.
 * **Screen.** A click on the block opens it: a searchable grid of every fluid in stock with its amount
   (`BucketFormat#bucketsOrMillibuckets`), the input and output slots and a red status line (no tank crane, not in
   stock, output full, unfillable, not in a warehouse). A click on a cell selects the fluid, a right-click clears it.
