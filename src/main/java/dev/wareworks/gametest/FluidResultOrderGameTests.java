@@ -972,6 +972,51 @@ public final class FluidResultOrderGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Review fix: a chain parent blocked by its fluid step still owes its bucket line. Two empty buckets and 500 mB of
+     * lava in stock, no tank crane: eight obsidian are a bucket chain (2 buckets, 500 mB from the bay, 1500 mB made).
+     * While the press order waits for its lava step, neither the two empties nor the bay's 500 mB are free for anyone
+     * else, and a second order of eight obsidian right away is not planned on the same buckets.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void blockedBucketParentHoldsItsBucketsAndFluid(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        aisle.production(ITEM_STATION);
+        pressPattern(helper, aisle.productionAt(ITEM_STATION));
+        aisle.insertAll(aisle.handlerAt(aisle.inventoryPos(SPARE_CHEST)), new ItemStack(Items.BUCKET, 2));
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    aisle.dock().setFluidTankItem(ItemStack.EMPTY);
+                    CraneTankPlanGameTests.fill(helper, bay(helper, aisle), Fluids.LAVA, 500);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(aisle.controller().countOf(EMPTY_BUCKET), 2L, "two empties indexed");
+                    helper.assertValueEqual(aisle.controller().availableFluid(LAVA), 500L, "500 mB of lava indexed");
+                    route(helper, aisle, FluidRoute.BUCKET, "no tank crane");
+                })
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    RequestResult first = controller.request(aisle.absoluteRackPos(OUTPUT), OBSIDIAN, 8);
+                    helper.assertTrue(first.isAccepted(), "eight obsidian: " + first);
+                    helper.assertValueEqual(first.producing(), 8, "all of them made");
+                    ProductionOrder<ItemKey, RackPosition> root = pressOrder(helper, aisle);
+                    helper.assertValueEqual(CraneTankPlanGameTests.fluidLine(helper, root).route(), FluidRoute.BUCKET,
+                            "a bucket line");
+                    helper.assertTrue(controller.productionOrders().stream().anyMatch(order -> order.makesFluid()
+                            && order.isOpen()), "the press waits for its lava step");
+                    helper.assertValueEqual(controller.availableStock(EMPTY_BUCKET), 0L,
+                            "the blocked press still owes both empty buckets");
+                    helper.assertValueEqual(controller.availableFluid(LAVA), 0L,
+                            "and the bay's 500 mB of lava");
+                    int orders = controller.productionOrders().size();
+                    RequestResult second = controller.request(aisle.absoluteRackPos(OUTPUT), OBSIDIAN, 8);
+                    helper.assertValueEqual(second.producing(), 0, "no second chain on the same buckets: " + second);
+                    helper.assertValueEqual(controller.productionOrders().size(), orders, "no order was added");
+                })
+                .thenSucceed();
+    }
+
     // --- helpers ------------------------------------------------------------------------------------------------------
 
     /** 250 mB of lava make one obsidian, the press of the chain tests. */

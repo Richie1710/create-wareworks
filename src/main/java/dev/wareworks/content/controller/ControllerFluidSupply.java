@@ -78,12 +78,13 @@ final class ControllerFluidSupply implements FluidSupply<ItemKey>, ProductionPla
 
     /**
      * By tank when a tank crane reaches the station and a bay holding the fluid, or — for a fluid a pattern of this aisle
-     * makes (issue #82) — a bay the made fluid can land in. A fluid no pattern makes keeps the rule of issue #70.
+     * makes (issue #82) and the bays do not hold at all — a bay the made fluid can land in ({@link FluidRoute#forNewLine}).
+     * A fluid no pattern makes keeps the rule of issue #70.
      */
     private boolean tankServes(RackPosition station, FluidKey fluid) {
-        if (controller.tankCraneServes(station, fluid))
-            return true;
-        return controller.producibleFluids().contains(fluid) && controller.tankCraneServesMade(station, fluid);
+        return FluidRoute.forNewLine(controller.tankCraneServes(station, fluid), controller.fluidStockOf(fluid) > 0L,
+                controller.producibleFluids().contains(fluid),
+                () -> controller.tankCraneServesMade(station, fluid)) == FluidRoute.TANK;
     }
 
     @Override

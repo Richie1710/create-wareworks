@@ -315,6 +315,29 @@ class ProductionPlannerFluidResultTest {
         assertEquals(1500L, made);
     }
 
+    /**
+     * A short fluid cell whose fluid has a pattern that its safety stop holds is refused as {@link PlanRefusal#PAUSED}
+     * about the fluid's bucket, as an item ingredient whose pattern is stopped is: the chain would remake the fluid in
+     * the machine that lost the last batch. Not {@link PlanRefusal#FLUID_MISSING}, which would hide that a pattern exists.
+     */
+    @Test
+    void shortCellOfAPausedFluidIsRefusedAsPaused() {
+        stockSugarAndCocoa();
+        pausedFluids.add(CHOCOLATE);
+        List<StationPattern<String, String>> aisle = List.of(StationPattern.of(PRESS, pressed(BAR)),
+                StationPattern.of(MIXER, CHOCOLATE_PATTERN));
+        ProductionPlanResult<String, String> result = ProductionPlanner.plan(
+                input(aisle).withFluidRouting(allTank()), BAR, 4);
+        assertTrue(result.refusedWith(PlanRefusal.PAUSED), () -> "refused with " + result.refusal());
+        assertEquals(Optional.of(CHOCOLATE_BUCKET), result.about());
+
+        // Whatever the bays hold is still used: a paused fluid only stops what would have to be made.
+        fluidStock.put(CHOCOLATE, 1000L);
+        ProductionPlan<String, String> plan = planned(ProductionPlanner.plan(
+                input(aisle).withFluidRouting(allTank()), BAR, 4));
+        assertEquals(1, plan.steps(), "the stock pays the press, nothing is made");
+    }
+
     @Test
     void noFluidPatternStaysFluidMissing() {
         stockSugarAndCocoa();

@@ -738,7 +738,9 @@ public final class ProductionPlanner {
 
         /**
          * Whether a pattern of this aisle makes {@code fluid} and no step further up makes it already (issue #82): only
-         * then may a fluid cell the bays cannot pay be made first.
+         * then may a fluid cell the bays cannot pay be made first. A paused pattern still counts here: the step's
+         * {@link #expand} then refuses with {@link PlanRefusal#PAUSED} about the fluid's bucket, as for an item
+         * ingredient whose pattern is stopped, rather than {@link PlanRefusal#FLUID_MISSING}.
          */
         private boolean makeable(String fluid) {
             Made<K> made = Made.fluid(fluid);

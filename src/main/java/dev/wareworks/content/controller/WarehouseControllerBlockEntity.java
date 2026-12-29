@@ -4778,6 +4778,21 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                     all.add(new RetrievalRequest<>(need.id(), need.key(), need.remaining(), need.remaining(),
                             layout.rackPos(need.station()), RequestKind.FILL));
             }
+            // A chain parent waits for its fluid step and asks for nothing yet (supplyNeeds), but its bucket lines owe
+            // their empties and their fluid all the same: the made fluid that lands early, the stock share and the empties
+            // the plan counted must not go to a terminal fill or a second chain meanwhile. The pour ledger holds the tank
+            // lines of such orders already; this holds the bucket lines.
+            for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+                if (order.state() != ProductionOrderState.WAITING_FOR_INGREDIENTS
+                        || membership.kindAt(order.station()).orElse(null) != LocationKind.PRODUCTION
+                        || !productionOrders.hasOpenChildren(order.id()))
+                    continue;
+                for (SupplyLine<ItemKey> line : order.lines()) {
+                    if (line.isFluid() && !line.isTank() && line.remaining() > 0)
+                        all.add(new RetrievalRequest<>(line.id(), line.key(), line.remaining(), line.remaining(),
+                                layout.rackPos(order.station()), RequestKind.FILL));
+                }
+            }
             fills = all;
         }
         if (fills.isEmpty())
@@ -5169,12 +5184,18 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         return !bays.isEmpty() && dispatch.tankCraneReaches(level, layout, station, bays);
     }
 
+    /** Millibuckets of {@code fluid} the bays of this warehouse hold, promised or not. */
+    long fluidStockOf(FluidKey fluid) {
+        return fluidStock.count(Objects.requireNonNull(fluid, "fluid"));
+    }
+
     /**
      * Server: whether a tank crane could pour {@code fluid} into production station {@code station} once a pattern has
      * made it (issue #82, ADR-096): a crane with a tank of this warehouse reaches the station and a bay the made fluid can
      * land in ({@link #tankReturnBays}: one that holds it, or an empty one that accepts it, with room). With no fluid in
      * stock {@link #tankCraneServes} is always false, so without this a line whose fluid is to be made would always go
-     * by bucket and need empties the tank does not.
+     * by bucket and need empties the tank does not. The route only asks this while the bays hold none of the fluid
+     * ({@link FluidRoute#forNewLine}): stock no tank crane reaches keeps the line a bucket line.
      */
     public boolean tankCraneServesMade(RackPosition station, FluidKey fluid) {
         Objects.requireNonNull(station, "station");
