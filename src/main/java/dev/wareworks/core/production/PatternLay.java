@@ -26,6 +26,12 @@ import java.util.Optional;
  * one of its own ingredients. A result that is only
  * <i>one of several</i> candidates of an input is dropped from that input's candidates instead, because the other
  * candidates still make a valid pattern.
+ * <p>
+ * <b>Fluid results</b> (issue #82, ADR-096): a recipe that makes exactly one fluid and no item is laid by
+ * {@link #layoutMakingFluid}; the same grid and fluid rules apply, and a fluid input whose every candidate is the result
+ * fluid is refused like an item that is its own ingredient. Which recipe outputs a pattern can say is the caller's
+ * question; it answers with {@link Refusal#MIXED_RESULT}, {@link Refusal#FLUID_RESULT_TOO_MUCH} or
+ * {@link Refusal#FLUID_RESULT}.
  */
 public final class PatternLay {
     /**
@@ -69,8 +75,15 @@ public final class PatternLay {
         TOO_MANY_FLUIDS,
         /** A fluid input needs more than {@value FluidCell#MAX_MB} mB per run (appended, issue #55). */
         FLUID_TOO_MUCH,
-        /** The recipe makes a fluid, which a pattern cannot say (appended, issue #55). */
-        FLUID_RESULT
+        /**
+         * The recipe makes a fluid a pattern cannot say (appended, issue #55). Since issue #82 a pattern may make a
+         * fluid, so this now means a fluid without a bucket, which no Fluid Intake can take back.
+         */
+        FLUID_RESULT,
+        /** The recipe makes an item and a fluid, or two fluids: a pattern makes one thing (appended, issue #82). */
+        MIXED_RESULT,
+        /** The recipe makes more than {@value FluidCell#MAX_MB} mB of its fluid per run (appended, issue #82). */
+        FLUID_RESULT_TOO_MUCH
     }
 
     /**
@@ -81,11 +94,18 @@ public final class PatternLay {
      * @param refusal why nothing can be laid
      * @param fluids  the fluid cells to lay, at most {@value FluidCell#MAX_PER_PATTERN} with distinct fluids; empty for
      *                a recipe without a fluid and if refused
+     * @param fluidResult the fluid the pattern makes (issue #82); empty for a recipe that makes an item and if refused
      */
     public record Layout<K>(List<List<K>> cells, List<Integer> counts, Optional<Refusal> refusal,
-                            List<FluidCell> fluids) {
+                            List<FluidCell> fluids, Optional<FluidCell> fluidResult) {
         public Layout {
             fluids = List.copyOf(fluids);
+            Objects.requireNonNull(fluidResult, "fluidResult");
+        }
+
+        /** A layout of a recipe that makes an item. */
+        public Layout(List<List<K>> cells, List<Integer> counts, Optional<Refusal> refusal, List<FluidCell> fluids) {
+            this(cells, counts, refusal, fluids, Optional.empty());
         }
 
         /** A layout without fluid cells. */
@@ -111,15 +131,31 @@ public final class PatternLay {
      * input with no candidate is no fluid this side can name and is refused like any input that is not an item.
      */
     public static <K> Layout<K> layout(List<Input<K>> inputs, List<FluidInput> fluids, K result) {
+        Objects.requireNonNull(result, "result");
+        return laid(inputs, fluids, Optional.of(result), Optional.empty());
+    }
+
+    /**
+     * Lays {@code inputs} and {@code fluids} out for a pattern that makes the fluid {@code result} (issue #82). A fluid
+     * input candidate that is the result fluid is dropped from that input; an input left with none is refused
+     * {@link Refusal#MAKES_ITS_INGREDIENT}.
+     */
+    public static <K> Layout<K> layoutMakingFluid(List<Input<K>> inputs, List<FluidInput> fluids, FluidCell result) {
+        Objects.requireNonNull(result, "result");
+        return laid(inputs, fluids, Optional.empty(), Optional.of(result));
+    }
+
+    private static <K> Layout<K> laid(List<Input<K>> inputs, List<FluidInput> fluids, Optional<K> result,
+            Optional<FluidCell> fluidResult) {
         Objects.requireNonNull(inputs, "inputs");
         Objects.requireNonNull(fluids, "fluids");
-        Objects.requireNonNull(result, "result");
         List<List<K>> cells = new ArrayList<>(ProductionPattern.GRID_SIZE);
         List<Integer> counts = new ArrayList<>(ProductionPattern.GRID_SIZE);
         for (Input<K> input : inputs) {
             if (input.candidates().isEmpty())
                 return Layout.refused(Refusal.NOT_ONLY_ITEMS);
-            List<K> candidates = input.candidates().stream().filter(candidate -> !candidate.equals(result)).toList();
+            List<K> candidates = input.candidates().stream()
+                    .filter(candidate -> result.filter(candidate::equals).isEmpty()).toList();
             if (candidates.isEmpty())
                 return Layout.refused(Refusal.MAKES_ITS_INGREDIENT);
             int left = input.count();
@@ -143,7 +179,11 @@ public final class PatternLay {
         for (FluidInput fluid : fluids) {
             if (fluid.candidates().isEmpty())
                 return Layout.refused(Refusal.NOT_ONLY_ITEMS);
-            wanted.merge(fluid.candidates().get(0), (long) fluid.millibuckets(), Long::sum);
+            List<String> candidates = fluid.candidates().stream()
+                    .filter(candidate -> fluidResult.filter(made -> made.fluid().equals(candidate)).isEmpty()).toList();
+            if (candidates.isEmpty())
+                return Layout.refused(Refusal.MAKES_ITS_INGREDIENT);
+            wanted.merge(candidates.get(0), (long) fluid.millibuckets(), Long::sum);
         }
         if (wanted.size() > FluidCell.MAX_PER_PATTERN)
             return Layout.refused(Refusal.TOO_MANY_FLUIDS);
@@ -157,6 +197,6 @@ public final class PatternLay {
             cells.add(List.of());
             counts.add(ProductionEntry.MIN_COUNT);
         }
-        return new Layout<>(List.copyOf(cells), List.copyOf(counts), Optional.empty(), laidFluids);
+        return new Layout<>(List.copyOf(cells), List.copyOf(counts), Optional.empty(), laidFluids, fluidResult);
     }
 }

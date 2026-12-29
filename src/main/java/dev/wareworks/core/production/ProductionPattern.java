@@ -6,11 +6,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
  * What one run of a player's machine turns into what ({@code docs/warehouse-system.md} §3.5, ADR-024): the ingredients
- * of one run and exactly one result.
+ * of one run and exactly one result, an item or a fluid (issue #82).
  * <p>
  * <b>Wareworks does not craft.</b> A pattern is not a recipe the mod executes: it only says which items have to be
  * <i>delivered</i> to a production station and which item is expected to come back into the warehouse through a normal
@@ -38,26 +39,37 @@ import java.util.Set;
  * different filters stay apart — and it never resolves a filter itself: the planners ask an
  * {@link IngredientChoices} which keys may pay for a choice, and {@link ChoiceAllocator} pays it in whole runs, the
  * largest stock first. An order is always created from the concrete keys that were chosen ({@link NodeLine}), never
- * from a choice, so nothing downstream of a plan ever sees a filter key. The result is always one exact item.
+ * from a choice, so nothing downstream of a plan ever sees a filter key. An item result is always one exact item.
  * <p>
  * <b>Fluid cells (issue #55, ADR-089).</b> A pattern may also name up to {@value FluidCell#MAX_PER_PATTERN}
  * {@link FluidCell}s: a fluid and the millibuckets one run takes. They are no ingredient entries (never part of the item
  * multiset, of {@link #choices()} or of {@link #ingredientItems()}); a pattern needs at least one item ingredient
  * <i>or</i> one fluid cell. A pattern without fluid cells is exactly what it was before.
  * <p>
+ * <b>Fluid results (issue #82, ADR-096).</b> Instead of an item a pattern may make one fluid: {@link #fluidResult()},
+ * a {@link FluidCell} naming the fluid and the millibuckets one run yields (1..{@value FluidCell#MAX_MB}). Exactly one
+ * of {@link #result()} and {@link #fluidResult()} is present. For a fluid pattern the item component is {@code null}
+ * and its accessor {@link #result()} throws, so a reader that forgot the fluid case fails loudly instead of mixing an
+ * item count with millibuckets; what a pattern makes is asked through {@link #made()}, {@link #itemResult()} and
+ * {@link #resultPerRun()}. A fluid result must not be the fluid of one of its own fluid cells, for the same reason the
+ * item result must not be an ingredient.
+ * <p>
  * Immutable and pure: no Minecraft types, so the whole producible computation is unit tested without a game.
  *
  * @param ingredients what one run consumes, 1..{@value #MAX_INGREDIENTS} entries with distinct keys (none only when the
  *                    pattern has a fluid cell)
- * @param result      what one run is expected to yield
+ * @param result      the item one run is expected to yield; {@code null} for a pattern that makes a fluid, whose
+ *                    accessor {@link #result()} then throws
  * @param choices     the ingredient keys that are choices (filters) rather than exact items; every one of them is an
  *                    ingredient key. Empty for a pattern of exact items, which is every pattern before ADR-082
  * @param fluids      the fluid cells (issue #55), at most {@value FluidCell#MAX_PER_PATTERN} with distinct fluids; empty
  *                    for every pattern before ADR-089
+ * @param fluidResult the fluid one run is expected to yield (issue #82); empty for an item pattern, which is every
+ *                    pattern before ADR-096
  * @param <K>         item key type
  */
 public record ProductionPattern<K>(List<ProductionEntry<K>> ingredients, ProductionEntry<K> result, Set<K> choices,
-                                   List<FluidCell> fluids) {
+                                   List<FluidCell> fluids, Optional<FluidCell> fluidResult) {
     /** Edge length of the authoring grid: a pattern reads like a vanilla crafting recipe. */
     public static final int GRID_WIDTH = 3;
     /** Cells of the authoring grid, {@value #GRID_WIDTH} x {@value #GRID_WIDTH}. */
@@ -70,7 +82,9 @@ public record ProductionPattern<K>(List<ProductionEntry<K>> ingredients, Product
 
     public ProductionPattern {
         ingredients = List.copyOf(Objects.requireNonNull(ingredients, "ingredients"));
-        Objects.requireNonNull(result, "result");
+        Objects.requireNonNull(fluidResult, "fluidResult");
+        if ((result == null) == fluidResult.isEmpty())
+            throw new IllegalArgumentException("a pattern makes exactly one item or one fluid");
         fluids = List.copyOf(Objects.requireNonNull(fluids, "fluids"));
         if (fluids.size() > FluidCell.MAX_PER_PATTERN)
             throw new IllegalArgumentException("a pattern holds at most " + FluidCell.MAX_PER_PATTERN
@@ -86,14 +100,48 @@ public record ProductionPattern<K>(List<ProductionEntry<K>> ingredients, Product
                 throw new IllegalArgumentException("an ingredient may appear only once: " + ingredient.key());
             seen.add(ingredient.key());
         }
-        if (seen.contains(result.key()))
+        if (result != null && seen.contains(result.key()))
             throw new IllegalArgumentException("a pattern must not produce one of its own ingredients: "
                     + result.key());
+        if (fluidResult.isPresent()) {
+            String made = fluidResult.get().fluid();
+            for (FluidCell fluid : fluids) {
+                if (fluid.fluid().equals(made))
+                    throw new IllegalArgumentException("a pattern must not produce one of its own fluids: " + made);
+            }
+        }
         choices = Set.copyOf(Objects.requireNonNull(choices, "choices"));
         for (K choice : choices) {
             if (!seen.contains(choice))
                 throw new IllegalArgumentException("a choice must be one of the ingredients: " + choice);
         }
+    }
+
+    /** A pattern that makes an item, as every pattern did before ADR-096. */
+    public ProductionPattern(List<ProductionEntry<K>> ingredients, ProductionEntry<K> result, Set<K> choices,
+            List<FluidCell> fluids) {
+        this(ingredients, result, choices, fluids, Optional.empty());
+    }
+
+    /**
+     * A pattern that makes the fluid {@code result} (issue #82): {@code result.millibuckets()} per run.
+     *
+     * @throws IllegalArgumentException if nothing is consumed, or the result is the fluid of one of {@code fluids}
+     */
+    public static <K> ProductionPattern<K> makingFluid(List<ProductionEntry<K>> ingredients, Set<K> choices,
+            List<FluidCell> fluids, FluidCell result) {
+        return new ProductionPattern<>(ingredients, null, choices, fluids,
+                Optional.of(Objects.requireNonNull(result, "result")));
+    }
+
+    /**
+     * {@link #fromGrid(List, ProductionEntry, Set, List)} for a pattern that makes the fluid {@code result} (issue
+     * #82): the same merge of equal cells and the same choice rule.
+     */
+    public static <K> ProductionPattern<K> fromGridMakingFluid(List<ProductionEntry<K>> cells, Set<K> choices,
+            List<FluidCell> fluids, FluidCell result) {
+        Objects.requireNonNull(result, "result");
+        return merged(cells, choices, fluids, (ingredients, used) -> makingFluid(ingredients, used, fluids, result));
     }
 
     /** A pattern without fluid cells, as every pattern was before ADR-089. */
@@ -142,6 +190,14 @@ public record ProductionPattern<K>(List<ProductionEntry<K>> ingredients, Product
      */
     public static <K> ProductionPattern<K> fromGrid(List<ProductionEntry<K>> cells, ProductionEntry<K> result,
             Set<K> choices, List<FluidCell> fluids) {
+        return merged(cells, choices, fluids,
+                (ingredients, used) -> new ProductionPattern<>(ingredients, result, used, fluids));
+    }
+
+    /** The grid merge both result kinds share: equal cells become one ingredient, unused choices are dropped. */
+    private static <K> ProductionPattern<K> merged(List<ProductionEntry<K>> cells, Set<K> choices,
+            List<FluidCell> fluids,
+            java.util.function.BiFunction<List<ProductionEntry<K>>, Set<K>, ProductionPattern<K>> build) {
         Objects.requireNonNull(cells, "cells");
         Objects.requireNonNull(choices, "choices");
         Objects.requireNonNull(fluids, "fluids");
@@ -158,7 +214,7 @@ public record ProductionPattern<K>(List<ProductionEntry<K>> ingredients, Product
             if (merged.containsKey(choice))
                 used.add(choice);
         }
-        return new ProductionPattern<>(List.copyOf(merged.values()), result, used, fluids);
+        return build.apply(List.copyOf(merged.values()), used);
     }
 
     /** A pattern of one ingredient, e.g. one log to four planks. */
@@ -167,9 +223,54 @@ public record ProductionPattern<K>(List<ProductionEntry<K>> ingredients, Product
                 new ProductionEntry<>(result, resultCount));
     }
 
-    /** Whether one run of this pattern yields {@code key}. */
+    /**
+     * The item one run yields.
+     *
+     * @throws IllegalStateException for a pattern that makes a fluid: use {@link #made()} or {@link #itemResult()}
+     */
+    @Override
+    public ProductionEntry<K> result() {
+        if (result == null)
+            throw new IllegalStateException("makes a fluid: use made()");
+        return result;
+    }
+
+    /** Whether this pattern makes a fluid rather than an item (issue #82). */
+    public boolean makesFluid() {
+        return fluidResult.isPresent();
+    }
+
+    /** The item result, empty for a pattern that makes a fluid. */
+    public Optional<ProductionEntry<K>> itemResult() {
+        return Optional.ofNullable(result);
+    }
+
+    /** What one run makes: the result item, or the result fluid. */
+    public Made<K> made() {
+        return result != null ? Made.item(result.key()) : Made.fluid(fluidResult.get().fluid());
+    }
+
+    /** Whether one run of this pattern makes {@code target}. */
+    public boolean makes(Made<K> target) {
+        return made().equals(target);
+    }
+
+    /** Whether one run of this pattern yields the item {@code key}; never true for a pattern that makes a fluid. */
     public boolean produces(K key) {
-        return result.key().equals(key);
+        return result != null && result.key().equals(key);
+    }
+
+    /** Whether one run of this pattern yields the fluid {@code fluid}; never true for an item pattern. */
+    public boolean producesFluid(String fluid) {
+        return fluidResult.isPresent() && fluidResult.get().fluid().equals(fluid);
+    }
+
+    /**
+     * What one run yields in the result's own unit: items for an item result, millibuckets for a fluid result. The
+     * run arithmetic below ({@link #runsFor}, {@link #runsWithin}, {@link #resultFor}) counts in this unit.
+     */
+    public int resultPerRun() {
+        return result != null ? result.count() : fluidResult.get().millibuckets();
     }
 
     /**
@@ -233,18 +334,20 @@ public record ProductionPattern<K>(List<ProductionEntry<K>> ingredients, Product
     }
 
     /**
-     * How many runs are needed for at least {@code amount} result items (at least 1). Saturates instead of
+     * How many runs are needed for at least {@code amount} of the result (at least 1), in items or millibuckets
+     * ({@link #resultPerRun()}). Saturates instead of
      * overflowing, so an absurd amount asks for as many runs as fit into an {@code int}.
      */
     public int runsFor(long amount) {
         if (amount <= 0L)
             return 1;
-        long runs = (amount + result.count() - 1) / result.count();
+        int perRun = resultPerRun();
+        long runs = (amount + perRun - 1) / perRun;
         return (int) Math.min(Integer.MAX_VALUE, Math.max(1L, runs));
     }
 
     /**
-     * How many whole runs of this pattern fit into {@code room} result items — what a maximum leaves space for
+     * How many whole runs of this pattern fit into {@code room} of the result (items or millibuckets) — what a maximum leaves space for
      * ({@code StockRule#headroom}), rounded <b>down</b>, because a pattern cannot be cut in half.
      * <p>
      * It is the shared form of one rule used in two places: an automatic restock order never overshoots its rule's own
@@ -257,17 +360,19 @@ public record ProductionPattern<K>(List<ProductionEntry<K>> ingredients, Product
     public int runsWithin(long room) {
         if (room <= 0L)
             return 0;
-        return (int) Math.min(Integer.MAX_VALUE, room / result.count());
+        return (int) Math.min(Integer.MAX_VALUE, room / resultPerRun());
     }
 
     /**
-     * What {@code runs} runs are expected to yield, saturating at {@link Integer#MAX_VALUE}.
+     * What {@code runs} runs are expected to yield, in items or millibuckets, saturating at {@link Integer#MAX_VALUE}.
      * <p>
      * There is deliberately no counterpart that returns the ingredient <b>totals</b> as {@link ProductionEntry}s: an
      * entry's count is bounded by one pattern's worth, while a total over many runs is not. Totals are computed where
      * they are used, as the {@code required} amount of a {@link SupplyLine} ({@link ProductionOrder#start}).
      */
     public int resultFor(int runs) {
-        return result.totalFor(runs);
+        if (runs < 1)
+            throw new IllegalArgumentException("runs must be at least 1: " + runs);
+        return (int) Math.min(Integer.MAX_VALUE, (long) resultPerRun() * runs);
     }
 }

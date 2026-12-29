@@ -160,7 +160,8 @@ final class ProductionRecipeTransferHandler implements IUniversalRecipeTransferH
                 case MAKES_ITS_INGREDIENT -> makesIngredient;
                 case TOO_MANY_FLUIDS -> tooManyFluids;
                 case FLUID_TOO_MUCH -> fluidTooMuch;
-                case FLUID_RESULT -> fluidResult;
+                // layout() never answers the fluid result refusals; the fluid recipe branch comes with issue #82's JEI step.
+                case FLUID_RESULT, MIXED_RESULT, FLUID_RESULT_TOO_MUCH -> fluidResult;
             };
         if (!doTransfer)
             return null;
