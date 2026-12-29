@@ -4481,7 +4481,7 @@ you get tired of waiting, and put it back before judging check 160.
      number, clear of the bucket and of the number (look at the block so Create shows the number), and gone when the
      filter is cleared?** Switch the game to German and Spanish: **does the name follow the language?**
 
-## CI. Fluid Filling Station (follow-up to [issue #77](https://github.com/Richie1710/create-wareworks/issues/77))
+## CI. Fluid Filling Station ([issue #85](https://github.com/Richie1710/create-wareworks/issues/85))
 
 > A rack-wall station fills the player's own containers from the fluid stock, served by cranes with a Crane Fluid Tank
 > (ADR-095, `docs/warehouse-system.md` §3.13.3, `docs/stacker-crane.md` §6.4). `FillingQueueTest`, `BucketFormatTest`,

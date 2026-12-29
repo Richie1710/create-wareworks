@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Fluid Filling Station: fill your own buckets and bottles from the warehouse's fluid stock (follow-up to
-  [issue #77](https://github.com/Richie1710/create-wareworks/issues/77)).** A new station for the rack wall, served by
+- **Fluid Filling Station: fill your own buckets and bottles from the warehouse's fluid stock
+  ([issue #85](https://github.com/Richie1710/create-wareworks/issues/85)).** A new station for the rack wall, served by
   cranes with a Crane Fluid Tank. Right-click it to open its screen: search the fluids in stock, click one to choose
   it (right-click to clear it), and put empty containers into the left slot. A tank crane brings exactly what the
   waiting containers need, up to 4000 mB a trip, and the station fills them one after the other under its nozzle: you

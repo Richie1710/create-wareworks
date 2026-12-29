@@ -79,8 +79,9 @@ import net.neoforged.neoforge.items.ItemStackHandler;
  * census counts them.
  * <p>
  * <b>Persistence.</b> Full saves carry the slots, the selection and the demand id; a schematic carries only the
- * selection ({@link #writeSafe}), and a print onto a standing station leaves its slots and demand alone. The last fill
- * ({@link FillRecord}) travels only in the client packet, for the stream the renderer draws.
+ * selection ({@link #writeSafe}), and a print onto a standing station leaves its slots alone and changes only the
+ * selection (a different fluid renews the demand id). The last fill ({@link FillRecord}) travels only in the client
+ * packet, for the stream the renderer draws.
  */
 public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity implements FluidDemandStation {
     /** The input slot: empty containers. */

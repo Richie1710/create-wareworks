@@ -8380,7 +8380,7 @@ Fluid Tank serve them. Neither has an item capability. Every face but the aisle 
 * **Unchanged.** Cranes without a tank never see these stations; a pipe on a bay's back is still exempt from keeper
   maxima; the bucket route, station pours and terminal fills work as before.
 
-#### 3.13.3 Fluid Filling Station: the player's own containers (follow-up to [issue #77](https://github.com/Richie1710/create-wareworks/issues/77), M44, ADR-095)
+#### 3.13.3 Fluid Filling Station: the player's own containers ([issue #85](https://github.com/Richie1710/create-wareworks/issues/85), M44, ADR-095)
 
 A third fluid station in the rack wall (`content.station.FluidFillingStationBlockEntity`, block `fluid_filling_station`),
 facing the aisle. It answers `LocationKind.FLUID_OUTPUT`, so to the planners and the crane it is a Fluid Output: a

@@ -10107,7 +10107,7 @@ the label checks the exact distance before it looks anything up.
   chocolate; the renderer's draw record (`FluidOutputBlockEntity#recordDrawnLabel`, only while the harness asks) must
   hold "Chocolate", then "Schokolade", on exactly the player faces, with shots `fluidio-output-label` and `-de`.
 
-### ADR-095 — A Fluid Filling Station fills the player's own containers from the fluid stock (follow-up to [issue #77](https://github.com/Richie1710/create-wareworks/issues/77), extends ADR-094)
+### ADR-095 — A Fluid Filling Station fills the player's own containers from the fluid stock ([issue #85](https://github.com/Richie1710/create-wareworks/issues/85), extends ADR-094)
 
 *Context:* issue #77 left one question open: should the terminal hand out fluid in the player's own containers, or
 should there be a fluid terminal? Until now fluid left the warehouse as a filled bucket from the terminal (ADR-073,
@@ -10152,7 +10152,7 @@ tank"); a station with **no tank at all**, served like a Fluid Output, that fill
   cannot fill the first queued container, so a crane whose containers were taken out on its way pours its load back
   into a bay. A new selection renews the demand id (`renewDemand`), so a crane carrying the old fluid reroutes too.
 * **D5 Two slots.** Slot 0 takes empty containers of one kind that the selected fluid can fill (with no fluid
-  selected, any container with room), slot 1 holds the filled ones, up to 64 even when they do not stack, and hands
+  selected, any container with room that needs at most 4000 mB of water), slot 1 holds the filled ones, up to 64 even when they do not stack, and hands
   them out one stack size at a time. Automation inserts into slot 0 and extracts from slot 1 on every face but the
   aisle and for a `null` query; the aisle face has no item handler. `bufferedItems()` lists both slots, so both
   censuses and the ComputerCraft `inventory` peripheral see them.
@@ -10179,7 +10179,7 @@ tank"); a station with **no tank at all**, served like a Fluid Output, that fill
 * **D11 Robustness.** No new phase in `runRobustnessTest`: the station shares `FluidOutputDemand`, `CraneFluidPort`
   and `liveFluidDemands` with the output, whose phase covers a delivery across a chunk round trip and a save, quit and
   rejoin; the run is required for this change. A save in the middle of a trip to the station is the GameTest
-  `deliverSurvivesSaveMidTrip`.
+  `FluidFillingStationGameTests#deliverSurvivesSaveMidTrip`.
 
 *Not in this version:* the terminal as a filling target, a filter slot (the selected fluid is the filter), a
 container of more than 4000 mB.
@@ -10337,7 +10337,8 @@ tank lines and filling stations share one fluid ledger and never promise the sam
   amount in flight and a goggle summary in the station packets; network version 36.
 * The **Fluid Filling Station** (ADR-095) saves its two slots under `Slots` (`Input`, `Output`), the selected fluid
   under `Selected` and `DemandId`, all in full saves; a schematic carries only `Selected`, and a print on a standing
-  station leaves its slots and demand alone. It holds no fluid, so there is no fluid key. The client packet carries
+  station leaves its slots alone and changes only the selection; a different fluid renews the demand id as a click
+  in the screen does. It holds no fluid, so there is no fluid key. The client packet carries
   the selection, the last fill (`LastFill`, for the stream), one container of the input (`ShownInput`) and the goggle
   summary (`FillSummary`); network version 37.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
