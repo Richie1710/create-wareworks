@@ -31,6 +31,7 @@ import dev.wareworks.core.job.RequestKind;
 import dev.wareworks.core.job.RetrievalRequest;
 import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.Made;
+import dev.wareworks.core.production.PlanRefusal;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.stock.StockAccess;
 import dev.wareworks.core.terminal.ContainerPlan;
@@ -715,6 +716,39 @@ public final class TerminalFluidRequestGameTests {
                     helper.assertValueEqual(player.servedMb(), 2L * BUCKET_MB, "a player gets both");
                     helper.assertValueEqual(player.makeFluidMb(), (long) BUCKET_MB, "one of them made");
                     retire(helper, aisle, bayAt(helper, aisle), FluidCensus.of(LAVA, (long) BUCKET_MB));
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * No lava in the bays and no magma left: the lava could be made, but its chain cannot be planned. The click is
+     * refused with the planner's own reason, magma missing, instead of a bare "not in stock".
+     * <p>
+     * <b>Teeth:</b> drop the fluid chain's refusal from {@code measureMadeFluid}. The click is then refused
+     * {@code NOT_IN_STOCK} with no reason and no item.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void madeFluidRefusalNamesTheMissingIngredient(GameTestHelper helper) {
+        AisleFixture aisle = makerWarehouse(helper, 0, 4, 0, false, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> makerReady(helper, aisle))
+                .thenExecute(() -> {
+                    IItemHandler chest = aisle.handlerAt(aisle.inventoryPos(MAGMA_CHEST));
+                    int taken = 0;
+                    for (int slot = 0; slot < chest.getSlots(); slot++)
+                        taken += chest.extractItem(slot, Integer.MAX_VALUE, false).getCount();
+                    helper.assertValueEqual(taken, MAGMA_IN_STOCK, "all magma taken out");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().availableStock(MAGMA), 0L,
+                        "the warehouse saw the magma go"))
+                .thenExecute(() -> {
+                    RequestResult result = resolved(helper, aisle, BUCKET_MB, FluidAcknowledgement.NONE);
+                    helper.assertValueEqual(result.rejection(), Optional.of(RequestRejection.NOT_IN_STOCK),
+                            "nothing can be served");
+                    helper.assertValueEqual(result.refusal(), Optional.of(PlanRefusal.MISSING_INGREDIENT),
+                            "the chain's own reason");
+                    helper.assertValueEqual(result.about(), Optional.of(MAGMA), "about the magma");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing was started");
                 })
                 .thenSucceed();
     }

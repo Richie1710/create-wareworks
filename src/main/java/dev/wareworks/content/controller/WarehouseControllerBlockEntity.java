@@ -192,6 +192,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -5709,12 +5710,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
-     * A fluid request measured: the question it raises, the chain that would make its containers, if any, and whether a
-     * fluid make (issue #82) failed for want of containers rather than of fluid.
+     * A fluid request measured: the question it raises, the chain that would make its containers, if any, whether a
+     * fluid make (issue #82) failed for want of containers rather than of fluid, and the fluid chain's own refusal when
+     * it made less than was wanted (or nothing) and the item it names.
      */
     private record FillMeasure(FluidQuestion<ItemKey, FluidKey> question,
                                @Nullable ProductionPlan<ItemKey, RackPosition> makePlan,
-                               boolean madeFluidLacksContainers) {
+                               boolean madeFluidLacksContainers, Optional<PlanRefusal> madeRefusal,
+                               Optional<ItemKey> madeAbout) {
     }
 
     /**
@@ -5724,13 +5727,17 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * @param lacksContainers whether containers (stocked and made) bound it to less than the bays lack, rather than the
      *                        fluid chain or a rest no container is small enough for
      * @param fluidBound      whether the fluid chain promised less than the containers would hold
+     * @param refusal         why the fluid chain promised less (or nothing): the planner's refusal, or the limit that
+     *                        shortened it; empty when it was not the fluid chain that bound
+     * @param about           the item {@code refusal} names; present exactly when it is
      */
     private record MadeFluid(Optional<FluidQuestion.FluidMake<ItemKey>> make, boolean lacksContainers,
-                             boolean fluidBound) {
-        static final MadeFluid NONE = new MadeFluid(Optional.empty(), false, false);
+                             boolean fluidBound, Optional<PlanRefusal> refusal, Optional<ItemKey> about) {
+        static final MadeFluid NONE = new MadeFluid(Optional.empty(), false, false, Optional.empty(),
+                Optional.empty());
 
         static MadeFluid noContainer() {
-            return new MadeFluid(Optional.empty(), true, false);
+            return new MadeFluid(Optional.empty(), true, false, Optional.empty(), Optional.empty());
         }
     }
 
@@ -5822,7 +5829,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         FluidQuestion<ItemKey, FluidKey> question = new FluidQuestion<>(fluid, plan.askedMb(), served,
                 plan.portions(), make, trips, perTrip, shortfall, fluidAvailable, plan.containersInStock(),
                 smallestStep, stationSlots, fluidFromReserve, fluidReserved, reserves, makeFluid);
-        return new FillMeasure(question, makePlan, made.lacksContainers() && makeFluid.isEmpty());
+        return new FillMeasure(question, makePlan, made.lacksContainers() && makeFluid.isEmpty(), made.refusal(),
+                made.about());
     }
 
     /**
@@ -5873,10 +5881,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         ItemKey container = madeRow.map(ContainerPlan.Row::container).orElse(null);
         boolean lacksContainers = false;
         boolean fluidBound = false;
+        // Why the fluid chain promised less than it was asked for, kept so the player is told (sugar missing, no room
+        // in the bays) instead of a bare "not in stock" or an unexplained shortfall.
+        Optional<PlanRefusal> refusal = Optional.empty();
+        Optional<ItemKey> about = Optional.empty();
         for (int attempt = 0; attempt < 2; attempt++) {
             long madeMb = fromEmpties.servedMb() + (long) k * capacity;
             if (madeMb < 1L)
-                return new MadeFluid(Optional.empty(), lacksContainers, fluidBound);
+                return new MadeFluid(Optional.empty(), lacksContainers, fluidBound, refusal, about);
             SequentialPlans<ItemKey, RackPosition> chains = SequentialPlans.over(snapshot);
             long containersPromised = Long.MAX_VALUE;
             ItemKey chainContainer = container != null ? container
@@ -5884,8 +5896,17 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (c0 + k > 0 && chainContainer != null)
                 containersPromised = chains.plan(chainContainer, c0 + k).plan().map(ProductionPlan::rootPromise)
                         .orElse(0L);
-            long fluidPromised = chains.planFluid(fluidId, madeMb).plan().map(ProductionPlan::rootPromise)
-                    .orElse(0L);
+            ProductionPlanResult<ItemKey, RackPosition> fluidChain = chains.planFluid(fluidId, madeMb);
+            long fluidPromised = fluidChain.plan().map(ProductionPlan::rootPromise).orElse(0L);
+            if (fluidPromised < madeMb && refusal.isEmpty()) {
+                Optional<PlanRefusal> why = fluidChain.refusal().or(fluidChain::limit);
+                Optional<ItemKey> named = (fluidChain.refusal().isPresent() ? fluidChain.about()
+                        : fluidChain.limitAbout()).or(() -> bucketKeyOf(fluid));
+                if (why.isPresent() && named.isPresent()) {
+                    refusal = why;
+                    about = named;
+                }
+            }
             boolean containersFit = containersPromised >= c0 + k;
             if (containersFit && fluidPromised >= madeMb) {
                 List<ContainerPlan.Portion<ItemKey>> portions = new ArrayList<>(fromEmpties.portions());
@@ -5898,7 +5919,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 boolean containerShort = !fluidBound && unheld >= 1L
                         && (rows.stream().anyMatch(row -> row.capacityMb() <= unheld)
                         || makeableContainer(fluid, producible, unheld).isPresent());
-                return new MadeFluid(Optional.of(FluidQuestion.FluidMake.of(portions, k)), containerShort, fluidBound);
+                return new MadeFluid(Optional.of(FluidQuestion.FluidMake.of(portions, k)), containerShort, fluidBound,
+                        fluidBound ? refusal : Optional.empty(), fluidBound ? about : Optional.empty());
             }
             if (attempt == 1)
                 break;
@@ -5914,7 +5936,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 k = (int) Math.max(0L, Math.min(k, (fluidPromised - fromEmpties.servedMb()) / capacity));
             }
         }
-        return new MadeFluid(Optional.empty(), lacksContainers, fluidBound);
+        return new MadeFluid(Optional.empty(), lacksContainers, fluidBound, fluidBound ? refusal : Optional.empty(),
+                fluidBound ? about : Optional.empty());
+    }
+
+    /** The bucket that names {@code fluid} in a refusal, or empty for a fluid without one. */
+    private static Optional<ItemKey> bucketKeyOf(FluidKey fluid) {
+        Item bucket = fluid.getFluid().getBucket();
+        return bucket == Items.AIR ? Optional.empty() : Optional.of(ItemKey.of(bucket));
     }
 
     /** {@code rows} less what {@code portions} take of each container: what is left for a second plan. */
@@ -5998,6 +6027,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             // The fluid could be made, but nothing could hold it: no empty container, and none a pattern makes.
             if (measured.madeFluidLacksContainers())
                 return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NO_EMPTY_CONTAINERS));
+            // Nothing could be made: the fluid chain's own refusal names what is in the way (issue #82).
+            if (question.fluidAvailableMb() <= 0L && measured.madeRefusal().isPresent())
+                return TerminalFluidOutcome.of(RequestResult.rejected(madeFluidRejection(measured.madeRefusal().get()),
+                        measured.madeRefusal().get(), measured.madeAbout().orElseThrow()));
             if (question.fluidAvailableMb() <= 0L)
                 return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NOT_IN_STOCK));
             if (question.shortfall() == ContainerPlan.Shortfall.NO_CONTAINERS)
@@ -6082,8 +6115,21 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (grants.first == null || grants.granted() < 1)
             return TerminalFluidOutcome.of(grants.refused != null ? grants.refused
                     : RequestResult.rejected(RequestRejection.NOT_IN_STOCK));
+        // Less was made than asked for because of the fluid chain: the accepted result says why, as an item click does.
         return TerminalFluidOutcome.of(RequestResult.accepted(requests.get(grants.first.id()).orElse(grants.first),
-                grants.granted(), grants.merged));
+                grants.granted(), grants.merged, 0, measured.madeRefusal(), measured.madeAbout()));
+    }
+
+    /**
+     * The coarse rejection behind a fluid chain's refusal (issue #82): a safety stop and a full order queue are told apart
+     * from a plain "not in stock", as for an item ({@link #nothingAvailableReason}).
+     */
+    private static RequestRejection madeFluidRejection(PlanRefusal refusal) {
+        return switch (refusal) {
+            case PAUSED -> RequestRejection.PRODUCTION_PAUSED;
+            case ORDERS_BUSY -> RequestRejection.PRODUCTION_BUSY;
+            default -> RequestRejection.NOT_IN_STOCK;
+        };
     }
 
     /** One portion's fill request in a consent: what it was granted, and its container's capacity. */
