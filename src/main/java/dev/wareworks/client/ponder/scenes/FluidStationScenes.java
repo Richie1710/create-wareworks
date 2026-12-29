@@ -401,8 +401,9 @@ public final class FluidStationScenes {
      * what they need, the stream into each container, and the filled ones waiting in the output slot.
      * <p>
      * The station has no tank and a {@code PonderLevel} runs no pour, so the container on the grate and the stream are
-     * client poses ({@code FluidFillingStationBlockEntity#showClientFill}) timed against the level's game time, which
-     * stands still while the Ponder screen pauses a single-player game.
+     * client poses ({@code FluidFillingStationBlockEntity#showClientFill}) timed against the level's game time. That clock
+     * stands still only while the Ponder screen pauses a single-player game; in multiplayer each pose plays on for its
+     * idle, so the grate is cleared once every container is filled.
      */
     public static void filling(SceneBuilder builder, SceneBuildingUtil util) {
         CreateSceneBuilder scene = new CreateSceneBuilder(builder);
@@ -502,6 +503,9 @@ public final class FluidStationScenes {
             showPour(scene, station, bucket, cycle + FILLED_SHOWN_TICK, waterBucket, water);
             scene.idle(FILLED_IDLE);
         }
+        // Every container is filled: clear the grate, or in multiplayer (where the game clock keeps running under the
+        // Ponder screen) the record would run out and an empty bucket would stand there again.
+        showFill(scene, station, ItemStack.EMPTY, FillRecord.NONE);
         scene.idle(Math.max(0, TEXT_IDLE - FILL_CONTAINERS * (STREAM_IDLE + FILLED_IDLE)));
         crane.moveTo(CranePose.at(STATION_POSITION, 0, Side.LEFT), CranePhase.RETRACT_TARGET);
         crane.moveTo(StackerCraneBlockEntity.HOME_POSE, CranePhase.IDLE);
