@@ -46,9 +46,10 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * The fluid filling station's screen (ADR-095, the owner's mockup).
  * <p>
  * <b>Left</b>: a search field and the grid of every fluid in the warehouse's stock that a crane can carry, each cell
- * the fluid's still texture with what the bays hold ({@link BucketFormat#compact}). A left click selects the fluid for
- * the station, a right click on the selected cell clears the selection; the selected cell is framed gold. A cell none
- * of whose fluid the station may take now (other orders have promised it all) is drawn dim, with a red tooltip line.
+ * the fluid's still texture with what the bays hold ({@link BucketFormat#cellLabel}: millibuckets below one bucket,
+ * buckets from one on). A left click selects the fluid for the station, a right click on the selected cell clears the
+ * selection; the selected cell is framed gold. A cell none of whose fluid the station may take now (other orders have
+ * promised it all) is drawn dim, with a red tooltip line.
  * Nothing here moves fluid or items: a click only asks the server ({@link FluidFillingSelectPayload}).
  * <p>
  * <b>Right</b>: the selected fluid, the input slot for empty containers, the nozzle with the next container under it
@@ -288,7 +289,7 @@ public class FluidFillingScreen extends AbstractSimiContainerScreen<FluidFilling
                 AllGuiTextures.STOCK_KEEPER_REQUEST_SLOT.render(graphics, cell.x(), cell.y());
                 Row fluid = rows.get(index);
                 renderFluid(graphics, fluid.fluid(), cell.x() + ITEM_INSET, cell.y() + ITEM_INSET, 16, 16);
-                renderCount(graphics, BucketFormat.compact(fluid.storedMb()), cell.x(), cell.y(),
+                renderCount(graphics, BucketFormat.cellLabel(fluid.storedMb()), cell.x(), cell.y(),
                         fluid.availableMb() > 0 ? COLOR_TEXT : COLOR_DIM);
                 if (fluid.availableMb() <= 0)
                     overlay(graphics, cell, COLOR_CELL_DIM);

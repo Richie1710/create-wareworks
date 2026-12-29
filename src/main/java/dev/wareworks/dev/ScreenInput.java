@@ -1080,10 +1080,6 @@ final class ScreenInput {
     }
 
     /**
-     * The centre of the List Desk's amount field, checked with the screen's own hit test. The field is drawn only while
-     * an entry is selected, and a click on a hidden field does nothing, so a hidden one fails here.
-     */
-    /**
      * The centre of fluid cell {@code index} (of the fluids the search lets through) in a fluid filling station's
      * screen (ADR-095), checked against the screen's own hit test; no slot and not the search field lie under it.
      */
@@ -1113,6 +1109,10 @@ final class ScreenInput {
         return point;
     }
 
+    /**
+     * The centre of the List Desk's amount field, checked with the screen's own hit test. The field is drawn only while
+     * an entry is selected, and a click on a hidden field does nothing, so a hidden one fails here.
+     */
     static Point listDeskAmountField(ListDeskScreen screen) {
         if (screen.selected() == ListDeskScreen.NO_CELL)
             throw new VisualTestException("the List Desk selects no entry, so it draws no amount field");
