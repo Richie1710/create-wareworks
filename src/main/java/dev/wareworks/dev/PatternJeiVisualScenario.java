@@ -14,7 +14,9 @@ import org.lwjgl.glfw.GLFW;
 import dev.wareworks.client.compat.jei.JeiRuntimeAccess;
 import dev.wareworks.client.gui.WarehouseProductionScreen;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.station.PatternFilterCells;
+import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.content.station.ProductionPatterns;
 import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.content.station.ProductionScreenState;
@@ -41,6 +43,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.common.NeoForgeMod;
 
 /**
  * Scenario "patternjei" (ADR-076): JEI's real "+" lays recipes into a production station's patterns, with the real JEI
@@ -50,7 +53,9 @@ import net.neoforged.fml.ModList;
  * real click on the tab and on the "+" ({@link JeiVisualScenario.JeiScreens}): a crafting recipe (the Chest), Create's
  * saw (Andesite Alloy to Shafts, {@link #SAWN}), the "+" of a recipe with a fluid (Chocolate Glazed Berries at the
  * spout), which since issue #55 (ADR-089) lays its berries as an item cell and its chocolate as a fluid cell of 250 mB
- * in both languages' screens, and the Torch. A tag ingredient is laid as an "is tagged" Attribute Filter cell
+ * in both languages' screens, and the Torch. Since issue #82 a fifth tab takes Create's chocolate mixing as a pattern
+ * with a fluid result of 250 mB, and Create's tea mixing (a fluid without a bucket) shows a greyed-out "+" whose
+ * tooltip gives the reason and whose click lays nothing; both are skipped with the saw. A tag ingredient is laid as an "is tagged" Attribute Filter cell
  * (ADR-082): the Chest's eight {@code #minecraft:planks} cells and the Torch's {@code #c:rods/wooden} stick; the filter
  * cell's tooltip is shot in both languages. The Torch's coal-or-charcoal list and the saw's one item stay exact cells.
  * JEI's every-tick check must lay nothing on any recipe, and the tab selected at the click is the one written: the
@@ -81,6 +86,13 @@ public final class PatternJeiVisualScenario implements VisualScenario {
     private static final ResourceLocation CRAFTING = ResourceLocation.withDefaultNamespace("crafting");
     private static final ResourceLocation SAWING = ResourceLocation.fromNamespaceAndPath("create", "sawing");
     private static final ResourceLocation FILLING = ResourceLocation.fromNamespaceAndPath("create", "spout_filling");
+    private static final ResourceLocation MIXING = ResourceLocation.fromNamespaceAndPath("create", "mixing");
+    private static final ResourceLocation CHOCOLATE_RECIPE = ResourceLocation.fromNamespaceAndPath("create",
+            "mixing/chocolate");
+    private static final ResourceLocation TEA_RECIPE = ResourceLocation.fromNamespaceAndPath("create", "mixing/tea");
+    /** The tab the fluid result recipes go to: a fifth slot, which the run gives its station (issue #82). */
+    private static final int FLUID_RESULT_TAB = 4;
+    private static final int STATION_PATTERNS = FLUID_RESULT_TAB + 1;
     /** What the saw makes in the run. */
     private static final ResourceLocation SAWN = ResourceLocation.fromNamespaceAndPath("create", "shaft");
     private static final ResourceLocation GLAZED = ResourceLocation.fromNamespaceAndPath("create",
@@ -161,6 +173,8 @@ public final class PatternJeiVisualScenario implements VisualScenario {
         if (createPlugin) {
             saw(script);
             fluid(script, "en");
+            fluidResult(script);
+            teaRefused(script);
         } else {
             createCategoriesMissing(script);
         }
@@ -178,7 +192,8 @@ public final class PatternJeiVisualScenario implements VisualScenario {
                         + "plugin), ")
                 + (tagCells ? "a tag ingredient laid as an 'is tagged' filter cell and an item list as an exact cell"
                         : "tag ingredients laid as exact cells (JEI before " + GRID_MAP_JEI + ")")
-                + (createPlugin ? ", a fluid recipe laid as an item cell and a fluid cell" : "")
+                + (createPlugin ? ", a fluid recipe laid as an item cell and a fluid cell, a mixing recipe laid with a "
+                        + "fluid result, a fluid result without a bucket refused with a greyed-out +" : "")
                 + ", English and German";
         script.client("patternjei: every check passed", context -> LOGGER.info(PREFIX
                 + "patternjei: ALL CHECKS PASSED (" + summary + ")"));
@@ -429,6 +444,146 @@ public final class PatternJeiVisualScenario implements VisualScenario {
                 .shot("patternjei-fluid-laid-" + suffix);
     }
 
+    /**
+     * Issue #82: Create's chocolate mixing laid with the real "+" into tab 5 gives a pattern with a fluid result of
+     * 250 mB, the milk as a fluid cell and the sugar and cocoa beans as item cells.
+     */
+    private void fluidResult(VisualScript script) {
+        selectTab(script, FLUID_RESULT_TAB);
+        showRecipe(script, "the chocolate mixing", CHOCOLATE_RECIPE, true);
+        checkNoLay(script, FLUID_RESULT_TAB);
+        clickPlus(script, "the chocolate mixing");
+        script.until("patternjei: the chocolate mixing arrives in tab " + (FLUID_RESULT_TAB + 1),
+                        context -> screen(context).state().fluidResult(FLUID_RESULT_TAB).isPresent(),
+                        SCREEN_TIMEOUT_TICKS)
+                .client("patternjei: CHECK the chocolate mixing's pattern", context -> {
+                    ProductionScreenState state = screen(context).state();
+                    Optional<FluidCell> made = state.fluidResult(FLUID_RESULT_TAB);
+                    Optional<FluidCell> milk = state.fluid(FLUID_RESULT_TAB, 0);
+                    List<ItemKey> items = new ArrayList<>();
+                    for (int cell = 0; cell < 9; cell++)
+                        state.entry(FLUID_RESULT_TAB, cell).ifPresent(entry -> items.add(entry.key()));
+                    if (!made.equals(Optional.of(new FluidCell("create:chocolate", 250)))
+                            || state.result(FLUID_RESULT_TAB).isPresent())
+                        throw new VisualTestException("the chocolate mixing's result is " + made + " / item "
+                                + state.result(FLUID_RESULT_TAB));
+                    if (milk.isEmpty() || !milk.get().fluid().equals(PatternFluids.idOf(NeoForgeMod.MILK.get()))
+                            || milk.get().millibuckets() != 250 || state.fluid(FLUID_RESULT_TAB, 1).isPresent())
+                        throw new VisualTestException("the chocolate mixing's fluid cells are " + milk + " and "
+                                + state.fluid(FLUID_RESULT_TAB, 1));
+                    if (items.size() != 2 || !items.contains(ItemKey.of(Items.SUGAR))
+                            || !items.contains(ItemKey.of(Items.COCOA_BEANS)))
+                        throw new VisualTestException("the chocolate mixing's item cells are " + items);
+                    LOGGER.info(PREFIX + "patternjei: CHECK PASS the chocolate mixing lays {} and {} -> a fluid result "
+                            + "of {}", items, milk.get(), made.get());
+                })
+                .client("patternjei: park the mouse", PatternJeiVisualScenario::parkMouse).waitTicks(SETTLE_TICKS)
+                .shot("patternjei-fluid-result");
+    }
+
+    /**
+     * Issue #82: Create's tea mixing makes a fluid without a bucket, which no Fluid Intake takes: JEI's "+" is greyed out
+     * with the reason in its tooltip, and a click on it lays nothing.
+     */
+    private void teaRefused(VisualScript script) {
+        String[] before = {""};
+        script.server("patternjei: remember tab 5 on the server", (server, context) -> before[0] = patternSnapshot(
+                station(server.overworld(), context.origin()).patterns()));
+        showRecipe(script, "the tea mixing", TEA_RECIPE, false);
+        script.client("patternjei: CHECK the greyed-out + names the fluid result reason", context -> {
+                    List<String> tooltip = transferErrorTooltip(plus(context).holder());
+                    String reason = WareworksLang.translateDirect(WareworksLang.PRODUCTION_LAY_FLUID_RESULT)
+                            .getString();
+                    if (!tooltip.contains(reason))
+                        throw new VisualTestException("the greyed-out + says " + tooltip + ", not '" + reason + "'");
+                    LOGGER.info(PREFIX + "patternjei: CHECK PASS the tea's + is greyed out: {}", tooltip);
+                })
+                .client("patternjei: click the greyed-out +", context -> ScreenInput.click(context.minecraft(),
+                        plus(context).hitTested(context.minecraft().screen, false)))
+                .waitTicks(NO_LAY_TICKS)
+                .client("patternjei: CHECK the click left JEI open", context -> {
+                    if (!JeiRuntimeAccess.isRecipeScreen(context.minecraft().screen))
+                        throw new VisualTestException("the click on the greyed-out + closed JEI's recipe screen");
+                })
+                .server("patternjei: CHECK the click laid nothing on the server", (server, context) -> {
+                    String after = patternSnapshot(station(server.overworld(), context.origin())
+                            .patterns());
+                    if (!after.equals(before[0]))
+                        throw new VisualTestException("the greyed-out + changed tab 5 from " + before[0] + " to "
+                                + after);
+                    LOGGER.info(PREFIX + "patternjei: CHECK PASS the greyed-out + laid nothing");
+                })
+                .client("patternjei: hover the greyed-out +", context -> ScreenInput.hover(context.minecraft(),
+                        plus(context).hitTested(context.minecraft().screen, false)))
+                .waitTicks(SETTLE_TICKS)
+                .shot("patternjei-tea-refused")
+                .client("patternjei: close JEI's recipe screen", context -> ScreenInput.key(context.minecraft(),
+                        GLFW.GLFW_KEY_ESCAPE))
+                .until("patternjei: JEI hands the station's screen back",
+                        context -> context.minecraft().screen instanceof WarehouseProductionScreen,
+                        SCREEN_TIMEOUT_TICKS);
+    }
+
+    /** Every entry, fluid cell and fluid result of tab 5 on the server, for a before-and-after comparison. */
+    private static String patternSnapshot(ProductionPatterns patterns) {
+        StringBuilder snapshot = new StringBuilder();
+        for (int entry = 0; entry < ProductionPatterns.ENTRIES_PER_PATTERN; entry++)
+            snapshot.append(patterns.keyAt(FLUID_RESULT_TAB, entry).map(ItemKey::toString).orElse("-")).append('x')
+                    .append(patterns.countAt(FLUID_RESULT_TAB, entry)).append(' ');
+        return snapshot.append(patterns.fluidCells(FLUID_RESULT_TAB)).append(" -> ")
+                .append(patterns.fluidResultAt(FLUID_RESULT_TAB)).toString();
+    }
+
+    /**
+     * The tooltip lines of the error JEI keeps on a "+" ({@code RecipeTransferButton#recipeTransferError}), read by
+     * reflection: JEI's internals are never compiled against.
+     */
+    private static List<String> transferErrorTooltip(Object holder) {
+        Object error = null;
+        for (Class<?> type = holder.getClass(); type != null && error == null; type = type.getSuperclass())
+            try {
+                java.lang.reflect.Field field = type.getDeclaredField("recipeTransferError");
+                field.setAccessible(true);
+                error = field.get(holder);
+            } catch (NoSuchFieldException e) {
+                // look in the superclass
+            } catch (ReflectiveOperationException e) {
+                throw new VisualTestException("JEI's + error is not readable: " + e);
+            }
+        if (error == null)
+            throw new VisualTestException("JEI's + (" + holder.getClass().getName() + ") holds no transfer error");
+        try {
+            java.lang.reflect.Method method = error.getClass().getMethod("getTooltip");
+            List<String> lines = new ArrayList<>();
+            for (Object line : (List<?>) method.invoke(error))
+                lines.add(((Component) line).getString());
+            return lines;
+        } catch (ReflectiveOperationException e) {
+            throw new VisualTestException("JEI's transfer error " + error.getClass().getName() + " has no tooltip: "
+                    + e);
+        }
+    }
+
+    /** Opens JEI's recipe screen on one recipe by its id: a recipe that makes a fluid has no item to look up. */
+    private static void showRecipe(VisualScript script, String what, ResourceLocation recipe, boolean usable) {
+        ArmVisualScenario.untilOrFail(script, "patternjei: JEI is running", context -> JeiRuntimeAccess.available(),
+                JEI_TIMEOUT_TICKS, context -> "JEI has no runtime");
+        script.client("patternjei: show " + what, context -> {
+            if (!JeiRuntimeAccess.showRecipe(MIXING, recipe))
+                throw new VisualTestException("JEI has no recipe " + recipe + " in " + MIXING);
+        });
+        ArmVisualScenario.untilOrFail(script, "patternjei: JEI shows " + what, context -> {
+            Screen open = context.minecraft().screen;
+            if (!JeiRuntimeAccess.isRecipeScreen(open))
+                return false;
+            List<JeiVisualScenario.JeiScreens.TransferButton> buttons = JeiVisualScenario.JeiScreens
+                    .transferButtons(open);
+            return !buttons.isEmpty() && buttons.getFirst().button().visible
+                    && buttons.getFirst().button().active == usable
+                    && buttons.getFirst().recipe().map(recipe::equals).orElse(true);
+        }, SCREEN_TIMEOUT_TICKS, context -> "the screen is " + context.minecraft().screen);
+    }
+
     // --- steps -------------------------------------------------------------------------------------------------------
 
     private static void open(VisualScript script) {
@@ -537,10 +692,18 @@ public final class PatternJeiVisualScenario implements VisualScenario {
         for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-CLEAR_MARGIN, 0, -CLEAR_MARGIN),
                 origin.offset(CLEAR_MARGIN, CLEAR_HEIGHT, CLEAR_MARGIN)))
             level.setBlockAndUpdate(pos.immutable(), Blocks.AIR.defaultBlockState());
-        level.setBlockAndUpdate(origin, WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState()
-                .setValue(WarehouseProductionBlock.FACING, FRONT));
-        if (station(level, origin).patterns().size() < 4 || ProductionPatterns.MAX_SLOTS < 4)
-            throw new VisualTestException("the station has too few patterns for this run");
+        // A fifth pattern slot for the fluid result tab (issue #82): the config is read when the station is placed.
+        PatternStripVisualScenario.setPatterns(STATION_PATTERNS);
+        try {
+            level.setBlockAndUpdate(origin, WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState()
+                    .setValue(WarehouseProductionBlock.FACING, FRONT));
+        } finally {
+            PatternStripVisualScenario.setPatterns(WareworksConfig.SERVER.maxProductionPatterns.getDefault());
+        }
+        if (station(level, origin).patterns().size() < STATION_PATTERNS || ProductionPatterns.MAX_SLOTS
+                < STATION_PATTERNS)
+            throw new VisualTestException("the station has too few patterns for this run: "
+                    + station(level, origin).patterns().size());
     }
 
     private static WarehouseProductionBlockEntity station(ServerLevel level, BlockPos origin) {
