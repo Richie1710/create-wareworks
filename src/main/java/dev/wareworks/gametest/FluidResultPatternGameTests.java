@@ -42,6 +42,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -379,6 +380,87 @@ public final class FluidResultPatternGameTests {
                     helper.assertValueEqual(station.patterns().fluidResultAt(0), Optional.empty(), "and it is gone");
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * The station screen's result cell (issue #82): the payloads its clicks send, decided by
+     * {@link ProductionPatternPayload#resultCellClick} as the screen decides them, and run through the codec and the
+     * server. A chocolate bucket on an empty result sets a fluid result of 1000 mB; the same bucket again sets the
+     * bucket item; a third time the fluid again; a right click clears it. Never both at once.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void screenclicktogglesfluidandbucketresult(GameTestHelper helper) {
+        AisleFixture aisle = aisle(helper);
+        helper.startSequence()
+                .thenExecute(() -> {
+                    WarehouseProductionBlockEntity station = aisle.productionAt(STATION_RACK);
+                    ClickingPlayer player = ClickingPlayer.at(helper, aisle.rackPos(STATION_RACK));
+                    ProductionMenu menu = openMenu(player, station);
+                    int id = menu.containerId;
+                    helper.assertTrue(station.setPatternEntry(0, 0, SUGAR, 4), "an ingredient");
+                    ItemStack bucket = FluidResults.bucketOf(CHOCOLATE).orElseThrow().toStack();
+
+                    ProductionPatternPayload first = click(helper, id, station, bucket, false);
+                    helper.assertValueEqual(first.entry(), ProductionPatterns.FLUID_RESULT_ENTRY,
+                            "a chocolate bucket on an empty result sends entry 12");
+                    helper.assertValueEqual(first.count(), FluidCell.BUCKET_MB, "with 1000 mB");
+                    helper.assertValueEqual(submit(player, sent(helper, first)), Optional.of(true), "and is written");
+                    helper.assertValueEqual(station.patterns().fluidResultAt(0),
+                            Optional.of(new FluidCell(CHOCOLATE, 1000)), "the slot makes 1000 mB of chocolate");
+                    helper.assertValueEqual(station.patterns().keyAt(0, ProductionPatterns.RESULT_ENTRY),
+                            Optional.empty(), "and no item");
+
+                    ProductionPatternPayload second = click(helper, id, station, bucket, false);
+                    helper.assertValueEqual(second.entry(), ProductionPatterns.RESULT_ENTRY,
+                            "the same bucket again sends entry 9");
+                    helper.assertValueEqual(submit(player, sent(helper, second)), Optional.of(true), "written");
+                    helper.assertValueEqual(station.patterns().keyAt(0, ProductionPatterns.RESULT_ENTRY),
+                            Optional.of(ItemKey.of(bucket)), "the slot makes the bucket item");
+                    helper.assertValueEqual(station.patterns().fluidResultAt(0), Optional.empty(),
+                            "and no fluid any more");
+                    helper.assertValueEqual(station.patterns().patternAt(0).orElseThrow().made(),
+                            Made.item(ItemKey.of(bucket)), "an item pattern");
+
+                    ProductionPatternPayload third = click(helper, id, station, bucket, false);
+                    helper.assertValueEqual(third.entry(), ProductionPatterns.FLUID_RESULT_ENTRY,
+                            "a third click turns it back into the fluid");
+                    helper.assertValueEqual(submit(player, sent(helper, third)), Optional.of(true), "written");
+                    helper.assertValueEqual(station.patterns().patternAt(0).orElseThrow().made(),
+                            Made.<ItemKey>fluid(CHOCOLATE), "a fluid pattern again");
+                    helper.assertValueEqual(station.patterns().keyAt(0, ProductionPatterns.RESULT_ENTRY),
+                            Optional.empty(), "never both");
+
+                    ProductionPatternPayload magma = click(helper, id, station, new ItemStack(Items.MAGMA_BLOCK), false);
+                    helper.assertValueEqual(magma.entry(), ProductionPatterns.RESULT_ENTRY, "an item sends entry 9");
+                    ProductionPatternPayload cleared = click(helper, id, station, new ItemStack(Items.MAGMA_BLOCK),
+                            true);
+                    helper.assertValueEqual(cleared, ProductionPatternPayload.clearFluidResult(id, 0),
+                            "a right click on the fluid result clears it");
+                    helper.assertValueEqual(submit(player, sent(helper, cleared)), Optional.of(true), "written");
+                    helper.assertValueEqual(station.patterns().fluidResultAt(0), Optional.empty(), "gone");
+                    helper.assertValueEqual(ProductionPatternPayload.resultCellClick(id, 0, ItemStack.EMPTY, false,
+                            Optional.empty(), Optional.empty()), Optional.empty(),
+                            "an empty hand on an empty result sends nothing");
+                    helper.assertValueEqual(ProductionPatternPayload.resultCellClick(id, 0,
+                            new ItemStack(Items.WATER_BUCKET), false, Optional.empty(), Optional.empty())
+                            .orElseThrow().fluid(), Optional.of("minecraft:water"), "a water bucket names water");
+                    helper.assertValueEqual(ProductionPatternPayload.resultCellClick(id, 0,
+                            new ItemStack(Items.BUCKET), false, Optional.empty(), Optional.empty())
+                            .orElseThrow().entry(), ProductionPatterns.RESULT_ENTRY,
+                            "an empty bucket is an item result");
+                })
+                .thenSucceed();
+    }
+
+    /** The payload a click on slot 0's result cell sends, from what the station holds now. */
+    private static ProductionPatternPayload click(GameTestHelper helper, int containerId,
+            WarehouseProductionBlockEntity station, ItemStack carried, boolean rightClick) {
+        Optional<ProductionPatternPayload> payload = ProductionPatternPayload.resultCellClick(containerId, 0, carried,
+                rightClick, station.patterns().fluidResultAt(0),
+                station.patterns().keyAt(0, ProductionPatterns.RESULT_ENTRY)
+                        .map(key -> station.patterns().countAt(0, ProductionPatterns.RESULT_ENTRY)));
+        helper.assertTrue(payload.isPresent(), "the click sends something");
+        return payload.orElseThrow();
     }
 
     /**

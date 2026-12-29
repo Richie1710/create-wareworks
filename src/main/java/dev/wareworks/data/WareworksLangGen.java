@@ -1235,6 +1235,9 @@ public final class WareworksLangGen {
                 "%1$s x%2$s - %3$s, ingredients not recovered");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_INGREDIENT), "Ingredient of one run");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_RESULT), "Result of one run");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_RESULT_FLUID), "Fluid result: %1$s, %2$s per run");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_RESULT_FLUID_SWITCH),
+                "Click again with the bucket for the bucket item");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_TAB), "Pattern %1$s");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_TAB_HINT), "Click to edit, Right-click to clear");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_CANCEL_HINT), "Click to give up on this order");
@@ -1254,7 +1257,11 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_FLUID_TOO_MUCH),
                 "This recipe needs more than 1000 mB of a fluid per run: a fluid cell holds 1000");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_FLUID_RESULT),
-                "This recipe makes a fluid: a pattern makes items only");
+                "Makes a fluid without a bucket: no Fluid Intake takes it");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_MIXED_RESULT),
+                "Makes more than one result: a pattern makes one");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_FLUID_RESULT_TOO_MUCH),
+                "Makes more than 1000 mB per run: a result holds 1000");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_UNKNOWN_FLUID),
                 "This server does not know a fluid of this recipe");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_LAY_TOO_MANY_INPUTS),

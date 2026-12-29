@@ -717,6 +717,14 @@ final class ScreenInput {
     }
 
     /**
+     * The centre of the result cell of the production screen, checked with the screen's own hit test: where a held
+     * filled bucket sets a fluid result and the wheel steps its millibuckets (issue #82).
+     */
+    static Point productionResultCell(WarehouseProductionScreen screen) {
+        return productionCell(screen, ProductionMenuLayout.RESULT_CELL);
+    }
+
+    /**
      * The centre of fluid cell {@code cell} (0 or 1, issue #55) of the production screen, checked with the screen's own
      * hit test.
      */

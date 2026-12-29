@@ -1800,6 +1800,10 @@ public final class WareworksLang {
     public static final String PRODUCTION_INGREDIENT = "gui.production.ingredient";
     /** {@code "Result"}: what the result cell is. */
     public static final String PRODUCTION_RESULT = "gui.production.result";
+    /** {@code "Fluid result: %1$s, %2$s per run"}: the result cell of a pattern that makes a fluid (issue #82). */
+    public static final String PRODUCTION_RESULT_FLUID = "gui.production.result_fluid";
+    /** How the result cell of a fluid result turns into the bucket item instead (issue #82). */
+    public static final String PRODUCTION_RESULT_FLUID_SWITCH = "gui.production.result_fluid_switch";
     /** {@code "Pattern %1$s"}: the tooltip title of a pattern tab. */
     public static final String PRODUCTION_TAB = "gui.production.tab";
     /** What a click and a right-click on a pattern tab do. */
@@ -1830,8 +1834,15 @@ public final class WareworksLang {
     public static final String PRODUCTION_LAY_TOO_MANY_FLUIDS = "gui.production.lay.too_many_fluids";
     /** The same: a fluid input of the recipe needs more than 1000 mB per run (issue #55). */
     public static final String PRODUCTION_LAY_FLUID_TOO_MUCH = "gui.production.lay.fluid_too_much";
-    /** The same: the recipe makes a fluid, which a pattern cannot say (issue #55). */
+    /**
+     * The same: the recipe makes a fluid without a bucket, which no Fluid Intake takes back (issue #55; since issue #82
+     * a pattern may make a fluid, so only this case is left).
+     */
     public static final String PRODUCTION_LAY_FLUID_RESULT = "gui.production.lay.fluid_result";
+    /** The same: the recipe makes an item and a fluid, or two fluids, and a pattern makes one thing (issue #82). */
+    public static final String PRODUCTION_LAY_MIXED_RESULT = "gui.production.lay.mixed_result";
+    /** The same: the recipe makes more than 1000 mB of its fluid per run (issue #82). */
+    public static final String PRODUCTION_LAY_FLUID_RESULT_TOO_MUCH = "gui.production.lay.fluid_result_too_much";
     /** Said over the hotbar if the server finds it: a fluid of the recipe is unknown to the server (issue #55). */
     public static final String PRODUCTION_LAY_UNKNOWN_FLUID = "gui.production.lay.unknown_fluid";
     /** The same: the recipe needs more than the pattern's nine cells. */

@@ -56,13 +56,23 @@ public final class ProductionRecipeLay {
     public static boolean lay(ProductionMenu menu, boolean crafting, List<List<ItemKey>> cells, List<Integer> counts,
             Optional<ProductionEntry<ItemKey>> result, List<Optional<ResourceLocation>> tags,
             Optional<ResourceLocation> recipe, List<FluidCell> fluids) {
+        return lay(menu, crafting, cells, counts, result, tags, recipe, fluids, Optional.empty());
+    }
+
+    /**
+     * {@link #lay} for a recipe that makes a fluid (issue #82, ADR-096): {@code fluidResult} is what one run makes, and
+     * {@code result} is then empty; the server checks that the fluid has a bucket.
+     */
+    public static boolean lay(ProductionMenu menu, boolean crafting, List<List<ItemKey>> cells, List<Integer> counts,
+            Optional<ProductionEntry<ItemKey>> result, List<Optional<ResourceLocation>> tags,
+            Optional<ResourceLocation> recipe, List<FluidCell> fluids, Optional<FluidCell> fluidResult) {
         Objects.requireNonNull(menu, "menu");
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         Optional<WarehouseProductionScreen> screen = WarehouseProductionScreen.forMenu(menu.containerId);
         if (!canLay(menu) || screen.isEmpty() || connection == null)
             return false;
         Optional<ProductionPatternLayPayload> payload = ProductionPatternLayPayload.fitted(menu.containerId,
-                screen.get().selectedPattern(), crafting, cells, counts, result, tags, recipe, fluids,
+                screen.get().selectedPattern(), crafting, cells, counts, result, tags, recipe, fluids, fluidResult,
                 connection.registryAccess(),
                 connection.getConnectionType());
         payload.ifPresent(PacketDistributor::sendToServer);

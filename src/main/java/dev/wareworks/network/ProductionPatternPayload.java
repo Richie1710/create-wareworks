@@ -4,13 +4,17 @@ import java.util.Objects;
 import java.util.Optional;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.ProductionPatterns;
 import dev.wareworks.core.production.FluidCell;
+import dev.wareworks.core.production.ProductionEntry;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.item.ItemStack;
 
 /**
  * Client → server: "put this item into that pattern entry" ({@code docs/warehouse-system.md} §3.5, ADR-024).
@@ -88,6 +92,37 @@ public record ProductionPatternPayload(int containerId, int pattern, int entry, 
     /** Whether this payload addresses the fluid result (issue #82). */
     public boolean isFluidResult() {
         return entry == ProductionPatterns.FLUID_RESULT_ENTRY;
+    }
+
+    /**
+     * What a click on the result cell sends (issue #82, ADR-096), decided here so the screen and the tests share one rule.
+     * A left click with a filled container whose fluid a Fluid Intake takes back ({@link FluidResults}) sets a fluid
+     * result of 1000 mB, unless the slot already makes exactly that fluid: then the container itself becomes the item
+     * result, the meaning such a click had before. Any other held item sets the item result, keeping the slot's item
+     * amount. A right click, or a click with an empty hand, clears the result of either kind. Empty when the click
+     * changes nothing.
+     *
+     * @param carried         what the cursor holds
+     * @param clear           whether it is a right click
+     * @param fluidResult     the slot's fluid result, as the screen shows it
+     * @param itemResultCount the amount of the slot's item result, or empty when it has none
+     */
+    public static Optional<ProductionPatternPayload> resultCellClick(int containerId, int pattern, ItemStack carried,
+            boolean clear, Optional<FluidCell> fluidResult, Optional<Integer> itemResultCount) {
+        Objects.requireNonNull(carried, "carried");
+        if (clear || carried.isEmpty()) {
+            if (fluidResult.isPresent())
+                return Optional.of(clearFluidResult(containerId, pattern));
+            if (itemResultCount.isPresent())
+                return Optional.of(clear(containerId, pattern, ProductionPatterns.RESULT_ENTRY));
+            return Optional.empty();
+        }
+        Optional<String> fluid = PatternFluids.contained(carried).map(PatternFluids.Contained::fluid)
+                .filter(FluidResults::canReturnThroughIntake);
+        if (fluid.isPresent() && fluidResult.filter(made -> made.fluid().equals(fluid.get())).isEmpty())
+            return Optional.of(setFluidResult(containerId, pattern, fluid.get(), FluidCell.BUCKET_MB));
+        return Optional.of(set(containerId, pattern, ProductionPatterns.RESULT_ENTRY, ItemKey.of(carried),
+                itemResultCount.orElse(ProductionEntry.MIN_COUNT)));
     }
 
     /** Whether this payload addresses a fluid cell rather than an item entry. */
