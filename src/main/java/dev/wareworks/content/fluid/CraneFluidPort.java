@@ -50,4 +50,15 @@ public interface CraneFluidPort {
     default boolean acceptsDelivery(UUID requestId, FluidKey fluid) {
         return true;
     }
+
+    /**
+     * {@link #acceptsDelivery(UUID, FluidKey)} for a crane that holds {@code heldMb} of {@code fluid} for the delivery:
+     * a port that can only take whole portions (a filling station) refuses a remainder too small for its next one, so
+     * the crane reroutes it into a bay instead of waiting. {@code heldMb} is the job's held amount, 0 before the pick
+     * (a crane on its way to the bay is asked too), so 0 must be answered from the demand alone. The crane asks this one;
+     * every port but such a station answers the two-argument question.
+     */
+    default boolean acceptsDelivery(UUID requestId, FluidKey fluid, int heldMb) {
+        return acceptsDelivery(requestId, fluid);
+    }
 }
