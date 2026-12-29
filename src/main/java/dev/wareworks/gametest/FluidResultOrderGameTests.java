@@ -2,10 +2,12 @@ package dev.wareworks.gametest;
 
 import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -16,6 +18,7 @@ import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.ProductionPatterns;
@@ -40,8 +43,11 @@ import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.core.stock.StockAccess;
 import dev.wareworks.core.stock.StockRulePause;
+import dev.wareworks.core.terminal.BucketFormat;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
+import dev.wareworks.util.WareworksLang;
+import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.gametest.framework.AfterBatch;
@@ -50,6 +56,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -62,6 +70,7 @@ import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.items.ItemHandlerHelper;
 
 /**
  * GameTests of <b>fluid orders in the controller</b> (issue #82, ADR-096, Task 6): a pattern that makes a fluid is
@@ -666,6 +675,128 @@ public final class FluidResultOrderGameTests {
                 .thenSucceed();
     }
 
+    // --- collect priority and goggles (Task 7) ------------------------------------------------------------------------
+
+    /**
+     * The input is kept full, so the crane always has a store to do; the intake holds 1000 mB of the lava an engaged
+     * order waits for. The collect is not left for an idle crane: it starts within 200 ticks of the intake filling, while
+     * items still wait in the input, and the order completes.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void awaitedFluidIsCollectedBetweenItemJobs(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        AtomicBoolean feeding = new AtomicBoolean();
+        feedInput(helper, aisle, feeding);
+        AtomicLong filledAt = new AtomicLong(-1L);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000,
+                        StockAccess.PLAYER), 1000L, "ordered"))
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, null))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> feeding.set(true))
+                .thenWaitUntil(() -> helper.assertTrue(aisle.dock().currentJob()
+                        .filter(job -> job.type() == JobType.STORE).isPresent(), "the crane stores items"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.fluidIntakeAt(INTAKE).buffer().fill(LAVA, 1000, false), 1000,
+                            "1000 mB into the intake");
+                    filledAt.set(helper.getTick());
+                })
+                .thenWaitUntil(() -> {
+                    long waited = helper.getTick() - filledAt.get();
+                    if (waited > 200L)
+                        helper.fail("the awaited lava was not collected within 200 ticks while items were stored");
+                    helper.assertTrue(aisle.dock().currentJob().filter(job -> job.type() == JobType.TANK_COLLECT)
+                            .isPresent(), "the crane collects the lava");
+                    helper.assertTrue(inputCount(aisle) > 0L, "while items still wait in the input");
+                })
+                .thenExecute(() -> feeding.set(false))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenSucceed();
+    }
+
+    /**
+     * The same scene without an order: lava in the intake is collected only by a crane the planner left idle (ADR-094).
+     * While the input is kept full for 400 ticks the crane never collects; once the input runs dry the lava is collected.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void unawaitedIntakeStaysIdleOnly(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        AtomicBoolean feeding = new AtomicBoolean();
+        feedInput(helper, aisle, feeding);
+        AtomicBoolean watching = new AtomicBoolean();
+        helper.onEachTick(() -> {
+            if (watching.get() && aisle.dock().currentJob().filter(job -> job.type() == JobType.TANK_COLLECT)
+                    .isPresent())
+                helper.fail("an intake no order waits for was collected while items were queued");
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> feeding.set(true))
+                .thenWaitUntil(() -> helper.assertTrue(aisle.dock().currentJob()
+                        .filter(job -> job.type() == JobType.STORE).isPresent(), "the crane stores items"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.fluidIntakeAt(INTAKE).buffer().fill(LAVA, 1000, false), 1000,
+                            "1000 mB into the intake");
+                    watching.set(true);
+                    FluidIntakeBlockEntity intake = aisle.fluidIntakeAt(INTAKE);
+                    intake.onGoggleObserved();
+                    helper.assertTrue(!intake.fluidSummary().awaited(), "no order waits for this lava");
+                })
+                .thenExecuteAfter(400, () -> {
+                    watching.set(false);
+                    feeding.set(false);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(bay(helper, aisle).millibuckets(), 1000,
+                        "the idle crane collected the lava"))
+                .thenSucceed();
+    }
+
+    /**
+     * The station's goggles: while the order waits and no intake holds lava, a progress row of 0 mB and the two hint
+     * rows; with lava in the intake the hint goes and the intake says an order waits for it; after a landing of 250 mB
+     * the progress row names 250 mB of 1000.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void stationGogglesShowFluidProgressAndHint(GameTestHelper helper) {
+        AisleFixture aisle = warehouse(helper, true, 1000);
+        String progress = WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_PROGRESS);
+        String hint = WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_HINT);
+        String route = WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_ROUTE);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().makeFluid(LAVA, 1000, StockAccess.PLAYER), 1000L,
+                            "ordered");
+                    helper.assertValueEqual(stationGoggleKeys(aisle), List.of(progress), "only progress at first");
+                })
+                .thenWaitUntil(() -> takeMagma(helper, aisle, STATION, 1, null))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(stationGoggleKeys(aisle), List.of(progress, hint, route),
+                            "progress and the hint while no intake holds lava");
+                    helper.assertValueEqual(stationGoggleArgs(helper, aisle, 0), List.of(LAVA.hoverName().getString(),
+                            BucketFormat.bucketsOrMillibuckets(0L), BucketFormat.bucketsOrMillibuckets(1000L)),
+                            "0 mB of 1 bucket of lava");
+                    helper.assertValueEqual(aisle.fluidIntakeAt(INTAKE).buffer().fill(LAVA, 250, false), 250,
+                            "250 mB into the intake");
+                    helper.assertValueEqual(stationGoggleKeys(aisle), List.of(progress),
+                            "the hint goes once an intake holds lava");
+                    FluidIntakeBlockEntity intake = aisle.fluidIntakeAt(INTAKE);
+                    intake.onGoggleObserved();
+                    helper.assertTrue(intake.fluidSummary().awaited(), "the intake says an order waits for it");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 250L,
+                        "the landing credited 250 mB"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(stationGoggleKeys(aisle), List.of(progress), "no hint after a landing");
+                    helper.assertValueEqual(stationGoggleArgs(helper, aisle, 0), List.of(LAVA.hoverName().getString(),
+                            BucketFormat.bucketsOrMillibuckets(250L), BucketFormat.bucketsOrMillibuckets(1000L)),
+                            "250 mB of 1 bucket");
+                })
+                .thenSucceed();
+    }
+
     // --- helpers ------------------------------------------------------------------------------------------------------
 
     /** The item census and the fluid census, asserted on every tick once {@link #start()} took them. */
@@ -787,6 +918,51 @@ public final class FluidResultOrderGameTests {
         helper.assertTrue(dock.currentJob().filter(job -> job.type() == JobType.TANK_COLLECT && job.picked()
                 && job.heldAmount() == mb).isPresent() && dock.craneState().phase() == CranePhase.TRAVEL_TO_TARGET,
                 "the crane carries " + mb + " mB to a bay: " + dock.currentJob() + " " + dock.craneState().phase());
+    }
+
+    /** Keeps the input topped up with cobblestone while {@code feeding} is set, so the crane always has a store. */
+    private static void feedInput(GameTestHelper helper, AisleFixture aisle, AtomicBoolean feeding) {
+        helper.onEachTick(() -> {
+            if (!feeding.get())
+                return;
+            IItemHandler input = aisle.handlerAt(aisle.rackPos(INPUT));
+            if (inputCount(aisle) < 128L)
+                ItemHandlerHelper.insertItem(input, COBBLE.toStack(64), false);
+        });
+    }
+
+    private static long inputCount(AisleFixture aisle) {
+        IItemHandler input = aisle.handlerAt(aisle.rackPos(INPUT));
+        long count = 0L;
+        for (int slot = 0; slot < input.getSlots(); slot++)
+            count += input.getStackInSlot(slot).getCount();
+        return count;
+    }
+
+    /** The lang keys of the lava station's fluid order goggle rows, observed now. */
+    private static List<String> stationGoggleKeys(AisleFixture aisle) {
+        WarehouseProductionBlockEntity station = aisle.productionAt(STATION);
+        station.onGoggleObserved();
+        List<String> keys = new ArrayList<>();
+        for (LangBuilder row : station.fluidOrderGoggleRows()) {
+            Component component = row.component();
+            keys.add(component.getContents() instanceof TranslatableContents translatable ? translatable.getKey()
+                    : "<literal> " + component.getString());
+        }
+        return keys;
+    }
+
+    /** The arguments of the station's fluid order goggle row at {@code index}, as plain strings. */
+    private static List<String> stationGoggleArgs(GameTestHelper helper, AisleFixture aisle, int index) {
+        List<LangBuilder> rows = aisle.productionAt(STATION).fluidOrderGoggleRows();
+        if (index >= rows.size() || !(rows.get(index).component().getContents() instanceof TranslatableContents row)) {
+            helper.fail("no translated fluid order goggle row " + index);
+            throw new IllegalStateException("unreachable");
+        }
+        List<String> args = new ArrayList<>();
+        for (Object arg : row.getArgs())
+            args.add(arg instanceof Component component ? component.getString() : String.valueOf(arg));
+        return args;
     }
 
     /** The aisle's only fluid order. */

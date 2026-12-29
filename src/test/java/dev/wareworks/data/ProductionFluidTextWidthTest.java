@@ -66,6 +66,51 @@ class ProductionFluidTextWidthTest {
     private static final List<String> LAY_FLUID_RESULT_LINES = List.of("gui.production.lay.fluid_result",
             "gui.production.lay.mixed_result", "gui.production.lay.fluid_result_too_much");
 
+    /**
+     * A goggle row of a production station (issue #82): never wrapped, so each has to fit the room a goggle row has in
+     * the 1600 x 900 window at GUI scale 3 (510 px) less the indent of a row two levels deep (28 px).
+     */
+    private static final int GOGGLE_ROW = 510 - 28;
+    /** The progress row of a fluid order, measured with the longest fluid name and the widest amounts. */
+    private static final String GOGGLE_FLUID_PROGRESS = "gui.goggles.production_fluid_progress";
+    /** The hint where made fluid has to go, one key per row (a goggle row is never wrapped). */
+    private static final List<String> GOGGLE_FLUID_RESULT_HINTS = List.of("gui.goggles.production_fluid_result_hint",
+            "gui.goggles.production_fluid_result_route");
+    /** The longest fluid name a goggle row may carry, per language: Create's chocolate. */
+    private static final Map<String, String> LONG_FLUID = Map.of("en_us", "Liquid Chocolate", "de_de",
+            "Flüssige Schokolade", "es_es", "Chocolate líquido");
+
+    @Test
+    void theFluidOrderGoggleRowsFitInEveryLanguage() throws IOException {
+        Map<Character, Integer> advances = ItemTooltipLengthTest.advances();
+        List<String> tooWide = new ArrayList<>();
+        for (Map.Entry<String, Path> language : languages().entrySet()) {
+            String name = language.getKey();
+            Map<String, String> lang = ItemTooltipLengthTest.strings(language.getValue());
+            String progress = text(lang, name, GOGGLE_FLUID_PROGRESS).replace("%1$s", LONG_FLUID.get(name))
+                    .replace("%2$s", WIDEST_RESULT_AMOUNT).replace("%3$s", WIDEST_RESULT_AMOUNT);
+            check(tooWide, name, GOGGLE_FLUID_PROGRESS, ItemTooltipLengthTest.width(progress, advances), GOGGLE_ROW);
+            for (String key : GOGGLE_FLUID_RESULT_HINTS)
+                check(tooWide, name, key, ItemTooltipLengthTest.width(text(lang, name, key), advances), GOGGLE_ROW);
+        }
+        if (!tooWide.isEmpty())
+            fail("These fluid order goggle rows do not fit; shorten them:\n  " + String.join("\n  ", tooWide));
+    }
+
+    /** Every goggle row of a fluid order is measured above (issue #82). */
+    @Test
+    void everyFluidOrderGoggleKeyIsMeasured() throws IOException {
+        Set<String> own = new TreeSet<>();
+        for (String key : ItemTooltipLengthTest.strings(GENERATED_EN_US).keySet()) {
+            if (key.startsWith(PREFIX + "gui.goggles.production_fluid_progress")
+                    || key.startsWith(PREFIX + "gui.goggles.production_fluid_result"))
+                own.add(key.substring(PREFIX.length()));
+        }
+        Set<String> measured = new TreeSet<>(GOGGLE_FLUID_RESULT_HINTS);
+        measured.add(GOGGLE_FLUID_PROGRESS);
+        assertEquals(measured, own, "every goggle row of a fluid order must be measured");
+    }
+
     @Test
     void everyFluidTextFitsItsRoomInEveryLanguage() throws IOException {
         Map<Character, Integer> advances = ItemTooltipLengthTest.advances();

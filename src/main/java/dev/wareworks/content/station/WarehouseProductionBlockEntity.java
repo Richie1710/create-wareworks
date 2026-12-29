@@ -50,6 +50,7 @@ import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.ProductionPattern;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.production.SelectorWait;
+import dev.wareworks.core.terminal.BucketFormat;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.util.WareworksLang;
@@ -1667,6 +1668,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         SelectorWait headWait = SelectorWait.NONE;
         Optional<ResourceLocation> headItem = Optional.empty();
         int queued = 0;
+        // Fluid orders (issue #82): their progress in millibuckets, and whether one waits for a result that has no way in.
+        List<ProductionGoggleSummary.FluidProgress> fluidOrders = new ArrayList<>();
+        boolean fluidResultHint = false;
         for (ProductionOrder<ItemKey, RackPosition> order : orders) {
             if (oldest.isEmpty()) {
                 oldest = Optional.of(order.state());
@@ -1676,7 +1680,17 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 continue;
             open++;
             missing += order.outstandingIngredients();
-            awaited += order.outstandingResult();
+            if (order.makesFluid()) {
+                String fluid = order.resultFluid().orElseThrow();
+                if (fluidOrders.size() < ProductionGoggleSummary.MAX_FLUID_ORDERS)
+                    fluidOrders.add(new ProductionGoggleSummary.FluidProgress(fluid, order.produced(),
+                            order.resultAmount()));
+                if (!fluidResultHint && order.state() == ProductionOrderState.WAITING_FOR_RESULT
+                        && order.produced() == 0L && !found.get().fluidAtAnIntake(fluid))
+                    fluidResultHint = true;
+            } else {
+                awaited += order.outstandingResult();
+            }
             if (!selects)
                 continue;
             SelectorWait wait = found.get().waitsForSelector(order);
@@ -1695,7 +1709,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 : ProductionGoggleSummary.SelectorSummary.NONE;
         return new ProductionGoggleSummary(patterns.patternCount(), open, oldest, missing, awaited, stopped.size(),
                 unrecovered, oldestWaitingForStep, feeder, refused, selector, fluidPatternCount(),
-                fluidContainersInBuffer(), noResult.size(), firstNoResult);
+                fluidContainersInBuffer(), noResult.size(), firstNoResult, fluidOrders, fluidResultHint);
     }
 
     /**
@@ -1801,6 +1815,31 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         if (production.awaitedResult() > 0)
             WareworksLang.countLine(WareworksLang.GOGGLES_PRODUCTION_AWAITED, production.awaitedResult())
                     .forGoggles(tooltip, 2);
+        for (LangBuilder row : fluidOrderGoggleRows())
+            row.forGoggles(tooltip, 2);
+    }
+
+    /**
+     * The fluid order rows of the goggles (issue #82, ADR-096), readable without a client font: one "Making Lava: 250 mB
+     * of 1 B" row per open fluid order of the last observation, then, while one of them waits for its result with
+     * nothing produced and no intake holds its fluid, the two rows that say where made fluid has to go (spout into an
+     * Item Drain, pump it into a Fluid Intake; a Basin cannot spout into an intake). Empty without a fluid order.
+     */
+    public List<LangBuilder> fluidOrderGoggleRows() {
+        ProductionGoggleSummary production = productionSummary;
+        List<LangBuilder> rows = new ArrayList<>();
+        for (ProductionGoggleSummary.FluidProgress progress : production.fluidOrders())
+            rows.add(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_FLUID_PROGRESS,
+                    FluidIntakeBlockEntity.fluidName(progress.fluid()),
+                    BucketFormat.bucketsOrMillibuckets(progress.produced()),
+                    BucketFormat.bucketsOrMillibuckets(progress.amount())).style(ChatFormatting.GRAY));
+        if (production.fluidResultHint()) {
+            rows.add(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_HINT)
+                    .style(ChatFormatting.GOLD));
+            rows.add(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_ROUTE)
+                    .style(ChatFormatting.GOLD));
+        }
+        return rows;
     }
 
     /**

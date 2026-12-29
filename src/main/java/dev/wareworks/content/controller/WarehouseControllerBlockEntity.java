@@ -5264,6 +5264,45 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * Server: the ids of the fluids an open, engaged fluid order waits for (issue #82, ADR-096 P5): orders whose machine
+     * may have worked ({@link ProductionOrder#machineMayWork()}). An intake holding one of them is collected before other
+     * crane work ({@code CraneDispatch#collectAwaitedFluid}), and its goggles say so. Empty without such an order.
+     */
+    public Set<String> awaitedResultFluids() {
+        if (productionOrders.isEmpty())
+            return Set.of();
+        Set<String> fluids = new HashSet<>();
+        for (ProductionOrder<ItemKey, RackPosition> order : productionOrders.open()) {
+            if (order.makesFluid() && order.machineMayWork())
+                fluids.add(order.resultFluid().orElseThrow());
+        }
+        return fluids;
+    }
+
+    /**
+     * Server: whether made fluid of {@code fluidId} is on its way into the warehouse (issue #82, ADR-096): a loaded
+     * Fluid Intake of the aisle holds it, or a crane carries it on a collect from one. The production station's goggles
+     * show their "must reach a Fluid Intake" hint only while this is false. One lookup per intake.
+     */
+    public boolean fluidAtAnIntake(String fluidId) {
+        if (level == null || layout == null)
+            return false;
+        for (TransportJob<ItemKey, RackPosition> job : dispatch.jobsOnTheirWay()) {
+            if (job.type() == JobType.TANK_COLLECT && TankJobs.fluidOf(job)
+                    .filter(fluid -> PatternFluids.idOf(fluid.getFluid()).equals(fluidId)).isPresent())
+                return true;
+        }
+        for (LocationRecord record : fluidInputStations()) {
+            BlockPos pos = layout.rackPos(record.position());
+            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof FluidIntakeBlockEntity intake
+                    && !intake.isRemoved() && intake.buffer().fluid()
+                            .filter(held -> PatternFluids.idOf(held.getFluid()).equals(fluidId)).isPresent())
+                return true;
+        }
+        return false;
+    }
+
+    /**
      * Server: the open orders whose tank line waits for a reason that is planned, not a fault (issue #70, ADR-093): no
      * crane with a tank ({@code NO_TANK_CRANE}), no tank crane that could take this line's pour now (not turning,
      * overloaded or busy, its tank holding another fluid, or out of reach of the station or of every bay with the fluid)

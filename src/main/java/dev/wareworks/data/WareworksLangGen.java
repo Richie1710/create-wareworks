@@ -300,6 +300,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_BUFFER_EMPTY), "Buffer: empty");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_INTAKE_NO_BUCKET),
                 "Refused at the pipe: %1$s has no bucket");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_INTAKE_AWAITED), "An order waits for this fluid");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_STATION_WAITING), "Waiting: %1$s");
         // ADR-095: the fluid filling station's goggles.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_FILLING_STATION), "Fluid Filling Station:");
@@ -376,6 +377,12 @@ public final class WareworksLangGen {
                 "Patterns with a fluid: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_HELD),
                 "Filled containers left in the buffer: %1$s (take them out)");
+        // Issue #82: a fluid order's progress, and where its made fluid has to go while none has arrived.
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_PROGRESS), "Making %1$s: %2$s of %3$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_HINT),
+                "The made fluid must reach a Fluid Intake:");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_FLUID_RESULT_ROUTE),
+                "spout into an Item Drain, pump it into the intake");
         // The station's own tank (issue #70, ADR-093): one row per compartment, with the faces it is pumped out at.
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_STATION_TANK),
                 "Tank %1$s: %2$s %3$s / %4$s mB, pumped out %5$s");

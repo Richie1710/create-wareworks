@@ -213,7 +213,8 @@ public class FluidIntakeBlockEntity extends WarehouseStationBlockEntity implemen
         if (level == null || level.isClientSide || isVirtual() || isRemoved())
             return;
         FluidStationGoggleSummary next = new FluidStationGoggleSummary(
-                lastRefused == null ? "" : FluidTypeSummaries.fluidId(lastRefused.getFluid()), waitReason());
+                lastRefused == null ? "" : FluidTypeSummaries.fluidId(lastRefused.getFluid()), waitReason(),
+                awaitedByAnOrder());
         if (!next.equals(fluidSummary)) {
             fluidSummary = next;
             markSummaryDirty();
@@ -230,6 +231,19 @@ public class FluidIntakeBlockEntity extends WarehouseStationBlockEntity implemen
             return Optional.empty();
         return WarehouseRegistry.findController(level, worldPosition)
                 .flatMap(controller -> controller.intakeWaitReasonAt(worldPosition));
+    }
+
+    /**
+     * Whether an open order of the warehouse makes the fluid this intake holds (issue #82, ADR-096): the crane collects
+     * it before other work. False while it holds nothing.
+     */
+    private boolean awaitedByAnOrder() {
+        Optional<FluidKey> held = tank.fluid();
+        if (level == null || held.isEmpty())
+            return false;
+        String id = PatternFluids.idOf(held.get().getFluid());
+        return WarehouseRegistry.findController(level, worldPosition)
+                .map(controller -> controller.awaitedResultFluids().contains(id)).orElse(false);
     }
 
     @Override
@@ -254,6 +268,9 @@ public class FluidIntakeBlockEntity extends WarehouseStationBlockEntity implemen
         if (!shown.refusedFluid().isEmpty())
             WareworksLang.translate(WareworksLang.GOGGLES_FLUID_INTAKE_NO_BUCKET, fluidName(shown.refusedFluid()))
                     .style(ChatFormatting.GOLD).forGoggles(tooltip, 1);
+        if (shown.awaited())
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_INTAKE_AWAITED).style(ChatFormatting.AQUA)
+                    .forGoggles(tooltip, 1);
         shown.waiting().ifPresent(reason -> WareworksLang.translate(WareworksLang.GOGGLES_FLUID_STATION_WAITING,
                 WareworksLang.translate(WareworksLang.noJobReasonKey(reason)).style(ChatFormatting.WHITE))
                 .style(ChatFormatting.GOLD).forGoggles(tooltip, 1));

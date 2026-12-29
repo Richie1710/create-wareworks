@@ -545,6 +545,8 @@ public final class WareworksLang {
     public static final String GOGGLES_FLUID_BUFFER_EMPTY = "gui.goggles.fluid_buffer_empty";
     /** {@code "Refused at the pipe: %1$s has no bucket"}: a fluid the intake cannot take (issue #77). */
     public static final String GOGGLES_FLUID_INTAKE_NO_BUCKET = "gui.goggles.fluid_intake_no_bucket";
+    /** {@code "An order waits for this fluid"}: an open order makes the fluid the intake holds (issue #82). */
+    public static final String GOGGLES_FLUID_INTAKE_AWAITED = "gui.goggles.fluid_intake_awaited";
     /** {@code "Waiting: %1$s"}: why a fluid station waits for a crane, with a {@link #noJobReasonKey} (issue #77). */
     public static final String GOGGLES_FLUID_STATION_WAITING = "gui.goggles.fluid_station_waiting";
     /** {@code "Fluid Filling Station:"}: goggle header of a fluid filling station (ADR-095). */
@@ -1937,6 +1939,12 @@ public final class WareworksLang {
     public static final String GOGGLES_PRODUCTION_FLUID_PATTERNS = "gui.goggles.production_fluid_patterns";
     /** {@code "Filled containers left in the buffer: %1$s (take them out)"}: leftovers that count against the cap of two. */
     public static final String GOGGLES_PRODUCTION_FLUID_HELD = "gui.goggles.production_fluid_held";
+    /** {@code "Making %1$s: %2$s of %3$s"}: an open fluid order's progress, fluid name and two amounts (issue #82). */
+    public static final String GOGGLES_PRODUCTION_FLUID_PROGRESS = "gui.goggles.production_fluid_progress";
+    /** {@code "The made fluid must reach a Fluid Intake:"}: first row of the hint for a fluid order (issue #82). */
+    public static final String GOGGLES_PRODUCTION_FLUID_RESULT_HINT = "gui.goggles.production_fluid_result_hint";
+    /** {@code "spout into an Item Drain, pump it into the intake"}: second row of that hint (issue #82). */
+    public static final String GOGGLES_PRODUCTION_FLUID_RESULT_ROUTE = "gui.goggles.production_fluid_result_route";
     /**
      * {@code "Tank %1$s: %2$s %3$s / %4$s mB, pumped out %5$s"}: one compartment of a production station's tank (issue
      * #70, ADR-093): its number, the fluid, the millibuckets, the capacity and the faces it drains at

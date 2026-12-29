@@ -1,11 +1,14 @@
 package dev.wareworks.content.station;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.production.SelectorWait;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 
@@ -47,12 +50,20 @@ import net.minecraft.resources.ResourceLocation;
  *                          #55 review): shown while no order is open, because then nothing takes them any more
  * @param noResultPatterns  pattern slots that hold an ingredient but no result (issue #62): never offered or ordered
  * @param firstNoResult     the number (counted from 1, as the tabs are named) of the first such slot, 0 without one
+ * @param fluidOrders       the open orders of this station that make a fluid (issue #82, ADR-096), oldest first and at
+ *                          most {@link #MAX_FLUID_ORDERS}: their fluid id and millibuckets. Their amounts are not in
+ *                          {@link #awaitedResult()}, which counts items
+ * @param fluidResultHint   whether a fluid order waits for its result with nothing produced while no intake holds its
+ *                          fluid and no crane carries it from one: the goggles then say where made fluid has to go
  */
 public record ProductionGoggleSummary(int patterns, int openOrders, Optional<ProductionOrderState> oldestState,
                                       long missingIngredients, long awaitedResult, int stoppedProducts,
                                       long unrecovered, boolean oldestWaitingForStep, boolean feeder,
                                       int refusedPatterns, SelectorSummary selector, int fluidPatterns,
-                                      int fluidContainersHeld, int noResultPatterns, int firstNoResult) {
+                                      int fluidContainersHeld, int noResultPatterns, int firstNoResult,
+                                      List<FluidProgress> fluidOrders, boolean fluidResultHint) {
+    /** How many fluid orders the goggles name; the tag stays bounded. */
+    public static final int MAX_FLUID_ORDERS = 3;
     public static final ProductionGoggleSummary NONE =
             new ProductionGoggleSummary(0, 0, Optional.empty(), 0L, 0L, 0, 0L, false, false, 0);
 
@@ -71,6 +82,8 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
     private static final String FLUID_HELD = "FluidHeld";
     private static final String NO_RESULT = "NoResult";
     private static final String FIRST_NO_RESULT = "FirstNoResult";
+    private static final String FLUID_ORDERS = "FluidOrders";
+    private static final String FLUID_HINT = "FluidHint";
 
     public ProductionGoggleSummary {
         patterns = Math.max(0, patterns);
@@ -92,6 +105,18 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
         fluidContainersHeld = fluidPatterns > 0 ? Math.max(0, fluidContainersHeld) : 0;
         noResultPatterns = Math.max(0, noResultPatterns);
         firstNoResult = noResultPatterns > 0 ? Math.max(1, firstNoResult) : 0;
+        fluidOrders = fluidOrders == null ? List.of()
+                : List.copyOf(fluidOrders.subList(0, Math.min(MAX_FLUID_ORDERS, fluidOrders.size())));
+    }
+
+    /** A summary of a station with no fluid order: the shape before issue #82. */
+    public ProductionGoggleSummary(int patterns, int openOrders, Optional<ProductionOrderState> oldestState,
+            long missingIngredients, long awaitedResult, int stoppedProducts, long unrecovered,
+            boolean oldestWaitingForStep, boolean feeder, int refusedPatterns, SelectorSummary selector,
+            int fluidPatterns, int fluidContainersHeld, int noResultPatterns, int firstNoResult) {
+        this(patterns, openOrders, oldestState, missingIngredients, awaitedResult, stoppedProducts, unrecovered,
+                oldestWaitingForStep, feeder, refusedPatterns, selector, fluidPatterns, fluidContainersHeld,
+                noResultPatterns, firstNoResult, List.of(), false);
     }
 
     /** A summary in which every filled pattern slot has its result: the shape before issue #62. */
@@ -188,6 +213,15 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
             tag.putInt(NO_RESULT, noResultPatterns);
             tag.putInt(FIRST_NO_RESULT, firstNoResult);
         }
+        // And a station without a fluid order pays nothing for these (issue #82).
+        if (!fluidOrders.isEmpty()) {
+            ListTag list = new ListTag();
+            for (FluidProgress progress : fluidOrders)
+                list.add(progress.write());
+            tag.put(FLUID_ORDERS, list);
+        }
+        if (fluidResultHint)
+            tag.putBoolean(FLUID_HINT, true);
         // And a station without a Recipe Selector pays nothing for it (ADR-085).
         if (selector.on()) {
             CompoundTag selectorTag = new CompoundTag();
@@ -206,7 +240,50 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
                 tag.contains(SELECTOR, Tag.TAG_COMPOUND) ? SelectorSummary.read(tag.getCompound(SELECTOR))
                         : SelectorSummary.NONE,
                 tag.getInt(FLUID_PATTERNS), tag.getInt(FLUID_HELD), tag.getInt(NO_RESULT),
-                tag.getInt(FIRST_NO_RESULT));
+                tag.getInt(FIRST_NO_RESULT), readFluidOrders(tag), tag.getBoolean(FLUID_HINT));
+    }
+
+    private static List<FluidProgress> readFluidOrders(CompoundTag tag) {
+        if (!tag.contains(FLUID_ORDERS, Tag.TAG_LIST))
+            return List.of();
+        ListTag list = tag.getList(FLUID_ORDERS, Tag.TAG_COMPOUND);
+        List<FluidProgress> orders = new ArrayList<>();
+        for (int i = 0; i < list.size() && i < MAX_FLUID_ORDERS; i++)
+            orders.add(FluidProgress.read(list.getCompound(i)));
+        return orders;
+    }
+
+    /**
+     * One open fluid order of the station (issue #82): the fluid's id and how many millibuckets of how many have landed
+     * in a bay. Negative amounts are clamped.
+     *
+     * @param fluid    the fluid's registry id
+     * @param produced millibuckets credited so far
+     * @param amount   millibuckets ordered
+     */
+    public record FluidProgress(String fluid, long produced, long amount) {
+        private static final String FLUID = "Fluid";
+        private static final String PRODUCED = "Produced";
+        private static final String AMOUNT = "Amount";
+
+        public FluidProgress {
+            if (fluid == null)
+                fluid = "";
+            produced = Math.max(0L, produced);
+            amount = Math.max(0L, amount);
+        }
+
+        CompoundTag write() {
+            CompoundTag tag = new CompoundTag();
+            tag.putString(FLUID, fluid);
+            tag.putLong(PRODUCED, produced);
+            tag.putLong(AMOUNT, amount);
+            return tag;
+        }
+
+        static FluidProgress read(CompoundTag tag) {
+            return new FluidProgress(tag.getString(FLUID), tag.getLong(PRODUCED), tag.getLong(AMOUNT));
+        }
     }
 
     /**

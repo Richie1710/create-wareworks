@@ -18,12 +18,15 @@ import net.minecraft.nbt.Tag;
  *
  * @param refusedFluid the id of the fluid refused at the pipe for having no bucket, {@code ""} for none
  * @param waiting      why the station's fluid waits for a crane, if the dispatch said so
+ * @param awaited      whether an open order of the warehouse makes the fluid the intake holds, so a crane collects it
+ *                     before other work (issue #82, ADR-096); written only while true
  */
-public record FluidStationGoggleSummary(String refusedFluid, Optional<NoJobReason> waiting) {
+public record FluidStationGoggleSummary(String refusedFluid, Optional<NoJobReason> waiting, boolean awaited) {
     public static final FluidStationGoggleSummary NONE = new FluidStationGoggleSummary("", Optional.empty());
 
     private static final String REFUSED = "Refused";
     private static final String WAITING = "Waiting";
+    private static final String AWAITED = "Awaited";
 
     public FluidStationGoggleSummary {
         if (refusedFluid == null)
@@ -32,10 +35,17 @@ public record FluidStationGoggleSummary(String refusedFluid, Optional<NoJobReaso
             waiting = Optional.empty();
     }
 
+    /** A summary of a fluid no order waits for: the shape before issue #82. */
+    public FluidStationGoggleSummary(String refusedFluid, Optional<NoJobReason> waiting) {
+        this(refusedFluid, waiting, false);
+    }
+
     public void write(CompoundTag tag) {
         if (!refusedFluid.isEmpty())
             tag.putString(REFUSED, refusedFluid);
         waiting.ifPresent(reason -> tag.putString(WAITING, reason.name()));
+        if (awaited)
+            tag.putBoolean(AWAITED, true);
     }
 
     public static FluidStationGoggleSummary read(CompoundTag tag) {
@@ -48,6 +58,6 @@ public record FluidStationGoggleSummary(String refusedFluid, Optional<NoJobReaso
                 // a reason this build does not know: shown as none
             }
         }
-        return new FluidStationGoggleSummary(refused, waiting);
+        return new FluidStationGoggleSummary(refused, waiting, tag.getBoolean(AWAITED));
     }
 }
