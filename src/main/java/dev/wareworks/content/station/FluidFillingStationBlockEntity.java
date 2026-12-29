@@ -99,6 +99,8 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     public static final String LAST_FILL_TAG = "LastFill";
     /** NBT key of the queue and the status line in client packets (goggles). */
     public static final String FILL_SUMMARY_TAG = "FillSummary";
+    /** NBT key of the input slot's next container, one of it (client packet only), for the renderer. */
+    public static final String SHOWN_INPUT_TAG = "ShownInput";
     private static final String INPUT_TAG = "Input";
     private static final String OUTPUT_TAG = "Output";
 
@@ -117,6 +119,22 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     private Status shownStatus = Status.WAITING;
     /** Server: what crane trips carried here as of the last goggle look; client: as synced. */
     private long inFlightMb;
+    /**
+     * One of the input slot's containers, as the renderer stands it on the grate between fills: kept in step with the
+     * slot on the server (a change of kind is synced) and read from the client packet on the client.
+     */
+    private ItemStack shownInput = ItemStack.EMPTY;
+    /**
+     * Client only, never saved or synced: what {@code client.render.FluidFillingStationRenderer} last drew on the grate
+     * ({@code null} if nothing since {@link #forgetDrawn()}), whether a stream ran with it, when ({@code Util#getNanos})
+     * and how many frames drew a stream, so the visual harness can check that the stream was really drawn. A reference,
+     * a flag and two longs, written per drawn frame without allocating.
+     */
+    @Nullable
+    private ItemStack lastDrawnItem;
+    private boolean lastDrawnStream;
+    private long lastDrawnNanos = Long.MIN_VALUE;
+    private long streamFramesDrawn;
 
     /**
      * One real pour as the client draws it: {@code count} containers filled from {@code startGameTime} on.
@@ -216,6 +234,52 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     /** The last real pour, for the renderer; {@link FillRecord#NONE} before the first. */
     public FillRecord lastFill() {
         return lastFill;
+    }
+
+    /** One of the input slot's containers (synced to the client), or an empty stack; for the renderer. */
+    public ItemStack shownInput() {
+        return shownInput;
+    }
+
+    /**
+     * Records that the renderer just drew {@code drawn} on the grate (an empty stack for nothing), with a stream when
+     * {@code streaming}, at {@code nanos}; client render thread only. See {@link #lastDrawnItem}.
+     */
+    public void recordDrawn(ItemStack drawn, boolean streaming, long nanos) {
+        lastDrawnItem = drawn;
+        lastDrawnStream = streaming;
+        lastDrawnNanos = nanos;
+        if (streaming)
+            streamFramesDrawn++;
+    }
+
+    /** The stack last drawn on the grate, or {@code null} if nothing was drawn since {@link #forgetDrawn()}. */
+    @Nullable
+    public ItemStack lastDrawnItem() {
+        return lastDrawnItem;
+    }
+
+    /** Whether the last drawn frame drew a stream. */
+    public boolean lastDrawnStream() {
+        return lastDrawnStream;
+    }
+
+    /** When the last frame was drawn ({@code Util#getNanos}), {@link Long#MIN_VALUE} if never. */
+    public long lastDrawnNanos() {
+        return lastDrawnNanos;
+    }
+
+    /** Frames that drew a stream since {@link #forgetDrawn()}. */
+    public long streamFramesDrawn() {
+        return streamFramesDrawn;
+    }
+
+    /** Forgets what was drawn, so a later check sees only what is drawn from now on. */
+    public void forgetDrawn() {
+        lastDrawnItem = null;
+        lastDrawnStream = false;
+        lastDrawnNanos = Long.MIN_VALUE;
+        streamFramesDrawn = 0L;
     }
 
     /** Both slots, for every census. */
@@ -411,6 +475,7 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
             lastFill = new FillRecord(level.getGameTime(), filled, empty, lastFilled.copyWithCount(1),
                     Optional.of(fluid));
         recomputeQueue();
+        refreshShownInput();
         stateChanged();
         return filled * need;
     }
@@ -446,10 +511,24 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
             return;
         FillingQueue before = queue;
         recomputeQueue();
+        boolean inputChanged = refreshShownInput();
         if (queue.demandMb() != before.demandMb())
             stateChanged();
-        else if (!queue.equals(before) && level != null && !level.isClientSide)
-            sendData(); // the goggles show the containers waiting
+        else if ((inputChanged || !queue.equals(before)) && level != null && !level.isClientSide)
+            sendData(); // the goggles show the containers waiting, the grate the next container
+    }
+
+    /**
+     * Keeps {@link #shownInput} in step with the input slot: one of its containers, or empty.
+     *
+     * @return whether the kind shown changed (a count change of the same kind is no change)
+     */
+    private boolean refreshShownInput() {
+        ItemStack input = slots.getStackInSlot(INPUT);
+        if (input.isEmpty() ? shownInput.isEmpty() : ItemStack.isSameItemSameComponents(input, shownInput))
+            return false;
+        shownInput = input.isEmpty() ? ItemStack.EMPTY : input.copyWithCount(1);
+        return true;
     }
 
     /** A stack of a slot changed in place (a menu merge grows the stack it holds): the queue follows it. */
@@ -591,8 +670,10 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     public void onLoad() {
         super.onLoad();
         // The client knows the queue only from the packet; its slots are never filled.
-        if (level != null && !level.isClientSide)
+        if (level != null && !level.isClientSide) {
             recomputeQueue();
+            refreshShownInput();
+        }
         if (level instanceof ServerLevel)
             controller().ifPresent(c -> c.setFluidDemandAt(null, demandId, worldPosition));
     }
@@ -642,6 +723,7 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
             moving = false;
         }
         recomputeQueue();
+        refreshShownInput();
     }
 
     // --- goggles --------------------------------------------------------------------------------------------------
@@ -718,6 +800,9 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         if (clientPacket) {
             if (lastFill.count() > 0)
                 tag.put(LAST_FILL_TAG, lastFill.save(registries));
+            ItemStack input = slots.getStackInSlot(INPUT);
+            if (!input.isEmpty())
+                tag.put(SHOWN_INPUT_TAG, input.copyWithCount(1).save(registries));
             CompoundTag fill = new CompoundTag();
             fill.putInt("Need", queue.needMb());
             fill.putInt("Count", queue.count());
@@ -754,6 +839,7 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
         if (clientPacket) {
             selected = FluidKey.loadFrom(tag, SELECTED_TAG, registries);
             lastFill = FillRecord.load(tag.getCompound(LAST_FILL_TAG), registries);
+            shownInput = ItemStack.parseOptional(registries, tag.getCompound(SHOWN_INPUT_TAG));
             CompoundTag fill = tag.getCompound(FILL_SUMMARY_TAG);
             queue = new FillingQueue(fill.getInt("Need"), Math.max(0, fill.getInt("Count")),
                     Math.max(0, fill.getInt("Room")));
@@ -798,6 +884,7 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
                         .ifPresent(controller -> controller.setFluidDemandAt(old, loaded, worldPosition));
         }
         recomputeQueue();
+        refreshShownInput();
         if (level instanceof ServerLevel && !isRemoved())
             stateChanged();
     }

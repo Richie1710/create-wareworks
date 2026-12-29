@@ -8,6 +8,7 @@ import com.tterrag.registrate.util.entry.BlockEntityEntry;
 import dev.wareworks.Wareworks;
 import dev.wareworks.client.render.CraneDoorRenderer;
 import dev.wareworks.client.render.FluidBayRenderer;
+import dev.wareworks.client.render.FluidFillingStationRenderer;
 import dev.wareworks.client.render.FluidOutputRenderer;
 import dev.wareworks.client.render.RackBayRenderer;
 import dev.wareworks.client.render.SchematicannonRequesterRenderer;
@@ -166,12 +167,14 @@ public final class WareworksBlockEntityTypes {
             .register();
 
     /**
-     * Fluid filling station (ADR-095): no renderer yet; item capability only (insert into the input, extract the
+     * Fluid filling station (ADR-095): {@code FluidFillingStationRenderer} (the container on the grate and the stream
+     * into it, Create's {@code SmartBlockEntityRenderer} base); item capability only (insert into the input, extract the
      * output, none at the aisle), and no fluid capability, since it holds no fluid.
      */
     public static final BlockEntityEntry<FluidFillingStationBlockEntity> FLUID_FILLING_STATION = REGISTRATE
             .blockEntity("fluid_filling_station", FluidFillingStationBlockEntity::new)
             .validBlocks(WareworksBlocks.FLUID_FILLING_STATION)
+            .renderer(() -> FluidFillingStationRenderer::new)
             .register();
 
     /**
