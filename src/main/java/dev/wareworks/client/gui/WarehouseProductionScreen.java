@@ -848,13 +848,17 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
         graphics.drawString(font, fitTo(item, Math.max(0, room)), x + ProductionMenuLayout.MARGIN, top, color, false);
     }
 
-    /** "Oak Planks x128": what the order makes, the part that gives way when the row is too narrow. */
-    private static Component orderItemText(ProductionScreenState.OrderView order) {
-        return WareworksLang.translateDirect(WareworksLang.GOGGLES_ITEM_COUNT, orderName(order), orderAmount(order));
+    /**
+     * "Oak Planks x128", or "Lava 1 B" for a fluid order: what the order makes, the part that gives way when the row is
+     * too narrow. The terminal's order rows use it too (issue #82).
+     */
+    static Component orderItemText(ProductionScreenState.OrderView order) {
+        return WareworksLang.translateDirect(OrderAmountText.countKey(order.resultFluid().isPresent()),
+                orderName(order), orderAmount(order));
     }
 
     /** What the order makes: the item, or for a fluid order the fluid itself (issue #82). */
-    private static Component orderName(ProductionScreenState.OrderView order) {
+    static Component orderName(ProductionScreenState.OrderView order) {
         if (order.resultFluid().isPresent()) {
             String id = order.resultFluid().get();
             return PatternFluids.stackOf(id, FluidCell.MAX_MB).map(FluidStack::getHoverName)
@@ -864,9 +868,8 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
     }
 
     /** How much the order makes: items, or for a fluid order millibuckets as buckets or mB (issue #82). */
-    private static String orderAmount(ProductionScreenState.OrderView order) {
-        return order.resultFluid().isPresent() ? BucketFormat.bucketsOrMillibuckets(order.amount())
-                : LangNumberFormat.format(order.amount());
+    static String orderAmount(ProductionScreenState.OrderView order) {
+        return OrderAmountText.amount(order.resultFluid().isPresent(), order.amount(), LangNumberFormat::format);
     }
 
     /**
@@ -947,9 +950,8 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
                 ? SelectorTexts.waitText(order.selectorWait(), order.selectorItem())
                 : WareworksLang.translateDirect(order.waitingForStep()
                         ? WareworksLang.PRODUCTION_WAITING_FOR_STEP : order.state().langKey());
-        return order.lostIngredients()
-                ? WareworksLang.translateDirect(WareworksLang.PRODUCTION_ORDER_LOST, name, amount, status)
-                : WareworksLang.translateDirect(WareworksLang.PRODUCTION_ORDER, name, amount, status);
+        return WareworksLang.translateDirect(
+                OrderAmountText.orderKey(order.resultFluid().isPresent(), order.lostIngredients()), name, amount, status);
     }
 
     /** The orders the window has room for, newest first — one fewer while the stopped row has a line. */

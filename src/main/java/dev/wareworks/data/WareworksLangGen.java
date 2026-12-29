@@ -54,6 +54,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksCreativeTabs.BASE_TITLE_KEY, Wareworks.NAME);
 
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_ITEM_COUNT), "%1$s x%2$s");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_COUNT), "%1$s %2$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_EMPTY), "Empty");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_MORE_ENTRIES), "...and %1$s more");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_SLOTS_USED), "Slots: %1$s / %2$s");
@@ -1233,6 +1234,9 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_ORDER), "%1$s x%2$s - %3$s");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_ORDER_LOST),
                 "%1$s x%2$s - %3$s, ingredients not recovered");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_ORDER_FLUID), "%1$s %2$s - %3$s");
+        lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_ORDER_FLUID_LOST),
+                "%1$s %2$s - %3$s, ingredients not recovered");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_INGREDIENT), "Ingredient of one run");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_RESULT), "Result of one run");
         lang.accept(WareworksLang.key(WareworksLang.PRODUCTION_RESULT_FLUID), "Fluid result: %1$s, %2$s per run");
@@ -1445,6 +1449,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_FRONTIER), "now: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_STEPS), "%1$s steps");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_TITLE), "Chain for %1$s x%2$s");
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_TITLE_FLUID), "Chain for %1$s %2$s");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_STEP_AT), "%1$s: %2$s");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_NO_ADDRESS), "no address");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_PLAN_CANCEL_COST), "Steps that would end: %1$s");

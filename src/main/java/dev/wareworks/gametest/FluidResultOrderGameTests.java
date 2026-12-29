@@ -180,9 +180,9 @@ public final class FluidResultOrderGameTests {
     }
 
     /**
-     * Review focus 1: an item pattern "3 iron -> lava bucket" and the lava pattern in one aisle. The bucket that comes
-     * back through the input completes only the item order, the lava collected out of the intake only the fluid order;
-     * neither stops anything.
+     * Review focus 1: an item pattern "3 iron -> lava bucket" and the lava pattern in one aisle. The lava collected out
+     * of the intake lands while the bucket order is still open and engaged, and completes only the fluid order; the
+     * bucket that comes back through the input afterwards completes only the item order; neither stops anything.
      */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
     public static void bucketItemOrderAndLavaFluidOrderStayApart(GameTestHelper helper) {
@@ -215,6 +215,16 @@ public final class FluidResultOrderGameTests {
                     helper.assertValueEqual(order(helper, aisle, itemOrder.get()).state(),
                             ProductionOrderState.WAITING_FOR_RESULT, "the bucket order waits too");
                 })
+                // The lava lands first, while the bucket order is still open and engaged: neither its arrival nor
+                // its stock level may take the 1000 mB of lava in a bay for a lava bucket.
+                .thenExecute(() -> fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 1000L, "the lava completes it");
+                    helper.assertValueEqual(bay(helper, aisle).millibuckets(), 1000, "the lava is in the bay");
+                    bucketOrderUntouched(helper, aisle, itemOrder.get());
+                })
+                .thenExecuteAfter(60, () -> bucketOrderUntouched(helper, aisle, itemOrder.get()))
                 .thenExecute(() -> {
                     // The machine returns one lava bucket through the input.
                     aisle.insertAll(aisle.handlerAt(aisle.rackPos(INPUT)), new ItemStack(Items.LAVA_BUCKET));
@@ -224,19 +234,21 @@ public final class FluidResultOrderGameTests {
                 .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, itemOrder.get()).state(),
                         ProductionOrderState.COMPLETE, "the bucket completes the bucket order"))
                 .thenExecute(() -> {
-                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 0L, "and not the lava order");
-                    state(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT);
-                    fillIntake(helper, aisle, 1000, census);
-                })
-                .thenWaitUntil(() -> state(helper, aisle, ProductionOrderState.COMPLETE))
-                .thenExecute(() -> {
-                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 1000L, "the lava completes it");
-                    helper.assertValueEqual(order(helper, aisle, itemOrder.get()).produced(), 1L,
-                            "and adds nothing to the bucket order");
+                    helper.assertValueEqual(order(helper, aisle, itemOrder.get()).produced(), 1L, "with one bucket");
+                    helper.assertValueEqual(fluidOrder(helper, aisle).produced(), 1000L,
+                            "and adds nothing to the lava order");
                     helper.assertTrue(aisle.controller().stockRulePause(LAVA_BUCKET).isEmpty(), "no bucket stop");
                     helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(), "no lava stop");
                 })
                 .thenSucceed();
+    }
+
+    /** The lava bucket's item order still waits for its result, with nothing produced. */
+    private static void bucketOrderUntouched(GameTestHelper helper, AisleFixture aisle, UUID id) {
+        ProductionOrder<ItemKey, RackPosition> order = order(helper, aisle, id);
+        helper.assertValueEqual(order.state(), ProductionOrderState.WAITING_FOR_RESULT,
+                "the bucket order still waits after the lava landed");
+        helper.assertValueEqual(order.produced(), 0L, "the lava added nothing to the bucket order");
     }
 
     /**

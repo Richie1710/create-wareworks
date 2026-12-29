@@ -3373,13 +3373,15 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
      * item's own order — that order's own state, because then there is no earlier step left to name.
      */
     private static Component frontierText(ProductionScreenState.OrderView frontier) {
-        return frontierText(frontier.result().toStack().getHoverName());
+        return frontierText(WarehouseProductionScreen.orderName(frontier));
     }
 
-    /** "Oak Planks x128": what the order makes, the part that gives way when the row is too narrow. */
+    /**
+     * "Oak Planks x128", or "Lava 1 B" for a fluid order (issue #82): what the order makes, the part that gives way
+     * when the row is too narrow.
+     */
     private static Component orderItemText(ProductionScreenState.OrderView order) {
-        return WareworksLang.translateDirect(WareworksLang.GOGGLES_ITEM_COUNT, order.result().toStack().getHoverName(),
-                LangNumberFormat.format(order.amount()));
+        return WarehouseProductionScreen.orderItemText(order);
     }
 
     /**
@@ -3394,11 +3396,11 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
         return orderStateText(order.state(), order.lostIngredients());
     }
 
-    private static Component orderText(ProductionScreenState.OrderView order, Component name, Component amount,
-            Component state) {
-        return order.lostIngredients()
-                ? WareworksLang.translateDirect(WareworksLang.PRODUCTION_ORDER_LOST, name, amount, state)
-                : WareworksLang.translateDirect(WareworksLang.PRODUCTION_ORDER, name, amount, state);
+    private static Component orderText(ProductionScreenState.OrderView order, Component state) {
+        return WareworksLang.translateDirect(
+                OrderAmountText.orderKey(order.resultFluid().isPresent(), order.lostIngredients()),
+                WarehouseProductionScreen.orderName(order),
+                Component.literal(WarehouseProductionScreen.orderAmount(order)), state);
     }
 
     /**
@@ -4562,8 +4564,7 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
         if (order == null)
             return List.of();
         List<Component> tooltip = new ArrayList<>();
-        tooltip.add(orderText(order, order.result().toStack().getHoverName(),
-                Component.literal(LangNumberFormat.format(order.amount())), stepStateText(order)));
+        tooltip.add(orderText(order, stepStateText(order)));
         if (line.isChain() && !line.frontierIsHead())
             line.frontier().flatMap(this::order).ifPresent(frontier -> tooltip.add(stepRow(frontier).copy()
                     .withStyle(ChatFormatting.AQUA)));
@@ -4667,9 +4668,11 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
         List<UUID> members = line.members();
         List<Component> lines = new ArrayList<>(Math.min(members.size(), maxSteps) + 4);
         ProductionScreenState.OrderView head = order(line.head()).orElse(null);
-        lines.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_PLAN_TITLE,
-                head == null ? Component.empty() : head.result().toStack().getHoverName(),
-                Component.literal(LangNumberFormat.format(head == null ? 0 : head.amount()))).copy()
+        lines.add(WareworksLang.translateDirect(
+                OrderAmountText.planTitleKey(head != null && head.resultFluid().isPresent()),
+                head == null ? Component.empty() : WarehouseProductionScreen.orderName(head),
+                Component.literal(head == null ? LangNumberFormat.format(0)
+                        : WarehouseProductionScreen.orderAmount(head))).copy()
                 .withStyle(ChatFormatting.GOLD));
         int shown = 0;
         for (int i = 0; i < members.size(); i++) {
@@ -4719,8 +4722,7 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
      * indentation is the order's depth in the chain, so a branch is visible at a glance.
      */
     private static Component stepRow(ProductionScreenState.OrderView view) {
-        Component line = orderText(view, view.result().toStack().getHoverName(),
-                Component.literal(LangNumberFormat.format(view.amount())), stepStateText(view));
+        Component line = orderText(view, stepStateText(view));
         Component address = view.address().<Component>map(Component::literal)
                 .orElseGet(() -> WareworksLang.translateDirect(WareworksLang.TERMINAL_PLAN_NO_ADDRESS));
         Component row = WareworksLang.translateDirect(WareworksLang.TERMINAL_PLAN_STEP_AT, address, line);
@@ -4780,7 +4782,7 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
         costs.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_PLAN_CANCEL_LOST,
                 Component.literal(LangNumberFormat.format(cost.lostIngredients()))));
         costs.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_PLAN_CANCEL_STOP,
-                order(cost.target()).map(view -> view.result().toStack().getHoverName())
+                order(cost.target()).map(WarehouseProductionScreen::orderName)
                         .orElseGet(Component::empty)));
         return List.copyOf(costs);
     }

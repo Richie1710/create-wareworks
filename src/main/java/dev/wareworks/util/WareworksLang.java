@@ -48,6 +48,8 @@ public final class WareworksLang {
     public static final String AISLE_SEPARATOR = " · ";
     /** {@code "%1$s x%2$s"}: item name and amount. */
     public static final String GOGGLES_ITEM_COUNT = "gui.goggles.item_count";
+    /** {@code "%1$s %2$s"}: fluid name and amount ({@code "Lava 1 B"}), for an order that makes a fluid (issue #82). */
+    public static final String GOGGLES_FLUID_COUNT = "gui.goggles.fluid_count";
     /** {@code "Empty"}. */
     public static final String GOGGLES_EMPTY = "gui.goggles.empty";
     /** {@code "...and %1$s more"}. */
@@ -1796,6 +1798,10 @@ public final class WareworksLang {
      * sentence does not fit 216 px in either language ({@code warehouse-system.md} §3.5.4).
      */
     public static final String PRODUCTION_ORDER_LOST = "gui.production.order_lost";
+    /** {@code "%1$s %2$s - %3$s"}: {@link #PRODUCTION_ORDER} for an order that makes a fluid (issue #82). */
+    public static final String PRODUCTION_ORDER_FLUID = "gui.production.order_fluid";
+    /** {@link #PRODUCTION_ORDER_LOST} for an order that makes a fluid (issue #82). */
+    public static final String PRODUCTION_ORDER_FLUID_LOST = "gui.production.order_fluid_lost";
     /** {@code "Ingredient"}: what a grid cell is. */
     public static final String PRODUCTION_INGREDIENT = "gui.production.ingredient";
     /** {@code "Result"}: what the result cell is. */
@@ -1989,6 +1995,8 @@ public final class WareworksLang {
     public static final String TERMINAL_PLAN_STEPS = "gui.terminal.plan.steps";
     /** {@code "Chain for %1$s x%2$s"}: the title of the step panel. */
     public static final String TERMINAL_PLAN_TITLE = "gui.terminal.plan.title";
+    /** {@code "Chain for %1$s %2$s"}: {@link #TERMINAL_PLAN_TITLE} for a chain that makes a fluid (issue #82). */
+    public static final String TERMINAL_PLAN_TITLE_FLUID = "gui.terminal.plan.title_fluid";
     /** {@code "%1$s: %2$s"}: one step of the panel, the address of its station first so the rows read as a list. */
     public static final String TERMINAL_PLAN_STEP_AT = "gui.terminal.plan.step_at";
     /** What a step whose station the aisle cannot name is prefixed with instead of an address. */
