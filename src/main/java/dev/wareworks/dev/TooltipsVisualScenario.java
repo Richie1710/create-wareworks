@@ -75,7 +75,7 @@ public final class TooltipsVisualScenario implements VisualScenario {
             "crane_door", "warehouse_controller", "warehouse_interface", "rack_bay_wood", "rack_bay_andesite",
             "rack_bay_brass", "fluid_bay_copper",
             "fluid_bay_brass", "warehouse_input", "warehouse_output", "fluid_intake", "fluid_output",
-            "warehouse_terminal", "warehouse_production",
+            "fluid_filling_station", "warehouse_terminal", "warehouse_production",
             "warehouse_crafter_feeder", "recipe_selector", "ender_recipe_selector", "warehouse_stock_keeper",
             "warehouse_optimizer", "warehouse_home_point",
             "schematicannon_requester", "list_desk", "rack_upgrade_kit_andesite", "rack_upgrade_kit_brass",

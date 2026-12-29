@@ -56,6 +56,8 @@ public final class WareworksPonderTags {
                 // The two fluid stations (issue #77) stand beside the item ports they mirror.
                 .add(WareworksBlocks.FLUID_INTAKE)
                 .add(WareworksBlocks.FLUID_OUTPUT)
+                // The Fluid Filling Station (ADR-095) is the fluid output's sibling, so it stands beside it.
+                .add(WareworksBlocks.FLUID_FILLING_STATION)
                 .add(WareworksBlocks.WAREHOUSE_TERMINAL)
                 .add(WareworksBlocks.WAREHOUSE_PRODUCTION)
                 // The Crafter Feeder is the production station's machine (issue #34), so it stands beside it.
@@ -84,7 +86,9 @@ public final class WareworksPonderTags {
                 .add(WareworksItems.CRANE_FLUID_TANK)
                 // The fluid stations (issue #77) are where Create's pipes and pumps meet the warehouse.
                 .add(WareworksBlocks.FLUID_INTAKE)
-                .add(WareworksBlocks.FLUID_OUTPUT);
+                .add(WareworksBlocks.FLUID_OUTPUT)
+                // So is the Fluid Filling Station (ADR-095): it fills the player's own containers the way a Spout does.
+                .add(WareworksBlocks.FLUID_FILLING_STATION);
 
         // The dock is a kinetic appliance: it consumes rotational force and its speed depends on the RPM.
         entries.addToTag(AllCreatePonderTags.KINETIC_APPLIANCES)

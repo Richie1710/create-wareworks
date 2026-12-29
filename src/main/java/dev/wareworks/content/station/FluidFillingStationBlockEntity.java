@@ -242,6 +242,17 @@ public class FluidFillingStationBlockEntity extends WarehouseStationBlockEntity 
     }
 
     /**
+     * A client pose for the Ponder scene, whose level runs no crane pour and sends no packet: shows one of
+     * {@code input} on the grate between fills and {@code fill} as the last pour. Does nothing on a server.
+     */
+    public void showClientFill(ItemStack input, FillRecord fill) {
+        if (level == null || !level.isClientSide)
+            return;
+        shownInput = input.isEmpty() ? ItemStack.EMPTY : input.copyWithCount(1);
+        lastFill = Objects.requireNonNull(fill, "fill");
+    }
+
+    /**
      * Records that the renderer just drew {@code drawn} on the grate (an empty stack for nothing), with a stream when
      * {@code streaming}, at {@code nanos}; client render thread only. See {@link #lastDrawnItem}.
      */

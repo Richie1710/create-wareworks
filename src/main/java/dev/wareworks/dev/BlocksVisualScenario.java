@@ -129,7 +129,7 @@ public final class BlocksVisualScenario implements VisualScenario {
     private static final int SCREEN_SETTLE_TICKS = 10;
     /**
      * A four-row chest: since the List Desk (issue #59) the twenty-eight items no longer fit three rows; since the two
-     * fluid stations (issue #77) it holds thirty-two.
+     * fluid stations (issue #77) it holds thirty-two, since the Fluid Filling Station (ADR-095) thirty-three.
      */
     private static final int CHEST_SLOTS = 36;
     /** Rows of {@link #CHEST_SLOTS}. */
@@ -422,6 +422,11 @@ public final class BlocksVisualScenario implements VisualScenario {
                     .getDefaultState().setValue(HorizontalDirectionalBlock.FACING, Direction.SOUTH))),
             new Exhibit("fluid_output", (level, pos) -> level.setBlockAndUpdate(pos, WareworksBlocks.FLUID_OUTPUT
                     .getDefaultState().setValue(HorizontalDirectionalBlock.FACING, Direction.SOUTH))),
+            // The Fluid Filling Station (ADR-095) too: its open chamber with the grate and the nozzle is on the back,
+            // where the player stands.
+            new Exhibit("fluid_filling_station", (level, pos) -> level.setBlockAndUpdate(pos,
+                    WareworksBlocks.FLUID_FILLING_STATION.getDefaultState()
+                            .setValue(HorizontalDirectionalBlock.FACING, Direction.SOUTH))),
             // The terminal's FACING is its intake port, and its screen sits opposite (display = back, the default), so a
             // port towards -Z turns the screen towards the front camera: the side a player reads (ADR-022).
             new Exhibit(TERMINAL_LABEL, (level, pos) -> level.setBlockAndUpdate(pos, WareworksBlocks.WAREHOUSE_TERMINAL
@@ -1333,6 +1338,8 @@ public final class BlocksVisualScenario implements VisualScenario {
                 WareworksBlocks.WAREHOUSE_INPUT.asItem(), WareworksBlocks.WAREHOUSE_OUTPUT.asItem(),
                 // The two fluid stations right after the warehouse output (issue #77).
                 WareworksBlocks.FLUID_INTAKE.asItem(), WareworksBlocks.FLUID_OUTPUT.asItem(),
+                // The Fluid Filling Station right after the fluid output, its sibling (ADR-095).
+                WareworksBlocks.FLUID_FILLING_STATION.asItem(),
                 WareworksBlocks.WAREHOUSE_TERMINAL.asItem(), WareworksBlocks.WAREHOUSE_PRODUCTION.asItem(),
                 // The Crafter Feeder directly after the station whose machine it is (issue #34).
                 WareworksBlocks.WAREHOUSE_CRAFTER_FEEDER.asItem(),
