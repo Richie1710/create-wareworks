@@ -56,6 +56,17 @@ public final class BucketFormat {
         return whole + "." + decimals;
     }
 
+    /**
+     * {@code millibuckets} for a short label: millibuckets below one bucket ({@code "250 mB"}), otherwise
+     * {@link #compact}'s bucket text with a {@code " B"} ({@code "42 B"}, {@code "1.5 B"}). Negative amounts read as
+     * {@code "0 mB"}.
+     */
+    public static String bucketsOrMillibuckets(long millibuckets) {
+        if (millibuckets < BUCKET)
+            return Math.max(0L, millibuckets) + " mB";
+        return compact(millibuckets) + " B";
+    }
+
     /** Whole buckets in {@code millibuckets}, rounded down; never negative. */
     public static long wholeBuckets(long millibuckets) {
         return Math.max(0L, millibuckets) / BUCKET;

@@ -53,4 +53,15 @@ class BucketFormatTest {
         assertEquals(1L, TerminalAmounts.fluidMillibucketsFor(TerminalAmounts.Click.ALL, 1, 0, 0, 64),
                 "never below one millibucket");
     }
+
+    @Test
+    void bucketsOrMillibuckets() {
+        assertEquals("0 mB", BucketFormat.bucketsOrMillibuckets(0));
+        assertEquals("0 mB", BucketFormat.bucketsOrMillibuckets(-5));
+        assertEquals("250 mB", BucketFormat.bucketsOrMillibuckets(250));
+        assertEquals("999 mB", BucketFormat.bucketsOrMillibuckets(999));
+        assertEquals("1 B", BucketFormat.bucketsOrMillibuckets(1000));
+        assertEquals("42 B", BucketFormat.bucketsOrMillibuckets(42000));
+        assertEquals("1.5 B", BucketFormat.bucketsOrMillibuckets(1500));
+    }
 }
