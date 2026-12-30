@@ -431,6 +431,9 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         moveStockToReleased(pulse.stockToReleased());
         pendingMb = pulse.newPendingMb();
         stateChanged();
+        // With "From stock, else make it" the warehouse weighs starting production on its next tick (issue #84).
+        if (makesFluid() && pendingMb > 0)
+            controller().ifPresent(controller -> controller.onFluidOutputPulse(demandId));
     }
 
     // --- the crane ------------------------------------------------------------------------------------------------

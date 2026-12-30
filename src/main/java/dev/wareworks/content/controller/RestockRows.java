@@ -321,23 +321,12 @@ final class RestockRows {
 
         /** The smallest output one run of the row's own patterns makes, in millibuckets. */
         private long minRunOutput() {
-            long smallest = Long.MAX_VALUE;
-            for (AislePattern candidate : own)
-                smallest = Math.min(smallest, Math.max(1, candidate.pattern().resultPerRun()));
-            return smallest == Long.MAX_VALUE ? 1L : smallest;
+            return FluidMakeBounds.minRunOutput(own);
         }
 
-        /**
-         * Whether the row's own maximum leaves less room than {@code run} millibuckets over the whole pipeline (P12):
-         * {@code maximum - (stocked + inbound + expected)}, never {@link dev.wareworks.core.stock.StockRule#headroom(
-         * dev.wareworks.core.stock.StockLevels)}, which counts the open orders as an allowance.
-         */
+        /** Whether the row's own maximum leaves less room than {@code run} millibuckets over the whole pipeline (P12). */
         private boolean maximumBites(long run) {
-            if (!evaluation.rule().hasMaximum())
-                return false;
-            long room = evaluation.rule().headroom(evaluation.levels().stocked(), evaluation.levels().inbound(), 0L);
-            long expected = Math.max(0L, evaluation.levels().expected());
-            return room - expected < run;
+            return FluidMakeBounds.maximumBites(evaluation.rule(), evaluation.levels(), run);
         }
 
         private static RestockPass.Verdict<ItemKey> finalOutcome(RestockOutcome outcome) {

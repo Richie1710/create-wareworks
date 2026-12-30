@@ -103,6 +103,7 @@ import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.optimizer.OptimizerOrder;
 import dev.wareworks.core.optimizer.OptimizerOrders;
 import dev.wareworks.core.optimizer.RelocationStock;
+import dev.wareworks.core.port.FluidOutputNeed;
 import dev.wareworks.core.port.PortDirection;
 import dev.wareworks.core.port.PortRedstone;
 import dev.wareworks.core.port.PortSettings;
@@ -138,6 +139,7 @@ import dev.wareworks.core.stock.RestockDecision;
 import dev.wareworks.core.stock.RestockLimits;
 import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.stock.RestockPass;
+import dev.wareworks.core.stock.RestockRefusals;
 import dev.wareworks.core.stock.RuleUnit;
 import dev.wareworks.content.station.KeeperRule;
 import dev.wareworks.core.stock.PackageRules;
@@ -575,6 +577,21 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * the output's make evaluation, dropped when its demand ends or its id is renewed ({@link #clearFluidDemand}).
      */
     private final Map<UUID, FluidMakeRefusal> fluidMakeRefusals = new HashMap<>();
+    /**
+     * The demand ids of Fluid Outputs with the make option on that had a pulse since the last tick (issue #84, ADR-098
+     * D2): each is evaluated once on the next server tick ({@link #tickFluidOutputPulses}), never inside the neighbour
+     * update that carried the pulse. Unsaved: a lost entry is picked up by the next rule pass.
+     */
+    private final Set<UUID> pulsedFluidDemands = new LinkedHashSet<>();
+    /**
+     * The demand ids the pulse queue evaluated in this tick (plan P7): the rule pass of the same tick skips them, so an
+     * output is evaluated at most once per tick. Cleared at the start of every tick's queue drain; unsaved.
+     */
+    private final Set<UUID> fluidMakeEvaluatedThisTick = new HashSet<>();
+    /** Where the next rule pass over the outputs that make their fluid starts (round robin, D2); unsaved. */
+    private int fluidMakeCursor;
+    /** Planner runs of the Fluid Output make evaluation since this controller was loaded; for GameTests. */
+    private int fluidMakePlans;
     /**
      * Whether {@link #liveFluidDemands} is still to be rebuilt from the loaded fluid output members (issue #77): an
      * output that loaded before this controller could not register itself. Done once on the first tick after a load.
@@ -1457,6 +1474,220 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             fluidMakeRefusals.remove(demandId);
         else
             fluidMakeRefusals.put(demandId, refusal);
+    }
+
+    /**
+     * Server: the Fluid Output whose demand id is {@code demandId} had a pulse with the make option on and pending
+     * fluid (issue #84, ADR-098 D2). It is evaluated on this controller's next tick, once however many pulses came.
+     */
+    public void onFluidOutputPulse(UUID demandId) {
+        Objects.requireNonNull(demandId, "demandId");
+        if (level == null || level.isClientSide)
+            return;
+        pulsedFluidDemands.add(demandId);
+    }
+
+    /** GameTests only (issue #84): how often the Fluid Output make evaluation ran the planner since this was loaded. */
+    public int fluidMakePlanCountForTest() {
+        return fluidMakePlans;
+    }
+
+    /** GameTests only (issue #84): the demand ids whose pulse waits for the next tick's evaluation, a copy. */
+    public Set<UUID> queuedFluidOutputPulsesForTest() {
+        return Set.copyOf(pulsedFluidDemands);
+    }
+
+    /** GameTests only (issue #84): the game time of the next rule tick ({@link #tickStockKeepers}). */
+    public long nextStockRuleTickForTest() {
+        return nextStockRuleTick;
+    }
+
+    /**
+     * Drains the pulse queue (issue #84, ADR-098 D2, plan P7): every queued output that is still a live demand of this
+     * warehouse is evaluated once ({@link #evaluateFluidOutputMake}), and its id is kept for this tick so the rule pass
+     * skips it. Runs on every tick, right before the rule tick.
+     */
+    private void tickFluidOutputPulses(long now) {
+        fluidMakeEvaluatedThisTick.clear();
+        if (pulsedFluidDemands.isEmpty())
+            return;
+        List<UUID> pulsed = List.copyOf(pulsedFluidDemands);
+        pulsedFluidDemands.clear();
+        if (layout == null)
+            return;
+        List<FluidOutputDemandAt> outputs = null;
+        for (UUID id : pulsed) {
+            if (!liveFluidDemands.containsKey(id))
+                continue;
+            if (outputs == null)
+                outputs = loadedFluidOutputs();
+            Optional<FluidOutputDemandAt> output = outputs.stream()
+                    .filter(candidate -> candidate.output().demandId().equals(id)).findFirst();
+            if (output.isEmpty() || !fluidMakeEvaluatedThisTick.add(id))
+                continue;
+            // The ledgers per evaluation: an order started for one output changes what the next one sees.
+            evaluateFluidOutputMake(output.get(), outputs, pourLedger(), fillLedger(), now, true);
+        }
+    }
+
+    /**
+     * The rule pass over the loaded outputs with the make option on (issue #84, ADR-098 D2, R8), from the rule tick right
+     * after the keepers' restock pass: round robin from where the last pass ended its turn, each output evaluated
+     * ({@link #evaluateFluidOutputMake}) unless the pulse queue already did in this tick, and the turn ends at the
+     * <b>first output that reaches the planner</b>, started or refused. An output whose need is below 1 or that stops at
+     * a cheap pre-check costs no planner run, so one pass runs at most one planner however many outputs are refused.
+     * Refusals of loaded outputs without the option are dropped. One walk over the fluid output records.
+     */
+    private void tickFluidOutputMakes(long now) {
+        if (layout == null || membership.fluidOutputs() == 0)
+            return;
+        List<FluidOutputDemandAt> outputs = loadedFluidOutputs();
+        List<FluidOutputDemandAt> making = new ArrayList<>();
+        for (FluidOutputDemandAt output : outputs) {
+            if (output.output().makesFluid())
+                making.add(output);
+            else
+                fluidMakeRefusals.remove(output.output().demandId());
+        }
+        if (making.isEmpty())
+            return;
+        int start = Math.floorMod(fluidMakeCursor, making.size());
+        PourLedger<ItemKey, FluidKey, RackPosition> pours = null;
+        FillLedger<ItemKey, FluidKey, RackPosition> fills = null;
+        for (int step = 0; step < making.size(); step++) {
+            int index = (start + step) % making.size();
+            FluidOutputDemandAt output = making.get(index);
+            fluidMakeCursor = index + 1;
+            if (fluidMakeEvaluatedThisTick.contains(output.output().demandId()))
+                continue;
+            if (pours == null) {
+                // Once per pass: until an output reaches the planner nothing is started, so nothing changes them.
+                pours = pourLedger();
+                fills = fillLedger();
+            }
+            if (evaluateFluidOutputMake(output, outputs, pours, fills, now, false))
+                return;
+        }
+    }
+
+    /**
+     * Whether the Fluid Output {@code output} starts production of its fluid now, and does so (issue #84, ADR-098, plan
+     * P8):
+     * <ol>
+     * <li>nothing unless its option is on and it needs no reclaim (its refusal is dropped);</li>
+     * <li>its need ({@link FluidOutputNeed}, D3) from {@code pours} and {@code fills}; below 1 nothing starts and its
+     * refusal is dropped;</li>
+     * <li>for a pulse ({@code pulse}), an output refused less than one rule interval ago is left to the rule pass (P7),
+     * so a fast redstone clock runs no more planners than the pass does;</li>
+     * <li>the cheap pre-checks of D5 and P2 ({@link #fluidMakePreCheck}); a refusal is stored, no planner runs;</li>
+     * <li>one chain ({@link #makeFluidFor(FluidDemandStation, FluidKey, long, ProductionPlanInput)}) for the need plus
+     * the keeper reserve's gap, backed by the output's demand id; a refusal is mapped by
+     * {@link RestockRefusals#map} exactly as a keeper's fluid row maps it, a start drops the refusal.</li>
+     * </ol>
+     * Nothing is ever cancelled or trimmed here.
+     * <p>
+     * The reserve: {@code reserved} is {@code fluidStockRules().reserved(fluid)}, the very rule
+     * {@code fluidStockRules().availableTo(AUTOMATION, ...)} applies in {@link #fluidAvailableToLine}: for every access
+     * but {@code PLAYER} a rule holds its whole reserve back ({@code StockRule#availableTo}), and an output is
+     * automation.
+     *
+     * @return whether the planner ran
+     */
+    private boolean evaluateFluidOutputMake(FluidOutputDemandAt output, List<FluidOutputDemandAt> outputs,
+            PourLedger<ItemKey, FluidKey, RackPosition> pours, FillLedger<ItemKey, FluidKey, RackPosition> fills,
+            long now, boolean pulse) {
+        FluidDemandStation station = output.output();
+        UUID id = station.demandId();
+        if (!station.makesFluid() || station.needsReclaim()) {
+            fluidMakeRefusals.remove(id);
+            return false;
+        }
+        FluidKey fluid = output.fluid();
+        Optional<String> fluidId = RestockRows.idOf(fluid);
+        long laterOwed = owedByLaterOutputs(fluid, id, pours, outputs);
+        FluidOutputNeed need = FluidOutputNeed.of(station.pendingMb(), pours.inFlight(id),
+                fluidNetToLine(fluid, id, fills, pours, laterOwed),
+                fluidId.map(productionOrders::outstandingRestockFluid).orElse(0L),
+                fluidStockRules().reserved(fluid),
+                fluidId.map(fluidKey -> productionOrders.outstandingFor(id, fluidKey)).orElse(0L));
+        if (!need.starts()) {
+            fluidMakeRefusals.remove(id);
+            return false;
+        }
+        if (pulse) {
+            FluidMakeRefusal last = fluidMakeRefusals.get(id);
+            if (last != null && now - last.atTick() < Math.max(1, WareworksConfig.stockRuleIntervalTicks()))
+                return false;
+        }
+        List<AislePattern> patterns = aislePatterns();
+        List<AislePattern> own = fluidId.map(fluidKey -> patterns.stream()
+                .filter(candidate -> candidate.pattern().producesFluid(fluidKey)).toList()).orElse(List.of());
+        Optional<RestockOutcome> refused = fluidMakePreCheck(fluid, fluidId, own);
+        if (refused.isPresent()) {
+            setFluidMakeRefusal(id, new FluidMakeRefusal(refused.get(), Optional.empty(), now));
+            return false;
+        }
+        ToLongFunction<ItemKey> ingredients = StockAvailability.of(stockRules(), StockAccess.AUTOMATION,
+                availabilityLookup());
+        ProductionPlanInput<ItemKey, RackPosition> input = productionPlanInput(patterns, ingredients,
+                StockAccess.AUTOMATION);
+        FluidMakeAttempt attempt = makeFluidFor(station, fluid, need.planMb(), input);
+        if (attempt.promisedMb() > 0L) {
+            fluidMakeRefusals.remove(id);
+        } else {
+            setFluidMakeRefusal(id, fluidMakeRefusal(attempt, fluid, fluidId.orElseThrow(), own, input, now));
+        }
+        return attempt.result().isPresent();
+    }
+
+    /**
+     * The cheap checks before a Fluid Output's fluid is planned (issue #84, ADR-098 D5, plan P2), in this order:
+     * package mode, the fluid paused, the production queue full, no tank crane, no bay that takes the fluid, no intake a
+     * tank crane reaches, and no pattern of the aisle that makes it. Empty when the planner may run.
+     */
+    private Optional<RestockOutcome> fluidMakePreCheck(FluidKey fluid, Optional<String> fluidId,
+            List<AislePattern> own) {
+        if (PackageModeGate.enabled())
+            return Optional.of(RestockOutcome.PACKAGE_MODE);
+        if (fluidId.isPresent() && isFluidProductionPaused(fluidId.get()))
+            return Optional.of(RestockOutcome.PAUSED);
+        productionOrders.setMaxOpenOrders(configuredMaxProductionOrders());
+        if (productionOrders.isFull())
+            return Optional.of(RestockOutcome.ORDERS_BUSY);
+        if (!hasTankCrane())
+            return Optional.of(RestockOutcome.NO_TANK_CRANE);
+        if (madeFluidBayRoom(fluid) < 1L)
+            return Optional.of(RestockOutcome.NO_FLUID_BAY);
+        if (!madeFluidCollectable(fluid))
+            return Optional.of(RestockOutcome.NO_FLUID_INTAKE);
+        // P2: the planner's own NO_PATTERN with nothing named maps to the same outcome, so the two cannot disagree.
+        if (own.isEmpty())
+            return Optional.of(RestockOutcome.NO_PATTERN);
+        return Optional.empty();
+    }
+
+    /**
+     * Why an attempt that started nothing was refused (D5, R7): a planner refusal read by {@link RestockRefusals#map}
+     * as a keeper's fluid row reads it (the fluid's filled bucket as the row's key, the fluid's own patterns, the keeper
+     * maximum against the smallest run), a plan the queue no longer took as {@code ORDERS_BUSY}.
+     */
+    private FluidMakeRefusal fluidMakeRefusal(FluidMakeAttempt attempt, FluidKey fluid, String fluidId,
+            List<AislePattern> own, ProductionPlanInput<ItemKey, RackPosition> input, long now) {
+        Optional<ProductionPlanResult<ItemKey, RackPosition>> result = attempt.result();
+        if (result.isEmpty())
+            return new FluidMakeRefusal(RestockOutcome.NO_PATTERN, Optional.empty(), now);
+        if (result.get().accepted())
+            return new FluidMakeRefusal(RestockOutcome.ORDERS_BUSY, Optional.empty(), now);
+        FluidSupply<ItemKey> fluids = input.fluids();
+        ItemKey rowKey = fluids.bucketOf(fluidId)
+                .or(() -> ItemKey.fromStack(new ItemStack(fluid.getFluid().getBucket())))
+                .orElseGet(() -> ItemKey.of(Items.BUCKET));
+        boolean maximumBites = fluidStockRules().ruleFor(fluid).map(rule -> FluidMakeBounds.maximumBites(rule,
+                fluidStockLevelsOf(fluid), FluidMakeBounds.minRunOutput(own))).orElse(false);
+        List<ProductionPattern<ItemKey>> patterns = own.stream().map(AislePattern::pattern).toList();
+        RestockPass.Result<ItemKey> mapped = RestockRefusals.map(result.get().refusal().orElseThrow(),
+                result.get().about(), patterns, rowKey, fluids, true, maximumBites);
+        return new FluidMakeRefusal(mapped.outcome(), mapped.missing(), now);
     }
 
     /** Whether {@code id} is the current demand id of a fluid output of this warehouse (issue #77). */
@@ -2634,18 +2865,76 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      *         refusal, package mode, no aisle)
      */
     public long makeFluid(FluidKey fluid, long millibuckets, StockAccess access) {
+        return makeFluidBacked(fluid, millibuckets, access, null).promisedMb();
+    }
+
+    /**
+     * What one attempt to make a fluid came to (issue #84, ADR-098).
+     *
+     * @param promisedMb the millibuckets the started chain's root promises, at most what was asked; 0 when nothing was
+     *                   started
+     * @param result     the planner's answer, a plan or the refusal in its way; empty when the planner did not run (no
+     *                   level or aisle, nothing asked, package mode, no pattern at all)
+     */
+    public record FluidMakeAttempt(long promisedMb, Optional<ProductionPlanResult<ItemKey, RackPosition>> result) {
+        public FluidMakeAttempt {
+            Objects.requireNonNull(result, "result");
+        }
+
+        static final FluidMakeAttempt NONE = new FluidMakeAttempt(0L, Optional.empty());
+    }
+
+    /**
+     * {@link #makeFluid}'s body: the chain is planned from one snapshot for {@code access} and started with
+     * {@code backing} behind its root ({@code null} for none).
+     */
+    private FluidMakeAttempt makeFluidBacked(FluidKey fluid, long millibuckets, StockAccess access,
+            @Nullable UUID backing) {
         Objects.requireNonNull(fluid, "fluid");
         Objects.requireNonNull(access, "access");
         if (level == null || level.isClientSide || layout == null || millibuckets < 1L || PackageModeGate.enabled())
-            return 0L;
+            return FluidMakeAttempt.NONE;
         List<AislePattern> patterns = aislePatterns();
         ToLongFunction<ItemKey> ingredients = StockAvailability.of(stockRules(), access, availabilityLookup());
-        ProductionPlanInput<ItemKey, RackPosition> input = productionPlanInput(patterns, ingredients, access);
-        ProductionPlan<ItemKey, RackPosition> plan = planFluidProduction(input, fluid, millibuckets)
-                .flatMap(ProductionPlanResult::plan).orElse(null);
+        return startFluidPlan(productionPlanInput(patterns, ingredients, access), fluid, millibuckets, backing);
+    }
+
+    private FluidMakeAttempt startFluidPlan(ProductionPlanInput<ItemKey, RackPosition> input, FluidKey fluid,
+            long millibuckets, @Nullable UUID backing) {
+        Optional<ProductionPlanResult<ItemKey, RackPosition>> result = planFluidProduction(input, fluid, millibuckets);
+        ProductionPlan<ItemKey, RackPosition> plan = result.flatMap(ProductionPlanResult::plan).orElse(null);
         if (plan == null)
-            return 0L;
-        return Math.min(millibuckets, startProductionPlan(plan, null));
+            return new FluidMakeAttempt(0L, result);
+        return new FluidMakeAttempt(Math.min(millibuckets, startProductionPlan(plan, backing)), result);
+    }
+
+    /**
+     * Server: makes {@code millibuckets} of {@code station}'s demand fluid for it (issue #84, ADR-098 D4): a chain for
+     * {@link StockAccess#AUTOMATION} within the aisle's click bounds, its root backed by the station's demand id, so
+     * the made fluid counts as being made for that station ({@link ProductionOrders#outstandingFor}). A root backed by
+     * a demand id is no request: no request hook acts on it, and {@link #hasOpenProductionPlan} holds no item port back
+     * for it. Counted as one planner run of the output evaluation whenever the planner ran.
+     */
+    public FluidMakeAttempt makeFluidFor(FluidDemandStation station, long millibuckets) {
+        Objects.requireNonNull(station, "station");
+        Optional<FluidKey> fluid = station.demandFluid();
+        if (fluid.isEmpty() || level == null || level.isClientSide || layout == null || millibuckets < 1L
+                || PackageModeGate.enabled())
+            return FluidMakeAttempt.NONE;
+        ToLongFunction<ItemKey> ingredients = StockAvailability.of(stockRules(), StockAccess.AUTOMATION,
+                availabilityLookup());
+        return makeFluidFor(station, fluid.get(), millibuckets,
+                productionPlanInput(aislePatterns(), ingredients, StockAccess.AUTOMATION));
+    }
+
+    private FluidMakeAttempt makeFluidFor(FluidDemandStation station, FluidKey fluid, long millibuckets,
+            ProductionPlanInput<ItemKey, RackPosition> input) {
+        // Never null: a chain without a backing id would hold every item port's chains back (hasOpenProductionPlan).
+        UUID backing = Objects.requireNonNull(station.demandId(), "demandId");
+        FluidMakeAttempt attempt = startFluidPlan(input, fluid, millibuckets, backing);
+        if (attempt.result().isPresent())
+            fluidMakePlans++;
+        return attempt;
     }
 
     /**
@@ -5150,9 +5439,19 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     private long fluidAvailableToLine(FluidKey fluid, UUID lineId, FillLedger<ItemKey, FluidKey, RackPosition> fills,
             PourLedger<ItemKey, FluidKey, RackPosition> pours, long laterOutputsOwed) {
-        long owedByOthers = fills.owedFluid(fluid) + pours.owedFluid(fluid) - pours.owedBy(lineId) - laterOutputsOwed;
-        long net = fluidStock.count(fluid) + pours.heldFor(lineId) - owedByOthers;
+        long net = fluidNetToLine(fluid, lineId, fills, pours, laterOutputsOwed);
         return fluidStockRules().availableTo(StockAccess.AUTOMATION, fluid, Math.max(0L, net));
+    }
+
+    /**
+     * The fluid line {@code lineId} may count on before the keeper reserve is applied (issue #84, ADR-098 D3): what the
+     * bays hold plus what cranes hold for the line, less what every other line is owed (open fill requests, tank lines,
+     * the outputs ranked before it). It already contains the line's own trips, planned or pumped. May be negative.
+     */
+    private long fluidNetToLine(FluidKey fluid, UUID lineId, FillLedger<ItemKey, FluidKey, RackPosition> fills,
+            PourLedger<ItemKey, FluidKey, RackPosition> pours, long laterOutputsOwed) {
+        long owedByOthers = fills.owedFluid(fluid) + pours.owedFluid(fluid) - pours.owedBy(lineId) - laterOutputsOwed;
+        return fluidStock.count(fluid) + pours.heldFor(lineId) - owedByOthers;
     }
 
     /**
@@ -6109,7 +6408,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * and the made fluid's containers and one fluid chain ({@link #makeFluid}) are started with no backing request; the
      * made fluid lands in a bay through a Fluid Intake as stock, and the fill ledger holds it for those requests. Each
      * request is held to what the chains promise. A fluid that could be made with no container to fill it into is
-     * refused {@link RequestRejection#NO_EMPTY_CONTAINERS}; automation is never offered made fluid.
+     * refused {@link RequestRejection#NO_EMPTY_CONTAINERS}; automation is never offered made fluid. (Since issue #84,
+     * ADR-098, a Fluid Output may have its pending fluid made through {@link #makeFluidFor}; fill requests are still
+     * never offered made fluid.)
      *
      * @param maxMb largest amount one click may ask for, in mB; {@code askedMb} is clamped to it
      * @return the question, or the resolved request: the first fill request made and the containers granted in all
@@ -6944,6 +7245,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return;
         refreshStockRuleCounts();
         tickRestocking(now);
+        tickFluidOutputMakes(now);
         for (RackPosition rack : List.copyOf(stockRules.keepers())) {
             BlockPos pos = layout.rackPos(rack);
             if (!level.isLoaded(pos))
@@ -8797,6 +9099,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 refreshLocation(next.get());
             }
         }
+        tickFluidOutputPulses(now);
         tickStockKeepers(now);
         if (layout != null && now >= nextPortTick) {
             nextPortTick = now + Math.max(1, WareworksConfig.dispatchIntervalTicks());
