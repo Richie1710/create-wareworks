@@ -596,6 +596,31 @@ public final class WareworksLang {
     /** {@code "Taking %1$s back into storage"}: a fluid output without a filter that still holds fluid (issue #77). */
     public static final String GOGGLES_FLUID_OUTPUT_RECLAIMING_UNFILTERED =
             "gui.goggles.fluid_output_reclaiming_unfiltered";
+    /** {@code "Makes the fluid when none is stored"}: a fluid output's make option is on (issue #84, ADR-098). */
+    public static final String GOGGLES_FLUID_OUTPUT_MAKES = "gui.goggles.fluid_output_makes";
+    /** {@code "Being made: %1$s mB"}: what open production orders still make for a fluid output (issue #84). */
+    public static final String GOGGLES_FLUID_OUTPUT_MAKING = "gui.goggles.fluid_output_making";
+    /** {@code "Cannot be made: %1$s"}: why a fluid output's fluid cannot be made, with a {@link #fluidMakeReasonKey}. */
+    public static final String GOGGLES_FLUID_OUTPUT_MAKE_REFUSED = "gui.goggles.fluid_output_make_refused";
+    /** Prefix of the reasons a fluid output's fluid cannot be made, {@code ...<outcome lower case>} (issue #84). */
+    public static final String GOGGLES_FLUID_OUTPUT_MAKE_REASON_PREFIX = "gui.goggles.fluid_output_make_reason.";
+    /**
+     * The outcomes a fluid output's make evaluation can give (issue #84, ADR-098 P3): each has its own goggle text under
+     * {@link #GOGGLES_FLUID_OUTPUT_MAKE_REASON_PREFIX}, since several keeper texts speak of a row.
+     */
+    public static final java.util.Set<dev.wareworks.core.stock.RestockOutcome> FLUID_MAKE_REASONS =
+            java.util.Collections.unmodifiableSet(java.util.EnumSet.of(
+                    dev.wareworks.core.stock.RestockOutcome.PACKAGE_MODE,
+                    dev.wareworks.core.stock.RestockOutcome.PAUSED,
+                    dev.wareworks.core.stock.RestockOutcome.ORDERS_BUSY,
+                    dev.wareworks.core.stock.RestockOutcome.NO_TANK_CRANE,
+                    dev.wareworks.core.stock.RestockOutcome.NO_FLUID_BAY,
+                    dev.wareworks.core.stock.RestockOutcome.NO_FLUID_INTAKE,
+                    dev.wareworks.core.stock.RestockOutcome.NO_PATTERN,
+                    dev.wareworks.core.stock.RestockOutcome.WAITING_FOR_INGREDIENTS,
+                    dev.wareworks.core.stock.RestockOutcome.WAITING_FOR_FLUID,
+                    dev.wareworks.core.stock.RestockOutcome.STATION_TOO_SMALL,
+                    dev.wareworks.core.stock.RestockOutcome.NO_ROOM));
     /** Action bar text when a Crane Fluid Tank is used on a fluid output that already has one (issue #77). */
     public static final String FLUID_OUTPUT_TANK_ALREADY_FITTED = "message.fluid_output_tank_already_fitted";
     /** {@code "The tank holds %1$s; the filter asks for %2$s"}: a filled tank refused by a fluid output's filter. */
@@ -2579,6 +2604,18 @@ public final class WareworksLang {
      */
     public static String fluidFillingStatusKey(dev.wareworks.content.station.FluidFillingScreenState.Status status) {
         return FLUID_FILLING_STATUS_PREFIX + status.name().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Relative lang key of why a fluid output's fluid cannot be made, e.g.
+     * {@code gui.goggles.fluid_output_make_reason.no_pattern} (issue #84); only for {@link #FLUID_MAKE_REASONS}.
+     *
+     * @throws IllegalArgumentException for any other outcome
+     */
+    public static String fluidMakeReasonKey(dev.wareworks.core.stock.RestockOutcome outcome) {
+        if (!FLUID_MAKE_REASONS.contains(outcome))
+            throw new IllegalArgumentException("no fluid output make reason: " + outcome);
+        return GOGGLES_FLUID_OUTPUT_MAKE_REASON_PREFIX + outcome.name().toLowerCase(Locale.ROOT);
     }
 
     /** Relative lang key of a planning result text, e.g. {@code gui.goggles.no_job_reason.warehouse_full}. */

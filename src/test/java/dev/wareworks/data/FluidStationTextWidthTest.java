@@ -68,6 +68,17 @@ class FluidStationTextWidthTest {
     private static final String OUTPUT_STOCK_EMPTY = "gui.goggles.fluid_output_stock_empty";
     private static final String OUTPUT_RECLAIMING = "gui.goggles.fluid_output_reclaiming";
     private static final String OUTPUT_RECLAIMING_UNFILTERED = "gui.goggles.fluid_output_reclaiming_unfiltered";
+    /** The option "From stock, else make it" is on (issue #84, ADR-098). */
+    private static final String OUTPUT_MAKES = "gui.goggles.fluid_output_makes";
+    /** {@code "Being made: %1$s mB"}: what open orders still make for the output (issue #84). */
+    private static final String OUTPUT_MAKING = "gui.goggles.fluid_output_making";
+    /** {@code "Cannot be made: %1$s"}, with every reason the output's evaluation can give (issue #84). */
+    private static final String OUTPUT_MAKE_REFUSED = "gui.goggles.fluid_output_make_refused";
+    private static final List<String> MAKE_REASONS = List.of("package_mode", "paused", "orders_busy", "no_tank_crane",
+            "no_fluid_bay", "no_fluid_intake", "no_pattern", "waiting_for_ingredients", "waiting_for_fluid",
+            "station_too_small", "no_room").stream().map(r -> "gui.goggles.fluid_output_make_reason." + r).toList();
+    /** {@code "Missing: %1$s"}: the keeper's line, under a refusal that names what is missing (issue #84). */
+    private static final String MISSING = "gui.keeper.missing_ingredient";
 
     @Test
     void intakeLinesFitTheGoggles() throws IOException {
@@ -122,6 +133,12 @@ class FluidStationTextWidthTest {
             rows.add(String.format(text(lang, OUTPUT_RECLAIMING_UNFILTERED, tooWide, code), fluid));
             for (String reason : OUTPUT_WAIT_REASONS)
                 rows.add(String.format(text(lang, WAITING, tooWide, code), text(lang, reason, tooWide, code)));
+            rows.add(text(lang, OUTPUT_MAKES, tooWide, code));
+            rows.add(String.format(text(lang, OUTPUT_MAKING, tooWide, code), WIDEST_PENDING));
+            for (String reason : MAKE_REASONS)
+                rows.add(String.format(text(lang, OUTPUT_MAKE_REFUSED, tooWide, code),
+                        text(lang, reason, tooWide, code)));
+            rows.add(String.format(text(lang, MISSING, tooWide, code), fluid));
             for (String row : rows) {
                 int width = ItemTooltipLengthTest.width(row, advances);
                 measured++;
@@ -130,7 +147,7 @@ class FluidStationTextWidthTest {
                             GOGGLE_ROW));
             }
         }
-        assertTrue(measured >= 3 * 14 || !tooWide.isEmpty(), "too few texts were measured");
+        assertTrue(measured >= 3 * 28 || !tooWide.isEmpty(), "too few texts were measured");
         if (!tooWide.isEmpty())
             fail("These fluid output goggle rows do not fit; shorten them:\n  " + String.join("\n  ", tooWide));
     }
@@ -145,7 +162,9 @@ class FluidStationTextWidthTest {
         }
         Set<String> measured = new TreeSet<>(List.of(HEADER, BUFFER, BUFFER_EMPTY, NO_BUCKET, WAITING, AWAITED, OUTPUT_HEADER,
                 OUTPUT_AMOUNT, OUTPUT_PENDING, OUTPUT_RELEASED, OUTPUT_NO_FILTER, OUTPUT_NO_STOCK, OUTPUT_STOCK,
-                OUTPUT_STOCK_EMPTY, OUTPUT_RECLAIMING, OUTPUT_RECLAIMING_UNFILTERED));
+                OUTPUT_STOCK_EMPTY, OUTPUT_RECLAIMING, OUTPUT_RECLAIMING_UNFILTERED, OUTPUT_MAKES, OUTPUT_MAKING,
+                OUTPUT_MAKE_REFUSED));
+        measured.addAll(MAKE_REASONS);
         assertTrue(!present.isEmpty(), "the generated lang has no fluid station goggle key; run ./gradlew runData");
         assertTrue(measured.containsAll(present), "fluid station goggle keys no width check covers: " + present);
     }

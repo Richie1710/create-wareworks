@@ -571,6 +571,11 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     private final Map<UUID, RackPosition> liveFluidDemands = new HashMap<>();
     /**
+     * Why a Fluid Output's fluid cannot be made, by its demand id (issue #84, ADR-098). Derived and unsaved: refreshed by
+     * the output's make evaluation, dropped when its demand ends or its id is renewed ({@link #clearFluidDemand}).
+     */
+    private final Map<UUID, FluidMakeRefusal> fluidMakeRefusals = new HashMap<>();
+    /**
      * Whether {@link #liveFluidDemands} is still to be rebuilt from the loaded fluid output members (issue #77): an
      * output that loaded before this controller could not register itself. Done once on the first tick after a load.
      */
@@ -1421,7 +1426,37 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     public void clearFluidDemand(UUID id) {
         Objects.requireNonNull(id, "id");
         liveFluidDemands.remove(id);
+        fluidMakeRefusals.remove(id);
         dispatch.onOwnersCancelled(Set.of(id));
+    }
+
+    /**
+     * Why the fluid of the output whose demand id is {@code demandId} cannot be made, as of its last make evaluation
+     * (issue #84, ADR-098); empty while nothing refuses it. What the output's goggles show.
+     */
+    public Optional<FluidMakeRefusal> fluidMakeRefusalFor(UUID demandId) {
+        return Optional.ofNullable(fluidMakeRefusals.get(Objects.requireNonNull(demandId, "demandId")));
+    }
+
+    /**
+     * Millibuckets the open production orders backed by {@code demandId} still make of that output's demand fluid
+     * (issue #84, ADR-098); 0 without a loaded output with a usable filter under that id.
+     */
+    public long fluidMakingMbFor(UUID demandId) {
+        RackPosition rack = liveFluidDemands.get(Objects.requireNonNull(demandId, "demandId"));
+        if (rack == null)
+            return 0L;
+        return fluidOutputDemandAt(rack).flatMap(output -> RestockRows.idOf(output.fluid()))
+                .map(fluidId -> productionOrders.outstandingFor(demandId, fluidId)).orElse(0L);
+    }
+
+    /** The make evaluation (issue #84): stores the output's refusal or, with {@code null}, drops it. */
+    void setFluidMakeRefusal(UUID demandId, @Nullable FluidMakeRefusal refusal) {
+        Objects.requireNonNull(demandId, "demandId");
+        if (refusal == null)
+            fluidMakeRefusals.remove(demandId);
+        else
+            fluidMakeRefusals.put(demandId, refusal);
     }
 
     /** Whether {@code id} is the current demand id of a fluid output of this warehouse (issue #77). */

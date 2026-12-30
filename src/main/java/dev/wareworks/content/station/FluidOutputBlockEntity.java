@@ -10,17 +10,20 @@ import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
+import dev.wareworks.content.controller.FluidMakeRefusal;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.crane.CraneFluidTankItem;
 import dev.wareworks.content.crane.CraneTankContent;
 import dev.wareworks.content.fluid.CraneFluidPort;
+import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.SingleFluidBuffer;
 import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.port.FluidAmountSteps;
 import dev.wareworks.core.port.FluidOutputDemand;
+import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksItems;
@@ -706,7 +709,12 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             return;
         Optional<WarehouseControllerBlockEntity> controller = controller();
         long carried = controller.map(c -> c.pourLedger().inFlight(demandId)).orElse(0L);
-        FluidStationGoggleSummary next = new FluidStationGoggleSummary("", waitReason());
+        // Being made is shown whatever the option (orders started while it was on run on); a refusal only while on.
+        long making = controller.map(c -> c.fluidMakingMbFor(demandId)).orElse(0L);
+        Optional<FluidMakeRefusal> refusal = makesFluid()
+                ? controller.flatMap(c -> c.fluidMakeRefusalFor(demandId)) : Optional.empty();
+        FluidStationGoggleSummary next = new FluidStationGoggleSummary("", waitReason()).withMaking(making,
+                refusal.map(FluidMakeRefusal::outcome), refusal.flatMap(FluidMakeRefusal::about));
         if (carried != inFlightMb || !next.equals(fluidSummary)) {
             inFlightMb = carried;
             fluidSummary = next;
@@ -730,7 +738,10 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         return WareworksLang.GOGGLES_FLUID_OUTPUT;
     }
 
-    /** Header, aisle assignment, amount, filter, released tank, pending pulses, stock and why it waits. */
+    /**
+     * Header, aisle assignment, amount, the make option, filter, released tank, pending pulses, stock, why it waits, and
+     * what is being made for it or why it cannot be made (issue #84).
+     */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
         WareworksLang.translate(goggleHeaderKey()).forGoggles(tooltip);
@@ -738,6 +749,9 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_AMOUNT,
                 WareworksLang.number(amountMb()).style(ChatFormatting.GOLD)).style(ChatFormatting.GRAY)
                 .forGoggles(tooltip, 1);
+        if (makesFluid())
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKES).style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip, 1);
         Optional<FluidKey> filterFluid = filterFluid();
         if (filterFluid.isEmpty())
             WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_NO_FILTER).style(ChatFormatting.GOLD)
@@ -775,7 +789,28 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         fluidSummary.waiting().ifPresent(reason -> WareworksLang.translate(WareworksLang.GOGGLES_FLUID_STATION_WAITING,
                 WareworksLang.translate(WareworksLang.noJobReasonKey(reason)).style(ChatFormatting.WHITE))
                 .style(ChatFormatting.GOLD).forGoggles(tooltip, 1));
+        addMakeLines(tooltip);
         return true;
+    }
+
+    /** "Being made: X mB" while orders for this output are open, else why its fluid cannot be made (issue #84). */
+    private void addMakeLines(List<Component> tooltip) {
+        if (fluidSummary.makingMb() > 0) {
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKING,
+                    WareworksLang.number(fluidSummary.makingMb()).style(ChatFormatting.GOLD))
+                    .style(ChatFormatting.GRAY).forGoggles(tooltip, 1);
+            return;
+        }
+        Optional<RestockOutcome> refused = fluidSummary.makeRefused()
+                .filter(WareworksLang.FLUID_MAKE_REASONS::contains);
+        if (refused.isEmpty())
+            return;
+        WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKE_REFUSED,
+                WareworksLang.translate(WareworksLang.fluidMakeReasonKey(refused.get())).style(ChatFormatting.WHITE))
+                .style(ChatFormatting.GOLD).forGoggles(tooltip, 1);
+        fluidSummary.makeAbout().ifPresent(about -> WareworksLang.translate(WareworksLang.KEEPER_MISSING_INGREDIENT,
+                FluidContainers.missingName(refused.get() == RestockOutcome.WAITING_FOR_FLUID, about))
+                .style(ChatFormatting.GOLD).forGoggles(tooltip, 1));
     }
 
     // --- persistence and sync -------------------------------------------------------------------------------------
@@ -796,7 +831,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             tag.putBoolean(STOCK_FITTED_TAG, stockFitted());
             tag.putLong(IN_FLIGHT_TAG, inFlightMb);
             CompoundTag summary = new CompoundTag();
-            fluidSummary.write(summary);
+            fluidSummary.write(summary, registries);
             tag.put(FLUID_SUMMARY_TAG, summary);
             return;
         }
@@ -815,7 +850,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             // The client needs only whether one is fitted: a plain tank stands in for the real stack.
             fittedTank = tag.getBoolean(STOCK_FITTED_TAG) ? WareworksItems.CRANE_FLUID_TANK.asStack() : ItemStack.EMPTY;
             inFlightMb = Math.max(0L, tag.getLong(IN_FLIGHT_TAG));
-            fluidSummary = FluidStationGoggleSummary.read(tag.getCompound(FLUID_SUMMARY_TAG));
+            fluidSummary = FluidStationGoggleSummary.read(tag.getCompound(FLUID_SUMMARY_TAG), registries);
             return;
         }
         // A tag that is no full save is a schematic print landing on an output that is already standing (isFullSave):

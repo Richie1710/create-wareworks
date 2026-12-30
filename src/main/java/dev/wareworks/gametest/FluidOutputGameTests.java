@@ -28,12 +28,17 @@ import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.crane.CraneFluidTankItem;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.station.FluidAmountBehaviour;
+import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.FluidFillingStationBlockEntity;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
 import dev.wareworks.content.station.FluidOutputBlock;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.FluidOutputFilterBehaviour;
+import dev.wareworks.content.station.FluidStationGoggleSummary;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.job.NoJobReason;
+import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
@@ -57,6 +62,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
@@ -703,6 +710,89 @@ public final class FluidOutputGameTests {
             FluidCensus.assertEquals(helper, expected, "the census dropped by exactly the logged loss");
             helper.succeed();
         });
+    }
+
+    // --- the goggle summary's make fields (issue #84, ADR-098, Task 4) ----------------------------------------------
+    // Round trips need the registries for the missing item's components, which no JUnit test of this repo can build,
+    // so they are GameTests.
+
+    /** A summary of the shape before issue #84 writes none of the make tags. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void makeSummaryOldShapeWritesNoMakeTags(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        CompoundTag tag = new CompoundTag();
+        new FluidStationGoggleSummary("", Optional.of(NoJobReason.NOT_IN_STOCK)).write(tag, registries);
+        for (String key : List.of("Making", "MakeRefused", "MakeAbout"))
+            helper.assertFalse(tag.contains(key), key + " written: " + tag);
+        helper.assertTrue(FluidStationGoggleSummary.read(tag, registries)
+                .equals(new FluidStationGoggleSummary("", Optional.of(NoJobReason.NOT_IN_STOCK))), "read back");
+        helper.succeed();
+    }
+
+    /** Being made, the refusal and the missing item survive a write and a read. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void makeSummaryFieldsRoundTrip(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        FluidStationGoggleSummary summary = new FluidStationGoggleSummary("", Optional.empty()).withMaking(2000L,
+                Optional.of(RestockOutcome.WAITING_FOR_INGREDIENTS), Optional.of(ItemKey.of(Items.SUGAR)));
+        CompoundTag tag = new CompoundTag();
+        summary.write(tag, registries);
+        FluidStationGoggleSummary read = FluidStationGoggleSummary.read(tag, registries);
+        helper.assertTrue(read.equals(summary), "read " + read + " from " + tag + ", wrote " + summary);
+        helper.assertTrue(read.makingMb() == 2000L, "making " + read.makingMb());
+        helper.succeed();
+    }
+
+    /** A missing item with data components (a water bottle) is read back with them, not as the plain potion. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void makeSummaryKeepsTheMissingItemsComponents(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        ItemKey waterBottle = ItemKey.of(PotionContents.createItemStack(Items.POTION, Potions.WATER));
+        FluidStationGoggleSummary summary = new FluidStationGoggleSummary("", Optional.empty()).withMaking(0L,
+                Optional.of(RestockOutcome.WAITING_FOR_INGREDIENTS), Optional.of(waterBottle));
+        CompoundTag tag = new CompoundTag();
+        summary.write(tag, registries);
+        Optional<ItemKey> about = FluidStationGoggleSummary.read(tag, registries).makeAbout();
+        helper.assertTrue(about.equals(Optional.of(waterBottle)), "read " + about + " from " + tag);
+        helper.assertFalse(about.equals(Optional.of(ItemKey.of(Items.POTION))), "not the plain potion");
+        helper.succeed();
+    }
+
+    /** A refusal this build does not know, or an unreadable missing item, reads as none and never throws. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void makeSummaryUnknownOutcomeReadsAsNone(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        CompoundTag tag = new CompoundTag();
+        tag.putString("MakeRefused", "SOMETHING_NEW");
+        tag.putString("MakeAbout", "not an item");
+        tag.putLong("Making", 500L);
+        FluidStationGoggleSummary read = FluidStationGoggleSummary.read(tag, registries);
+        helper.assertTrue(read.makeRefused().isEmpty(), "refused " + read.makeRefused());
+        helper.assertTrue(read.makeAbout().isEmpty(), "about " + read.makeAbout());
+        helper.assertTrue(read.makingMb() == 500L, "making " + read.makingMb());
+        helper.succeed();
+    }
+
+    /** A fluid intake and a filling station never send the make tags to clients. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void intakeAndFillingSummariesCarryNoMakeTags(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        BlockPos intakePos = LONE.west(2);
+        helper.setBlock(intakePos, WareworksBlocks.FLUID_INTAKE.getDefaultState());
+        FluidIntakeBlockEntity intake = WareworksBlockEntityTypes.FLUID_INTAKE.getNullable(helper.getLevel(),
+                helper.absolutePos(intakePos));
+        BlockPos stationPos = LONE.east(2);
+        helper.setBlock(stationPos, WareworksBlocks.FLUID_FILLING_STATION.getDefaultState());
+        FluidFillingStationBlockEntity station = WareworksBlockEntityTypes.FLUID_FILLING_STATION.getNullable(
+                helper.getLevel(), helper.absolutePos(stationPos));
+        if (intake == null || station == null)
+            throw new AssertionError("intake " + intake + ", station " + station);
+        intake.onGoggleObserved();
+        station.onGoggleObserved();
+        for (CompoundTag tag : List.of(intake.getUpdateTag(registries), station.getUpdateTag(registries)))
+            for (String key : List.of("Making", "MakeRefused", "MakeAbout"))
+                helper.assertFalse(containsKeyDeep(tag, key), key + " in a client packet: " + tag);
+        helper.succeed();
     }
 
     // --- helpers ----------------------------------------------------------------------------------------------------

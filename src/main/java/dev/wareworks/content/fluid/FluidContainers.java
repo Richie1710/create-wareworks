@@ -9,6 +9,8 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.core.terminal.BucketFormat;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
@@ -403,6 +405,22 @@ public final class FluidContainers {
             debug("capability", subject, e);
             return null;
         }
+    }
+
+    /**
+     * What a "Missing: %1$s" line names (issue #83 P7, issue #84): a missing fluid ({@code fluidWait}) travels as its
+     * filled bucket and is named by the fluid itself ("Water", not "Water Bucket"), the bucket's own name only if its
+     * contents cannot be read. Otherwise the item's name, with its components (a water bottle, not a potion). Used by
+     * the stock keeper's screen and by a fluid output's goggles.
+     */
+    public static Component missingName(boolean fluidWait, ItemKey missing) {
+        Objects.requireNonNull(missing, "missing");
+        if (fluidWait) {
+            Optional<Contents> contents = contents(missing);
+            if (contents.isPresent())
+                return contents.get().fluid().toStack(BucketFormat.BUCKET).getHoverName();
+        }
+        return missing.toStack().getHoverName();
     }
 
     private static void debug(String what, Object subject, RuntimeException e) {

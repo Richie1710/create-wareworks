@@ -292,7 +292,7 @@ public class FluidIntakeBlockEntity extends WarehouseStationBlockEntity implemen
         tank.saveTo(tag, INTAKE_TANK_TAG, registries);
         if (clientPacket) {
             CompoundTag summary = new CompoundTag();
-            fluidSummary.write(summary);
+            fluidSummary.write(summary, registries);
             tag.put(FLUID_SUMMARY_TAG, summary);
         }
     }
@@ -302,7 +302,7 @@ public class FluidIntakeBlockEntity extends WarehouseStationBlockEntity implemen
         super.read(tag, registries, clientPacket);
         if (clientPacket) {
             SingleFluidBuffer.loadInto(tank, tag, INTAKE_TANK_TAG, registries);
-            fluidSummary = FluidStationGoggleSummary.read(tag.getCompound(FLUID_SUMMARY_TAG));
+            fluidSummary = FluidStationGoggleSummary.read(tag.getCompound(FLUID_SUMMARY_TAG), registries);
             return;
         }
         // A tag that is no full save is a schematic print landing on an intake that is already standing (isFullSave):

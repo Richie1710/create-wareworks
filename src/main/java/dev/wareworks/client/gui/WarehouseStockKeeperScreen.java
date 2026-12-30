@@ -611,23 +611,10 @@ public class WarehouseStockKeeperScreen extends AbstractSimiContainerScreen<Stoc
             return; // the paused lines below say it better, and say what it cost
         tooltip.add(WareworksLang.translateDirect(WareworksLang.keeperRestockKey(shown.restock())).copy()
                 .withStyle(restockFormat(shown.restock())));
+        boolean fluidWait = shown.restock() == RestockOutcome.WAITING_FOR_FLUID;
         shown.missingIngredient().ifPresent(missing -> tooltip.add(WareworksLang.translateDirect(
-                WareworksLang.KEEPER_MISSING_INGREDIENT, missingName(shown.restock(), missing)).copy()
+                WareworksLang.KEEPER_MISSING_INGREDIENT, FluidContainers.missingName(fluidWait, missing)).copy()
                 .withStyle(ChatFormatting.GOLD)));
-    }
-
-    /**
-     * What a row's missing line names (issue #83, P7): a missing fluid travels as its filled bucket, and is named by
-     * the fluid itself ("Water", not "Water Bucket"); the bucket's own name only if its contents cannot be read. Every
-     * other outcome names the item.
-     */
-    private static Component missingName(RestockOutcome restock, ItemKey missing) {
-        if (restock == RestockOutcome.WAITING_FOR_FLUID) {
-            Optional<FluidContainers.Contents> contents = FluidContainers.contents(missing);
-            if (contents.isPresent())
-                return contents.get().fluid().toStack(BucketFormat.BUCKET).getHoverName();
-        }
-        return missing.toStack().getHoverName();
     }
 
     private static ChatFormatting restockFormat(RestockOutcome outcome) {
