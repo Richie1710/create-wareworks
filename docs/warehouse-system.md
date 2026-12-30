@@ -5638,7 +5638,8 @@ factory far away: the recipe travels as a slip in the package.
 
 * **Setting it up (local).** Sneak-click the station with the selector, place it against a Mechanical Saw facing up
   or against a Basin (within `selector.localRange` of the station), and sneak-click the Warehouse Input the products
-  come back through: that input is the station's **return input**.
+  come back through: that input is the station's **return input**. A station whose patterns make a fluid also needs
+  a **fluid return**: sneak-click a Fluid Intake of the warehouse with the selector (§3.13.7).
 * **Setting it up (far).** Sneak-click the factory's saw or basin with the Ender selector, then the station (it now
   sends recipe slips), then the return input, then sneak-place the selector on the factory's unpacking Packager
   (within `selector.machineRange` of the machine). A plain click on the Packager places nothing. The selector must lie
@@ -5646,9 +5647,13 @@ factory far away: the recipe travels as a slip in the package.
   lets it accept slips from any station again.
 * **Refusals.** A station with a Crafter Feeder, a station with open orders (except one whose local selector is gone
   and gets a new one), a station that already has the other tier, a machine that already has a selector, and the
-  machine's top face. A Mixer or Press click points at the Basin below it.
+  machine's top face. A Mixer or Press click points at the Basin below it. The fluid return is refused on anything but
+  a Fluid Intake of the station's warehouse, on an intake that already returns for another station, while a fluid
+  order of the station is in the line, and for the Ender Recipe Selector (§3.13.7).
 * **The pattern check.** At a selector station every pattern is checked against the machine's real recipes: one
-  output, no chance outputs, no fluid results (a selecting station offers no pattern that makes a fluid at all, §3.13.4; a fluid ingredient needs matching fluid cells, §3.13), whole runs, Create's `allowStonecuttingOnSaw` and its automation filter. A
+  output, no chance outputs, a fluid result only as one recipe run of a fluid-only recipe at a local station (§3.13.7;
+  an item and a fluid result, two fluids or the Ender tier are refused; a fluid ingredient needs matching fluid cells,
+  §3.13), whole runs, Create's `allowStonecuttingOnSaw` and its automation filter. A
   pattern that fails (also one with List or Attribute Filter cells) is drawn red with the reason in the station's
   screen and never ordered there.
 * **Switching off and breaking.** The selector row of the station's screen switches the selector (or the slips) off
@@ -5658,7 +5663,9 @@ factory far away: the recipe travels as a slip in the package.
 * **One recipe at a time.** Orders for the same product run together. An order for another product waits (`BEHIND`,
   shown in the terminal, the station screen and the goggles) until the line is empty: nothing of the old product's
   ingredients in the buffer, on the way, in a Packager or in the machine, and the old product back through the return
-  input. Waiting orders do not time out.
+  input. Waiting orders do not time out. A fluid order's line is its fluid (by its filled bucket in the filter); a
+  fluid order whose fluid return is missing waits `NO_FLUID_RETURN`, `FLUID_RETURN_MISSING` or `FLUID_NO_BUCKET` and
+  never stops the station's item orders (§3.13.7).
 * **Slips.** Every box the station's Packager sends carries the result, the station and a sequence number. At the
   factory the selector accepts a box only for its own station, never an older one, and for another product only once
   the saw, the unpack target and its feed are empty; it sets the filter before the box is opened. A refused box stays
@@ -5688,7 +5695,7 @@ factory far away: the recipe travels as a slip in the package.
 * **Layouts that work:** saw facing up fed by a chute or hopper from the station, output into the return input; a
   basin under a Mixer or Press with a funnel into the return input; a far factory with an unpacking Packager, a chest,
   a chute and the saw, the products packed and sent back to a Packager behind the return input. **Layouts that do
-  not:** a press on a belt, Deployers, fluid results (issue #82 left them out of selector stations), fluid recipes at the Ender tier, two stations on one machine, two selectors on one machine, a
+  not:** a press on a belt, Deployers, fluid recipes at the Ender tier, two stations on one machine, two selectors on one machine, a
   Crafter Feeder at a selector station, a long belt between the unpack target and the machine (not inspected).
 * **Where it shows.** The terminal's order rows and tooltips, the station screen's selector row (machine, setting,
   switches, holds and the Resume affordance) and the goggles of the station and of the selector (setting, set-backs,
@@ -5699,8 +5706,8 @@ factory far away: the recipe travels as a slip in the package.
   the main hand is empty (the empty-hand click takes the quarantine out). Decisions and the full list: ADR-085.
 * **Tests.** JUnit `SelectorGateTest`, `ProductionOrdersTest`, `OrderRowWidthsTest`, `PackageOrderBoundaryTest`;
   GameTests `RecipeSelectorGameTests`, `RecipeSelectorBlockGameTests`, `RecipeSlipGameTests`,
-  `SelectorReturnContainerGameTests`; visual scenarios
-  `selector` and `selector-remote` (Robo Bees, `-Pwareworks.cmp`).
+  `SelectorReturnContainerGameTests`, `SelectorFluidGameTests`; visual scenarios
+  `selector`, `selector-remote` (Robo Bees, `-Pwareworks.cmp`) and `selectorfluid`.
 
 ### 3.6 Warehouse Stock Keeper (`content.station`, M15)
 
@@ -8495,8 +8502,7 @@ whole runs, the station's buffer and return path for ingredients) is as in §3.5
   Old worlds load unchanged.
 * **Out of scope.** Stock Keeper restock of a fluid (done since: §3.13.5), a Fluid Output pulse that starts production
   ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84); done since: §3.13.6), fluid results at a Recipe Selector station
-  (a selecting station offers no fluid pattern at all, and the selector's check still answers `FLUID`/`FLUID_FAR`), the
-  Crafter Feeder (refuses), fluids without a bucket and mixed results.
+  (done since for local stations: §3.13.7; the Ender tier stays `FLUID_FAR`), the Crafter Feeder (refuses), fluids without a bucket and mixed results.
 
 #### 3.13.5 Stock Keeper restock through fluid patterns ([issue #83](https://github.com/Richie1710/create-wareworks/issues/83), M46, ADR-097)
 
@@ -8543,6 +8549,7 @@ pattern whose fluid or item must itself be made waits and names it, and a minimu
   | `NO_TANK_CRANE` | "Made fluid needs a crane with a Crane Fluid Tank" | a FLUID row with no tank crane |
   | `NO_FLUID_BAY` | "No Fluid Bay can take the made fluid" | the bays are full, promised to open orders or hold other fluids |
   | `NO_FLUID_INTAKE` | "No Fluid Intake a tank crane reaches" | no intake a tank crane reaches together with such a bay |
+  | `NO_FLUID_RETURN` | "Its station has no fluid return" | only Recipe Selector stations without a bound Fluid Intake make the fluid (§3.13.7) |
   | `STATION_TOO_SMALL` | "The station's buffer cannot hold one run" | one run does not fit the station's buffer |
 
   A paused ingredient fluid reads as a wait naming it, never as `PAUSED`: only the row's own product offers a resume
@@ -8608,6 +8615,7 @@ and is exactly the behaviour of §3.13.2.
   | `NO_TANK_CRANE` | no crane has a Crane Fluid Tank |
   | `NO_FLUID_BAY` | no Fluid Bay takes it |
   | `NO_FLUID_INTAKE` | no Fluid Intake a tank crane reaches |
+  | `NO_FLUID_RETURN` | no fluid return at its station (§3.13.7) |
   | `NO_ROOM` | a Stock Keeper maximum leaves no room |
   | `STATION_TOO_SMALL` | the station's buffer cannot hold one run |
   | `ORDERS_BUSY` | too many production orders |
@@ -8644,6 +8652,68 @@ and is exactly the behaviour of §3.13.2.
   every tick); the Fluid Output Ponder scene's last step.
 * **Out of scope.** The Fluid Filling Station (no pulses; untouched), refilling an output's fitted stock tank through
   production, a reserved claim on made fluid.
+
+#### 3.13.7 Recipe Selector stations that make a fluid ([issue #91](https://github.com/Richie1710/create-wareworks/issues/91), M48, ADR-099)
+
+A **local** Recipe Selector station (§3.5.9) may have patterns that make a fluid (§3.13.4), in turn with its item
+patterns on the same Basin: for example chocolate from milk, sugar and cocoa beans, then Andesite Alloy, then chocolate
+again. The selector sets the Basin's filter to the fluid's **filled bucket**, which is how Create picks a fluid-only
+recipe. The Ender Recipe Selector stays out: a far factory is served by packages, and packages carry no fluid.
+
+* **The fluid return.** Sneak-click a Fluid Intake of the station's warehouse with the station's Recipe Selector: it
+  becomes the station's fluid return ("Fluid return bound for station ...; items still come back through its return
+  input"). Refused, each with its own line: anything that is not a Fluid Intake of this warehouse, an intake that
+  already returns for another station, while a fluid order of the station is in the line (an item order in the line
+  does not block it), and the Ender Recipe Selector. One intake returns for one station at most; binding another moves
+  the station's bound fluid orders to it.
+* **The item return input stays required**, also at a station that only makes fluids: the empty buckets of fluid
+  cells and any item that comes back use it, and it is where a wrong item is held. The binding's line says "now bind a
+  return input for items too" while the station has none. This extra step is the accepted cost of the design.
+* **The player's build.** As in §3.13.4: the Basin's spout pours into an Item Drain, a pump draws the drain into the
+  bound Fluid Intake, a crane with a Crane Fluid Tank collects it into a Fluid Bay. An item recipe on the same Basin
+  sends its product through the same spout: the drain passes an item that holds no fluid on, so a pulling belt funnel
+  on top of the drain into the return input carries it (the `selectorfluid` scenario's layout).
+* **The pattern.** One recipe run: Create's `mixing/chocolate` is 1 sugar, 1 cocoa beans and 250 mB of milk into
+  250 mB of chocolate (JEI's "+" lays it so). Another amount is refused as "write the pattern as one recipe run". A
+  recipe with an item and a fluid result, or more than one fluid, is refused ("This recipe makes an item and a fluid,
+  or more fluids than a pattern can hold"); a bucket item recipe and the fluid recipe that both pass the bucket filter
+  are ambiguous. While no intake is bound the pattern stays valid, but the station's screen draws a red line under it
+  ("Bind a Fluid Intake with the Recipe Selector: this pattern makes a fluid").
+* **No order without a fluid return.** While the only stations that make a fluid are selector stations without a
+  bound, loaded intake, nothing orders it: the terminal shows the fluid at 0 mB with "Its station has no fluid return"
+  and refuses a click with it (`NO_FLUID_RETURN`), a keeper row and a Fluid Output in make mode read the same reason.
+  All of it heals by itself once the intake is bound.
+* **One line at a time.** A fluid order queues with the item orders in creation order; its line is its fluid. The
+  selector switches to it and away from it only on an empty machine (the Basin's tanks and spout buffer included) and
+  only after the fluid order is complete, i.e. all its mB have landed from the bound intake. Fluid still in the drain,
+  the pipes or the intake after that lands in a bay uncredited.
+* **Credit.** A bound fluid order counts only `TANK_COLLECT` landings out of its own intake, once, in mB. Any other
+  intake, and any other fluid at the bound intake, is stored but credits it nothing; there is no fluid quarantine. A
+  filled bucket of the fluid line that arrives at the **item** return input is unexpected and holds the station, as
+  any wrong item does: on a fluid line the result must come back as fluid.
+* **When the intake goes away.** An open fluid order whose intake is unbound, broken or unloaded waits "Waits for a
+  fluid return: bind a Fluid Intake with the Recipe Selector" or "Its Fluid Intake is unloaded or gone"; a fluid whose
+  bucket no longer resolves waits "The selector cannot set this fluid; cancel the order". Such an order never times
+  out and never stops the station's item orders: they run past it, unless it is already in the line, which then waits
+  for the player.
+* **Where it shows.** The station's goggles read "Fluid return: <position>" or "Fluid return: none, bind a Fluid Intake
+  with the Recipe Selector"; on a fluid line the terminal's wait lines, the hold texts and the selector's goggles name
+  the fluid ("Waits behind Chocolate"), not its bucket. English, German and Spanish.
+* **Older orders.** A fluid order created before the intake was bound, or at a station that did not select, or loaded
+  from an older world stays unbound for life (§3.13.4 rules: credited from any intake, never a switch target), and it
+  still keeps the line from switching while it is in it.
+* **Saved.** The station's `FluidReturnInput` and `SelectionFluid`, a bound fluid order's existing `SelectorRuns` and
+  `SelectorReturn`, and `FluidReturn` and `SelectionFluid` in what the controller last saw of an unloaded station, all
+  optional; an older world loads unchanged. Network version 40.
+* **Tests.** JUnit `SelectorGateTest`, `ProductionOrdersTest`, `ProductionOrderTest`, `RestockPlannerTest`,
+  `SelectorFluidTextWidthTest`; GameTests `SelectorFluidGameTests` (binding and refusals, credit only from the intake,
+  the faults, the item return guarded, the refusals at terminal, keeper and Fluid Output, a real Basin switching from
+  chocolate only once empty, a save mid carry credited once) and the selector checks in `FluidResultPatternGameTests`;
+  the visual scenario `selectorfluid` (chocolate and Andesite Alloy on one heated Basin, every step a real click, a
+  save, quit and rejoin while the crane carries collected chocolate, item and fluid ledgers on every tick). The
+  robustness run has no phase for it (ADR-099 D7).
+* **Out of scope.** The Ender Recipe Selector, recipes with an item and a fluid result or two fluids, several runs in
+  one pattern, a fluid quarantine, finding the intake by following pipes.
 
 
 ### 3.14 List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59), M40, ADR-091)

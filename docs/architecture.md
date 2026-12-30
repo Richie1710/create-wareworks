@@ -211,7 +211,9 @@ dev.wareworks
 │   │                          CrafterPatternCheck (the recipe check's verdict, by ordinal on the wire), FeederCycle
 │   │                          (the pulse: one rising edge per run, the pace), FeederStatus (what the goggles say);
 │   │                          the Recipe Selector's gate (ADR-085): SelectorGate (which orders of a selector station
-│   │                          may fetch, why the others wait, whose deadline is paused), SelectorMode, SelectorWait
+│   │                          may fetch, why the others wait, whose deadline is paused), SelectorMode, SelectorWait,
+│   │                          SelectorLineKey (an order's line: its item, or a fluid's filled bucket; issue #91,
+│   │                          ADR-099)
 │   ├── port                   the policy of one warehouse port (M17, issue #12, ADR-029): PortDirection (request /
 │   │                          accept, derived from the sign of the rank; since M18 also collect, from one sentinel
 │   │                          rank), PortRedstone (on a pulse / while powered /
@@ -8996,6 +8998,9 @@ player confirms it.
   input holds nothing unexpected. A selector order completes only by arrivals out of its station's own return input
   (`ProductionOrders#observeStored` with the source), and `resultAmount` is the full yield of whole runs (the pattern
   check, D14). COMPLETE therefore means every handed-over ingredient has been through the machine.
+  **Amended for issue #91 (ADR-099):** a bound fluid order completes only by `TANK_COLLECT` landings out of the
+  station's bound Fluid Intake (`observeStoredFluid` with the source); its line is the fluid's filled bucket
+  (`SelectorLineKey`), and the Basin's tanks and spout buffer count as "the machine is idle" as before.
 * **D4 FIFO between results, engaged orders sticky.** Orders of the current result run together; another result waits
   `BEHIND` the head in creation order. An order that has handed something over keeps the line until it is done; a
   station that registers again mid-run goes back to the oldest engaged result (gate step 0).
@@ -9034,6 +9039,9 @@ player confirms it.
   *Amendment: the empty container at a selector station*.
   **Amended for issue #74:** "engaged" here means in the line (`SelectorGate#inLine`, ADR-093 D7): an order served
   only by fluid already in the station's tank has no result on its way before its turn.
+  **Amended for issue #91 (ADR-099):** a station may also bind a Fluid Intake as its fluid return; there is no fluid
+  quarantine at it (ADR-099 D4), and the item return input stays item-only: a filled bucket of the station's fluid
+  line arriving there is unexpected and holds the station.
 * **D10 Holds stop the station.** An order that ends after handing ingredients over without completing, or an
   unexpected return, arms a `SelectorHold`: nothing fetches, nothing switches, no deadline runs, the selection is kept.
   Only the player releases it (empty-hand sneak-click on the station or Resume), and only once the buffer, the return
@@ -9055,6 +9063,8 @@ player confirms it.
   (one output, no chance outputs, no fluids, the yield in whole runs, Create's `allowStonecuttingOnSaw` and the
   automation filter per machine); an ambiguous or unmakeable pattern is refused for selector orders. The boundary tests
   pin the Create recipe shapes it relies on.
+  **Amended for issue #91 (ADR-099 D6):** a pattern whose result is one fluid of one recipe run is VALID at a local
+  station; `FLUID` now means an item and a fluid result, or more than one fluid.
 * **D15 Limits** (`warehouse-system.md` §3.5.9): see *Limitations accepted*.
 * **Diverted products** (re-review fix): a product that comes back through the return input and goes on to a diversion
   or an overflow port completes its selector order, so the line may switch; the request it was made for is reduced by
@@ -10271,7 +10281,9 @@ meaning, and an order timed out while its made fluid waits at an intake for a fu
   `TANK_COLLECT` keeps no request id (ADR-094 D2 intact). Accepted risk, as for items: another machine feeding the
   same fluid into any intake is credited. Rejected for this version: an intake bound to the station, or one intake
   per pattern (an extra player step, a binding UI, quarantine questions); a station-bound intake stays a possible
-  follow-up.
+  follow-up. *Forward note (ADR-099, [issue #91](https://github.com/Richie1710/create-wareworks/issues/91)):* a Recipe
+  Selector station binds one intake as its fluid return, and its bound fluid orders are credited only from it; every
+  other fluid order keeps this rule.
 * **D3 Mixed results are refused.** A recipe with an item and a fluid output, two fluid outputs, or a chance-only
   item output beside a fluid is `MIXED_RESULT` (appended). `FLUID_RESULT` keeps its ordinal 5 and now means "a fluid
   without a bucket"; `FLUID_RESULT_TOO_MUCH` (appended) refuses more than 1000 mB per run. No bundled Create Basin
@@ -10314,6 +10326,9 @@ meaning, and an order timed out while its made fluid waits at an intake for a fu
 * **P1a Selector stations.** A fluid order is never selector-bound: `withSelector` and `withSelectorReturn` return it
   unchanged, `selectorBound` returns it before reading the station, and `activeSlots()` drops fluid-result patterns at
   every station whose selector mode selects, so such a station offers no fluid pattern to the planner at all.
+  *Forward note (ADR-099):* replaced for local selector stations: a fluid order created there with a bound fluid
+  return is selector-bound to that intake; orders created unbound (also every one loaded from an older save) keep this
+  rule for life.
 * **P2 The fluid result is a `FluidCell`.** `resultPerRun()` is the count or the mB, so `runsFor`, `runsWithin` and
   `resultFor` keep one body.
 * **P3 Room is checked at every depth.** An item root may be ordered past its maximum; a fluid root may not, because
@@ -10364,7 +10379,8 @@ meaning, and an order timed out while its made fluid waits at an intake for a fu
 in ADR-097, which renamed that value `WAITING_FOR_FLUID`), a
 Fluid Output pulse that starts production ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84);
 *forward note:* done in ADR-098, as an option per output),
-fluid results at Recipe Selector stations (the check stays `FLUID`/`FLUID_FAR`), the Crafter Feeder (refuses), fluids
+fluid results at Recipe Selector stations (the check stays `FLUID`/`FLUID_FAR`; *forward note:* done for local
+stations in ADR-099, the Ender tier stays `FLUID_FAR`), the Crafter Feeder (refuses), fluids
 without a bucket (tea, potions: no intake takes them, ADR-094 D9) and mixed results.
 
 *Consequences:* a warehouse can make a fluid on order and in a chain, with the intake as the only way back, so the
@@ -10724,6 +10740,192 @@ adventure player's clipboard, the release path, the summary tags and that the in
 the robustness phase "fluid output make in flight"; the visual scenario `fluidmake` (new) and the reruns of `fluidio`,
 `fluidworld`, `fluidresult`, `fluidrestock` and `ponder` (one step appended to the Fluid Output scene).
 
+### ADR-099 — A Recipe Selector station may make a fluid, returned through a bound Fluid Intake ([issue #91](https://github.com/Richie1710/create-wareworks/issues/91), M48, amends ADR-085 D3, D9 and D14 and ADR-096 D2 and P1a)
+
+*Context:* since ADR-096 a production pattern can make a fluid, but a station with a Recipe Selector refused such a
+pattern (`SelectorRecipeCheck.Verdict.FLUID`, ADR-096 P1a). A player on 0.32.0-beta mixed red dye and 250 mB of water
+in a Basin under a Mechanical Mixer into a modpack's red dye fluid, on a Basin that also makes items; Create's own
+`mixing/chocolate` has the same shape. Create's `BasinRecipe.match` tests a fluid-only recipe through the filter's
+fluid, so a filled bucket in the Basin's filter selects such a recipe (checked in
+`build/api-src/create/.../basin/BasinRecipe.java`). The owner let the design be decided without him
+("selbstständig"; spec `2026-12-30-selector-fluid-results-design`, decisions D1 to D7 and the binding review R1 to
+R10). Things that would make it a failure even if it worked: a bound fluid order credited from another intake or
+twice; the selector switching the Basin while made fluid is still in it or the fluid line's order is open; an item
+order of the station blocked or timed out because a fluid pattern has no intake; an old world loading differently;
+fluid going through `ProductionOrder#result()` (it throws for fluid orders); a keeper row, a Fluid Output or a terminal
+click ordering a fluid at a selector station that has no way back for it; an exception for a fluid whose bucket no
+longer resolves.
+
+The sentence a player should be able to say: "I bound a Fluid Intake to the station with the selector, and now the
+Basin makes chocolate in turn with its item recipes; the warehouse counts the chocolate when it lands from that
+intake."
+
+*Decision:*
+
+* **D1 The line key of a fluid order is its fluid's filled bucket.** The station's selection, `SelectorLastSeen`,
+  `SelectorHold.result` and the station's `Selection` stay `ItemKey`. A new pure `core.production.SelectorLineKey<K, L>`
+  answers the line key of an order (`Optional<K>`): its item result, or for a fluid order `FluidResults.bucketOf` of
+  its fluid (content's `SelectorStations.LINE_KEY`); the default `SelectorLineKey.items()` keeps the older JUnit tests'
+  meaning. Every "is this order on this line" question goes through it: `SelectorGate.decide`,
+  `SelectorGate.inLine(order, selection, key)` (the old two-argument form is gone, so the compiler found every
+  caller), `engagedOther`, `oldestEngagedResult`, the run set of step 1, `SelectorStations.orderEnded`,
+  `endedWithFluidInLine` and `firstOpenResult`. Crediting stays by `Made.fluid` (ADR-096 D1), so the bucket never
+  stands for the fluid in accounting. Rejected: widening the selection and the gate to `Made<ItemKey>` (three save
+  formats and the slips path for no player gain), a saved per-order line key (a format addition that still needs one
+  of the other two).
+* **D2 The return path is a second binding: a Fluid Intake.** A sneak-click with the Recipe Selector on a Fluid
+  Intake of the station's warehouse binds it as the station's **fluid return** (`RecipeSelectorBlockItem.Target
+  .FLUID_INTAKE`, controller `bindSelectorFluidReturn`, station tag `FluidReturnInput` under `RecipeSelector`). Each
+  refusal has its own action-bar line: not a Fluid Intake of this warehouse, already another station's fluid return,
+  a fluid order of the station in the line (R10), the Ender Recipe Selector ("packages carry no fluid"). The item
+  return input stays required at every local station, also at one that only makes fluids: empty buckets of fluid cells
+  and any item byproduct come back that way and the quarantine needs a place. The action-bar line after the binding
+  says so ("now bind a return input for items too" while none is bound). A bound fluid order's `selectorReturn` is the
+  intake's rack and is set **at creation**, only at a LOCAL selecting station with a ready fluid return (R4 makes that
+  the only way one is created); the clamps of ADR-096 P1a (`ProductionOrder` constructor, `withSelector`,
+  `withSelectorReturn`, the controller's `selectorBound`) are gone. Rebinding the fluid return moves the bound fluid
+  orders to the new rack (`ProductionOrders#bindSelectorFluidReturn`) and never binds an unbound one. The landing hook
+  passes `job.source()` into `observeStoredFluid`, so a bound fluid order is credited only from its own intake; orders
+  without a selector are unchanged (any intake, ADR-096 D2). Rejected: one binding slot for an input or an intake (a
+  station could not have both, and fluid cells by bucket need the item return), credit from any intake (breaks
+  ADR-085 D3).
+* **D3 No fluid order without a fluid return; three new waits for an open one.** See R4 for creation. For an open
+  bound fluid order whose fluid return is later unbound, broken or unloaded, three `SelectorWait` values are appended:
+  `NO_FLUID_RETURN`, `FLUID_RETURN_MISSING` and `FLUID_NO_BUCKET` (R6), none queues; they apply only to bound fluid
+  orders, which the gate skips and pauses (R1) while item orders keep running. The pattern keeps its VALID verdict;
+  the station's screen draws a red line under it while no intake is bound ("Bind a Fluid Intake with the Recipe
+  Selector: this pattern makes a fluid") and the station's goggles read "Fluid return: none, ..." or the intake's
+  position. Rejected: a whole-station fault (blocks item orders for a fluid problem) and a running deadline for these
+  waits (it made the fluid order either the head, blocking item orders, or a paused non-head, which has no deadline).
+* **D4 No fluid quarantine at the bound intake.** Any fluid at the bound intake is collected and stored as before;
+  only the bound order's fluid credits it, by identity and source; leftovers land uncredited, like restock surplus
+  (ADR-097). The item quarantine exists because an unexpected item means the machine made the wrong thing; on a fluid
+  line the switch is already guarded by the empty Basin and the line key, a wrong fluid can never credit an order, and
+  a player cannot empty an intake by hand, so a hold would have no simple release. Rejected: a hold like ADR-085 D9,
+  a pipe gate refusing other fluids (it backs up into the Basin, which then never becomes idle).
+* **D5 Switching away from a fluid line.** The line stays until the fluid order completes (all its mB landed from the
+  bound intake) and `SelectorMachine.idle()` holds (Basin tanks, `spoutputFluidBuffer`, operator not running). Fluid
+  still in the drain, the pipes or the intake past completion lands uncredited. The optional "intake empty" check of
+  the spec was not needed: the GameTest `selectorSwitchesFromChocolateOnlyAfterTheBasinIsEmpty` and the `selectorfluid`
+  scenario's watch over every switch passed without it.
+* **D6 Recipe check.** `SelectorRecipeCheck.Candidate` carries its fluid result; `candidateOf` indexes fluid-only
+  `ProcessingRecipe`s (no rollable results, exactly one fluid result) by fluid id beside the item index. A fluid
+  pattern is VALID when exactly one candidate of its fluid matches with `mB == resultPerRun()` and the pattern's
+  consumed items and fluid cells (one recipe run, the same rule as items); another amount is `WRONG_COUNT` (reworded
+  to "write the pattern as one recipe run"); a bucket-item recipe and the fluid recipe both under the bucket filter are
+  `AMBIGUOUS`. Item-plus-fluid and multi-fluid recipes stay `FLUID`, whose text now reads "This recipe makes an item and
+  a fluid, or more fluids than a pattern can hold". No `Verdict` constant is added (`SelectorVerdictOrdinalTest`
+  unchanged). At a slips station `FLUID_FAR` comes first for fluid cells and fluid results alike; `canMake` keeps
+  vetoing fluid candidates for the Ender path. `activeSlots()` offers a VALID fluid pattern at a selecting station
+  like an item pattern; while the machine kind is unknown the fluid exclusion stays.
+* **D7 Robustness coverage.** `runRobustnessTest` runs unchanged and must pass (`SelectorStations`,
+  `SelectorLastSeen` and the fluid crediting path changed); no new phase. The robustness world has no selector station,
+  and adding one with a Basin, Mixer, heat and intake is a large harness change for a path that the GameTest
+  `selectorFluidCreditedOnceAfterSaveMidCarry` and the `selectorfluid` scenario's real save, quit and rejoin already
+  cover.
+
+*Review decisions (binding):*
+
+* **R1 Fluid orders that cannot run are skipped, never the head.** `SelectorGate.StationFacts` gets
+  `fluidReturnFault` (`NO_FLUID_RETURN` or `FLUID_RETURN_MISSING`), computed by `SelectorStations` from the station's
+  fluid return; the item `fault()` is unchanged. Before the head is picked, a bound fluid order that is not in line and
+  has that fault or an empty line key leaves the candidates, gets its wait and is paused, so an item order behind it is
+  the head and runs. A bound fluid order **in** line keeps the line (other results wait `LINE_BUSY`), gets the fault
+  as its wait and is paused, as an in-line order stopped by a fault always was; it runs on once the intake is bound
+  again. No deadline runs for these waits.
+* **R2 One line-key function.** `SelectorLineKey` as in D1, handed to the gate and to `SelectorStations`.
+* **R3 Views and the item return input stay item-only.** A station view takes its guarded return only from bound
+  item orders (else the station's `selectorReturnInput` or the last seen return); the fluid return goes into a separate,
+  unguarded `fluidReturnRack`, never a key of `byReturn`, never quarantined. `expected` adds `result()` only for item
+  orders, and the station's selection only on an item line, so a filled bucket of the fluid line arriving at the item
+  return input is unexpected and quarantined, also while the station is unloaded: on a fluid line the result must come
+  back as fluid.
+* **R4 No order without a fluid return.** The patterns handed to the planner for making a fluid (terminal order, keeper
+  fluid row, Fluid Output in make mode, a chain step) leave out fluid-result patterns of LOCAL selector stations
+  without a bound, loaded fluid return. If none is left although some existed, the outcome is the new
+  `RestockOutcome.NO_FLUID_RETURN` (ordinal 17, checked after `NO_FLUID_INTAKE` and before `NO_PATTERN`) or
+  `RequestRejection.NO_FLUID_RETURN` at the terminal, and nothing is ordered. The terminal's and the keeper's paths use
+  the same filter, so they cannot disagree. So an automatic order never waits `NO_FLUID_RETURN` from its first tick;
+  if the intake goes away while one is open, R1 pauses it.
+* **R5 Scenario layout.** `ChocolateHallLayout` is unchanged; `selectorfluid` adds its own item return input and
+  route (below), never the press input.
+* **R6 A fluid whose bucket does not resolve.** The key is empty, nothing throws; such a bound fluid order waits
+  `FLUID_NO_BUCKET` ("The selector cannot set this fluid; cancel the order") and is paused (in line it keeps the line).
+  The pattern itself is then not VALID, so no new order is created.
+* **R7 Unbound and old fluid orders.** Only bound fluid orders are gate candidates. Unbound ones (created before the
+  selector was linked, at a station that did not select, or loaded from an older save, which never wrote
+  `SelectorRuns` for them) keep ADR-096 P1a for life: admitted, never a switch target, credited from any intake, and
+  they still keep the line from switching while they are in it. At slips stations no fluid order is ever bound.
+* **R8 A fluid line is shown by its fluid.** The station saves an optional `SelectionFluid` under `RecipeSelector`
+  (written on a switch to a fluid order's key, removed on a switch to an item line; absent in old saves = an item
+  line), `SelectorLastSeen` saves it too. While it is set the terminal's wait subject, the hold texts and the selector
+  goggles name the fluid ("Waits behind Chocolate"), not its bucket; the order row packet carries an optional fluid id.
+  No new lang keys for this.
+* **R9 No cross-pattern drop.** Each slot's own check finds both a bucket-item recipe and the fluid recipe under the
+  bucket filter and says `AMBIGUOUS`. Two fluid patterns of the same fluid share a line like two item patterns of one
+  result.
+* **R10 Each binding looks at its own kind.** The fluid binding's "engaged" refusal looks only at the station's bound
+  fluid orders in line; an engaged item order never blocks binding or rebinding the fluid return, and the item binding
+  ignores fluid orders. An intake is taken when another station's `fluidReturnInput` is it or a bound fluid order of
+  another station returns there (`SelectorLastSeen` `FluidReturn` for unloaded stations).
+
+*Decided while building* (where the implementation differs from the spec or the plan):
+
+* **P1 The in-line rule stays `useInLineRule(selectors::inLine)`.** Spec R2 wanted `ProductionOrders` to hold its own
+  `setSelectorLineKey`. The in-line rule needs the station's selection, which only `SelectorStations` knows, and
+  `SelectorStations.inLine` applies `LINE_KEY`, so the key function lives in one place; `ProductionOrdersTest`
+  (`inLineRuleThroughTheLineKeyHoldsABoundFluidOrder`) checks the rule through it.
+* **P2 A short keeper and terminal text.** The spec's "The station that makes it has no fluid return: bind a Fluid
+  Intake with the Recipe Selector" does not fit the keeper row's and the terminal status row's 300 px budget in every
+  language; the row says "Its station has no fluid return" and the fix ("bind a Fluid Intake with the Recipe Selector")
+  is in the station's goggles, the pattern screen's red line and the order wait. The German text was shortened once
+  more after the `terminal` scenario measured it clipped (`SelectorFluidTextWidthTest`).
+* **P3 A terminal cell for a fluid without a return.** `FluidRowState.NO_FLUID_RETURN` (by name on the wire): a fluid
+  the bays hold none of and only such stations make stays on screen at 0 mB, dim, its tooltip names the reason and a
+  click is refused with it.
+* **P4 Two engaged questions.** `selectorStationEngaged` (the warning before switching the selector off) still counts
+  fluid lines, so a player is warned about a fluid order in the Basin too; the item binding asks the new item-only
+  `SelectorStations#itemEngaged`.
+* **P5 `SelectorLastSeen` loses its short constructors**, so every caller (and the remap after a warehouse rebuild,
+  which now carries `fluidReturnRack` and `selectionFluid`) states the fluid fields;
+  `selectorMovedIntakeIsRemapped` checks the remap.
+* **P6 The scenario's item route.** The plan's rack positions (3, 0, RIGHT) and (4, 0, RIGHT) are the hall's Item Drain
+  and burner, so `selectorfluid` puts the item return input at (2, level 1, RIGHT). The alloy leaves the Basin by the
+  same spout as the chocolate into the Item Drain, which passes an item that holds no fluid on in the direction it came
+  and hands it to a pulling andesite belt funnel on top of it (`DirectBeltInputBehaviour#tryExportingToBeltFunnel`
+  looks above the drain, checked in `build/api-src/create`), which inserts it into the return input behind it.
+* **P7 `FILL` jobs in the scenario.** The terminal's chocolate orders fill buckets, so the scenario's watch allows a
+  chocolate `FILL` once the chocolate bay holds all it fills instead of the plan's "no `FILL` job".
+* **Wire version `"40"`**: `SelectorWait` ordinals 24 to 26, `RestockOutcome` ordinal 17 and
+  `RequestRejection.NO_FLUID_RETURN` appended, `FluidRowState.NO_FLUID_RETURN` by name, an appended optional
+  `selectorWaitFluid` on `ProductionScreenState.OrderView` and appended `selectionFluid`, `holdFluid`, `fluidReturn`
+  and `fluidPatternsWithoutReturn` on `SelectorView`.
+
+*Not in this version:* the Ender Recipe Selector (packages carry no fluid; `FLUID_FAR`, and the Ender item refuses an
+intake), recipes with an item and a fluid result or two fluid results, several recipe runs in one fluid pattern
+(`WRONG_COUNT`), a fluid quarantine at the bound intake, a robustness phase, finding the intake by following pipes,
+a Ponder step for the fluid return (the checklist covers it), an item tooltip change.
+
+*Consequences:* a local selector station makes fluid and item recipes in turn on one Basin, each fluid order credited
+once and only from the station's own intake, and an item order never waits for a fluid problem. The UX cost: a station
+that only makes fluids still needs an item return input. Tests: JUnit `SelectorGateTest`
+(`aFluidOrderWithoutItsReturnIsSkippedNotHead`, `aFluidOrderInLineKeepsTheLineWhileItsReturnIsMissing`,
+`aFluidOrderEngagedByStandingFluidIsInLineOnlyOnItsBucket`, `aFluidOrderWithoutABucketIsPausedNotHead`,
+`anUnboundFluidOrderIsNeverASwitchTarget`, `fluidAndItemOrdersQueueFifo` and more), `ProductionOrdersTest`
+(`boundFluidOrderIsCreditedOnlyFromItsOwnIntake`, `unboundFluidOrderIsCreditedFromAnyIntake`,
+`bindSelectorFluidReturnMovesOnlyBoundFluidOrders`), `ProductionOrderTest`, `RestockPlannerTest`,
+`SelectorFluidTextWidthTest`, `KeeperRestockTextWidthTest`, `LangConsistencyTest`; GameTests `SelectorFluidGameTests`
+(29: the binding and its refusals, creation bound to the intake, credit only from it, the fault pausing only the fluid
+order, the item return guarded and quarantining the fluid line's bucket also while unloaded, the R4 refusals at the
+terminal, the keeper and the Fluid Output and their healing, `SelectionFluid` and the texts that name the fluid, the
+pattern screen's red line, `SelectorLastSeen` across a save, an old save, a moved intake, a real Basin under a Mixer
+switching from chocolate only once it is empty, a save mid carry credited once) and the flipped and new
+`FluidResultPatternGameTests` (`selectorjudgesafluidresultasonerun`, `selectorstationoffersavalidfluidpattern`,
+`selectorfluidresultambiguouswithabucketrecipe`, `selectoritemandfluidrecipestaysfluid`,
+`selectortwoidenticalfluidrecipesarevalid`); the robustness run unchanged (D7); the visual scenario `selectorfluid`
+(new) and the reruns of `selector`, `selector-remote`, `fluidpattern`, `fluidresult`, `fluidrestock`, `fluidmake`,
+`terminal` and `fluidrequest`.
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).
@@ -10887,6 +11089,11 @@ the robustness phase "fluid output make in flight"; the visual scenario `fluidma
   while present). An order made for an output is backed by the output's `DemandId` in the existing `Request` tag; a
   stock tank taken out or put back rebinds such orders to the renewed id. The pulse queue and the refusals are rebuilt
   by the next pass and never saved; network version 39.
+* **Recipe Selector fluid results** (ADR-099) add optional tags only: the station's `FluidReturnInput` and
+  `SelectionFluid` under `RecipeSelector`, `FluidReturn` and `SelectionFluid` on a `SelectorLastSeen` entry, each
+  written only while present; a bound fluid order writes the existing `SelectorRuns` and `SelectorReturn`. An older
+  save has none of them: its stations have no fluid return, their lines are item lines and its fluid orders load
+  unbound. Network version 40.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules
