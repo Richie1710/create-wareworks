@@ -107,23 +107,28 @@ import net.neoforged.neoforge.fluids.FluidStack;
  * are set by real wheel notches on the minimum fields (plan P14: the screen has no text input; a FLUID row steps a
  * bucket per notch). Only then do the two stations get their patterns (milk, sugar and cocoa beans -> 1000 mB of
  * chocolate; 250 mB of chocolate -> 1 Bar of Chocolate), so the first restock pass that can order sees the whole
- * minimum. Acts:
+ * minimum. The patterns are written on the server, not by clicks: the pattern screens and their fluid cells are the
+ * subject of {@code fluidresult} and {@code fluidpattern}, and one server step keeps a restock pass from seeing one
+ * pattern without the other (recorded in ADR-097). Acts:
  * <ol>
- *   <li>(a) row 0 orders 2000 mB of chocolate as one restock fluid order while row 1 waits for the chocolate
- *       ("Missing: Chocolate", D9); frozen moments of the mixer and of the crane carrying collected chocolate, the
- *       station's goggles;</li>
+ *   <li>(a) row 0 orders 2000 mB of chocolate as one restock fluid order while row 1 waits because no chocolate is
+ *       stocked yet ("Missing: Chocolate"); frozen moments of the mixer and of the crane carrying collected chocolate,
+ *       the station's goggles. This is the "fluid missing" answer, not D9's called-for: called-for is judged on the
+ *       pipeline (as ADR-027 for items), so row 0 stops calling for chocolate as soon as its own order is open.
+ *       Called-for is pinned by the GameTests {@code calledForFluidBlocksTheItemRow} and
+ *       {@code openFluidOrderEndsTheCalledFor};</li>
  *   <li>(b) a save, quit and rejoin while the crane carries the collected chocolate: on the first tick of the new server
  *       the same collect, the same restock order with its flag and nothing more credited;</li>
- *   <li>(c) row 1 orders bars, their chocolate poured by tank (frozen pour). Called-for (D9, as ADR-027 for items)
- *       counts the chocolate row's pipeline, its open order included, so the bar row may take chocolate the first
- *       collects landed and order in parts; row 0 makes up what the bars took, and the run ends with four bars, the
- *       first order complete with 2000 mB, both rows satisfied;</li>
+ *   <li>(c) row 1 orders bars once chocolate is stocked, their chocolate poured by tank (frozen pour). Since row 0's
+ *       open order covers its minimum in the pipeline, the bar row may take chocolate the first collects landed and
+ *       order in parts; row 0 makes up what the bars took, and the run ends with four bars, the first order complete
+ *       with 2000 mB, both rows satisfied;</li>
  *   <li>(d) the milk bay emptied (declared) and row 0's minimum raised by two notches: the row waits for the milk
  *       ("Missing: Milk") and orders nothing (English, German, Spanish);</li>
  *   <li>(e) the Crane Fluid Tank taken out with a real wrench click: the row reads "no tank crane" and orders nothing
  *       (English, German).</li>
  * </ol>
- * On <b>every server tick</b> ({@link ServerTickWatch}): milk, chocolate, sugar, cocoa beans and bars against one ledger
+ * On <b>every server tick</b> from the baseline to the end of act (e) ({@link ServerTickWatch}): milk, chocolate, sugar, cocoa beans and bars against one ledger
  * (the Basins' spout and overflow buffers included), every fluid order's {@code Produced} monotone, within its amount
  * and never above what the crane landed from the intake, at most one open restock order per row, every order a restock
  * order started while its row reads that it orders, and no {@code FILL} job.
@@ -309,7 +314,7 @@ public final class FluidRestockVisualScenario implements VisualScenario {
         tankChapter(script);
         script.client(TAG + "every check passed", context -> LOGGER.info(PREFIX + TAG + "ALL CHECKS PASSED in English "
                 + "and German (a Stock Keeper placed and filled with real clicks, a FLUID row of {} mB of chocolate "
-                + "restocked through a fluid result pattern while the bar row waited for the chocolate, the order kept "
+                + "restocked through a fluid result pattern while the bar row waited until chocolate was stocked, the order kept "
                 + "across a save and rejoin, {} bars restocked by tank, the row waiting for milk and for a tank crane "
                 + "without ordering, item and fluid ledger exact on every tick)", CHOCOLATE_MINIMUM_MB, BAR_MINIMUM));
     }
@@ -721,7 +726,6 @@ public final class FluidRestockVisualScenario implements VisualScenario {
 
     private void tankChapter(VisualScript script) {
         closeScreen(script);
-        script.server(TAG + "stop the per-tick ledger and prove it", this::finishLedger);
         RequesterVisualScenario.selectHotbar(script, HOTBAR_WRENCH, "the wrench",
                 stack -> stack.is(AllItems.WRENCH.get()));
         GoggleShots.reach(script, NAME, GoggleShots.vanillaReach());
@@ -730,6 +734,7 @@ public final class FluidRestockVisualScenario implements VisualScenario {
         script.serverUntil(TAG + "wait until the dock has no tank",
                         (server, context) -> !crane(server.overworld(), context.origin()).hasTank(), SYNC_TIMEOUT_TICKS)
                 .server(TAG + "CHECK the wrench took the empty tank out", (server, context) -> {
+                    check();
                     quiet();
                     ServerPlayer player = context.serverPlayer(server);
                     int tanks = 0;
@@ -752,6 +757,7 @@ public final class FluidRestockVisualScenario implements VisualScenario {
                 context -> outcome(context, CHOCOLATE_ROW) == RestockOutcome.NO_TANK_CRANE);
         waitRuleIntervals(script);
         script.server(TAG + "CHECK nothing was ordered without a tank crane", (server, context) -> {
+                    check();
                     quiet();
                     WarehouseControllerBlockEntity controller = controller(server.overworld(), context.origin());
                     if (controller.fluidRestockOutcomeOf(chocolate()) != RestockOutcome.NO_TANK_CRANE)
@@ -765,6 +771,8 @@ public final class FluidRestockVisualScenario implements VisualScenario {
         noTankShot(script, "fluidrestock-keeper-notank-de", "de_de");
         language.switchTo(script, TAG, "en_us");
         closeScreen(script);
+        // The ledger runs through the take-out: a tank that kept fluid, or fluid lost from the crane, breaks it.
+        script.server(TAG + "stop the per-tick ledger and prove it", this::finishLedger);
         script.server(TAG + "stop the quiet watch", (server, context) -> {
             ServerTickWatch running = quietWatch;
             if (running == null)
@@ -820,7 +828,7 @@ public final class FluidRestockVisualScenario implements VisualScenario {
         BlockPos dock = context.origin();
         if (!SceneItemCensus.isFullyLoaded(level, censusBox))
             throw new VisualTestException("the census box is not fully loaded");
-        baseItems = items(level, dock);
+        baseItems = withPlayerTanks(server, items(level, dock));
         Map<FluidKey, Long> fluid = SceneFluidCensus.take(level, censusBox, baseItems);
         baseSugar = baseItems.getOrDefault(ItemKey.of(Items.SUGAR), 0L);
         baseCocoa = baseItems.getOrDefault(ItemKey.of(Items.COCOA_BEANS), 0L);
@@ -922,8 +930,9 @@ public final class FluidRestockVisualScenario implements VisualScenario {
             collecting.remove(entry.getKey());
         }
 
-        // The ledger.
-        Map<ItemKey, Long> items = items(level, dock);
+        // The ledger. A Crane Fluid Tank in the dock is counted by the census; act (e)'s wrench moves it into the
+        // player's inventory, so the players' tanks are counted too, with whatever fluid they keep.
+        Map<ItemKey, Long> items = withPlayerTanks(server, items(level, dock));
         long bars = items.getOrDefault(bar(), 0L);
         if (bars < barsPressed)
             throw new VisualTestException("bars of chocolate left the scene: " + bars + " after " + barsPressed);
@@ -1009,6 +1018,16 @@ public final class FluidRestockVisualScenario implements VisualScenario {
         return crane.currentJob().filter(job -> job.type() == JobType.TANK_COLLECT && job.picked()
                 && job.id().equals(savedCollect)).isPresent() && crane.tank().millibuckets() == savedCollectMb
                 && crane.tank().fluid().equals(Optional.of(chocolate()));
+    }
+
+    /** {@code items} plus every Crane Fluid Tank the players hold, so the take-out moves a tank and changes nothing. */
+    private static Map<ItemKey, Long> withPlayerTanks(MinecraftServer server, Map<ItemKey, Long> items) {
+        Map<ItemKey, Long> counted = items;
+        for (ServerPlayer player : server.getPlayerList().getPlayers())
+            for (ItemStack stack : player.getInventory().items)
+                if (stack.is(WareworksItems.CRANE_FLUID_TANK.get()))
+                    counted = SceneItemCensus.plus(counted, ItemKey.of(stack), stack.getCount());
+        return counted;
     }
 
     private long producedTotal() {

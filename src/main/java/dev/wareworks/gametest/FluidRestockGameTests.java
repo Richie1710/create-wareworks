@@ -464,6 +464,71 @@ public final class FluidRestockGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * D9 is judged on the pipeline, as ADR-027 for items: a FLUID lava row (minimum 2000 mB, 1000 mB stocked) calls
+     * for lava only while stocked + inbound + expected is short. With the lava pattern taken off (the row reads
+     * {@link RestockOutcome#NO_PATTERN} and stays short) an obsidian row whose pattern pours 250 mB of lava waits naming
+     * Lava for three rule intervals although 1000 mB lie in the bay. Once an open lava order of 1000 mB covers the
+     * minimum, the lava row calls for nothing and the obsidian row orders, spending stocked lava the open order will
+     * make up.
+     * <p>
+     * <b>Teeth:</b> let {@code RestockRows.calledForFluids} judge the stocked amount alone: the obsidian row keeps
+     * waiting.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void openFluidOrderEndsTheCalledFor(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, true);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    WarehouseProductionBlockEntity lavaStation = aisle.productionAt(FluidResultOrderGameTests.STATION);
+                    helper.assertValueEqual(lavaStation.editFluidResult(0, Optional.empty()),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "the lava pattern makes nothing now");
+                    cobblePattern(helper, aisle);
+                    WarehouseProductionBlockEntity items = aisle.productionAt(FluidResultOrderGameTests.ITEM_STATION);
+                    helper.assertTrue(items.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY,
+                            FluidResultOrderGameTests.OBSIDIAN, 1), "makes obsidian");
+                    helper.assertValueEqual(items.editFluidCell(0, 0, LAVA_ID, 250),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "from 250 mB of lava too");
+                    CraneTankPlanGameTests.fill(helper, FluidResultOrderGameTests.bay(helper, aisle), Fluids.LAVA,
+                            1000);
+                })
+                .thenWaitUntil(() -> lavaIndexed(helper, aisle, 1000L))
+                .thenExecute(() -> {
+                    keepLava(aisle, 0, 2000L);
+                    keepItem(aisle, 1, FluidResultOrderGameTests.OBSIDIAN, 1L);
+                })
+                .thenWaitUntil(() -> assertWaiting(helper, aisle, FluidResultOrderGameTests.OBSIDIAN,
+                        RestockOutcome.WAITING_FOR_FLUID, FluidResultOrderGameTests.LAVA_BUCKET))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    assertWaiting(helper, aisle, FluidResultOrderGameTests.OBSIDIAN, RestockOutcome.WAITING_FOR_FLUID,
+                            FluidResultOrderGameTests.LAVA_BUCKET);
+                    helper.assertValueEqual(controller.fluidRestockOutcomeOf(LAVA), RestockOutcome.NO_PATTERN,
+                            "the lava row has no pattern and stays short");
+                    helper.assertTrue(controller.productionOrders().isEmpty(), "nothing is ordered");
+                    helper.assertValueEqual(aisle.productionAt(FluidResultOrderGameTests.STATION).editFluidResult(0,
+                            Optional.of(new FluidCell(LAVA_ID, 1000))), WarehouseProductionBlockEntity.EditOutcome.CHANGED,
+                            "the lava pattern again");
+                    helper.assertTrue(controller.addProductionOrderForTest(handLavaOrder(
+                            FluidResultOrderGameTests.STATION, 1000)), "an open lava order of 1000 mB");
+                    helper.assertValueEqual(controller.fluidStockLevelsOf(LAVA).pipeline(), 2000L,
+                            "covers the minimum in the pipeline");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(aisle.controller().productionOrders().stream().anyMatch(
+                        order -> order.isRestock() && order.makes(Made.item(FluidResultOrderGameTests.OBSIDIAN))),
+                        "the obsidian row orders"))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    helper.assertValueEqual(lavaOrders(aisle).size(), 1, "the lava row orders nothing more");
+                    helper.assertFalse(controller.productionOrders().stream().anyMatch(order -> order.isRestock()
+                            && order.makesFluid()), "no lava restock order");
+                })
+                .thenSucceed();
+    }
+
     // --- fluid rows through fluid-result patterns (D3, D4, D5, D9) -----------------------------------------------
 
     /**
