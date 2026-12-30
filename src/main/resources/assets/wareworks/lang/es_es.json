@@ -1377,6 +1377,7 @@
   "wareworks.ponder.fluid_output.text_5": "Tu bomba la extrae por cualquier cara salvo la del pasillo, aquí hacia la Cuenca bajo una Mezcladora",
   "wareworks.ponder.fluid_output.text_6": "Coloca un tanque de fluidos de grúa en la salida y guardará 4000 mB en reserva, así un pulso se atiende al instante",
   "wareworks.ponder.fluid_output.text_7": "Si cambias el filtro, la grúa primero devuelve el fluido viejo al almacén y después llega el nuevo",
+  "wareworks.ponder.fluid_output.text_8": "Mantén pulsado usar sobre la casilla del filtro para elegir: solo del almacén, o del almacén y, si no, fabricarlo con un patrón",
   "wareworks.ponder.fluid_request.header": "Pedir fluidos al almacén",
   "wareworks.ponder.fluid_request.text_1": "Con una Bahía de fluidos en el pasillo, la terminal muestra cada fluido en su propia fila sobre los objetos",
   "wareworks.ponder.fluid_request.text_2": "Púlsala para pedir cubos de ese fluido: la terminal indica primero qué contenedores usará y cuántos viajes requiere",

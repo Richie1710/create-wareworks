@@ -1448,6 +1448,7 @@
   "wareworks.ponder.fluid_output.text_5": "Your pump draws it off on any face but the aisle one, here into the Basin under a Mixer",
   "wareworks.ponder.fluid_output.text_6": "Fit a Crane Fluid Tank into the output and it keeps 4000 mB in stock, so a pulse is served at once",
   "wareworks.ponder.fluid_output.text_7": "Change the filter and the crane first takes the old fluid back into storage, then the new one comes",
+  "wareworks.ponder.fluid_output.text_8": "Hold use on the filter box to choose: from stock only, or from stock, else make it with a pattern",
   "wareworks.ponder.fluid_request.header": "Asking the Warehouse for Fluid",
   "wareworks.ponder.fluid_request.text_1": "With a Fluid Bay in the aisle, the terminal lists each fluid as a row of its own above the items",
   "wareworks.ponder.fluid_request.text_2": "Click it for buckets of that fluid: the terminal first says which containers it uses and how many trips that takes",
