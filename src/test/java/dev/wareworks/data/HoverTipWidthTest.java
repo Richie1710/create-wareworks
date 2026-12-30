@@ -48,6 +48,8 @@ class HoverTipWidthTest {
             // The filter slot of a warehouse port, named per direction (RequestFilterBehaviour).
             "output.request_filter", "output.accept_filter", "output.collect_filter", "output.request_amount_tip",
             "output.port_redstone_tip",
+            // The filter slot of a fluid output, whose board sets the make option (FluidOutputFilterBehaviour).
+            "output.fluid_make_tip",
             // The scroll values: a controller's aisle letter (AisleLetterBehaviour) and a port's rank
             // (PortRankBehaviour).
             "controller.aisle_letter", "output.port_rank");

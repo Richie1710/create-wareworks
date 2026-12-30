@@ -610,6 +610,14 @@ public final class WareworksLang {
     public static final String FLUID_OUTPUT_AMOUNT_ROW_QUARTERS = "fluid_output.amount_row_quarters";
     /** Board row of steps of 100 mB on a fluid output's amount box (issue #77). */
     public static final String FLUID_OUTPUT_AMOUNT_ROW_HUNDREDS = "fluid_output.amount_row_hundreds";
+    /** {@code "When the stock has none"}: title of a fluid output's filter board, the make option (issue #84). */
+    public static final String FLUID_OUTPUT_MAKE_BOARD = "output.fluid_make_board";
+    /** {@code "From stock only"}: board row 0 of a fluid output's filter slot, the default (issue #84). */
+    public static final String FLUID_OUTPUT_MAKE_STOCK_ONLY = "output.fluid_make_stock_only";
+    /** {@code "From stock, else make it"}: board row 1 of a fluid output's filter slot (issue #84). */
+    public static final String FLUID_OUTPUT_MAKE_OR_MAKE = "output.fluid_make_or_make";
+    /** Hover tip under a fluid output's filter slot: hold the click to set the make option (issue #84). */
+    public static final String FLUID_OUTPUT_MAKE_TIP = "output.fluid_make_tip";
     /** {@code "Patterns: %1$s"}: complete patterns of a production station. */
     public static final String GOGGLES_PRODUCTION_PATTERNS = "gui.goggles.production_patterns";
     /** {@code "No patterns set"}: a production station nothing can be ordered from yet. */

@@ -177,6 +177,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         behaviours.add(amount);
         filter = new FluidOutputFilterBehaviour(this, FluidAmountValueBox.filter());
         filter.withCallback(stack -> applyFilterFluid());
+        filter.withMakeFluidCallback(this::onMakeFluidChanged);
         behaviours.add(filter);
     }
 
@@ -550,6 +551,33 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
     private void onStockChanged() {
         setChanged();
         markSummaryDirty();
+    }
+
+    /**
+     * Whether a pulse the stock cannot serve may start production of the filter fluid (issue #84, ADR-098): the option on
+     * the filter slot's hold board, off by default.
+     */
+    @Override
+    public boolean makesFluid() {
+        return filter.makeFluid();
+    }
+
+    /**
+     * Sets the option as the filter slot's hold board would (tests and harness steps; a player reaches it only through
+     * the board or a clipboard).
+     *
+     * @return whether it changed
+     */
+    public boolean setMakesFluid(boolean on) {
+        return filter.setMakeFluid(on);
+    }
+
+    /**
+     * The option changed: saved, synced and told to the warehouse, whose next pass reads it. Nothing is cancelled when
+     * it is turned off; orders already started run on.
+     */
+    private void onMakeFluidChanged() {
+        stateChanged();
     }
 
     /** Pending pulses or the tanks changed for a reason the warehouse must hear about: saved, synced and told. */

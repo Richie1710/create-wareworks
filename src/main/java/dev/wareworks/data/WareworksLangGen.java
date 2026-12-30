@@ -360,6 +360,11 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_ONES), "\u00d71 mB");
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_QUARTERS), "\u00d725 mB");
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_HUNDREDS), "\u00d7100 mB");
+        // The filter slot's hold board of a fluid output: whether a pulse the stock cannot serve may start production.
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_MAKE_BOARD), "When the stock has none");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_MAKE_STOCK_ONLY), "From stock only");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_MAKE_OR_MAKE), "From stock, else make it");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_MAKE_TIP), "Hold use: from stock or make it");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_PATTERNS), "Patterns: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_NO_PATTERNS), "No patterns set");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_ORDERS), "Production orders: %1$s");
