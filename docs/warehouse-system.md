@@ -8569,8 +8569,8 @@ pattern whose fluid or item must itself be made waits and names it, and a minimu
   `runRobustnessTest` as a regression gate.
 * **Out of scope.** Chains in restock, filling a filled-bucket ITEMS row from a bay, a FLUID row made through a bucket
   item pattern, fluids with components (`NO_PATTERN`), a Fluid Output pulse starting production
-  ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84); done since: §3.13.6), Recipe Selector stations for fluid results,
-  package mode (restock stays off there).
+  ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84); done since: §3.13.6), Recipe Selector stations for fluid results
+  (done since for local stations: §3.13.7; the Ender tier stays `FLUID_FAR`), package mode (restock stays off there).
 
 #### 3.13.6 A Fluid Output pulse may start production ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84), M47, ADR-098)
 
@@ -8697,8 +8697,11 @@ recipe. The Ender Recipe Selector stays out: a far factory is served by packages
   out and never stops the station's item orders: they run past it, unless it is already in the line, which then waits
   for the player.
 * **Where it shows.** The station's goggles read "Fluid return: <position>" or "Fluid return: none, bind a Fluid Intake
-  with the Recipe Selector"; on a fluid line the terminal's wait lines, the hold texts and the selector's goggles name
-  the fluid ("Waits behind Chocolate"), not its bucket. English, German and Spanish.
+  with the Recipe Selector", and "Fluid return <position>: its Fluid Intake is unloaded or gone" while the bound intake
+  is broken, unloaded or no longer a Fluid Intake of the warehouse (the controller's own readiness rule, so the
+  pattern screen draws the fluid pattern red again exactly when the planner leaves it out); on a fluid line the
+  terminal's wait lines, the hold texts and the selector's goggles name the fluid ("Waits for its turn: Chocolate
+  first"), not its bucket. English, German and Spanish.
 * **Older orders.** A fluid order created before the intake was bound, or at a station that did not select, or loaded
   from an older world stays unbound for life (§3.13.4 rules: credited from any intake, never a switch target), and it
   still keeps the line from switching while it is in it.

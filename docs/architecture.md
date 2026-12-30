@@ -10564,8 +10564,8 @@ made waits and names it; a minimum for the in-between product makes it), restock
 filling buckets from a bay, restocking a FLUID row through an item pattern whose result is the filled bucket, fluids
 with components (`NO_PATTERN`), new config values, a Fluid Output pulse starting production
 ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84); *forward note:* done in ADR-098, which maps its
-plan refusals through the same `RestockRefusals.map` and counts open restock orders toward the keeper reserve), Recipe Selector stations for fluid results,
-restock in package mode, a fluid ghost in the keeper.
+plan refusals through the same `RestockRefusals.map` and counts open restock orders toward the keeper reserve), Recipe Selector stations for fluid results (*forward note:* done
+for local stations in ADR-099, the Ender tier stays `FLUID_FAR`), restock in package mode, a fluid ghost in the keeper.
 
 *Consequences:* a keeper row is made by a pattern, item or fluid alike, and a row that cannot be served says which one
 thing is missing and orders nothing. No new NBT tag (the order's `Restock` flag and the controller's `FluidPauses`
@@ -10777,7 +10777,10 @@ intake."
   Intake of the station's warehouse binds it as the station's **fluid return** (`RecipeSelectorBlockItem.Target
   .FLUID_INTAKE`, controller `bindSelectorFluidReturn`, station tag `FluidReturnInput` under `RecipeSelector`). Each
   refusal has its own action-bar line: not a Fluid Intake of this warehouse, already another station's fluid return,
-  a fluid order of the station in the line (R10), the Ender Recipe Selector ("packages carry no fluid"). The item
+  a fluid order of the station in the line (R10), the Ender Recipe Selector ("packages carry no fluid"). The controller
+  itself refuses a station in recipe slips mode (`REFUSED_SLIPS`, the same line), so a plain Recipe Selector item linked
+  to an Ender station cannot reserve an intake either, and a station switched to slips lets a fluid return bound
+  before go; a station without a selector yet may bind one, like its item return input. The item
   return input stays required at every local station, also at one that only makes fluids: empty buckets of fluid cells
   and any item byproduct come back that way and the quarantine needs a place. The action-bar line after the binding
   says so ("now bind a return input for items too" while none is bound). A bound fluid order's `selectorReturn` is the
@@ -10793,9 +10796,10 @@ intake."
   bound fluid order whose fluid return is later unbound, broken or unloaded, three `SelectorWait` values are appended:
   `NO_FLUID_RETURN`, `FLUID_RETURN_MISSING` and `FLUID_NO_BUCKET` (R6), none queues; they apply only to bound fluid
   orders, which the gate skips and pauses (R1) while item orders keep running. The pattern keeps its VALID verdict;
-  the station's screen draws a red line under it while no intake is bound ("Bind a Fluid Intake with the Recipe
-  Selector: this pattern makes a fluid") and the station's goggles read "Fluid return: none, ..." or the intake's
-  position. Rejected: a whole-station fault (blocks item orders for a fluid problem) and a running deadline for these
+  the station's screen draws a red line under it while no intake is bound and ready ("Bind a Fluid Intake with the
+  Recipe Selector: this pattern makes a fluid") and the station's goggles read "Fluid return: none, ...", the intake's
+  position, or "Fluid return <position>: its Fluid Intake is unloaded or gone". Ready is the controller's rule
+  (`selectorFluidReturnReady`: bound, loaded and a `FLUID_INPUT` member), so station and planner never disagree. Rejected: a whole-station fault (blocks item orders for a fluid problem) and a running deadline for these
   waits (it made the fluid order either the head, blocking item orders, or a paused non-head, which has no deadline).
 * **D4 No fluid quarantine at the bound intake.** Any fluid at the bound intake is collected and stored as before;
   only the bound order's fluid credits it, by identity and source; leftovers land uncredited, like restock surplus
@@ -10859,7 +10863,7 @@ intake."
 * **R8 A fluid line is shown by its fluid.** The station saves an optional `SelectionFluid` under `RecipeSelector`
   (written on a switch to a fluid order's key, removed on a switch to an item line; absent in old saves = an item
   line), `SelectorLastSeen` saves it too. While it is set the terminal's wait subject, the hold texts and the selector
-  goggles name the fluid ("Waits behind Chocolate"), not its bucket; the order row packet carries an optional fluid id.
+  goggles name the fluid ("Waits for its turn: Chocolate first"), not its bucket; the order row packet carries an optional fluid id.
   No new lang keys for this.
 * **R9 No cross-pattern drop.** Each slot's own check finds both a bucket-item recipe and the fluid recipe under the
   bucket filter and says `AMBIGUOUS`. Two fluid patterns of the same fluid share a line like two item patterns of one

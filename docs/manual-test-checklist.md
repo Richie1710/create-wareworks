@@ -4683,9 +4683,11 @@ you get tired of waiting, and put it back before judging check 160.
 620. **Binding the fluid return.** At a station with a Recipe Selector on a Basin, sneak-click a Fluid Intake of the
      warehouse with the selector. **Does the action bar read "Fluid return bound for station ...; items still come back
      through its return input"**, or, on a station without a return input, **"... now bind a return input for items
-     too"**, and is it clear what to do next? Sneak-click a Warehouse Input, a chest and an intake of another warehouse:
-     **is each refused with a line that says why?** Bind the same intake for a second station: **"This Fluid Intake
-     already returns for another station"?**
+     too"**, and is it clear what to do next? Sneak-click a Warehouse Input: **does it bind as the station's item return
+     input ("Warehouse Input bound as the return input of station ...")?** Sneak-click a chest: **is nothing bound (at
+     most the placement line "Place it against a Mechanical Saw facing up or against a Basin")?** Sneak-click an intake
+     of another warehouse: **"This is not a Fluid Intake of the station's warehouse"?** Bind the same intake for a
+     second station: **"This Fluid Intake already returns for another station"?**
 621. **The red line without an intake.** Write the chocolate pattern (1 sugar, 1 cocoa beans, 250 mB of milk into
      250 mB of chocolate) at a selector station that has no fluid return. **Is the pattern drawn with the red line "Bind a
      Fluid Intake with the Recipe Selector: this pattern makes a fluid", readable at GUI scale 4 and at the 320x240
