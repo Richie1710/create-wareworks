@@ -728,6 +728,16 @@ public final class WareworksLang {
     public static final String SELECTOR_INPUT_NOT_IN_WAREHOUSE = "selector.input_not_in_warehouse";
     /** {@code "This input already returns for another station"}: the clicked input is the return input of another station (ADR-085). */
     public static final String SELECTOR_REFUSED_INPUT_TAKEN = "selector.refused_input_taken";
+    /** {@code "Fluid return bound for station %1$s; items still come back through its return input"}: the clicked Fluid Intake is now the fluid return of station %1$s, which has a return input (issue #91, ADR-099). */
+    public static final String SELECTOR_BOUND_FLUID_RETURN = "selector.bound_fluid_return";
+    /** {@code "Fluid return bound for station %1$s; now bind a return input for items too"}: the clicked Fluid Intake is now the fluid return of station %1$s, which has no return input yet (issue #91, ADR-099). */
+    public static final String SELECTOR_BOUND_FLUID_RETURN_NEEDS_INPUT = "selector.bound_fluid_return_needs_input";
+    /** {@code "This is not a Fluid Intake of the station's warehouse"}: the clicked block is no Fluid Intake of the station's warehouse (issue #91, ADR-099). */
+    public static final String SELECTOR_REFUSED_NOT_AN_INTAKE = "selector.refused_not_an_intake";
+    /** {@code "This Fluid Intake already returns for another station"}: the clicked Fluid Intake is the fluid return of another station (issue #91, ADR-099). */
+    public static final String SELECTOR_REFUSED_INTAKE_TAKEN = "selector.refused_intake_taken";
+    /** {@code "An Ender Recipe Selector's factory sends no fluid back: packages carry no fluid"}: the Ender selector item was sneak-used on a Fluid Intake (issue #91, ADR-099). */
+    public static final String SELECTOR_REFUSED_ENDER_INTAKE = "selector.refused_ender_intake";
     /** {@code "An order of the station is in the machine. Wait until it is back"}: an order of the station has handed ingredients over (ADR-085). */
     public static final String SELECTOR_REFUSED_ENGAGED = "selector.refused_engaged";
     /** {@code "The station is stopped. Check its line and resume it first"}: switching the selector off while the station holds (ADR-085). */

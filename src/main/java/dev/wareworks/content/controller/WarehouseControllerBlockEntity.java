@@ -3621,7 +3621,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         /** The input is already the return input of another selector station. */
         REFUSED_INPUT_TAKEN,
         /** An order of the station has ingredients in its line: its products may be on their way back already. */
-        REFUSED_ENGAGED
+        REFUSED_ENGAGED,
+        /** The block is no Fluid Intake of this aisle (a fluid return, issue #91, ADR-099). */
+        REFUSED_NOT_AN_INTAKE
     }
 
     /**
@@ -3649,13 +3651,57 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // unloaded one through what was last seen of it and the orders it still has open.
         if (selectors.returnInputTaken(stationRack.get(), input, inputRack.get()))
             return ReturnInputBinding.REFUSED_INPUT_TAKEN;
-        if (selectors.engaged(stationRack.get()))
+        // Only item orders come back through it (issue #91, R10): a fluid order in the line does not stop this binding.
+        if (selectors.itemEngaged(stationRack.get()))
             return ReturnInputBinding.REFUSED_ENGAGED;
         station.setSelectorReturnInput(Optional.of(input));
         productionOrders.bindSelectorReturn(stationRack.get(), inputRack.get());
         selectors.markStale();
         setChanged();
         return ReturnInputBinding.BOUND;
+    }
+
+    /**
+     * Server: binds the Fluid Intake at {@code intake} as the fluid return of {@code station} (issue #91, ADR-099): the
+     * station's fluid orders are credited only from there. Refused, in this order: the station is no production station
+     * of this aisle; the block is no Fluid Intake of this aisle (or of another warehouse); the intake already returns
+     * for another station; a fluid order of the station is in the line. An item order in the line never refuses it
+     * (R10). A rebinding replaces the old intake. Reads one block entity and the membership map, no world search.
+     */
+    public ReturnInputBinding bindSelectorFluidReturn(WarehouseProductionBlockEntity station, BlockPos intake) {
+        Objects.requireNonNull(station, "station");
+        Objects.requireNonNull(intake, "intake");
+        if (level == null || level.isClientSide || layout == null)
+            return ReturnInputBinding.REFUSED_NOT_HERE;
+        Optional<RackPosition> stationRack = rackAt(station.getBlockPos())
+                .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.PRODUCTION);
+        if (stationRack.isEmpty())
+            return ReturnInputBinding.REFUSED_NOT_HERE;
+        Optional<RackPosition> intakeRack = rackAt(intake)
+                .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.FLUID_INPUT);
+        if (intakeRack.isEmpty()) {
+            Optional<WarehouseControllerBlockEntity> owner = WarehouseRegistry.findController(level, intake);
+            return owner.isPresent() && owner.get() != this ? ReturnInputBinding.REFUSED_OTHER_CONTROLLER
+                    : ReturnInputBinding.REFUSED_NOT_AN_INTAKE;
+        }
+        if (selectors.fluidReturnTaken(stationRack.get(), intake, intakeRack.get()))
+            return ReturnInputBinding.REFUSED_INPUT_TAKEN;
+        if (selectors.fluidEngaged(stationRack.get()))
+            return ReturnInputBinding.REFUSED_ENGAGED;
+        station.setSelectorFluidReturn(Optional.of(intake));
+        productionOrders.bindSelectorFluidReturn(stationRack.get(), intakeRack.get());
+        selectors.markStale();
+        setChanged();
+        return ReturnInputBinding.BOUND;
+    }
+
+    /**
+     * GameTests only (issue #91): the fluid return remembered for the selector station at {@code station} (what the
+     * controller last saw of it, saved with the controller), empty when none is remembered.
+     */
+    public Optional<RackPosition> selectorFluidReturnSeenForTest(RackPosition station) {
+        return Optional.ofNullable(selectors.lastSeen().get(station))
+                .flatMap(SelectorStations.LastSeen::fluidReturnRack);
     }
 
     /**
@@ -10111,7 +10157,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             RackPosition to = moved.get(rack);
             if (to != null)
                 remappedSeen.put(to, new SelectorStations.LastSeen(seen.returnRack().map(moved::get),
-                        seen.selection()));
+                        seen.selection(), seen.fluidReturnRack().map(moved::get)));
         });
         selectors.restoreLastSeen(remappedSeen);
         int cancelled = 0;

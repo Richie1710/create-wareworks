@@ -104,11 +104,17 @@ final class SelectorStations {
     /** GameTests only ({@link #hideStationForTest}). */
     private final Set<RackPosition> hiddenForTest = new HashSet<>();
 
-    /** What was last seen of a selector station: its return input (a rack of this aisle) and its selection. */
-    record LastSeen(Optional<RackPosition> returnRack, Optional<ItemKey> selection) {
+    /**
+     * What was last seen of a selector station: its return input (a rack of this aisle), its selection and its fluid
+     * return (a Fluid Intake's rack, issue #91). No shorter constructor: every caller names each part, so a remap or a
+     * load cannot drop one unnoticed.
+     */
+    record LastSeen(Optional<RackPosition> returnRack, Optional<ItemKey> selection,
+                    Optional<RackPosition> fluidReturnRack) {
         LastSeen {
             Objects.requireNonNull(returnRack, "returnRack");
             Objects.requireNonNull(selection, "selection");
+            Objects.requireNonNull(fluidReturnRack, "fluidReturnRack");
         }
     }
     /** Set while the orders of a removed station are cancelled: a station that is gone gets no hold. */
@@ -469,8 +475,35 @@ final class SelectorStations {
                     ? other.get().selectorReturnInput().filter(inputPos::equals).isPresent()
                     : Optional.ofNullable(lastSeen.get(rack)).flatMap(LastSeen::returnRack).filter(input::equals)
                             .isPresent();
+            // Only item orders return through an input (issue #91, R10): a bound fluid order's return is its intake.
             for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack))
-                taken |= order.isOpen() && order.selectorReturn().filter(input::equals).isPresent();
+                taken |= order.isOpen() && !order.makesFluid()
+                        && order.selectorReturn().filter(input::equals).isPresent();
+            if (taken)
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * The fluid twin of {@link #returnInputTaken} (issue #91, R10): whether a production station of this aisle other
+     * than {@code station} has the Fluid Intake at {@code intakePos} (rack {@code intake}) as its fluid return. A loaded
+     * one says so itself, an unloaded one through what was last seen of it; and a bound fluid order of another station
+     * that returns there reserves it too.
+     */
+    boolean fluidReturnTaken(RackPosition station, BlockPos intakePos, RackPosition intake) {
+        for (var record : controller.productionStations()) {
+            RackPosition rack = record.position();
+            if (rack.equals(station))
+                continue;
+            Optional<WarehouseProductionBlockEntity> other = stationAt(rack);
+            boolean taken = other.isPresent()
+                    ? other.get().selectorFluidReturn().filter(intakePos::equals).isPresent()
+                    : Optional.ofNullable(lastSeen.get(rack)).flatMap(LastSeen::fluidReturnRack).filter(intake::equals)
+                            .isPresent();
+            for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack))
+                taken |= order.isOpen() && order.makesFluid() && order.selectorBound()
+                        && order.selectorReturn().filter(intake::equals).isPresent();
             if (taken)
                 return true;
         }
@@ -510,7 +543,37 @@ final class SelectorStations {
         invalidate();
     }
 
-    /** Whether any open order of the station at {@code rack} has ingredients in its line ({@link #inLine}). */
+    /**
+     * Whether an open <b>item</b> order of the station at {@code rack} is in its line (issue #91, R10): what refuses
+     * binding the station's return input. A fluid order in the line does not, its product comes back elsewhere.
+     */
+    boolean itemEngaged(RackPosition rack) {
+        Optional<ItemKey> selection = selectionAt(rack);
+        for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
+            if (order.isOpen() && !order.makesFluid() && SelectorGate.inLine(order, selection, LINE_KEY))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether an open selector-bound <b>fluid</b> order of the station at {@code rack} is in its line (issue #91, R10):
+     * what refuses binding the station's fluid return. An item order in the line never does.
+     */
+    boolean fluidEngaged(RackPosition rack) {
+        Optional<ItemKey> selection = selectionAt(rack);
+        for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
+            if (order.isOpen() && order.makesFluid() && order.selectorBound()
+                    && SelectorGate.inLine(order, selection, LINE_KEY))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether any open order of the station at {@code rack} has ingredients in its line ({@link #inLine}). Fluid orders
+     * count too (issue #91): it keeps the selector from being switched off while a fluid is in the machine.
+     */
     boolean engaged(RackPosition rack) {
         Optional<ItemKey> selection = selectionAt(rack);
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
@@ -668,7 +731,8 @@ final class SelectorStations {
                 controller.emptyContainerOfFluid(fluid).ifPresent(containers::add);
         }
         Optional<RackPosition> returnRack = station.selectorReturnInput().flatMap(controller::rackAt);
-        LastSeen seen = new LastSeen(returnRack, station.selection());
+        LastSeen seen = new LastSeen(returnRack, station.selection(),
+                station.selectorFluidReturn().flatMap(controller::rackAt));
         if (!seen.equals(lastSeen.put(rack, seen)))
             controller.setChanged(); // saved with the controller (re-review fix)
         boolean inputMember = returnRack.isPresent()

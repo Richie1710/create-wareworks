@@ -122,6 +122,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     private static final String SELECTOR_LINK = "Selector";
     private static final String SELECTOR_KIND = "MachineKind";
     private static final String SELECTOR_RETURN = "ReturnInput";
+    /** The station's fluid return, a Fluid Intake (issue #91, ADR-099); absent in older saves. */
+    private static final String SELECTOR_FLUID_RETURN = "FluidReturnInput";
     private static final String SELECTOR_SELECTION = "Selection";
     private static final String SELECTOR_SWITCH_TIME = "SwitchTime";
     private static final String SELECTOR_EPOCH = "Epoch";
@@ -187,6 +189,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     private Optional<BlockPos> linkedSelector = Optional.empty();
     private Optional<SelectorMachine.Kind> machineKind = Optional.empty();
     private Optional<BlockPos> returnInput = Optional.empty();
+    private Optional<BlockPos> fluidReturn = Optional.empty();
     private Optional<ItemKey> selection = Optional.empty();
     private long switchTime;
     private int selectorEpoch;
@@ -1167,6 +1170,14 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         return returnInput;
     }
 
+    /**
+     * The world position of the station's Fluid Intake for the fluids it makes (issue #91, ADR-099): its fluid orders
+     * are credited only from there.
+     */
+    public Optional<BlockPos> selectorFluidReturn() {
+        return fluidReturn;
+    }
+
     /** The result the station's line is set to. */
     public Optional<ItemKey> selection() {
         return selection;
@@ -1307,6 +1318,15 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     }
 
     /**
+     * Server: binds the Fluid Intake at {@code intake} as this station's fluid return through the aisle's controller
+     * (issue #91, ADR-099); empty when the station is in no warehouse.
+     */
+    public Optional<WarehouseControllerBlockEntity.ReturnInputBinding> bindSelectorFluidReturnAt(BlockPos intake) {
+        Objects.requireNonNull(intake, "intake");
+        return controller().map(found -> found.bindSelectorFluidReturn(this, intake));
+    }
+
+    /**
      * Server: the local Recipe Selector at {@code selectorPos} was broken. The station keeps mode LOCAL (fail closed):
      * its orders wait for a new selector or for the player to switch the selector off.
      */
@@ -1352,6 +1372,19 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         if (next.equals(returnInput))
             return;
         returnInput = next;
+        selectorChanged();
+    }
+
+    /**
+     * Server: binds (or, with empty, unbinds) the station's fluid return (issue #91); the controller checks the rules
+     * first.
+     */
+    public void setSelectorFluidReturn(Optional<BlockPos> intake) {
+        Objects.requireNonNull(intake, "intake");
+        Optional<BlockPos> next = intake.map(BlockPos::immutable);
+        if (next.equals(fluidReturn))
+            return;
+        fluidReturn = next;
         selectorChanged();
     }
 
@@ -1534,6 +1567,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         linkedSelector.ifPresent(pos -> tag.putLong(SELECTOR_LINK, pos.asLong()));
         machineKind.ifPresent(kind -> tag.putString(SELECTOR_KIND, kind.name()));
         returnInput.ifPresent(pos -> tag.putLong(SELECTOR_RETURN, pos.asLong()));
+        fluidReturn.ifPresent(pos -> tag.putLong(SELECTOR_FLUID_RETURN, pos.asLong()));
         selection.ifPresent(key -> tag.put(SELECTOR_SELECTION, key.save(registries)));
         tag.putLong(SELECTOR_SWITCH_TIME, switchTime);
         tag.putInt(SELECTOR_EPOCH, selectorEpoch);
@@ -1554,6 +1588,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         machineKind = SelectorMachine.Kind.byName(tag.getString(SELECTOR_KIND));
         returnInput = tag.contains(SELECTOR_RETURN, Tag.TAG_LONG)
                 ? Optional.of(BlockPos.of(tag.getLong(SELECTOR_RETURN))) : Optional.empty();
+        fluidReturn = tag.contains(SELECTOR_FLUID_RETURN, Tag.TAG_LONG)
+                ? Optional.of(BlockPos.of(tag.getLong(SELECTOR_FLUID_RETURN))) : Optional.empty();
         selection = tag.contains(SELECTOR_SELECTION) ? ItemKey.load(registries, tag.get(SELECTOR_SELECTION))
                 : Optional.empty();
         switchTime = Math.max(0L, tag.getLong(SELECTOR_SWITCH_TIME));

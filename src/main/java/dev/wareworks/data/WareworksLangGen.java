@@ -494,6 +494,17 @@ public final class WareworksLangGen {
                 "This input is not part of the station's warehouse");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_INPUT_TAKEN),
                 "This input already returns for another station");
+        // The fluid return of a selector station (issue #91, ADR-099).
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_BOUND_FLUID_RETURN),
+                "Fluid return bound for station %1$s; items still come back through its return input");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_BOUND_FLUID_RETURN_NEEDS_INPUT),
+                "Fluid return bound for station %1$s; now bind a return input for items too");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_NOT_AN_INTAKE),
+                "This is not a Fluid Intake of the station's warehouse");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_INTAKE_TAKEN),
+                "This Fluid Intake already returns for another station");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_ENDER_INTAKE),
+                "An Ender Recipe Selector's factory sends no fluid back: packages carry no fluid");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_ENGAGED),
                 "An order of the station is in the machine. Wait until it is back");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_HOLD),
