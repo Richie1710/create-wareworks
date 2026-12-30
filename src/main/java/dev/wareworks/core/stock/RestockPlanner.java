@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 
 import dev.wareworks.core.production.IngredientChoices;
@@ -181,7 +182,8 @@ public final class RestockPlanner {
 
     /**
      * What to do about a whole aisle: one decision per rule, of which <b>at most one</b> orders. See
-     * {@link RestockPlan} for why.
+     * {@link RestockPlan} for why. The rules are walked by {@link RestockPass}, every ordering decision counting as
+     * started, so the first rule that would order orders and every later one is {@link RestockOutcome#DEFERRED}.
      *
      * @param inputs the aisle's rules in rule order; a rule that governs nothing may be included and is reported as
      *               {@link RestockOutcome#NOT_GOVERNING}
@@ -192,20 +194,44 @@ public final class RestockPlanner {
         if (inputs.isEmpty())
             return RestockPlan.empty();
         Set<K> calledFor = calledFor(inputs);
-        List<RestockDecision<K>> decisions = new ArrayList<>(inputs.size());
-        boolean ordered = false;
-        for (RestockInput<K> input : inputs) {
-            RestockDecision<K> decision = decide(input, limits, openRestockOrders, productionQueueFull,
-                    availableToAutomation, calledFor);
-            if (decision.ordered()) {
-                if (ordered)
-                    decision = decision.deferred();
-                else
-                    ordered = true;
-            }
-            decisions.add(decision);
+        List<DecidedRow<K>> rows = new ArrayList<>(inputs.size());
+        for (RestockInput<K> input : inputs)
+            rows.add(new DecidedRow<>(() -> decide(input, limits, openRestockOrders, productionQueueFull,
+                    availableToAutomation, calledFor)));
+        List<RestockPass.Result<K>> results = RestockPass.run(rows);
+        List<RestockDecision<K>> decisions = new ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            RestockDecision<K> decision = rows.get(i).decision;
+            decisions.add(results.get(i).outcome() == RestockOutcome.DEFERRED ? decision.deferred() : decision);
         }
         return new RestockPlan<>(decisions);
+    }
+
+    /**
+     * A row of {@link #plan}: the decision is made once, when the pass asks, and an ordering decision always starts,
+     * because {@link #plan} only says which rule orders and the caller starts it.
+     */
+    private static final class DecidedRow<K> implements RestockPass.Row<K> {
+        private final Supplier<RestockDecision<K>> decider;
+        private RestockDecision<K> decision;
+
+        private DecidedRow(Supplier<RestockDecision<K>> decider) {
+            this.decider = decider;
+        }
+
+        @Override
+        public RestockPass.Verdict<K> decide() {
+            decision = decider.get();
+            if (decision.ordered())
+                return RestockPass.Verdict.ordering();
+            return RestockPass.Verdict.finalOutcome(
+                    new RestockPass.Result<>(decision.outcome(), decision.missingIngredient()));
+        }
+
+        @Override
+        public RestockPass.Attempt<K> tryStart() {
+            return RestockPass.Attempt.startedOrder();
+        }
     }
 
     /**
