@@ -122,7 +122,9 @@ import net.neoforged.neoforge.fluids.FluidStack;
  *   <li>(c) row 1 orders bars once chocolate is stocked, their chocolate poured by tank (frozen pour). Since row 0's
  *       open order covers its minimum in the pipeline, the bar row may take chocolate the first collects landed and
  *       order in parts; row 0 makes up what the bars took, and the run ends with four bars, the first order complete
- *       with 2000 mB, both rows satisfied;</li>
+ *       with 2000 mB, both rows satisfied. A reorder of row 0 asks for its exact shortfall, which need not be a whole
+ *       mixer run; the run's surplus is landed in the bay without an order to credit ({@link FluidRestockSettlement});
+ *       </li>
  *   <li>(d) the milk bay emptied (declared) and row 0's minimum raised by two notches: the row waits for the milk
  *       ("Missing: Milk") and orders nothing (English, German, Spanish);</li>
  *   <li>(e) the Crane Fluid Tank taken out with a real wrench click: the row reads "no tank crane" and orders nothing
@@ -144,6 +146,8 @@ public final class FluidRestockVisualScenario implements VisualScenario {
     /** A free rack of the left wall for the keeper (fluidresult leaves position 3 empty on both levels). */
     static final RackPosition KEEPER = RackPosition.of(3, 0, Side.LEFT);
     private static final BlockPos KEEPER_REL = new BlockPos(-1, 0, -3);
+    private static final ArmVisualScenario.Click KEEPER_CLICK = RealClicks.click("the keeper with an empty hand",
+            KEEPER_REL, Direction.EAST, new Vec3(0.5, 1.6, 0.0));
 
     private static final int CHOCOLATE_ROW = 0;
     private static final int BAR_ROW = 1;
@@ -181,7 +185,6 @@ public final class FluidRestockVisualScenario implements VisualScenario {
 
     private static final CameraView HALL = CameraView.of("hall", 7.5, 6.5, 3.5, 0.5, 0.5, -5.0);
     /** In the aisle beside the keeper, inside the container range. */
-    private static final CameraView AT_KEEPER = CameraView.of("keeper", 0.5, 2.1, -1.0, -0.5, 0.5, -3.0);
     private static final CameraView MIXER_VIEW = CameraView.of("mixer", 7.0, 4.0, -1.5, 2.0, 1.5, -4.0);
     private static final CameraView COLLECT_VIEW = CameraView.of("collect", 0.5, 3.2, 1.8, 0.5, 0.8, -3.0);
     /** From above the pump's cog, at the station's top face (the pump covers its back face), as in fluidresult. */
@@ -225,7 +228,8 @@ public final class FluidRestockVisualScenario implements VisualScenario {
     private final Map<UUID, Long> producedSeen = new HashMap<>();
     /** Every order seen, with what it makes and its amount. */
     private final Map<UUID, String> ordersSeen = new HashMap<>();
-    private final Set<UUID> chocolateOrders = new HashSet<>();
+    /** Each chocolate order's asked amount in mB, for the settlement ({@link FluidRestockSettlement}). */
+    private final Map<UUID, Long> chocolateOrders = new HashMap<>();
     private final Set<UUID> barOrders = new HashSet<>();
     /** Every order seen complete. */
     private final Set<UUID> completed = new HashSet<>();
@@ -342,8 +346,7 @@ public final class FluidRestockVisualScenario implements VisualScenario {
     private void rowsChapter(VisualScript script) {
         RequesterVisualScenario.selectHotbar(script, HOTBAR_EMPTY, "an empty hand", ItemStack::isEmpty);
         GoggleShots.reach(script, NAME, GoggleShots.vanillaReach());
-        RealClicks.rightClick(script, NAME, RealClicks.click("the keeper with an empty hand", KEEPER_REL,
-                Direction.EAST, new Vec3(0.5, 1.6, 0.0)));
+        RealClicks.rightClick(script, NAME, KEEPER_CLICK);
         script.until(TAG + "the keeper's screen is open and linked",
                         context -> context.minecraft().screen instanceof WarehouseStockKeeperScreen screen
                                 && screen.state().linked() && !screen.state().rows().isEmpty(), SCREEN_TIMEOUT_TICKS)
@@ -594,18 +597,21 @@ public final class FluidRestockVisualScenario implements VisualScenario {
                     ServerLevel level = server.overworld();
                     int inBay = bay(level, context.origin(), CHOCOLATE_BAY).millibuckets();
                     UUID first = firstOrder;
-                    if (barsPressed != BAR_MINIMUM || inBay != CHOCOLATE_MINIMUM_MB || barOrders.isEmpty()
-                            || chocolateOrders.size() < 2 || producedTotal() != landed || !completed.contains(first)
+                    // A reorder of the chocolate row may ask for less than a run; its surplus stays in the bay.
+                    Optional<String> settlement = settlement(inBay);
+                    if (barsPressed != BAR_MINIMUM || inBay < CHOCOLATE_MINIMUM_MB || barOrders.isEmpty()
+                            || chocolateOrders.size() < 2 || settlement.isPresent() || !completed.contains(first)
                             || producedSeen.getOrDefault(first, 0L) != CHOCOLATE_MINIMUM_MB
                             || landed != PER_RECIPE_MB * recipes)
                         throw new VisualTestException("after the restocks: " + barsPressed + " bars, " + inBay
                                 + " mB in the bay, " + barOrders.size() + " bar orders, " + chocolateOrders.size()
                                 + " chocolate orders, " + landed + " mB landed, " + producedTotal() + " mB credited, "
-                                + recipes + " recipes");
+                                + recipes + " recipes" + settlement.map(why -> ": " + why).orElse(""));
                     LOGGER.info(PREFIX + TAG + "CHECK PASS the first chocolate order completed with {} mB; {} bars "
-                            + "restocked in {} order(s), {} chocolate orders made {} mB in {} recipes, credited once; the "
-                            + "bay holds {} mB again", CHOCOLATE_MINIMUM_MB, barsPressed, barOrders.size(),
-                            chocolateOrders.size(), landed, recipes, inBay);
+                            + "restocked in {} order(s), {} chocolate orders asked {} and made {} mB in {} recipes, "
+                            + "credited once each ({} mB of whole runs beyond the credits); the bay holds {} mB again",
+                            CHOCOLATE_MINIMUM_MB, barsPressed, barOrders.size(), chocolateOrders.size(),
+                            chocolateOrders.values(), landed, recipes, landed - producedTotal(), inBay);
                 });
         openKeeper(script, "both rows satisfied", context -> satisfied(context, CHOCOLATE_ROW)
                 && satisfied(context, BAR_ROW));
@@ -751,8 +757,6 @@ public final class FluidRestockVisualScenario implements VisualScenario {
                     LOGGER.info(PREFIX + TAG + "CHECK PASS a real wrench click took the empty Crane Fluid Tank out; the "
                             + "aisle has no tank crane");
                 });
-        RequesterVisualScenario.selectHotbar(script, HOTBAR_EMPTY, "an empty hand", ItemStack::isEmpty);
-        GoggleShots.reach(script, NAME, 0.0);
         openKeeper(script, "the chocolate row without a tank crane",
                 context -> outcome(context, CHOCOLATE_ROW) == RestockOutcome.NO_TANK_CRANE);
         waitRuleIntervals(script);
@@ -890,7 +894,7 @@ public final class FluidRestockVisualScenario implements VisualScenario {
                 if (!order.isRestock() || order.isStep() || !row.isOrdering())
                     throw new VisualTestException("order " + order + " started while its row reads " + row);
                 if (order.made().equals(Made.fluid(CHOCOLATE_ID)))
-                    chocolateOrders.add(order.id());
+                    chocolateOrders.put(order.id(), (long) order.resultAmount());
                 else if (order.made().equals(Made.item(bar())))
                     barOrders.add(order.id());
                 else
@@ -1037,6 +1041,12 @@ public final class FluidRestockVisualScenario implements VisualScenario {
         return total;
     }
 
+    /** {@link FluidRestockSettlement} of the chocolate with the bay at rest holding {@code inBay}. */
+    private Optional<String> settlement(int inBay) {
+        return FluidRestockSettlement.problem(chocolateOrders, producedSeen, landed, PER_RECIPE_MB, inBay,
+                baseChocolate, PER_BAR_MB * barsPressed);
+    }
+
     private void finishLedger(MinecraftServer server, VisualContext context) {
         ServerTickWatch running = watch;
         if (running == null)
@@ -1045,15 +1055,19 @@ public final class FluidRestockVisualScenario implements VisualScenario {
         running.stop();
         ledgerOn = false;
         watch = null;
-        if (barsPressed != BAR_MINIMUM || producedTotal() != landed || landed != PER_RECIPE_MB * recipes
+        int inBay = bay(server.overworld(), context.origin(), CHOCOLATE_BAY).millibuckets();
+        Optional<String> settlement = settlement(inBay);
+        if (barsPressed != BAR_MINIMUM || settlement.isPresent() || landed != PER_RECIPE_MB * recipes
                 || barOrders.isEmpty() || chocolateOrders.size() != producedSeen.size()
                 || !completed.containsAll(ordersSeen.keySet()))
             throw new VisualTestException("the run ends with " + recipes + " recipes, " + barsPressed + " bars, "
-                    + landed + " mB landed, " + producedSeen + " produced, orders " + ordersSeen);
+                    + landed + " mB landed, " + producedSeen + " produced, orders " + ordersSeen
+                    + settlement.map(why -> ": " + why).orElse(""));
         LOGGER.info(PREFIX + TAG + "CHECK PASS over {} server ticks: {} restock orders ({}), {} mixer recipes made {} mB "
-                + "of chocolate, the crane landed {} mB from the Fluid Intake and the fluid orders counted exactly "
-                + "that, {} bars pressed", running.ticks(), ordersSeen.size(), ordersSeen.values(), recipes,
-                PER_RECIPE_MB * recipes, landed, barsPressed);
+                + "of chocolate, the crane landed {} mB from the Fluid Intake, the fluid orders counted exactly what "
+                + "they asked ({} mB) and the {} mB of whole runs beyond that are in the bay, {} bars pressed",
+                running.ticks(), ordersSeen.size(), ordersSeen.values(), recipes, PER_RECIPE_MB * recipes, landed,
+                producedTotal(), landed - producedTotal(), barsPressed);
     }
 
     private void check() {
@@ -1093,14 +1107,20 @@ public final class FluidRestockVisualScenario implements VisualScenario {
 
     // --- the keeper's screen ---------------------------------------------------------------------------------------------
 
+    /** Opens the closed keeper screen the way a player does: a real click on the keeper with an empty hand. */
     private static void openKeeper(VisualScript script, String what, java.util.function.Predicate<VisualContext> ready) {
-        script.camera(AT_KEEPER)
-                .server(TAG + "open the stock keeper's screen", (server, context) -> {
-                    if (!(context.minecraft().screen instanceof WarehouseStockKeeperScreen)
-                            && !keeper(server.overworld(), context.origin()).openScreen(context.serverPlayer(server)))
-                        throw new VisualTestException("the stock keeper screen could not be opened");
-                })
-                .until(TAG + "the keeper's screen shows " + what,
+        script.client(TAG + "CHECK no screen is open before the keeper is clicked", context -> {
+            if (context.minecraft().screen != null)
+                throw new VisualTestException("a screen is still open: " + context.minecraft().screen);
+        });
+        RequesterVisualScenario.selectHotbar(script, HOTBAR_EMPTY, "an empty hand", ItemStack::isEmpty);
+        GoggleShots.reach(script, NAME, GoggleShots.vanillaReach());
+        RealClicks.rightClick(script, NAME, KEEPER_CLICK);
+        script.until(TAG + "the keeper's screen is open and linked",
+                        context -> context.minecraft().screen instanceof WarehouseStockKeeperScreen screen
+                                && screen.state().linked() && !screen.state().rows().isEmpty(), SCREEN_TIMEOUT_TICKS);
+        GoggleShots.reach(script, NAME, 0.0);
+        script.until(TAG + "the keeper's screen shows " + what,
                         context -> context.minecraft().screen instanceof WarehouseStockKeeperScreen && ready.test(
                                 context), OUTCOME_TIMEOUT_TICKS)
                 .waitTicks(SETTLE_TICKS);
