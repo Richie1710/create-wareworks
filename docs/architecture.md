@@ -3083,6 +3083,14 @@ beside manual check 164, which asks for the number of teeth at which it stopped 
 blocks no longer have to lie on one line, and that "rails that touch, connect" is the whole topology — there is no
 configuration UI, no junction block and no branch marker.
 
+*Amendment ([issue #76](https://github.com/Richie1710/create-wareworks/issues/76), ADR-100):* two of this ADR's rules
+got an exception. (1) A resting crane is aligned to `CraneNetwork#restingYaw`, but a crane parked on its own dock keeps
+its yaw when that resting yaw differs from it only in sense along the same axis and the crane was resting aligned before
+its frame changed (join, leave, unlink, adoption of a controller's network); the saved `RestingSenseKept` flag carries
+that until its next trip. (2) "A kept network would outlive the warehouse that defined it" still holds for a crane on
+its own straight aisle, which drops the network the moment its controller goes. A crane out off that aisle keeps it for
+its way home only, with no controller, no home point and no new job, and drops it once it is parked on its dock.
+
 ### ADR-034 — A home point is an ordinary rack member beside the rails, and returning home is the resting target of `IDLE` (M21, issue #1)
 
 *Context:* Two things were asked for late in M21, after the rail network itself was working. First a block a player
@@ -7997,6 +8005,19 @@ is summarised here; where the build deviated, the deviation is listed at the end
     `dockofadissolvedwarehousegetsitsowncontroller` (the first controller broken while crane 2 carries: the new one
     takes it in, census exact).
 
+*Correction (2026-12-30, [issue #76](https://github.com/Richie1710/create-wareworks/issues/76), second report):*
+
+31. **Taking a dock in or letting it go no longer turns or moves its crane, and the client draws it where the server
+    has it** (ADR-100). Item 30 stopped the jump on a relink, but the reporter still saw the crane turn: a member rests
+    facing into its own dock, a crane by itself the way its dock faces, so each join and leave turned a parked crane
+    half a turn in one frame; a lone crane whose controller broke while it was out on a side aisle was put on its own
+    line in one tick (5 to 7 blocks, a quarter turn, its job dropped); and a client kept a crane's old `(branch, x)`
+    after the server renumbered the aisles. Now a parked crane keeps its sense across the change, a lone crane drives
+    home on its kept network, a member of a gone warehouse taken in off its own line is relabelled into the new
+    controller's frame in the same relink (`leaveWarehouse(true)`, `adoptNetwork`), and a packet that changes the frame
+    is adopted as it stands. GameTests `CraneTurnGameTests` (`issue76*`), `dockthatgetsitsowncontrollerkeepsitscrane`
+    and `dockofadissolvedwarehousegetsitsowncontroller` now also require every resting crane's yaw unchanged.
+
 ### ADR-076 — A recipe viewer's "+" writes a whole production pattern, for every category; the result of a crafting grid follows the grid
 
 *Context:* writing a pattern took the finished item in hand for its result, so a player had to make one first, and JEI's
@@ -10724,6 +10745,120 @@ adventure player's clipboard, the release path, the summary tags and that the in
 the robustness phase "fluid output make in flight"; the visual scenario `fluidmake` (new) and the reruns of `fluidio`,
 `fluidworld`, `fluidresult`, `fluidrestock` and `ponder` (one step appended to the Fluid Output scene).
 
+### ADR-100 — A crane standing still never turns or moves because a warehouse changed around it, a lone crane drives home when its controller breaks while it is out, and the client adopts a renamed frame ([issue #76](https://github.com/Richie1710/create-wareworks/issues/76), second report; amends ADR-033 and ADR-075)
+
+*Context.* The reporter of #76 still saw a crane "turn" on its dock in 0.32.0-beta after ADR-075 item 30, with a
+controller placed and broken behind the left of two adjacent docks. Three reproduced bugs explain the video. **(A)** A
+member rests facing into its own dock: the warehouse numbers the run through a member dock from the end nearer the
+controller's dock, so its resting yaw is its own facing plus a half turn, while a crane by itself rests facing the way
+its dock faces. Every join and leave therefore snapped a parked crane half a turn in one frame (`alignRestingCrane`
+writes pose and previous pose), and the idle home return turned it again later. **(B)** `unlinkController` dropped
+the network without relabelling: a lone crane standing on a branch other than its own line was read in its own
+straight frame and stood 5 to 7 blocks away in one tick, turned a quarter, and lost its job. **(C)** The client kept a
+crane's old `(branch, x)` after the server renumbered the aisles, because `CraneResync#diverges` compares only the yaw
+across branches: a crane standing still was drawn on another aisle until a packet with another yaw came. A fourth
+path of the same family (candidate 7 of the analysis): a controller placed behind a member of a gone warehouse while
+its crane stood on a perpendicular branch.
+
+*Decision.*
+
+* **D1 (A) The same-axis rule.** `core.crane.CranePose#sameAxisOppositeSense(a, b)`: both yaws are whole quarter
+  turns and lie exactly a half turn apart (an interrupted mid-turn yaw never matches). `CranePose#keepingSenseOf(current)`
+  returns the home pose with the current yaw when `current` stands on the same machine block (branch and `rint(x)`; y,
+  arm and side ignored, so a crane resting at another level lowers home without turning) and the rule holds. Yaw alone
+  cannot tell a member's stub heading from a fresh dock's north default (a fresh south dock is half a turn off too),
+  so the keep applies only where the crane **was resting aligned before the change**: at a frame change (`joinWarehouse`,
+  `leaveWarehouse`, the relabel in `unlinkController`, `adoptNetwork`) when it stood on its own dock facing the old
+  frame's resting yaw, or already kept its sense. Then it keeps its yaw and sets the saved flag `RestingSenseKept`; at a
+  cadence refresh only while that flag is set. `alignRestingCrane(AlignCause, wasAligned)` takes the cause explicitly
+  at every call site. The flag also makes `homePose()` and the primary `parkPose` branch of
+  `CraneExecution#returnHomeIfIdle` keep the yaw, so the idle home return does not turn the crane in place. It is
+  cleared by any trip or job, by a pose or target on another machine block, by a wrench-turned dock and by any
+  alignment that sets the yaw for another reason. A quarter turn, a wrench turn and a fresh dock's first alignment
+  (the south dock's half turn included) snap as before. `CraneNetwork#restingYaw`, `CraneMotion` and `poseAt` are
+  untouched, so no job pose changes. The larger alternative, letting a crane drive a leg facing either way along its
+  axis, was rejected by the owner.
+* **D2 (B) What decides "off its own aisle".** In `unlinkController`'s last branch (a lone crane, no member) the pose,
+  the target and the job's source and target are tried against the dock's own straight frame through the world blocks.
+  All of them relabel: the network is dropped as before (the robustness `brokenBlocks` case, unchanged). Any does
+  not: the crane keeps the network.
+* **D3 (B) The way home.** The saved flag `ReturningHome` (written only while true): no controller, no home point, no
+  new job; a carry finishes first, then `returnHomeIfIdle` drives to `homePose()` at once, like a leaving member. Once
+  it is parked on its own dock with no controller and no membership, `validateControllerLink` drops the network and
+  clears the flag (branch 0, position 0 is the dock block in both frames, nothing moves). Every path that installs a
+  frame clears the flag through one method (`joinWarehouse`, `adoptNetwork`, `leaveWarehouse`, `finishDissolve`, the
+  drop, every fallback). The kept network cannot see a rail broken after the controller went, so at the geometry
+  refresh cadence a returning crane reads the world blocks of its remaining route home (`routeHomeIntact`, blocks in
+  unloaded chunks skipped); a missing rail ends the window with the last-resort park.
+* **D4 (B) A controller placed again on the way home.** `relink` hands its network over through the new
+  `adoptNetwork`, which replaces the plain `setWarehouseNetwork` call and never returns early: a pending relabel
+  (returning, or the deferred frame of D5) is finished first, relabelled from the kept frame into the new one through
+  the world blocks (an equal network needs no relabel), then the flag is cleared. It aligns as at a frame change only
+  when the network changed or a relabel was pending, never on a plain cadence relink.
+* **D5 Candidate 7.** Only `relink`'s member branch calls `leaveWarehouse(true)`: when the crane's labels do not
+  relabel into its own straight frame, the old member frame is kept in a transient field, the dock scans its own rails
+  at once (`refreshGeometry`), and `adoptNetwork` a few lines later in the same relink relabels from that frame into the
+  new controller's. The call order in `relink` is load-bearing and commented there. A deferred frame still set at the
+  next `validateControllerLink` is a bug: last-resort park, WARN. Every other `leaveWarehouse` caller relabels at once,
+  as before.
+* **D6 (C) The client adopts a renamed frame.** `read()` computes `frameChanged`: the network differs, or the
+  membership's frame differs (`CraneMembership#sameFrame`: member flag, controller, anchor, anchor facing, site branch
+  and x; the crane count and number name no position). `CraneResync#adopts(frameChanged, own, synced, speeds)` then
+  adopts the synced crane as it stands, as on the first packet; `diverges` is unchanged for packets in one frame. The
+  server writes a renamed crane with its previous pose equal to its pose, so nothing sweeps.
+* **The last resort.** Where a crane can neither be relabelled nor driven home (a rail on its way home gone, a pose that
+  is no block of an adopted network, a leftover deferred frame), its pose and target are put on its own dock in one
+  tick, as the old recovery did, logged at WARN with the literal marker `issue76 fallback` and counted
+  (`StackerCraneBlockEntity.lastResortFallbacks()`). It is the only exception to "a machine moves at most one block per
+  tick", and no gate run may log one.
+
+*Limits, accepted.*
+
+* The first real trip after a membership change turns the machine half a turn, animated through `CraneMotion.travel`;
+  `TravelTimeModel` does not count it.
+* Between two cadence checks a returning crane may still cross a rail broken in that interval, the same limit a crane
+  with a controller has until its controller relinks.
+* D5 relabels only if the fresh scan from the member dock reaches the block the crane stands on; a scan that stops at
+  another dock (`NetworkStop`) leaves it out, and that world takes the last resort.
+* The primary of a multi-crane warehouse that is out on a branch when its controller breaks still holds where it
+  stands (`dissolvePending`, ADR-075 item 24): no jump, left as is. Candidates 3, 8, 9 and 10 of the analysis were not
+  reproduced and are not addressed. No goggle line says "driving back to its dock".
+
+*Found while building, recorded rather than silent.*
+
+* **P1 Only the pose decides the last resort in `adoptNetwork`.** A target or a job rack that is no block of the new
+  network is handled by `relabel` itself (the target becomes the pose with the arm in, job racks are kept for the
+  location check); putting a crane on its dock because its target left the network would be the very jump this
+  window exists to avoid (`issue76returningcranelosttargetrelabelledinplace`).
+* **P2 An idle crane on its way is not aligned.** `alignRestingCrane` skips an idle crane whose pose and target are on
+  different machine blocks (driving home or aside): its motion turns it, and aligning it at a refresh gave its target
+  the yaw of whatever aisle it crossed, so it arrived facing that way and snapped a quarter turn at the next refresh.
+* **P3 Counters for the watches.** `CraneExecution.lostAisleRecoveries()` counts the lost-aisle recovery (the log line
+  "is no longer part of the warehouse"), `lastResortFallbacks()` the last resort; the GameTests and `cranepair` fail when
+  either rises, so no watch reads the log.
+* **P4 Renderer hook.** `StackerCraneBlockEntity#recordDrawnPose` (`DrawnPose`: machine block, yaw, game time), kept
+  only while a dev watch records, beside the lamp and tank draw records.
+
+*Consequences:* a crane standing still keeps its yaw and machine block across any controller placed or broken, a lone
+crane drives home instead of jumping, and every client draws each crane on the server's block. Two optional NBT keys on
+the dock (`RestingSenseKept`, `ReturningHome`), written only while true; no packet change. Tests: JUnit `CranePoseTest`
+(the rule, non-quarter-turn yaws never matching, another level on the same machine block) and `CraneResyncTest`
+(`adopts`); GameTests `CraneTurnGameTests` (19 `issue76*` tests: the member at rest across a relink, a controller
+toggled behind the left dock idle and while cranes work, a dock placed beside a running warehouse, the fresh south dock,
+a wrench turn, a kept sense across a reload and across relinks, the first job after a kept sense turns animated, a lone
+crane on a branch and at a home point, a controller placed again while returning with an equal network and with another
+numbering, a returning crane taken in by a neighbour, a rail broken on the way home (the one test that takes the last
+resort on purpose), a lost target, the dock broken while returning, a controller toggled twice while returning, a
+member of a gone warehouse taken in off its line), `CraneMembershipFrameGameTests` (`sameFrame`), and the yaw added to
+`MultiCraneGameTests#dockthatgetsitsowncontrollerkeepsitscrane` and `#dockofadissolvedwarehousegetsitsowncontroller`; the
+visual scenario `cranepair` (`dev.CranePairVisualScenario`, own world, real clicks; act 1 places and breaks a
+controller behind the second of two adjacent docks four times, twice with orders in flight, act 2 breaks a lone crane's
+controller on a branch and follows it home across a chunk round trip and a save, quit and rejoin, then re-places the
+controller while it still returns; a per-tick server watch and a per-frame `RenderLevelStageEvent` check that every
+client crane is drawn on the server's machine block with the server's yaw). The robustness run covers the relabel
+branch of `unlinkController` (its `brokenBlocks` phase breaks the controller of a lone crane on its straight aisle,
+unchanged); the return window's save and chunk round trip are proven in `cranepair`.
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).
@@ -10887,6 +11022,11 @@ the robustness phase "fluid output make in flight"; the visual scenario `fluidma
   while present). An order made for an output is backed by the output's `DemandId` in the existing `Request` tag; a
   stock tank taken out or put back rebinds such orders to the renewed id. The pulse queue and the refusals are rebuilt
   by the next pass and never saved; network version 39.
+* **The crane turn and return of issue #76** (ADR-100) add two optional keys on the dock, each written only while true
+  and in saves only (never in a client packet): `RestingSenseKept` (the parked crane keeps its
+  sense, so the first cadence refresh after a load does not snap the half turn) and `ReturningHome` (a lone crane
+  drives back to its dock on its kept network; the network itself is the existing saved one). An old save reads both
+  as false. The deferred member frame of candidate 7 lives for one relink and is never saved; no packet change.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules
