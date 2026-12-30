@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0-beta] - 2026-12-30
+
 ### Added
 
 - **A Recipe Selector sneak-placed on a brass funnel or a Smart Fluid Pipe sets that filter to what its station makes,
@@ -2158,7 +2160,8 @@ First public alpha. Please back up your world before trying it.
 - Production station: patterns deliver ingredients to your own Create machines and collect the result
 - Ponder scenes, English and German translations
 
-[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.32.0-beta...HEAD
+[unreleased]: https://github.com/Richie1710/create-wareworks/compare/v0.33.0-beta...HEAD
+[0.33.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.32.0-beta...v0.33.0-beta
 [0.32.0-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.3-beta...v0.32.0-beta
 [0.31.3-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.2-beta...v0.31.3-beta
 [0.31.2-beta]: https://github.com/Richie1710/create-wareworks/compare/v0.31.1-beta...v0.31.2-beta
