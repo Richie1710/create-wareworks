@@ -66,10 +66,13 @@ final class SelectorStations {
      * @param containers  the part of {@code expected} that is expected <b>only</b> as such an empty container, so it is
      *                    nobody's product ({@link #returnedContainer})
      * @param fault       the station's fault the gate was given (empty without a loaded selecting station)
+     * @param fluidReturnRack the station's fluid return (a Fluid Intake) as a rack position of this aisle, if it has one
+     *                    (issue #91): the loaded station's own binding, else what was last seen of it. Never a return
+     *                    input: the item quarantine ({@link #storeHeld}) does not look at it
      */
     record View(RackPosition rack, @Nullable WarehouseProductionBlockEntity station, Optional<RackPosition> returnRack,
                 boolean inputMember, @Nullable SelectorGate.Decision<ItemKey> decision, Set<ItemKey> expected,
-                Set<ItemKey> containers, Optional<SelectorWait> fault) {
+                Set<ItemKey> containers, Optional<SelectorWait> fault, Optional<RackPosition> fluidReturnRack) {
     }
 
     /**
@@ -290,6 +293,9 @@ final class SelectorStations {
                 changed |= station.armSelectorHold(pending);
             if (view.returnRack().isPresent())
                 changed |= !orders.bindSelectorReturn(view.rack(), view.returnRack().get()).isEmpty();
+            // A bound fluid order returns through the station's Fluid Intake (issue #91); an unbound one never gets one.
+            if (view.fluidReturnRack().isPresent())
+                changed |= !orders.bindSelectorFluidReturn(view.rack(), view.fluidReturnRack().get()).isEmpty();
             if (station.selectorHold().isEmpty()) {
                 Optional<ItemKey> unexpected = unexpectedIn(view);
                 if (unexpected.isPresent()) {
@@ -416,7 +422,16 @@ final class SelectorStations {
         boolean fluidInLine = endedWithFluidInLine(order);
         if (!order.endedWithLostIngredients() && !fluidInLine)
             return;
-        SelectorHold hold = SelectorHold.lostIngredients(order.result(), order.id(), now, order.lostIngredients());
+        // The hold names the result the line was set to for the order (issue #91, R6): a fluid order's filled bucket.
+        // A fluid without a bucket was never in the line, so nothing of it can be there; no hold, never a throw.
+        Optional<ItemKey> lineKey = LINE_KEY.keyOf(order);
+        if (lineKey.isEmpty()) {
+            Wareworks.LOGGER.info("Recipe Selector station at {}: the order {} for {} ended {} but its fluid has no "
+                    + "bucket the line could be set to, so the station does not hold", order.station(), order.id(),
+                    order.made(), order.state().name().toLowerCase(java.util.Locale.ROOT));
+            return;
+        }
+        SelectorHold hold = SelectorHold.lostIngredients(lineKey.get(), order.id(), now, order.lostIngredients());
         if (station.isPresent()) {
             station.get().armSelectorHold(hold);
         } else if (controller.kindAt(order.station()).orElse(null) == LocationKind.PRODUCTION
@@ -424,7 +439,7 @@ final class SelectorStations {
             controller.setChanged(); // saved with the controller
         }
         Wareworks.LOGGER.info("Recipe Selector station at {} holds: the order for {} ended {} with {} ingredient items "
-                + "{}in the line", order.station(), order.result(), order.state().name().toLowerCase(java.util.Locale.ROOT),
+                + "{}in the line", order.station(), lineKey.get(), order.state().name().toLowerCase(java.util.Locale.ROOT),
                 order.lostIngredients(), fluidInLine ? "and its fluid " : "");
     }
 
@@ -440,8 +455,10 @@ final class SelectorStations {
         boolean tankDelivered = false;
         for (SupplyLine<ItemKey> line : order.lines())
             tankDelivered |= line.isTank() && line.delivered() > 0;
-        return tankDelivered && (order.handedOver() || selectionAt(order.station()).filter(order.result()::equals)
-                .isPresent());
+        if (!tankDelivered)
+            return false;
+        Optional<ItemKey> key = LINE_KEY.keyOf(order);
+        return order.handedOver() || (key.isPresent() && selectionAt(order.station()).equals(key));
     }
 
     /** What was last seen of each selector station, for the save and the remap (re-review fix). */
@@ -691,18 +708,23 @@ final class SelectorStations {
         Set<ItemKey> containers = new LinkedHashSet<>();
         Optional<RackPosition> orderReturn = Optional.empty();
         Optional<ItemKey> selection = selectionAt(rack);
+        // The line keys of the station's open bound fluid orders (issue #91, R3): while the line is set to one of them
+        // it makes that fluid, and its filled bucket at the item return input is nobody's product.
+        Set<ItemKey> fluidLineKeys = new HashSet<>();
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
             if (order.selectorBound())
                 addDeliveredContainers(order, containers);
             if (!order.isOpen())
                 continue;
             open.add(order);
+            if (order.selectorBound() && order.makesFluid()) {
+                LINE_KEY.keyOf(order).ifPresent(fluidLineKeys::add);
+                continue; // its return is the station's Fluid Intake, never the item return input (R3)
+            }
             if (order.selectorBound()) {
                 // Only what is in the line may come back (review fix): an order that handed nothing over yet has no
                 // product on its way, so a B made out of A's ingredients is quarantined while B merely waits in the queue.
                 // Fluid already in the station's tank does not put a queued order in the line either (issue #74).
-                // A fluid order expects nothing here: its fluid comes back through the station's Fluid Intake, and its
-                // filled bucket at the item return input is no product (issue #91, R3).
                 if (SelectorGate.inLine(order, selection, LINE_KEY))
                     order.itemResult().ifPresent(expected::add);
                 if (orderReturn.isEmpty())
@@ -717,22 +739,24 @@ final class SelectorStations {
             if (seen != null)
                 seen.selection().ifPresent(expected::add);
             Optional<RackPosition> guarded = orderReturn.isPresent() || seen == null ? orderReturn : seen.returnRack();
-            return viewWithout(rack, guarded, expected, containers);
+            return viewWithout(rack, guarded, expected, containers,
+                    seen == null ? Optional.empty() : seen.fluidReturnRack());
         }
         if (!found.get().selectorMode().selects()) {
             if (lastSeen.remove(rack) != null)
                 controller.setChanged();
-            return viewWithout(rack, orderReturn, expected, containers);
+            return viewWithout(rack, orderReturn, expected, containers, Optional.empty());
         }
         WarehouseProductionBlockEntity station = found.get();
-        station.selection().ifPresent(expected::add);
+        // The selection is a product of the return input only while it is no fluid line's bucket (issue #91, R3).
+        station.selection().filter(key -> !fluidLineKeys.contains(key)).ifPresent(expected::add);
         if (station.selectorMode() == SelectorMode.LOCAL) {
             for (String fluid : station.offeredFluids())
                 controller.emptyContainerOfFluid(fluid).ifPresent(containers::add);
         }
         Optional<RackPosition> returnRack = station.selectorReturnInput().flatMap(controller::rackAt);
-        LastSeen seen = new LastSeen(returnRack, station.selection(),
-                station.selectorFluidReturn().flatMap(controller::rackAt));
+        Optional<RackPosition> fluidRack = station.selectorFluidReturn().flatMap(controller::rackAt);
+        LastSeen seen = new LastSeen(returnRack, station.selection(), fluidRack);
         if (!seen.equals(lastSeen.put(rack, seen)))
             controller.setChanged(); // saved with the controller (re-review fix)
         boolean inputMember = returnRack.isPresent()
@@ -743,6 +767,8 @@ final class SelectorStations {
         boolean slips = mode == SelectorMode.SLIPS;
         List<BlockPos> packagers = slips ? PackageHandover.packagersOf(level, stationPos) : List.of();
         Optional<SelectorWait> fault = faultOf(level, station, returnRack, inputMember, packagers);
+        // Only a LOCAL station can return a fluid; at a slip station the recipe check keeps fluid patterns out (FLUID_FAR).
+        Optional<SelectorWait> fluidFault = slips ? Optional.empty() : fluidReturnFaultOf(level, station, fluidRack);
         SelectorGate.StationFacts<ItemKey> facts = new SelectorGate.StationFacts<>(mode, station.selection(),
                 mode != SelectorMode.LOCAL || station.selectorArmed(), fault,
                 station.selectorHold().isPresent() || pendingHolds.containsKey(rack), station.selectorProbeOrder(),
@@ -750,23 +776,24 @@ final class SelectorStations {
                 // A pour books no items, so the reservations do not know it (issue #72).
                 controller.reservations().reservedInbound(rack) == 0L
                         && controller.pourLedger().inboundFluids(rack).isEmpty(),
-                !slips || PackageHandover.packagersIdle(level, packagers));
+                !slips || PackageHandover.packagersIdle(level, packagers), fluidFault);
         SelectorGate.Decision<ItemKey> decision = SelectorGate.decide(open, orders::hasOpenChildren, facts,
                 LINE_KEY);
         containers.removeAll(expected);
         expected.addAll(containers);
         return new View(rack, station, returnRack, inputMember, decision, Set.copyOf(expected),
-                Set.copyOf(containers), fault);
+                Set.copyOf(containers), fault, fluidRack);
     }
 
     /** The view of a station that gets no decision: not loaded, or not selecting any more. */
     private static View viewWithout(RackPosition rack, Optional<RackPosition> returnRack, Set<ItemKey> results,
-            Set<ItemKey> containers) {
+            Set<ItemKey> containers, Optional<RackPosition> fluidReturnRack) {
         Set<ItemKey> only = new LinkedHashSet<>(containers);
         only.removeAll(results);
         Set<ItemKey> expected = new LinkedHashSet<>(results);
         expected.addAll(only);
-        return new View(rack, null, returnRack, false, null, Set.copyOf(expected), Set.copyOf(only), Optional.empty());
+        return new View(rack, null, returnRack, false, null, Set.copyOf(expected), Set.copyOf(only), Optional.empty(),
+                fluidReturnRack);
     }
 
     /** The empty forms of the filled containers {@code order} has brought to its station ({@link #viewOf}). */
@@ -805,11 +832,36 @@ final class SelectorStations {
         return armFault;
     }
 
+    /**
+     * Why the station's fluid orders cannot fetch (issue #91, R1): {@link SelectorWait#NO_FLUID_RETURN} without a bound
+     * Fluid Intake, {@link SelectorWait#FLUID_RETURN_MISSING} while the bound one is no loaded Fluid Intake of this
+     * aisle; empty when it is fine. Reads the membership map and one loaded check, no block entity.
+     */
+    private Optional<SelectorWait> fluidReturnFaultOf(Level level, WarehouseProductionBlockEntity station,
+            Optional<RackPosition> fluidRack) {
+        Optional<BlockPos> intake = station.selectorFluidReturn();
+        if (intake.isEmpty())
+            return Optional.of(SelectorWait.NO_FLUID_RETURN);
+        if (fluidRack.isEmpty() || controller.kindAt(fluidRack.get()).orElse(null) != LocationKind.FLUID_INPUT
+                || !level.isLoaded(intake.get()))
+            return Optional.of(SelectorWait.FLUID_RETURN_MISSING);
+        return Optional.empty();
+    }
+
+    /**
+     * The line key of the station's oldest open order (what a hold names when the line has no selection): an item
+     * order's result or a bound fluid order's bucket. An unbound fluid order (issue #82, created before the selector)
+     * takes no part in the line and is skipped (R7), and so is a fluid without a bucket.
+     */
     private Optional<ItemKey> firstOpenResult(RackPosition rack) {
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
-            // A fluid order (issue #82) makes no item the line could be set to; it was created before the selector.
-            if (order.isOpen() && order.state() != ProductionOrderState.COMPLETE && !order.makesFluid())
-                return Optional.of(order.result());
+            if (!order.isOpen() || order.state() == ProductionOrderState.COMPLETE)
+                continue;
+            if (order.makesFluid() && !order.selectorBound())
+                continue;
+            Optional<ItemKey> key = LINE_KEY.keyOf(order);
+            if (key.isPresent())
+                return key;
         }
         return Optional.empty();
     }

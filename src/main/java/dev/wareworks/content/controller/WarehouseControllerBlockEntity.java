@@ -3082,12 +3082,22 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     private ProductionOrder<ItemKey, RackPosition> selectorBound(ProductionOrder<ItemKey, RackPosition> order,
             int runs) {
-        // A fluid order is never selector-bound (issue #82, ADR-096 P1a); the station is not even read for it.
-        if (order.makesFluid())
-            return order;
         Optional<WarehouseProductionBlockEntity> station = productionStationAt(order.station());
         if (station.isEmpty() || !station.get().selectorMode().selects())
             return order;
+        if (order.makesFluid()) {
+            // A fluid order is bound only at a LOCAL station whose fluid return is a loaded Fluid Intake of this aisle
+            // (issue #91, ADR-099): it is credited from there alone. Anywhere else it stays unbound and runs outside
+            // the gate as before (ADR-096 P1a); a LOCAL station without a ready fluid return gets no fluid order at all
+            // (R4, checked before an order is planned).
+            if (station.get().selectorMode() != SelectorMode.LOCAL)
+                return order;
+            Optional<BlockPos> intake = station.get().selectorFluidReturn()
+                    .filter(pos -> level != null && level.isLoaded(pos));
+            Optional<RackPosition> intakeRack = intake.flatMap(this::rackAt)
+                    .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.FLUID_INPUT);
+            return intakeRack.map(rack -> order.withSelector(rack, runs)).orElse(order);
+        }
         RackPosition returnInput = station.get().selectorReturnInput().flatMap(this::rackAt)
                 .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.INPUT).orElse(null);
         return order.withSelector(returnInput, runs);
@@ -3702,6 +3712,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     public Optional<RackPosition> selectorFluidReturnSeenForTest(RackPosition station) {
         return Optional.ofNullable(selectors.lastSeen().get(station))
                 .flatMap(SelectorStations.LastSeen::fluidReturnRack);
+    }
+
+    /**
+     * GameTests only (issue #91, R3): the return input the selector side guards for the station at {@code station} in
+     * this tick (its view's return rack), empty when it has none.
+     */
+    public Optional<RackPosition> selectorReturnRackForTest(RackPosition station) {
+        return Optional.ofNullable(selectors.views().get(station)).flatMap(SelectorStations.View::returnRack);
     }
 
     /**

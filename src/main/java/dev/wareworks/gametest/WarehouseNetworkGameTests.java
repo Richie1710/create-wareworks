@@ -29,6 +29,7 @@ import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.WarehouseRailBlock;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.ProductionPatterns;
+import dev.wareworks.content.station.FluidIntakeBlock;
 import dev.wareworks.content.station.SelectorHold;
 import dev.wareworks.content.station.TerminalDisplaySide;
 import dev.wareworks.content.station.WarehouseInputBlock;
@@ -47,6 +48,7 @@ import dev.wareworks.core.crane.CranePose;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SelectorMode;
+import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.core.stock.StockRuleStatus;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.core.warehouse.LocationRecord;
@@ -129,6 +131,11 @@ public final class WarehouseNetworkGameTests {
     private static final BlockPos REBUILT_AISLE_RACK = new BlockPos(6, BASE_Y, 2);
     private static final BlockPos REBUILT_AISLE_CHEST = new BlockPos(7, BASE_Y, 2);
     private static final BlockPos INPUT = new BlockPos(2, BASE_Y, 2);
+    /**
+     * A Fluid Intake one level above the corner station: position 0 of the second aisle whichever way it runs, its side
+     * turning with it (issue #91).
+     */
+    private static final BlockPos CORNER_INTAKE = new BlockPos(6, BASE_Y + 1, 3);
     private static final BlockPos OUTPUT = new BlockPos(2, BASE_Y, 4);
     /**
      * The column diagonally <b>inside</b> the bend: laterally beside a straight rail of the first aisle at
@@ -502,6 +509,111 @@ public final class WarehouseNetworkGameTests {
                             "the very hold");
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * Issue #91: a Fluid Intake bound as a selector station's fluid return follows a rebuild that renames it, like the
+     * station's return input. The open bound fluid order of the station returns through the intake's new name; and with
+     * the station not loaded and no order open, what was last seen of it keeps the intake under its new name, still
+     * reserved against another station.
+     */
+    @GameTest(template = AISLE_PAIR_16X10X13, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void selectorMovedIntakeIsRemapped(GameTestHelper helper) {
+        buildCorner(helper);
+        helper.setBlock(INPUT, WareworksBlocks.WAREHOUSE_INPUT.getDefaultState()
+                .setValue(WarehouseInputBlock.FACING, Direction.SOUTH));
+        helper.setBlock(CORNER_STATION, WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState()
+                .setValue(WarehouseProductionBlock.FACING, Direction.WEST));
+        helper.setBlock(CORNER_INTAKE, WareworksBlocks.FLUID_INTAKE.getDefaultState()
+                .setValue(FluidIntakeBlock.FACING, Direction.WEST));
+        helper.setBlock(FIRST_AISLE_RACK, WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState()
+                .setValue(WarehouseProductionBlock.FACING, Direction.SOUTH));
+        if (!cornersEnabled()) {
+            assertCornersAreOff(helper);
+            return;
+        }
+        AtomicReference<UUID> id = new AtomicReference<>();
+        AtomicReference<RackPosition> intakeBefore = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(warehouse(helper).branchCount(), 2, "the warehouse bends");
+                    helper.assertValueEqual(controller(helper).productionStations().size(), 2, "both stations joined");
+                    helper.assertValueEqual(controller(helper).inputStations().size(), 1, "the input joined");
+                    helper.assertValueEqual(controller(helper).fluidInputStations().size(), 1, "the intake joined");
+                })
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = controller(helper);
+                    WarehouseProductionBlockEntity station = productionAt(helper, CORNER_STATION);
+                    helper.assertValueEqual(station.setSelectorMode(SelectorMode.LOCAL, Optional.empty()),
+                            WarehouseProductionBlockEntity.SelectorModeChange.ACCEPTED, "local mode");
+                    helper.assertValueEqual(controller.bindSelectorReturnInput(station, helper.absolutePos(INPUT)),
+                            WarehouseControllerBlockEntity.ReturnInputBinding.BOUND, "the return input");
+                    helper.assertValueEqual(controller.bindSelectorFluidReturn(station,
+                            helper.absolutePos(CORNER_INTAKE)), WarehouseControllerBlockEntity.ReturnInputBinding.BOUND,
+                            "the fluid return on the second aisle");
+                    RackPosition intake = rackOf(helper, CORNER_INTAKE);
+                    intakeBefore.set(intake);
+                    List<SupplyLine<ItemKey>> lines = List.of(new SupplyLine<>(UUID.randomUUID(),
+                            ItemKey.of(Items.MAGMA_BLOCK), 1, 0));
+                    ProductionOrder<ItemKey, RackPosition> order = new ProductionOrder<ItemKey, RackPosition>(
+                            UUID.randomUUID(), rackOf(helper, CORNER_STATION), null, 1000, lines,
+                            ProductionOrderState.WAITING_FOR_INGREDIENTS, Long.MAX_VALUE / 2, 0L, 0L,
+                            Optional.empty(), 0L, false, Optional.empty(), Optional.of(intake), 1,
+                            Optional.of("minecraft:lava"));
+                    id.set(order.id());
+                    helper.assertTrue(controller.addProductionOrderForTest(order), "a bound lava order");
+                })
+                .thenExecute(() -> rebuildSecondAisle(helper, true))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    WarehouseControllerBlockEntity controller = controller(helper);
+                    RackPosition intake = rackOf(helper, CORNER_INTAKE);
+                    helper.assertFalse(intake.equals(intakeBefore.get()), "the intake has another name now");
+                    ProductionOrder<ItemKey, RackPosition> order = controller.productionOrder(id.get()).orElseThrow();
+                    helper.assertValueEqual(order.station(), rackOf(helper, CORNER_STATION),
+                            "the lava order follows its station");
+                    helper.assertValueEqual(order.selectorReturn(), Optional.of(intake),
+                            "and returns through the intake under its new name");
+                    // The second half: no open order, the station not loaded, only what was last seen of it.
+                    helper.assertTrue(controller.cancelProductionOrder(id.get()).filter(ended -> !ended.isOpen())
+                            .isPresent(), "the queued order is cancelled");
+                    intakeBefore.set(intake);
+                })
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    controller(helper).hideSelectorStationForTest(helper.absolutePos(CORNER_STATION), true);
+                    rebuildSecondAisle(helper, false);
+                    WarehouseControllerBlockEntity controller = controller(helper);
+                    controller.hideSelectorStationForTest(helper.absolutePos(CORNER_STATION), true);
+                    RackPosition intake = rackOf(helper, CORNER_INTAKE);
+                    helper.assertFalse(intake.equals(intakeBefore.get()), "renamed back");
+                    helper.assertValueEqual(controller.selectorFluidReturnSeenForTest(rackOf(helper, CORNER_STATION)),
+                            Optional.of(intake), "what was last seen of the station follows the intake");
+                    helper.assertValueEqual(controller.bindSelectorFluidReturn(productionAt(helper, FIRST_AISLE_RACK),
+                            helper.absolutePos(CORNER_INTAKE)),
+                            WarehouseControllerBlockEntity.ReturnInputBinding.REFUSED_INPUT_TAKEN,
+                            "and keeps it reserved for the unloaded station");
+                    controller.hideSelectorStationForTest(helper.absolutePos(CORNER_STATION), false);
+                })
+                .thenSucceed();
+    }
+
+    /** Rebuilds the second aisle north ({@code north}) or south of the corner block, in one tick, and relinks. */
+    private static void rebuildSecondAisle(GameTestHelper helper, boolean north) {
+        for (int z = 1; z <= SECOND_RAILS; z++)
+            helper.setBlock(north ? CORNER.south(z) : CORNER.north(z), Blocks.AIR);
+        for (int z = 1; z <= SECOND_RAILS; z++)
+            helper.setBlock(north ? CORNER.north(z) : CORNER.south(z), WarehouseRailBlock.along(Direction.Axis.Z));
+        dock(helper).refreshGeometry();
+        controller(helper).relinkNow();
+    }
+
+    private static WarehouseProductionBlockEntity productionAt(GameTestHelper helper, BlockPos pos) {
+        WarehouseProductionBlockEntity station = WareworksBlockEntityTypes.WAREHOUSE_PRODUCTION
+                .getNullable(helper.getLevel(), helper.absolutePos(pos));
+        if (station == null) {
+            helper.fail("missing production station", pos);
+            throw new AssertionError("unreachable");
+        }
+        return station;
     }
 
     /**
