@@ -55,7 +55,8 @@ public final class RestockRefusals {
         About kind = classify(refusal, named, patterns, rowKey, supply);
         return switch (refusal) {
             case FLUID_MISSING -> kind == About.OWN || named.isEmpty()
-                    ? waitingForFluid(undeliveredBucket(patterns, supply))
+                    ? waitingForFluid(undeliveredBucket(patterns, supply)
+                            .or(() -> named.filter(key -> isFluidCellBucket(key, patterns, supply))))
                     : waitingForFluid(named);
             case NO_EMPTY_CONTAINER -> waitingFor(named.flatMap(filled -> emptyOf(filled, patterns, supply)));
             case MISSING_INGREDIENT, NO_MATCHING_ITEM -> waitingFor(named);
@@ -129,7 +130,9 @@ public final class RestockRefusals {
     /**
      * The filled bucket of the first fluid cell (pattern order, cell order) the supply has no delivery for: what a
      * {@link PlanRefusal#FLUID_MISSING} about the row itself is really about. Empty when every cell is delivered or the
-     * undelivered fluid has no bucket.
+     * undelivered fluid has no bucket. When every cell is delivered, the caller still names the row's own key if it is
+     * a fluid cell's filled container (a Honey Bottle row filled from honey): the fluid is then only short, and the
+     * plan named that cell's container.
      */
     private static <K> Optional<K> undeliveredBucket(List<ProductionPattern<K>> patterns, FluidSupply<K> supply) {
         for (ProductionPattern<K> pattern : patterns) {

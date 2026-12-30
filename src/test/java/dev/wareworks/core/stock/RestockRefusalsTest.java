@@ -174,4 +174,21 @@ class RestockRefusalsTest {
         assertResult(RestockOutcome.WAITING_FOR_FLUID, null, RestockRefusals.map(PlanRefusal.FLUID_MISSING,
                 Optional.of(LAVA_BUCKET), List.of(LAVA_FROM_GOO), LAVA_BUCKET, supply(false), true, false));
     }
+
+    @Test
+    void aShortFluidWhoseContainerIsTheRowsItemNamesThatFluid() {
+        // A Honey Bottle row filled by a spout: Glass Bottle and 250 mB of honey make one Honey Bottle. Honey has a
+        // delivery but too little stock, so the plan names the cell's container, which is the row's own key.
+        ProductionPattern<String> bottling = new ProductionPattern<>(
+                List.of(new ProductionEntry<>("glass_bottle", 1)), new ProductionEntry<>(HONEY_BOTTLE, 1), Set.of(),
+                List.of(new FluidCell(HONEY, 250)));
+        assertResult(RestockOutcome.WAITING_FOR_FLUID, HONEY_BOTTLE,
+                item(PlanRefusal.FLUID_MISSING, HONEY_BOTTLE, bottling, HONEY_BOTTLE));
+        // The same for a Water Bucket row filled from water.
+        ProductionPattern<String> bucketing = new ProductionPattern<>(
+                List.of(new ProductionEntry<>("bucket", 1)), new ProductionEntry<>(WATER_BUCKET, 1), Set.of(),
+                List.of(new FluidCell(WATER, 1000)));
+        assertResult(RestockOutcome.WAITING_FOR_FLUID, WATER_BUCKET,
+                item(PlanRefusal.FLUID_MISSING, WATER_BUCKET, bucketing, WATER_BUCKET));
+    }
 }
