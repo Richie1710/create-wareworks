@@ -8375,6 +8375,8 @@ Fluid Tank serve them. Neither has an item capability. Every face but the aisle 
     `min(4000, the released tank's room net of inbound, pending minus in flight, the bay's fluid)`. A full released
     tank makes the crane wait (`WAITING_FOR_TARGET`) while the player drains it. Its goggles show "Ordered: <mB>, on
     its way: <mB>", "Ready for pipes: ..." and a wait reason (not in stock, output full, no crane with a fluid tank).
+    *Since issue #84:* with the option "From stock, else make it" on the filter box, a pulse the stock cannot serve
+    has its fluid made through a fluid-result pattern (§3.13.6); off by default.
   * **Stock.** A Crane Fluid Tank right-clicked onto the output becomes its stock tank (a filled one must hold the
     filter fluid, or sets the filter when none is set). The crane keeps it full of the filter fluid at the lowest
     priority, and a pulse is served from it at once, inside the block; when the player drains the released tank while
@@ -8383,7 +8385,8 @@ Fluid Tank serve them. Neither has an item capability. Every face but the aisle 
   * **Promises.** The output's pending millibuckets are a line in `PourLedger` (id = the output's saved `DemandId`),
     so a terminal fill, a production tank line and an output never promise the same millibucket twice; the keeper's
     reserve holds them back; two outputs of one fluid share in member order. The stock refill owes nothing and takes
-    only what is left.
+    only what is left. *Since issue #84:* an output set to make its fluid counts against the same line, and its made
+    fluid lands as plain stock that these promises then hand out (§3.13.6).
   * **Filter change.** The pending pulses are dropped and the output gets a new `DemandId`; a crane carrying the old
     fluid is rerouted into a bay; what is left of the old fluid in the released and stock tanks goes back by
     `TANK_RECLAIM` (no keeper maximum holds it), and only then does the new fluid come. The same holds for a cleared
@@ -8491,7 +8494,7 @@ whole runs, the station's buffer and return path for ingredients) is as in §3.5
   is saved for fluid on its way: the crane saves its `TANK_COLLECT`, the intake its buffer, the order its `Produced`.
   Old worlds load unchanged.
 * **Out of scope.** Stock Keeper restock of a fluid (done since: §3.13.5), a Fluid Output pulse that starts production
-  ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)), fluid results at a Recipe Selector station
+  ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84); done since: §3.13.6), fluid results at a Recipe Selector station
   (a selecting station offers no fluid pattern at all, and the selector's check still answers `FLUID`/`FLUID_FAR`), the
   Crafter Feeder (refuses), fluids without a bucket and mixed results.
 
@@ -8559,8 +8562,88 @@ pattern whose fluid or item must itself be made waits and names it, and a minimu
   `runRobustnessTest` as a regression gate.
 * **Out of scope.** Chains in restock, filling a filled-bucket ITEMS row from a bay, a FLUID row made through a bucket
   item pattern, fluids with components (`NO_PATTERN`), a Fluid Output pulse starting production
-  ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)), Recipe Selector stations for fluid results,
+  ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84); done since: §3.13.6), Recipe Selector stations for fluid results,
   package mode (restock stays off there).
+
+#### 3.13.6 A Fluid Output pulse may start production ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84), M47, ADR-098)
+
+A Fluid Output can be set to "From stock, else make it". A pulse the stock cannot serve then has the missing fluid made
+through a pattern whose result is that fluid (§3.13.4); the made fluid comes back the way every made fluid does
+(Fluid Intake, tank crane, Fluid Bay) and is delivered by one ordinary `TANK_DELIVER`. "From stock only" is the default
+and is exactly the behaviour of §3.13.2.
+
+* **The option.** Holding use on the output's **filter box** (the larger one; the amount is on the small box) with an
+  empty hand opens Create's value board "When the stock has none" with two rows, "From stock only" and "From stock,
+  else make it"; the column carries nothing. The box's hover tip reads "Hold use: from stock or make it". A short click
+  still sets or clears the filter, now through Create's client release path as on every item port's filter: holding use
+  and letting go before the board opens is a short click and **clears the filter** (pending dropped, demand renewed),
+  exactly as on an item output port. The option is saved as `MakeFluid` only while on, carried by a schematic print and
+  by Create's clipboard between Fluid Outputs (its own tag, on or off). A clipboard from another block (a funnel's
+  "exactly") never switches it, and an output's clipboard changes neither a funnel's count nor its mode. A Crane Fluid
+  Tank or a wrench in hand still passes the box by. An adventure-mode player cannot change it, by board or clipboard.
+* **When it is weighed.** A pulse with the option on asks the warehouse to look at the output on its next tick; a pass
+  beside the keepers' restock pass (every `stockRuleIntervalTicks`, default 20) looks at every loaded output with the
+  option on, round robin, and runs the planner for at most one of them per pass. So a refusal heals without a new pulse,
+  and a fast redstone clock on a refused output runs no more planners than the pass.
+* **How much** (`core.port.FluidOutputNeed`). Pending, less what the output's line can count on or has in flight
+  (`max(A', I)`: the bays plus what cranes hold for it less what every other line is owed, after the keeper reserve
+  once open restock orders of the fluid have filled it), less what is already being made for this output. A need of
+  1 mB or more starts **one** chain for the need plus the keeper reserve's gap, backed by the output's `DemandId`, with
+  `StockAccess.AUTOMATION` and the aisle's plan limits; the bay room clamps it as every made fluid. While an order covers
+  the pending nothing more starts: not while part of it is planned but not yet pumped, not while a crane carries it, not
+  while the order waits for its result or the made fluid is carried home. When not even one run fits under the
+  configured ingredient bound, one run is planned without it, as a keeper's fluid row does.
+* **Credited once, delivered once.** The landing of a `TANK_COLLECT` credits the order (§3.13.4); the fluid is then
+  stock and the output's ordinary delivery brings it. Neither path changed.
+* **Goggles.** "Makes the fluid when none is stored" after the amount line while the option is on; under the wait
+  line (still "Not in stock" while the bays hold none) "Being made: X mB" while orders for the output are open (also
+  after the option was turned off, since they run on), else "Cannot be made: <reason>" and, where one thing is missing,
+  "Missing: <name>" (a fluid named by itself, never its bucket):
+
+  | Outcome | Reason |
+  |---|---|
+  | `NO_PATTERN` | no pattern makes it |
+  | `WAITING_FOR_INGREDIENTS` | ingredients are missing (with "Missing: <item>") |
+  | `WAITING_FOR_FLUID` | a fluid is missing (with "Missing: <fluid>") |
+  | `NO_TANK_CRANE` | no crane has a Crane Fluid Tank |
+  | `NO_FLUID_BAY` | no Fluid Bay takes it |
+  | `NO_FLUID_INTAKE` | no Fluid Intake a tank crane reaches |
+  | `NO_ROOM` | a Stock Keeper maximum leaves no room |
+  | `STATION_TOO_SMALL` | the station's buffer cannot hold one run |
+  | `ORDERS_BUSY` | too many production orders |
+  | `PACKAGE_MODE` | package mode is on |
+  | `PAUSED` | stopped at the production station, resume it there |
+
+  The cheap checks run first (package mode, paused, queue full, tank crane, bay, intake, a pattern at all), then the
+  planner; its refusal is mapped exactly as a keeper's fluid row maps it (§3.13.5). Every reason but `PAUSED` heals by
+  itself once the cause is gone.
+* **Accepted behaviours.**
+  * **The pause is lifted at the station.** A lost batch pauses the fluid; only a player lifts it, with the stopped
+    product's mark at the production station. A keeper edit does not (an output's order is not rule-born). Once lifted,
+    the next pass orders without a new pulse.
+  * **Re-order after a timeout without lost ingredients.** Such a timeout pauses nothing, so the pass orders again and
+    the goggles show "Being made" for the new order.
+  * **Made fluid is ranked like any stock.** Earlier outputs of the fluid (option on or off), open fill requests and
+    production tank lines take it first; the output then orders again for what is still missing. Nothing is lost or
+    counted twice. There is no reserved claim on made fluid.
+  * **Early release clears the filter** (above).
+* **When the output changes.** Nothing that runs is cancelled or trimmed. A filter changed or cleared, a broken output,
+  the option turned off or an unloaded chunk leave the orders running; with a dead demand id their fluid lands as
+  stock. A stock tank taken out or put back renews the demand id but keeps the pending, and the orders follow the new id
+  (also both in one tick, and a pulse queued in that tick), so no second order starts; a data merge that loads another
+  id with pending does the same.
+* **Saved.** `MakeFluid` on the output's filter (only while on); the order's backing id in the existing `Request` tag.
+  The pulse queue and the refusals are rebuilt. An order made for an output survives a save and rejoin, a chunk round
+  trip and a restart, and is credited and delivered once. Network version 39.
+* **Tests.** JUnit `FluidOutputNeedTest`, `ProductionOrderTest`, `ProductionOrdersTest`, `FluidStationTextWidthTest`,
+  `HoverTipWidthTest`; GameTests `FluidOutputProductionGameTests` and `FluidOutputGameTests` (option, board, clipboard,
+  summary tags); the robustness phase "fluid output make in flight" (a pulse made 1000 mB of water once and delivered it
+  once across a chunk round trip and a save, quit and rejoin); the visual scenario `fluidmake` (the chocolate hall: the
+  option set by a real hold on the filter box, a pulse made and delivered once across a rejoin, "Being made" in English,
+  German and Spanish, "Cannot be made" without milk and healed by refilling without a pulse, item and fluid ledgers on
+  every tick); the Fluid Output Ponder scene's last step.
+* **Out of scope.** The Fluid Filling Station (no pulses; untouched), refilling an output's fitted stock tank through
+  production, a reserved claim on made fluid.
 
 
 ### 3.14 List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59), M40, ADR-091)

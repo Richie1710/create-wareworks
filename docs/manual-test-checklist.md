@@ -4622,3 +4622,50 @@ you get tired of waiting, and put it back before judging check 160.
 610. **Dedicated server save and restart.** On a dedicated server, let the chocolate row order and stop the server
      while the crane carries collected chocolate. Start it again: **does the same order finish, counted once, with no
      second chocolate order, and does the row end "Enough in stock"?**
+
+## CL. Fluid Output production ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84))
+
+> A Fluid Output set to "From stock, else make it" has the fluid a pulse is missing made through a fluid-result
+> pattern; the made fluid comes back through a Fluid Intake and is delivered once (ADR-098,
+> `docs/warehouse-system.md` §3.13.6). `FluidOutputNeedTest` and `ProductionOrdersTest` check the rules,
+> `FluidOutputProductionGameTests` and `FluidOutputGameTests` the server side (every refusal and its healing, the
+> rebinds, the clipboard cases), `runRobustnessTest` a made pulse across a chunk round trip and a save, quit and rejoin,
+> and the `fluidmake` scenario the chocolate hall with real clicks and both ledgers on every tick. What only eyes and
+> hands can judge is below.
+
+611. **The board and its default.** Place a new Fluid Output and give it a filter. Hold use on the **filter box** with
+     an empty hand. **Does Create's board open with the title "When the stock has none" and the rows "From stock only"
+     (selected) and "From stock, else make it", with nothing confusing in the column?** Pick the second row: **does
+     the board close and the choice stay when you open it again, also after a save and rejoin?** Open an output from a
+     world saved before this version: **is it on "From stock only"?**
+612. **The hover tip and the short click.** Look at the filter box. **Is the third line of its hover tip "Hold use: from
+     stock or make it", readable at GUI scale 4?** Click the box with a bucket of another fluid: **is the filter set as
+     before (it may take a moment, on release)?** Hold use with an empty hand and let go before the board opens: **is
+     that a short click that clears the filter, and is that what you would expect from an item output port too?**
+613. **A pulse made.** In the chocolate hall of check 593 (a tank crane, an empty chocolate bay, milk, sugar and cocoa
+     in stock, the station's chocolate pattern) set a chocolate output to "From stock, else make it" and pull its lever
+     once. **Does exactly one chocolate order start at the station, the goggles read "Being made: 1000 mB", and does the
+     crane bring the 1000 mB into the output once the collect has landed, with nothing ordered a second time?** Pull the
+     lever twice quickly: **is 2000 mB being made, still one order per missing amount?**
+614. **Goggles in three languages.** Read the output's goggles while chocolate is being made, and while it cannot be
+     made (check 615), in English, German and Spanish at GUI scale 4. **Do "Makes the fluid when none is stored",
+     "Being made", "Cannot be made: ..." and "Missing: Milk" fit, read naturally and name the fluid by its own name?**
+615. **Refusals heal by themselves.** Empty the milk bay and pulse: **"Cannot be made: a fluid is missing" with "Missing:
+     Milk", and nothing ordered?** Fill it again without pulsing: **does the order start within a second?** Then try,
+     one at a time: no pattern for the fluid, every Crane Fluid Tank wrenched out, the Fluid Intake broken, every bay
+     full of another fluid, a Stock Keeper maximum for chocolate at the current stock, package mode on. **Is each reason
+     shown, nothing ordered, and does each heal without a new pulse once undone?**
+616. **The pause lifted at the station.** Let an output's chocolate order lose its batch (break the Mixer and wait for
+     the timeout). **Does the output read "Cannot be made: stopped at the production station, resume it there"?**
+     Resume the stopped product at the production station: **does the output order again without a new pulse?** Does
+     editing a Stock Keeper row for chocolate leave the pause alone?
+617. **Tank taken out mid order.** Fit a Crane Fluid Tank into the output as its stock, pulse with the bays empty so
+     chocolate is being made, then wrench the tank out while the order runs. **Does the output still read "Being made"
+     for the same amount, with no second order at the station, and is the chocolate delivered once?**
+618. **A funnel's clipboard onto an output.** Copy a brass funnel set to "exactly 16" with a Create clipboard and paste
+     it onto an output set to "From stock only". **Does the output stay on "From stock only"?** Copy an output set to
+     "else make it" and paste it onto another output: **does it switch on, and onto the funnel, does the funnel keep its
+     count and mode?**
+619. **Dedicated server save and restart.** On a dedicated server, set an output to make its fluid, pulse, and stop
+     the server while the crane carries the collected chocolate. Start it again: **does the same order finish, counted
+     once, is exactly one delivery made to the output, and do the goggles read right after the restart?**
