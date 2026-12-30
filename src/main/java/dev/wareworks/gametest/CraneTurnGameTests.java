@@ -464,7 +464,7 @@ public final class CraneTurnGameTests {
      * The video with the cranes at work: three cranes on one network carry iron and gold while a controller is placed
      * behind L and broken twice, L's dock is broken and placed again, and the motor under L is broken and placed again.
      */
-    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT * 2, required = false)
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT * 2)
     public static void issue76controllertoggledwhilecraneswork(GameTestHelper helper) {
         if (!MultiCraneGameTests.severalCranes()) {
             helper.succeed();
@@ -473,6 +473,7 @@ public final class CraneTurnGameTests {
         Pair pair = new Pair(true, true);
         pair.build(helper);
         Watch watch = new Watch(helper, "issue76controllertoggledwhilecraneswork", pair.docks());
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
         Runnable orders = () -> {
             WarehouseControllerBlockEntity controller = controllerAt(helper, Pair.R_CONTROLLER);
             watch.mark("orders: iron " + controller.request(helper.absolutePos(Pair.OUT_NORTH), IRON, 16)
@@ -486,6 +487,7 @@ public final class CraneTurnGameTests {
                     helper.assertValueEqual(controller.pendingSnapshotCount(), 0, "storage read");
                 })
                 .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
                     watch.start();
                     orders.run();
                 })
@@ -516,6 +518,7 @@ public final class CraneTurnGameTests {
                     helper.getLevel().destroyBlock(helper.absolutePos(Pair.L), false);
                 })
                 .thenExecuteAfter(40, () -> {
+                    ItemCensus.assertEquals(helper, census.get(), "after L's dock broke (its load dropped)");
                     watch.mark("placing L's dock again (facing north)");
                     helper.setBlock(Pair.L, dockState(Direction.NORTH));
                 })
@@ -531,7 +534,10 @@ public final class CraneTurnGameTests {
                     placeMotor(helper, motor);
                     MultiCraneGameTests.motor(helper, motor).generatedSpeed.setValue(RPM);
                 })
-                .thenExecuteAfter(Math.max(400, settle()), () -> watch.mark("end"))
+                .thenExecuteAfter(Math.max(400, settle()), () -> {
+                    watch.mark("end");
+                    ItemCensus.assertEquals(helper, census.get(), "at the end");
+                })
                 .thenExecute(watch::assertClean)
                 .thenSucceed();
     }
@@ -1072,18 +1078,25 @@ public final class CraneTurnGameTests {
     }
 
     /**
-     * Candidate 7: crane 2 carries on the branch, the first warehouse's controller is broken (crane 2 holds out there),
-     * then a controller is placed behind crane 2's dock.
+     * Candidate 7 (issue #76, D5): crane 2 carries on the T's branch (x = 9, z <= 2), a block that is not on its own
+     * dock's line; the first warehouse's controller is broken (crane 2 holds out there, its motor is then stopped), and
+     * a controller is placed behind crane 2's dock. Its scan reaches the branch from crane 2's own dock, so the crane is
+     * relabelled into the new frame on the very block it stands on, instead of being put back on its dock.
      */
-    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT, required = false)
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
     public static void issue76memberofgonewarehousegetscontrolleronbranch(GameTestHelper helper) {
         if (!MultiCraneGameTests.severalCranes()) {
             helper.succeed();
             return;
         }
         buildT(helper, true);
+        BlockPos memberMotor = new BlockPos(T_MEMBER.getX(), FLOOR_Y, T_MEMBER.getZ());
         Watch watch = new Watch(helper, "issue76memberofgonewarehousegetscontrolleronbranch",
                 List.of(T_DOCK, T_MEMBER));
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        AtomicReference<BlockPos> machine = new AtomicReference<>();
+        AtomicReference<Double> yaw = new AtomicReference<>();
+        int branchZ = helper.absolutePos(new BlockPos(9, BASE_Y, 2)).getZ();
         helper.startSequence()
                 .thenWaitUntil(() -> {
                     WarehouseControllerBlockEntity controller = controllerAt(helper, T_CONTROLLER);
@@ -1092,31 +1105,77 @@ public final class CraneTurnGameTests {
                     helper.assertValueEqual(controller.pendingSnapshotCount(), 0, "storage read");
                 })
                 .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
                     watch.start();
                     watch.mark("order iron to the member's output: " + controllerAt(helper, T_CONTROLLER)
                             .request(helper.absolutePos(T_MEMBER_OUTPUT), IRON, 16));
                 })
                 .thenWaitUntil(() -> {
                     StackerCraneBlockEntity member = MultiCraneGameTests.crane(helper, T_MEMBER);
-                    StackerCraneBlockEntity primary = MultiCraneGameTests.crane(helper, T_DOCK);
-                    CraneMembership frame = member.membership().orElse(null);
-                    boolean memberOut = frame != null && member.craneState().job().isPresent()
-                            && member.craneState().pose().branch() != frame.siteBranch();
-                    boolean primaryOut = primary.craneState().job().isPresent()
-                            && primary.craneState().pose().branch() != 0;
-                    helper.assertTrue(memberOut || primaryOut, "a crane is out on the branch");
+                    helper.assertTrue(member.isMember() && member.craneState().job().isPresent(),
+                            "crane 2 has the job");
+                    BlockPos block = member.machineBlock();
+                    helper.assertTrue(block.getX() == helper.absolutePos(new BlockPos(9, BASE_Y, 0)).getX()
+                            && block.getZ() <= branchZ, "crane 2 is out on the branch (" + block.toShortString()
+                                    + ")");
                 })
                 .thenExecute(() -> {
                     watch.mark("breaking the first warehouse's controller");
                     helper.getLevel().destroyBlock(helper.absolutePos(T_CONTROLLER), false);
                 })
-                .thenExecuteAfter(20, () -> {
+                .thenExecuteAfter(5, () -> {
+                    watch.mark("stopping crane 2's motor");
+                    setMotor(helper, memberMotor, 0);
+                })
+                .thenExecuteAfter(cadences(2), () -> {
+                    StackerCraneBlockEntity member = MultiCraneGameTests.crane(helper, T_MEMBER);
+                    BlockPos block = member.machineBlock();
+                    helper.assertTrue(block.getZ() <= branchZ, "crane 2 still stands on the branch ("
+                            + block.toShortString() + ")");
+                    machine.set(block);
+                    yaw.set(member.craneState().pose().yaw());
                     watch.mark("placing a controller behind crane 2's dock");
                     helper.setBlock(T_MEMBER_CONTROLLER, controllerState(Direction.WEST));
                 })
-                .thenExecuteAfter(settle(), () -> watch.mark("end"))
+                .thenWaitUntil(() -> helper.assertTrue(MultiCraneGameTests.crane(helper, T_MEMBER).linkedController()
+                        .equals(Optional.of(helper.absolutePos(T_MEMBER_CONTROLLER))), "linked to the new controller"))
+                .thenExecute(() -> {
+                    StackerCraneBlockEntity member = MultiCraneGameTests.crane(helper, T_MEMBER);
+                    WarehouseLayout adopted = controllerAt(helper, T_MEMBER_CONTROLLER).warehouse().orElseThrow();
+                    helper.assertTrue(contains(adopted, machine.get()), "the new controller's network reaches "
+                            + machine.get().toShortString());
+                    helper.assertValueEqual(member.machineBlock(), machine.get(), "the machine block");
+                    helper.assertValueEqual(member.craneState().pose().yaw(), yaw.get(), "the yaw");
+                    helper.assertTrue(member.membership().map(m -> m.number() == 1).orElse(true),
+                            "crane 2 is the new warehouse's own crane");
+                    helper.assertValueEqual(member.lastResortFallbackCount(), 0, "no last-resort park");
+                    watch.mark("starting crane 2's motor");
+                    setMotor(helper, memberMotor, RPM);
+                })
+                .thenWaitUntil(() -> {
+                    StackerCraneBlockEntity member = MultiCraneGameTests.crane(helper, T_MEMBER);
+                    helper.assertTrue(member.craneState().job().isEmpty() && member.heldItems().isEmpty()
+                            && member.craneState().phase() == CranePhase.IDLE, "crane 2 is done");
+                })
+                .thenExecuteAfter(settle(), () -> {
+                    watch.mark("end");
+                    ItemCensus.assertEquals(helper, census.get(), "after the order");
+                })
                 .thenExecute(watch::assertClean)
                 .thenSucceed();
+    }
+
+    /** Whether {@code block} is a rail position of any aisle of {@code layout}. */
+    private static boolean contains(WarehouseLayout layout, BlockPos block) {
+        for (int branch = 0; branch < layout.branchCount(); branch++) {
+            int count = layout.network().branch(branch).positionCount();
+            for (int x = 0; x < count; x++) {
+                Vec3 offset = layout.railOffset(branch, x);
+                if (layout.dock().offset((int) Math.round(offset.x), 0, (int) Math.round(offset.z)).equals(block))
+                    return true;
+            }
+        }
+        return false;
     }
 
     // --- the per-tick watch ------------------------------------------------------------------------------------------
@@ -1272,7 +1331,9 @@ public final class CraneTurnGameTests {
 
     private static String describe(StackerCraneBlockEntity crane, CranePose pose, BlockPos machine) {
         Optional<CraneMembership> membership = crane.membership();
-        return "pose(b=" + pose.branch() + " x=" + fmt(pose.x()) + " yaw=" + fmt(pose.yaw()) + ") block "
+        CranePose target = crane.craneState().target();
+        return "pose(b=" + pose.branch() + " x=" + fmt(pose.x()) + " yaw=" + fmt(pose.yaw()) + ") target(b="
+                + target.branch() + " x=" + fmt(target.x()) + " yaw=" + fmt(target.yaw()) + ") block "
                 + machine.toShortString() + " phase " + crane.craneState().phase() + " job "
                 + crane.craneState().job().isPresent() + " frame " + crane.warehouse().dock().toShortString() + "/"
                 + crane.warehouse().facing() + " branches " + crane.networkGeometry().branchCount() + " membership "

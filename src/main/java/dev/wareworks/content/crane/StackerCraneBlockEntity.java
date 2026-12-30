@@ -305,6 +305,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * point and takes no new job; once it is parked on its own dock the kept network is dropped. Saved, never synced.
      */
     private boolean returningHome;
+    /**
+     * The member frame a crane left in {@link #leaveWarehouse(boolean) a deferred leave} (issue #76, ADR-100): its pose,
+     * target or job named blocks off its own straight aisle, so its labels are still that frame's until
+     * {@link #adoptNetwork}, a few lines later in the same controller relink, relabels them into the new controller's
+     * frame. Transient, never saved or synced; set for no longer than that one relink.
+     */
+    private @Nullable WarehouseLayout deferredFrame;
+    /** {@link #restingAligned()} taken before the deferred leave, for the frame change {@link #adoptNetwork} completes. */
+    private boolean deferredWasAligned;
     /** Lost-aisle recoveries and last-resort fallbacks of this dock since it was created (issue #76, GameTests). */
     private int lostAisleRecoveryCount;
     private int lastResortFallbackCount;
@@ -954,6 +963,17 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * ({@link WarehouseLayout#parkedAtDock}). The crane at a warehouse's own dock only drops its role.
      */
     public void leaveWarehouse() {
+        leaveWarehouse(false);
+    }
+
+    /**
+     * {@link #leaveWarehouse()}, optionally with the relabel deferred (issue #76, ADR-100, candidate 7). Only a
+     * controller relink that takes this dock over as its own passes {@code true}: when the crane's pose, target or a job
+     * location is no block of its own straight aisle, the labels are left in the member frame (kept in
+     * {@link #deferredFrame}) and {@link #adoptNetwork}, called later in that same relink, relabels them into the new
+     * controller's frame through the world blocks. Every other caller relabels at once, as before.
+     */
+    public void leaveWarehouse(boolean deferRelabel) {
         if (level == null || level.isClientSide || membership == null)
             return;
         CraneMembership left = membership;
@@ -969,9 +989,16 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         clearReturning();
         cachedWarehouse = null;
         WarehouseLayout to = warehouse();
-        relabel(from, to, to::parkedAtDock);
-        // A parked crane keeps its sense in its own frame instead of a half turn on its dock (issue #76).
-        alignRestingCrane(AlignCause.FRAME_CHANGE, wasAligned);
+        if (deferRelabel && !relabelsInto(from, to)) {
+            // Off its own straight aisle: put back on its dock here, it would stand elsewhere in one tick. The relink
+            // that asked for this hands over its network next and relabels from the kept frame (issue #76).
+            deferredFrame = from;
+            deferredWasAligned = wasAligned;
+        } else {
+            relabel(from, to, to::parkedAtDock);
+            // A parked crane keeps its sense in its own frame instead of a half turn on its dock (issue #76).
+            alignRestingCrane(AlignCause.FRAME_CHANGE, wasAligned);
+        }
         setTrafficState(CraneTrafficClaim.NONE, false, null);
         trafficInfo = null;
         refreshGoggleInfo();
@@ -1060,7 +1087,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public boolean remapOnto(UnaryOperator<CranePose> poses, UnaryOperator<RackPosition> racks) {
         Objects.requireNonNull(poses, "poses");
         Objects.requireNonNull(racks, "racks");
-        if (level == null || level.isClientSide || isRemoved())
+        // Labels left in a member frame by a deferred leave are not the previous layout's: adoptNetwork relabels them
+        // from that frame into the new one later in the same relink (issue #76).
+        if (level == null || level.isClientSide || isRemoved() || deferredFrame != null)
             return false;
         CraneState<ItemKey, RackPosition> state = craneState;
         CranePose pose = poses.apply(state.pose());
@@ -1211,7 +1240,13 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      */
     private void alignRestingCrane(AlignCause cause, boolean wasAligned) {
         CraneState<ItemKey, RackPosition> state = craneState;
-        if (state.phase() != CranePhase.IDLE || state.job().isPresent())
+        // Labels still named in a frame that was left with its relabel deferred would read as other blocks (issue #76).
+        if (deferredFrame != null || state.phase() != CranePhase.IDLE || state.job().isPresent())
+            return;
+        // An idle crane on its way somewhere (home, or aside) is not resting: its motion turns it. Aligning it here
+        // would give its target the yaw of whatever aisle it happens to cross at this refresh, and the crane would
+        // arrive on its dock facing that way, only to snap a quarter turn at the next one (issue #76).
+        if (!machineBlockOf(state.pose()).equals(machineBlockOf(state.target())))
             return;
         // The aisle the crane is parked on, not the dock's own: a machine idling round a corner faces the way that
         // aisle runs, and one on an aisle the warehouse no longer knows is left exactly as it stands.
@@ -2117,7 +2152,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * {@link #setWarehouseNetwork}, issue #76, ADR-100). A crane that was driving home on a kept network is relabelled
      * from that network into this one through the world blocks first: with an equal network the labels already name
      * the same blocks; a pose that is no block of the new network (or no network at all) takes the logged last-resort
-     * park, while a target or job rack that left it does not (relabel handles those). The crane is
+     * park, while a target or job rack that left it does not (relabel handles those). A member frame left in this
+     * relink with its relabel deferred ({@link #leaveWarehouse(boolean)}) is completed the same way. The crane is
      * aligned as at a frame change only when the network changed or a return was pending, never on a plain cadence
      * relink, which would snap a kept sense.
      *
@@ -2126,11 +2162,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public void adoptNetwork(@Nullable NetworkGeometry network) {
         if (level == null || level.isClientSide || isRemoved())
             return;
-        boolean pending = returningHome;
-        WarehouseLayout from = warehouse();
-        boolean wasAligned = restingAligned();
+        // A member frame left with its relabel deferred (candidate 7) is completed here, in the relink that left it.
+        WarehouseLayout deferred = deferredFrame;
+        deferredFrame = null;
+        boolean pending = returningHome || deferred != null;
+        WarehouseLayout from = deferred != null ? deferred : warehouse();
+        boolean wasAligned = deferred != null ? deferredWasAligned : restingAligned();
         boolean changed = setWarehouseNetwork(network);
-        if (pending && changed) {
+        // A deferred frame always differs from this one, even when the network field stays empty.
+        if (pending && (changed || deferred != null)) {
             WarehouseLayout to = warehouse();
             // Only the pose decides (issue #76): a target or a job rack that left the network is handled by relabel()
             // itself (target -> the pose with the arm in, job racks kept for the location check). Teleporting a crane
@@ -2154,6 +2194,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public void validateControllerLink() {
         if (level == null || level.isClientSide)
             return;
+        if (deferredFrame != null) {
+            // The relink that deferred a member's relabel completes it at once; reaching this is a bug (issue #76).
+            deferredFrame = null;
+            lastResortPark("a deferred member frame was never completed");
+        }
         if (returningHome) {
             if (linkedController != null || isMember()) {
                 // Every path that installs a frame ends the window first; reaching this is a bug, never acted on.

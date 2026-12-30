@@ -9555,7 +9555,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // (issue #76). It leaves that warehouse first, which relabels it through the world blocks. While its machine is
         // still out on the rails of a warehouse that can bring it home, that warehouse sends it home and this one
         // waits; a warehouse that is gone (its controller broken while the crane was out) brings nobody home, so the
-        // crane leaves at once, as a dissolved one would once taken in.
+        // crane leaves at once, as a dissolved one would once taken in. A crane that stands off its own straight aisle
+        // keeps its labels in the old member frame for the rest of this relink (issue #76, candidate 7, ADR-100).
         Optional<CraneMembership> member = dock.membership().filter(CraneMembership::isMember);
         if (member.isPresent()) {
             BlockPos other = member.get().controller();
@@ -9566,8 +9567,13 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 applyLayout(null);
                 return;
             }
-            dock.leaveWarehouse();
+            dock.leaveWarehouse(true);
+            // A member walked none of its own rails: scanned now, as the dock of a warehouse, so warehouseOf() below
+            // reads this dock's own network and the deferred relabel can reach the block the crane stands on.
+            dock.refreshGeometry();
         }
+        // The call order from here on is load-bearing for a deferred leave: no return before adoptNetwork(), which
+        // completes the relabel (or takes the logged fallback without a layout).
         if (linkedDock != null && !linkedDock.equals(dockPos))
             unlinkDock();
         linkedDock = dockPos.immutable();
