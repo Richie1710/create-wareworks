@@ -773,6 +773,8 @@ public final class WareworksLang {
     public static final String SELECTOR_REFUSED_OUTLET_BLOCKS_SPOUT = "selector.refused_outlet_blocks_spout";
     /** {@code "This funnel feeds the machine"}: an output selector on a funnel that inserts into the station's machine (issue #88, R10). */
     public static final String SELECTOR_REFUSED_OUTLET_FEEDS_MACHINE = "selector.refused_outlet_feeds_machine";
+    /** {@code "This funnel or pipe already has a Recipe Selector"}: another selector already writes the filter of this brass funnel or Smart Fluid Pipe (issue #88, I8). */
+    public static final String SELECTOR_REFUSED_OUTLET_TAKEN = "selector.refused_outlet_taken";
     /** {@code "Output selector placed for the station at %1$s"}: an output selector registered with the station at %1$s (issue #88, ADR-101). */
     public static final String SELECTOR_PLACED_OUTLET = "selector.placed_outlet";
     /** {@code "Output selector: %1$s"}: goggles of an output selector on the block %1$s (issue #88, ADR-101). */

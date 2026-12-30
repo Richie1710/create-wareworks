@@ -7,6 +7,7 @@ import dev.wareworks.content.controller.ChunkKeepReason;
 import dev.wareworks.content.controller.RequestRejection;
 import dev.wareworks.content.controller.CraneRoster;
 import dev.wareworks.content.crane.CranePauseReason;
+import dev.wareworks.content.selector.SelectorRole;
 import dev.wareworks.content.crane.CraneTrafficInfo;
 import dev.wareworks.content.crane.DockJoinStatus;
 import dev.wareworks.content.station.HomePointStatus;
@@ -544,6 +545,8 @@ public final class WareworksLangGen {
                 "This would block the Basin's spout");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OUTLET_FEEDS_MACHINE),
                 "This funnel feeds the machine");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OUTLET_TAKEN),
+                "This funnel or pipe already has a Recipe Selector");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_PLACED_OUTLET),
                 "Output selector placed for the station at %1$s");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_GOGGLES_OUTLET_ROLE), "Output selector: %1$s");
@@ -604,6 +607,11 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key("gui.recipe_selector.status.no_outlet"), "No brass funnel or Smart Fluid Pipe");
         lang.accept(WareworksLang.key("gui.recipe_selector.status.blocks_spout"),
                 "This Recipe Selector blocks the Basin's spout");
+        // An output selector's own wording where the machine's text names "the machine" (SelectorRole#statusKey).
+        lang.accept(WareworksLang.key(SelectorRole.OUTLET_STATUS_NOT_LOADED), "The funnel or pipe is not loaded");
+        lang.accept(WareworksLang.key(SelectorRole.OUTLET_STATUS_FILTER_ITEM),
+                "A filter item in the funnel or pipe blocks the Recipe Selector");
+        lang.accept(WareworksLang.key(SelectorRole.OUTLET_STATUS_CONTESTED), "Something else sets this filter too");
         // Stage 5 of ADR-085: the station screen row, order waits, pattern checks and goggles.
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_SWITCHED_OFF),
                 "Recipe Selector switched off: the station makes its orders as they come again");

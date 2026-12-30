@@ -194,9 +194,9 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
         return outlets > 0;
     }
 
-    /** The status line as the goggles show it, with its names. */
+    /** The status line as the goggles show it, with its names; an output selector's own wording where it has one. */
     public Component statusText() {
-        return dev.wareworks.util.WareworksLang.translateDirect(status.langKey(), detail.toArray());
+        return dev.wareworks.util.WareworksLang.translateDirect(role.statusKey(status), detail.toArray());
     }
 
     /** Writes this summary into {@code tag}; never throws. */

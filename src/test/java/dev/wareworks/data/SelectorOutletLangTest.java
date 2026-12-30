@@ -15,6 +15,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import dev.wareworks.content.selector.RecipeSelectorStatus;
+import dev.wareworks.content.selector.SelectorRole;
 import dev.wareworks.core.production.SelectorWait;
 import dev.wareworks.util.WareworksLang;
 
@@ -34,7 +35,8 @@ class SelectorOutletLangTest {
             WareworksLang.SELECTOR_REFUSED_OUTLET_LIMIT, WareworksLang.SELECTOR_REFUSED_ENDER_OUTLET,
             WareworksLang.SELECTOR_REFUSED_OUTLET_BLOCKS_SPOUT, WareworksLang.SELECTOR_REFUSED_OUTLET_FEEDS_MACHINE,
             WareworksLang.SELECTOR_PLACED_OUTLET, WareworksLang.SELECTOR_GOGGLES_OUTLET_ROLE,
-            WareworksLang.SELECTOR_GOGGLES_OUTLET_CLOSED, WareworksLang.SELECTOR_GOGGLES_OUTLET_COUNT);
+            WareworksLang.SELECTOR_GOGGLES_OUTLET_CLOSED, WareworksLang.SELECTOR_GOGGLES_OUTLET_COUNT,
+            WareworksLang.SELECTOR_REFUSED_OUTLET_TAKEN);
 
     @Test
     void everySelectorWaitHasATerminalOrderLine() throws IOException {
@@ -49,6 +51,38 @@ class SelectorOutletLangTest {
     void everyRecipeSelectorStatusHasAGogglesLine() throws IOException {
         for (RecipeSelectorStatus status : RecipeSelectorStatus.values())
             assertInAllThree("wareworks." + status.langKey());
+    }
+
+    /**
+     * An output selector faces a funnel or a pipe: its goggle line never uses a text that names "the machine", and
+     * every key it uses has its text. A machine selector keeps every status' own key.
+     */
+    @Test
+    void anOutputSelectorNeverSpeaksOfTheMachine() throws IOException {
+        Map<String, String> english = LangConsistencyTest.readFlatJson(EN_US);
+        assertEquals(SelectorRole.OUTLET_STATUS_NOT_LOADED,
+                SelectorRole.OUTLET.statusKey(RecipeSelectorStatus.MACHINE_NOT_LOADED));
+        assertEquals(SelectorRole.OUTLET_STATUS_FILTER_ITEM,
+                SelectorRole.OUTLET.statusKey(RecipeSelectorStatus.FILTER_ITEM));
+        assertEquals(SelectorRole.OUTLET_STATUS_CONTESTED,
+                SelectorRole.OUTLET.statusKey(RecipeSelectorStatus.CONTESTED));
+        // What an output selector can show: the shared link statuses and its own (RecipeSelectorBlockEntity).
+        Set<RecipeSelectorStatus> shownByAnOutput = EnumSet.of(RecipeSelectorStatus.IDLE, RecipeSelectorStatus.SET,
+                RecipeSelectorStatus.SET_BACK, RecipeSelectorStatus.NO_LINK, RecipeSelectorStatus.STATION_MISSING,
+                RecipeSelectorStatus.STATION_NOT_LOADED, RecipeSelectorStatus.STATION_SWITCHED_OFF,
+                RecipeSelectorStatus.MACHINE_NOT_LOADED, RecipeSelectorStatus.FILTER_ITEM,
+                RecipeSelectorStatus.CONTESTED, RecipeSelectorStatus.WAITS_FOR_MACHINE_SELECTOR,
+                RecipeSelectorStatus.NO_OUTLET, RecipeSelectorStatus.BLOCKS_SPOUT);
+        for (RecipeSelectorStatus status : RecipeSelectorStatus.values()) {
+            assertEquals(status.langKey(), SelectorRole.MACHINE.statusKey(status), status.name());
+            String key = "wareworks." + SelectorRole.OUTLET.statusKey(status);
+            assertInAllThree(key);
+            if (shownByAnOutput.contains(status) && status != RecipeSelectorStatus.WAITS_FOR_MACHINE_SELECTOR)
+                assertTrue(!english.get(key).toLowerCase(Locale.ROOT).contains("machine"),
+                        "an output selector's " + status + " names a machine: " + english.get(key));
+        }
+        String taken = english.get(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OUTLET_TAKEN));
+        assertTrue(!taken.toLowerCase(Locale.ROOT).contains("machine"), taken);
     }
 
     @Test

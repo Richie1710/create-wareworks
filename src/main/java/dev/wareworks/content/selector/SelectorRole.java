@@ -24,4 +24,33 @@ public enum SelectorRole {
         }
         return MACHINE;
     }
+
+    /**
+     * The relative lang key of the goggle line for {@code status} in this role. An output selector faces a funnel or a
+     * pipe and no machine, so the three statuses whose machine text names "the machine" have a text of their own
+     * there ({@code gui.recipe_selector.status.outlet_<name>}); every other status reads the same in both roles
+     * ({@link RecipeSelectorStatus#langKey()}).
+     */
+    public String statusKey(RecipeSelectorStatus status) {
+        if (this == OUTLET) {
+            switch (status) {
+                case MACHINE_NOT_LOADED:
+                    return OUTLET_STATUS_NOT_LOADED;
+                case FILTER_ITEM:
+                    return OUTLET_STATUS_FILTER_ITEM;
+                case CONTESTED:
+                    return OUTLET_STATUS_CONTESTED;
+                default:
+                    break;
+            }
+        }
+        return status.langKey();
+    }
+
+    /** {@code "The funnel or pipe is not loaded"}: an output selector whose funnel or pipe is in an unloaded chunk. */
+    public static final String OUTLET_STATUS_NOT_LOADED = "gui.recipe_selector.status.outlet_not_loaded";
+    /** {@code "A filter item in the funnel or pipe blocks the Recipe Selector"}: never overwritten by a selector. */
+    public static final String OUTLET_STATUS_FILTER_ITEM = "gui.recipe_selector.status.outlet_filter_item";
+    /** {@code "Something else sets this filter too"}: another selector or another mod writes the output's filter. */
+    public static final String OUTLET_STATUS_CONTESTED = "gui.recipe_selector.status.outlet_contested";
 }

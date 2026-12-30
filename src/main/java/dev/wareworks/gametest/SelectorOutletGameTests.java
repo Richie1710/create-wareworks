@@ -64,6 +64,7 @@ import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
@@ -898,6 +899,12 @@ public final class SelectorOutletGameTests {
                     helper.assertTrue(ItemStack.matches(rig.funnelFilter(0).getFilter(), listFilter),
                             "the List Filter went in");
                     helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.FILTER_ITEM, "the output says so");
+                    helper.assertValueEqual(translationKey(outlet[0].createSummary().statusText()),
+                            WareworksLang.key(SelectorRole.OUTLET_STATUS_FILTER_ITEM),
+                            "the goggles name the funnel or pipe, not a machine");
+                    helper.assertValueEqual(translationKey(rig.line.selector().createSummary().statusText()),
+                            WareworksLang.key(rig.line.selector().status().langKey()),
+                            "the machine selector keeps the machine's wording");
                     id[0] = rig.line.order(SLAB, 2);
                 })
                 .thenWaitUntil(() -> {
@@ -1423,7 +1430,7 @@ public final class SelectorOutletGameTests {
                     setBrassFunnel(rig, 0);
                     RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 4);
                     placeOutlet(helper, clicker, rig.funnelPos(0), Direction.UP);
-                    clicker.refused(rig.funnelPos(0), Direction.EAST, WareworksLang.SELECTOR_REFUSED_MACHINE_TAKEN);
+                    clicker.refused(rig.funnelPos(0), Direction.EAST, WareworksLang.SELECTOR_REFUSED_OUTLET_TAKEN);
                     helper.assertValueEqual(rig.line.station().selectorOutlets(), listOf(rig, 0), "one output");
                 })
                 .thenSucceed();
@@ -1700,6 +1707,11 @@ public final class SelectorOutletGameTests {
     private static RecipeSelectorGoggleSummary observed(RecipeSelectorBlockEntity selector) {
         selector.onGoggleObserved();
         return selector.summary();
+    }
+
+    /** The translation key of {@code text}, a line built by {@code WareworksLang#translateDirect}. */
+    private static String translationKey(Component text) {
+        return text.getContents() instanceof TranslatableContents contents ? contents.getKey() : text.getString();
     }
 
     private static RecipeSelectorGoggleSummary roundTrip(GameTestHelper helper, RecipeSelectorGoggleSummary summary) {

@@ -462,7 +462,7 @@ public class RecipeSelectorBlockItem extends BlockItem {
         if (SelectorOutlet.besideABasin(level, pos))
             return new Refusal(WareworksLang.SELECTOR_REFUSED_OUTLET_BLOCKS_SPOUT);
         if (outlet.otherWriter(pos).isPresent())
-            return new Refusal(WareworksLang.SELECTOR_REFUSED_MACHINE_TAKEN);
+            return new Refusal(WareworksLang.SELECTOR_REFUSED_OUTLET_TAKEN);
         Optional<WarehouseProductionBlockEntity.OutletRegistration> refused = station.outletRegistrationRefusal(pos);
         if (refused.isEmpty())
             return null;
