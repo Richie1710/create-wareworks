@@ -78,7 +78,7 @@ public enum SelectorWait {
     OUTLET_FILTER_ITEM(false),
     /** Another selector or another mod writes the filter of an output selector's funnel or pipe (issue #88). */
     OUTLET_CONTESTED(false),
-    /** A funnel of an output selector stands where it turns the Basin's spout away (issue #88, R5). */
+    /** An output selector itself stands beside a Basin and turns its spout away (issue #88, R5). */
     OUTLET_BLOCKS_SPOUT(false);
 
     private final boolean queues;

@@ -769,7 +769,7 @@ public final class WareworksLang {
     public static final String SELECTOR_REFUSED_OUTLET_LIMIT = "selector.refused_outlet_limit";
     /** {@code "An Ender Recipe Selector cannot drive a funnel or pipe"}: the Ender selector used on a funnel or Smart Fluid Pipe (issue #88, ADR-101). */
     public static final String SELECTOR_REFUSED_ENDER_OUTLET = "selector.refused_ender_outlet";
-    /** {@code "This would block the Basin's spout"}: an output selector's funnel would turn a Basin's spout away (issue #88, R5). */
+    /** {@code "This would block the Basin's spout"}: an output selector placed there would stand beside a Basin and turn its spout away (issue #88, R5). */
     public static final String SELECTOR_REFUSED_OUTLET_BLOCKS_SPOUT = "selector.refused_outlet_blocks_spout";
     /** {@code "This funnel feeds the machine"}: an output selector on a funnel that inserts into the station's machine (issue #88, R10). */
     public static final String SELECTOR_REFUSED_OUTLET_FEEDS_MACHINE = "selector.refused_outlet_feeds_machine";

@@ -55,7 +55,7 @@ public enum RecipeSelectorStatus {
     WAITS_FOR_MACHINE_SELECTOR,
     /** Output selector: no brass funnel or Smart Fluid Pipe in front of the selector (issue #88). */
     NO_OUTLET,
-    /** Output selector: its funnel stands where it turns the Basin's spout away (issue #88, R5). */
+    /** Output selector: the selector itself stands beside a Basin and turns its spout away (issue #88, R5). */
     BLOCKS_SPOUT;
 
     /** The status saved as {@code name}, or {@link #IDLE}. */

@@ -602,7 +602,8 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key("gui.recipe_selector.status.waits_for_machine_selector"),
                 "Waits for the selector on the station's machine");
         lang.accept(WareworksLang.key("gui.recipe_selector.status.no_outlet"), "No brass funnel or Smart Fluid Pipe");
-        lang.accept(WareworksLang.key("gui.recipe_selector.status.blocks_spout"), "The funnel blocks the Basin's spout");
+        lang.accept(WareworksLang.key("gui.recipe_selector.status.blocks_spout"),
+                "This Recipe Selector blocks the Basin's spout");
         // Stage 5 of ADR-085: the station screen row, order waits, pattern checks and goggles.
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_SWITCHED_OFF),
                 "Recipe Selector switched off: the station makes its orders as they come again");
@@ -706,7 +707,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key("gui.terminal.order.selector.outlet_contested"),
                 "Something else sets an output filter");
         lang.accept(WareworksLang.key("gui.terminal.order.selector.outlet_blocks_spout"),
-                "An output funnel blocks the Basin's spout");
+                "An output selector blocks the Basin's spout");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_LOCAL),
                 "Recipe Selector: one recipe at a time");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_SLIPS),
