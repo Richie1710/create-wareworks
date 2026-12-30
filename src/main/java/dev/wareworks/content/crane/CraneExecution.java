@@ -1195,6 +1195,22 @@ final class CraneExecution {
         syncRequested = true;
     }
 
+    /**
+     * The current job serves {@code now} instead of {@code old} (issue #84, ADR-098 D8), if it serves {@code old}: the
+     * owner renewed its id and the job goes on for it. Returns the job as it is now.
+     */
+    Optional<TransportJob<ItemKey, RackPosition>> rebindRequest(UUID old, UUID now) {
+        CraneState<ItemKey, RackPosition> state = crane.craneState();
+        Optional<TransportJob<ItemKey, RackPosition>> job = state.job()
+                .filter(current -> current.requestId().filter(old::equals).isPresent());
+        if (job.isEmpty())
+            return Optional.empty();
+        TransportJob<ItemKey, RackPosition> rebound = job.get().withRequest(now);
+        crane.setCraneState(state.withJob(rebound));
+        syncRequested = true;
+        return Optional.of(rebound);
+    }
+
     /** The current job without its request, if it is job {@code jobId}. */
     private Optional<TransportJob<ItemKey, RackPosition>> detachRequest(UUID jobId) {
         CraneState<ItemKey, RackPosition> state = crane.craneState();

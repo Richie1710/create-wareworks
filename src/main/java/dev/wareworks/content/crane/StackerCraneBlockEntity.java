@@ -1560,6 +1560,23 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         return execution.cancel(level, jobId);
     }
 
+    /**
+     * Server: the current job serves {@code now} instead of {@code old}, if it serves {@code old} (issue #84, ADR-098
+     * D8: a Fluid Output renewed its demand id but still wants what the trip brings).
+     *
+     * @return the job as it is now, empty if the crane has no job serving {@code old}
+     */
+    public Optional<TransportJob<ItemKey, RackPosition>> rebindJobRequest(UUID old, UUID now) {
+        Objects.requireNonNull(old, "old");
+        Objects.requireNonNull(now, "now");
+        if (level == null || level.isClientSide || isRemoved())
+            return Optional.empty();
+        Optional<TransportJob<ItemKey, RackPosition>> rebound = execution.rebindRequest(old, now);
+        if (rebound.isPresent())
+            setChanged();
+        return rebound;
+    }
+
     /** Server: the loaded controller that linked this dock and is still linked to it. */
     public Optional<WarehouseControllerBlockEntity> linkedControllerEntity() {
         BlockPos pos = linkedController;

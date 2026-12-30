@@ -353,6 +353,23 @@ public record TransportJob<K, L>(UUID id, JobType type, L source, L target, Loca
                 pickedAmount, deliveredAmount);
     }
 
+    /**
+     * This job serving {@code newRequest} instead of the request it serves now (issue #84, ADR-098 D8): the owner it
+     * works for lives on under a new id, as a Fluid Output that renewed its demand id while keeping its pending fluid.
+     * Nothing else changes. A job without a request stays without one.
+     *
+     * @throws IllegalStateException if the job serves nobody
+     */
+    public TransportJob<K, L> withRequest(UUID newRequest) {
+        Objects.requireNonNull(newRequest, "newRequest");
+        if (requestId.isEmpty())
+            throw new IllegalStateException("job " + id + " serves no request to move to " + newRequest);
+        if (requestId.get().equals(newRequest))
+            return this;
+        return new TransportJob<>(id, type, source, target, targetKind, key, plannedAmount, Optional.of(newRequest),
+                picked, pickedAmount, deliveredAmount);
+    }
+
     /** This job without a request (the request was cancelled, or the items go elsewhere). */
     public TransportJob<K, L> withoutRequest() {
         if (requestId.isEmpty())

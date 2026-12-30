@@ -2220,6 +2220,40 @@ final class CraneDispatch {
     }
 
     /**
+     * Owner {@code old} lives on as {@code now} and still takes up to {@code keepMb} of what is on its way (issue #84,
+     * ADR-098 D8: a Fluid Output renewed its demand id while keeping its pending fluid). The cranes' jobs serving
+     * {@code old} move to {@code now}, the trips that already hold fluid first, while what they bring fits into
+     * {@code keepMb}; a job that does not fit is cancelled as {@link #onOwnersCancelled} would (it would wait at an
+     * output that never takes it). Without this the trip was cancelled, its fluid poured back into a bay, and the
+     * output's pending fluid counted nothing on its way, so a second production order started for it.
+     * <p>
+     * A crane whose chunk is away cannot be told anything: its job is left for {@link #onOwnersCancelled}.
+     */
+    void onOwnerRebound(UUID old, UUID now, long keepMb) {
+        List<StackerCraneBlockEntity> serving = new ArrayList<>();
+        for (StackerCraneBlockEntity dock : controller.cranes()) {
+            if (dock.currentJob().filter(job -> job.requestId().filter(old::equals).isPresent()).isPresent())
+                serving.add(dock);
+        }
+        serving.sort(Comparator.comparing((StackerCraneBlockEntity dock) -> !dock.currentJob().orElseThrow().picked())
+                .thenComparingInt(StackerCraneBlockEntity::craneNumber));
+        long left = Math.max(0L, keepMb);
+        for (StackerCraneBlockEntity dock : serving) {
+            TransportJob<ItemKey, RackPosition> job = dock.currentJob().orElseThrow();
+            int brings = job.picked() ? job.heldAmount() : job.plannedAmount();
+            if (brings > left) {
+                dock.cancelJob(job.id());
+                continue;
+            }
+            Optional<TransportJob<ItemKey, RackPosition>> rebound = dock.rebindJobRequest(old, now);
+            if (rebound.isEmpty())
+                continue;
+            left -= brings;
+            track(rebound.get());
+        }
+    }
+
+    /**
      * Whether the {@code amount} items {@code job} carries to the fluid bay at {@code bay} could be put somewhere that
      * keeps them as items instead ({@code JobPlanner#planRerouteKeepingItem}, ADR-089 amendment): the question
      * {@link #planReroute} answers next, with the job's own reservation left out in the same way.

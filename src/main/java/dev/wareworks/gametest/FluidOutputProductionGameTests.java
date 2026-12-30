@@ -1034,6 +1034,70 @@ public final class FluidOutputProductionGameTests {
     }
 
     /**
+     * D8 (review fix): the made lava is credited and the crane carries all 1000 mB to the output when the empty stock
+     * tank is taken out. The carrying delivery moves to the new demand id instead of being cancelled: the crane does not
+     * turn back to a bay, the made fluid keeps counting as on its way for the pending pulse, and no second order starts
+     * for it (the bay is empty again and the first order already completed). One delivery of 1000, for the new id.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void tankTakenOutWhileCarryingKeepsTheDelivery(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        atMostOneBackedRoot(helper, aisle);
+        AtomicReference<UUID> order = new AtomicReference<>();
+        AtomicReference<UUID> newId = new AtomicReference<>();
+        AtomicReference<UUID> job = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    fitEmptyTank(helper, aisle);
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> order.set(onlyRoot(helper, aisle, output(aisle).demandId()).id()))
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, order.get()).state(),
+                        ProductionOrderState.WAITING_FOR_RESULT, "the order waits for its lava"))
+                .thenExecute(() -> FluidResultOrderGameTests.fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> helper.assertTrue(aisle.dock().currentJob().filter(running -> running.type()
+                        == JobType.TANK_DELIVER && running.picked() && running.heldAmount() == 1000).isPresent(),
+                        "the crane carries the made lava to the output"))
+                .thenExecute(() -> {
+                    UUID oldId = output(aisle).demandId();
+                    helper.assertValueEqual(order(helper, aisle, order.get()).state(), ProductionOrderState.COMPLETE,
+                            "the order completed on the collect");
+                    helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle).millibuckets(), 0,
+                            "the bay is empty again");
+                    job.set(aisle.dock().currentJob().orElseThrow().id());
+                    takeEmptyTank(helper, aisle, census);
+                    newId.set(output(aisle).demandId());
+                    helper.assertFalse(newId.get().equals(oldId), "a new demand id");
+                    helper.assertValueEqual(output(aisle).pendingMb(), 1000, "the pending fluid is kept");
+                    var carrying = aisle.dock().currentJob().orElseThrow();
+                    helper.assertValueEqual(carrying.id(), job.get(), "the same delivery");
+                    helper.assertValueEqual(carrying.target(), FIFTH_RIGHT, "still bound for the output");
+                    helper.assertValueEqual(carrying.requestIdOrNull(), newId.get(), "now for the new demand id");
+                })
+                .thenExecuteAfter(5 * ruleInterval(), () -> {
+                    helper.assertTrue(backedRoots(aisle, newId.get()).isEmpty(), "no second order: "
+                            + aisle.controller().productionOrders());
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenWaitUntil(() -> delivered(helper, aisle, 1000))
+                .thenExecuteAfter(2 * ruleInterval(), () -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one delivery: " + delivers.all());
+                    helper.assertValueEqual(delivers.all().getFirst().id(), job.get(), "the carried one");
+                    helper.assertValueEqual(delivers.all().getFirst().requestIdOrNull(), newId.get(),
+                            "landed for the new demand id");
+                    helper.assertTrue(backedRoots(aisle, newId.get()).isEmpty(), "no second order");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenSucceed();
+    }
+
+    /**
      * R4: the tank taken out and put back in one tick (a wrench break another mod cancelled) renews the id twice; the
      * order ends on the third id, and no second order starts.
      */

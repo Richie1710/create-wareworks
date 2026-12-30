@@ -1442,8 +1442,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * issue #84, ADR-098 D8). Like {@link #setFluidDemandAt}, and the production orders started for the output follow it,
      * so they stay counted as made for it and no second order starts for the same pending fluid. The order of the steps
      * matters: (1) a pulse queued under {@code old} is read first and (2) its refusal dropped (the next evaluation under
-     * {@code now} makes a fresh one), because (3) {@link #setFluidDemandAt} ends {@code old}; (4) the orders are rebound;
-     * (5) the queued pulse is put back under {@code now} only after step 3, so ending {@code old} cannot drop it.
+     * {@code now} makes a fresh one); (3) the crane trips delivering to the output move to {@code now} as far as the
+     * output still takes what they bring ({@link CraneDispatch#onOwnerRebound}), before (4) {@link #setFluidDemandAt}
+     * ends {@code old} and cancels what is left of it: a trip that carries fluid made for the pending pulses must keep
+     * counting as on its way, or the made fluid poured back into a bay counts for nobody and a second order starts;
+     * (5) the orders are rebound; (6) the queued pulse is put back under {@code now} only after step 4, so ending
+     * {@code old} cannot drop it.
      */
     public void rebindFluidDemandAt(UUID old, UUID now, BlockPos pos) {
         Objects.requireNonNull(old, "old");
@@ -1451,6 +1455,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         Objects.requireNonNull(pos, "pos");
         boolean queued = pulsedFluidDemands.remove(old);
         fluidMakeRefusals.remove(old);
+        if (!old.equals(now))
+            rackAt(pos).flatMap(this::fluidOutputAt).ifPresent(station -> dispatch.onOwnerRebound(old, now,
+                    (long) station.pendingMb() + station.refillMb()));
         setFluidDemandAt(old, now, pos);
         if (productionOrders.rebindBacking(old, now) > 0)
             setChanged();
