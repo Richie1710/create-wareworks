@@ -1487,7 +1487,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         pulsedFluidDemands.add(demandId);
     }
 
-    /** GameTests only (issue #84): how often the Fluid Output make evaluation ran the planner since this was loaded. */
+    /**
+     * GameTests only (issue #84): how many Fluid Output make evaluations reached the planner since this was loaded (the
+     * one-run retry above the ingredient bound is part of its evaluation and not counted again).
+     */
     public int fluidMakePlanCountForTest() {
         return fluidMakePlans;
     }
@@ -1581,7 +1584,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * so a fast redstone clock runs no more planners than the pass does;</li>
      * <li>the cheap pre-checks of D5 and P2 ({@link #fluidMakePreCheck}); a refusal is stored, no planner runs;</li>
      * <li>one chain ({@link #makeFluidFor(FluidDemandStation, FluidKey, long, ProductionPlanInput)}) for the need plus
-     * the keeper reserve's gap, backed by the output's demand id; a refusal is mapped by
+     * the keeper reserve's gap, backed by the output's demand id (the planner clamps it to the bay room and the
+     * ingredient bound, a shortened plan starts); when not even one run fits under the configured ingredient bound,
+     * one run planned single level without it, as a keeper's fluid row does; a refusal is mapped by
      * {@link RestockRefusals#map} exactly as a keeper's fluid row maps it, a start drops the refusal.</li>
      * </ol>
      * Nothing is ever cancelled or trimmed here.
@@ -1632,6 +1637,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         ProductionPlanInput<ItemKey, RackPosition> input = productionPlanInput(patterns, ingredients,
                 StockAccess.AUTOMATION);
         FluidMakeAttempt attempt = makeFluidFor(station, fluid, need.planMb(), input);
+        if (attempt.promisedMb() < 1L && attempt.result()
+                .filter(result -> result.refusedWith(PlanRefusal.TOO_MANY_INGREDIENT_ITEMS)).isPresent()) {
+            // The planner already clamps a root to the bay room and to the bound; TOO_MANY_INGREDIENT_ITEMS means not
+            // even one run fits under the configured bound. As a keeper's fluid row does (ADR-097), one run of the
+            // fluid's own pattern is planned once more, single level and without the bound, so a server with a low
+            // bound is not refused for ever. Part of the same evaluation: counted as one planner run.
+            ProductionPlanInput<ItemKey, RackPosition> oneRun = productionPlanInput(patterns, ingredients,
+                    PlanLimits.SINGLE_LEVEL, StockAccess.AUTOMATION);
+            attempt = startFluidPlan(oneRun, fluid, Math.min(need.planMb(), FluidMakeBounds.minRunOutput(own)), id);
+        }
         if (attempt.promisedMb() > 0L) {
             fluidMakeRefusals.remove(id);
         } else {

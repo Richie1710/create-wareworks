@@ -28,7 +28,9 @@ import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.FluidStationGoggleSummary;
 import dev.wareworks.content.station.ProductionPatterns;
+import dev.wareworks.content.station.StockKeeperRules;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
+import dev.wareworks.content.station.WarehouseStockKeeperBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.job.NoJobReason;
@@ -39,8 +41,10 @@ import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.stock.StockAccess;
 import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.material.Fluids;
@@ -60,6 +64,8 @@ import net.neoforged.neoforge.items.IItemHandler;
 public final class FluidOutputProductionGameTests {
     private static final int TIMEOUT_TICKS = 2400;
     private static final int CHAIN_TIMEOUT_TICKS = 4800;
+    /** Tests that lower the ingredient bound run in their own batch ({@link ConfigOverrides}). */
+    static final String BOUND_BATCH = "wareworksfluidoutputbound";
 
     private static final RackPosition WATER_OUTPUT_LEFT = new RackPosition(0, 0, Side.LEFT);
     private static final RackPosition NUGGET_STATION = new RackPosition(0, 1, Side.RIGHT);
@@ -272,6 +278,88 @@ public final class FluidOutputProductionGameTests {
                     helper.assertValueEqual(output.fluidSummary().makingMb(), 0L, "nothing being made any more");
                     helper.assertTrue(output.fluidSummary().makeRefused().isEmpty(), "nothing refused");
                     helper.assertTrue(output.fluidSummary().waiting().isEmpty(), "nothing waits");
+                })
+                .thenSucceed();
+    }
+
+    // --- the plan's size ----------------------------------------------------------------------------------------------
+
+    /**
+     * D3: a lava keeper reserve larger than the empty bay's room (and no minimum, so no restock order) asks for the need
+     * plus a gap that no bay could take. The planner clamps the root to what fits (bay room, four magma in stock), so a
+     * pulse still starts one order backed by the output; nothing is refused as {@code NO_FLUID_BAY}.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void reserveGapLargerThanTheBayRoomStillStarts(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        aisle.stockKeeper(FluidResultOrderGameTests.KEEPER);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        AtomicLong reserve = new AtomicLong();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    long room = FluidResultOrderGameTests.bay(helper, aisle).capacity();
+                    reserve.set(room + 1000L);
+                    WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER);
+                    keeper.editRule(0, StockKeeperRules.FIELD_ITEM, FluidResultOrderGameTests.LAVA_BUCKET, 0L);
+                    keeper.editRule(0, StockKeeperRules.FIELD_RESERVE, null, reserve.get());
+                    helper.assertValueEqual(aisle.controller().fluidStockRules().reserved(LAVA), reserve.get(),
+                            "a lava reserve past the bay's room");
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    UUID id = output(aisle).demandId();
+                    ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, id);
+                    helper.assertValueEqual(root.made(), Made.<ItemKey>fluid(LAVA_ID), "a lava order");
+                    helper.assertTrue(root.resultAmount() >= 1000, "at least the pulse's 1000 mB: " + root);
+                    helper.assertTrue(root.resultAmount() <= FluidResultOrderGameTests.bay(helper, aisle).capacity(),
+                            "no more than the bay takes: " + root);
+                    helper.assertTrue(aisle.controller().fluidMakeRefusalFor(id).isEmpty(), "nothing refused");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenSucceed();
+    }
+
+    @AfterBatch(batch = BOUND_BATCH)
+    public static void restoreBoundConfig(ServerLevel level) {
+        ConfigOverrides.restoreAll();
+    }
+
+    /**
+     * Not one run fits under the configured ingredient bound (1 item, the lava pattern takes 2 magma): as a keeper's
+     * fluid row does, one run is planned once more without the bound, single level, so the pulse starts one order of
+     * 1000 mB instead of being refused {@code STATION_TOO_SMALL} on every pass. One evaluation, one counted run.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = BOUND_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void oneRunAboveTheIngredientBoundStillStarts(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.maxPlanIngredientItems, 1);
+        AisleFixture aisle = fixture(helper);
+        helper.assertTrue(aisle.productionAt(STATION).setPatternEntry(0, 0, MAGMA, 2), "two magma blocks a run");
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        atMostOneBackedRoot(helper, aisle);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(WareworksConfig.maxPlanIngredientItems(), 1, "a bound below one run");
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    UUID id = output(aisle).demandId();
+                    ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, id);
+                    helper.assertValueEqual(root.made(), Made.<ItemKey>fluid(LAVA_ID), "a lava order");
+                    helper.assertValueEqual(root.resultAmount(), 1000, "of one run");
+                    helper.assertValueEqual(root.backingRequest(), Optional.of(id), "backed by the output");
+                    helper.assertValueEqual(aisle.controller().productionPlanOf(root.id()).size(), 1, "one step");
+                    helper.assertTrue(aisle.controller().fluidMakeRefusalFor(id).isEmpty(), "nothing refused");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenExecuteAfter(3 * ruleInterval(), () -> {
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "still one order");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "no second run");
                 })
                 .thenSucceed();
     }
