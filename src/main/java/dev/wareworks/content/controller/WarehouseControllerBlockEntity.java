@@ -2474,11 +2474,46 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * The plan input of an automatic restock order through a pattern that uses a fluid (issue #83, D2 and D9): the
+     * patterns the row may use and nothing else, paid with {@code budget} (the AUTOMATION availability with every item
+     * another row calls for at 0), its filter cells never paid with a called-for item, and the fluid offered as
+     * {@code fluids} offers it (the AUTOMATION supply holding back every called-for fluid). The route of each new fluid
+     * line and the residue a tank line may use first come from {@code base}, the supply without that hold, exactly as a
+     * terminal plan's.
+     *
+     * @param base           the pass's {@link ControllerFluidSupply} (or {@link FluidSupply#none()} when no pattern of
+     *                       the pass uses a fluid)
+     * @param fluids         {@code base} with the called-for fluids held back
+     * @param calledForItems the items {@code budget} already has at 0, which no filter cell may pay with either
+     */
+    ProductionPlanInput<ItemKey, RackPosition> restockPlanInput(List<AislePattern> patterns,
+            ToLongFunction<ItemKey> budget, PlanLimits limits, FluidSupply<ItemKey> base, FluidSupply<ItemKey> fluids,
+            Set<ItemKey> calledForItems) {
+        productionOrders.setMaxOpenOrders(configuredMaxProductionOrders());
+        List<StationPattern<ItemKey, RackPosition>> stationPatterns = new ArrayList<>(patterns.size());
+        for (AislePattern candidate : patterns)
+            stationPatterns.add(StationPattern.of(candidate.station(), candidate.pattern()));
+        int slots = configuredMaxProductionOrders();
+        int freeSlots = slots - productionOrders.openCount();
+        ProductionPlanInput<ItemKey, RackPosition> input = new ProductionPlanInput<>(stationPatterns,
+                PlanBudget.of(budget), limits, freeSlots, slots, stockPauses::containsKey, this::productionRoomFor,
+                ingredientChoices(patterns, budget).excluding(calledForItems), fluids);
+        if (base instanceof ControllerFluidSupply supply)
+            input = input.withFluidRouting(supply).withStationResidue(supply);
+        return input;
+    }
+
+    /** The supply of an automatic order (issue #83): this aisle's fluid as {@link StockAccess#AUTOMATION} sees it. */
+    FluidSupply<ItemKey> automationFluidSupply() {
+        return new ControllerFluidSupply(this, StockAccess.AUTOMATION);
+    }
+
+    /**
      * How the fluid cells of a pattern at {@code station} reach it (issue #70): the routes and residue of the same
      * {@link ControllerFluidSupply} the planner is given, so a makeable count agrees with what an order is accepted for;
      * by bucket when the aisle has no fluid pattern.
      */
-    private static ProduciblePlanner.FluidRoutes fluidRoutesAt(FluidSupply<ItemKey> fluids, RackPosition station) {
+    static ProduciblePlanner.FluidRoutes fluidRoutesAt(FluidSupply<ItemKey> fluids, RackPosition station) {
         return fluids instanceof ControllerFluidSupply supply ? ProduciblePlanner.FluidRoutes.at(station, supply, supply)
                 : ProduciblePlanner.FluidRoutes.buckets();
     }
@@ -2688,6 +2723,22 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     private int startProductionPlan(ProductionPlan<ItemKey, RackPosition> plan, @Nullable UUID backingRequest) {
+        return startPlan(plan, backingRequest, false);
+    }
+
+    /**
+     * Starts a plan whose root is an automatic restock order (issue #83, D2): the same orders as
+     * {@link #startProductionPlan}, with the root built by {@code ProductionOrder#restock}, so it has no request behind it
+     * and counts as one of the aisle's restock orders.
+     *
+     * @return whether the plan's orders were really added (package mode, a missing level and a full queue start nothing)
+     */
+    boolean startRestockPlan(ProductionPlan<ItemKey, RackPosition> plan) {
+        return startPlan(plan, null, true) > 0;
+    }
+
+    private int startPlan(ProductionPlan<ItemKey, RackPosition> plan, @Nullable UUID backingRequest,
+            boolean restock) {
         // Package mode's hard backstop (issue #40, R-PR-1): no production order is created, whoever asks. The patterns
         // already answer empty, so this is only reached by a plan made from somewhere else.
         if (level == null || layout == null || PackageModeGate.enabled())
@@ -2705,7 +2756,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             ProductionOrder<ItemKey, RackPosition> order;
             // Every order is built from the node's concrete lines (ADR-082): a filter cell became the keys the plan chose,
             // and the order never refers back to its pattern.
-            if (node.isRoot()) {
+            if (node.isRoot() && restock) {
+                order = ProductionOrder.restock(UUID.randomUUID(), node.station(), node.pattern(), node.runs(),
+                        node.lines(), UUID::randomUUID, now, timeout);
+            } else if (node.isRoot()) {
                 // A fluid root (issue #82) keeps no stock baseline: it is completed by collected fluid only.
                 long resultStock = plan.made().itemKey().map(stock::count).orElse(0L);
                 order = ProductionOrder.start(UUID.randomUUID(), node.station(), node.pattern(), node.runs(),
@@ -7218,19 +7272,21 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         RestockLimits limits = PackageModeGate.enabled() ? RestockLimits.OFF : WareworksConfig.restockLimits();
         // Resolved once for the whole pass, and only when an order could actually come of it.
         List<AislePattern> offered = anyShort && limits.enabled() ? aislePatterns() : List.of();
-        // A pattern with a fluid cell is not yet restocked by an item row (issue #55, ADR-089; issue #83 lifts it), and a
-        // pattern that makes a fluid is no item row's pattern (ADR-096): the availability snapshot is only taken when a
-        // plain pattern is offered, as before.
-        List<AislePattern> plain = offered.stream()
-                .filter(candidate -> !candidate.pattern().hasFluids() && !candidate.pattern().makesFluid()).toList();
-        ToLongFunction<ItemKey> available = plain.isEmpty() ? key -> 0L
+        // A pattern that makes a fluid is no item row's pattern (ADR-096); a pattern with a fluid cell is one (issue #83,
+        // D2). The availability snapshot is only taken when an item pattern is offered, and the fluid supply only when one
+        // of them has a fluid cell, so an aisle without fluid patterns pays nothing for it.
+        List<AislePattern> itemPatterns = offered.stream().filter(candidate -> !candidate.pattern().makesFluid())
+                .toList();
+        ToLongFunction<ItemKey> available = itemPatterns.isEmpty() ? key -> 0L
                 : StockAvailability.of(stockRules(), StockAccess.AUTOMATION, availabilityLookup());
         // A filter cell is paid with free stock only, like every ingredient of an automatic order (ADR-082).
-        IngredientChoices<ItemKey> choices = ingredientChoices(plain, available);
+        IngredientChoices<ItemKey> choices = ingredientChoices(itemPatterns, available);
+        FluidSupply<ItemKey> fluidBase = itemPatterns.stream().anyMatch(candidate -> candidate.pattern().hasFluids())
+                ? automationFluidSupply() : FluidSupply.none();
         productionOrders.setMaxOpenOrders(configuredMaxProductionOrders());
         RestockRows.Pass pass = new RestockRows.Pass(limits, productionOrders.openRestockCount(),
                 productionOrders.isFull(), available, choices, RestockRows.calledForItems(items),
-                RestockRows.calledForFluids(fluids), offered);
+                RestockRows.calledForFluids(fluids), offered, fluidBase);
         // The rows in the aisle's rule order, item and fluid rows merged (spec D5): the first row that would order and
         // whose start is accepted orders, every later one is DEFERRED, and a refused start hands the turn on.
         List<RestockRows.KeeperRow> rows = RestockRows.rows(this, pass, items, fluids, stockRules);

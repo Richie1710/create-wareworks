@@ -21,6 +21,7 @@ import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.core.stock.RestockOutcome;
+import dev.wareworks.core.stock.RuleUnit;
 import dev.wareworks.core.stock.StockLevels;
 import dev.wareworks.core.stock.StockRule;
 import dev.wareworks.core.stock.StockRuleAdjustment;
@@ -368,8 +369,10 @@ public class WarehouseStockKeeperBlockEntity extends SmartBlockEntity
             // several of those answers back into a bare "below the minimum", and the outcome is the line that says
             // which one it is (M15 review fix).
             RestockOutcome restock = evaluation == null ? RestockOutcome.NOT_GOVERNING : evaluation.restock();
-            Optional<ItemKey> missing = controller == null
-                    || restock != RestockOutcome.WAITING_FOR_INGREDIENTS ? Optional.empty()
+            // An item row names its missing item or fluid (issue #83: a fluid as its filled bucket); a fluid row names
+            // nothing yet.
+            Optional<ItemKey> missing = controller == null || !restock.namesMissing()
+                    || rules.unitAt(row) == RuleUnit.FLUID ? Optional.empty()
                     : controller.restockMissingIngredient(configured.key());
             // What the row counts (M31): a fluid row's numbers and levels are millibuckets of the fluid in the bays,
             // and only a filled container may switch between the two.

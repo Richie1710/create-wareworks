@@ -88,6 +88,7 @@ public final class StockRestockGameTests {
 
     private static final ItemKey LOG = ItemKey.of(Items.OAK_LOG);
     private static final ItemKey PLANK = ItemKey.of(Items.OAK_PLANKS);
+    private static final ItemKey WATER_BUCKET = ItemKey.of(Items.WATER_BUCKET);
 
     /** One log makes this many planks: the whole-runs case the feature is written around. */
     private static final int PLANKS_PER_LOG = 4;
@@ -534,12 +535,15 @@ public final class StockRestockGameTests {
     // --- patterns with a fluid cell --------------------------------------------------------------------------------
 
     /**
-     * A rule whose only pattern has a fluid cell: automatic restocking skips it on purpose (ADR-089 D8), and the rule
-     * says so instead of "No production station here makes this", while the terminal still offers the item. A second
-     * pattern without a fluid makes the rule order as ever; with no pattern at all it is {@code NO_PATTERN} again.
+     * A rule whose only pattern has a water cell in an aisle without a Fluid Bay (issue #83, D2): the rule waits for the
+     * fluid and names it ({@link RestockOutcome#WAITING_FOR_FLUID}, the water as its filled bucket), nothing is ordered,
+     * and the keeper's screen is told both. A second pattern without a fluid makes the rule order as ever.
+     * <p>
+     * <b>Teeth:</b> leave patterns with a fluid cell out of the item decision again and the row reads
+     * {@code NO_PATTERN} or names nothing.
      */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
-    public static void restocksaysafluidpatternisskipped(GameTestHelper helper) {
+    public static void restockwaitsforamissingfluid(GameTestHelper helper) {
         AisleFixture aisle = stockedAisle(helper);
         Map<ItemKey, Long> conserved = ItemCensus.of(LOG, LOGS_IN_STOCK);
         helper.onEachTick(() -> ItemCensus.assertEquals(helper, conserved, "while a fluid pattern is skipped"));
@@ -559,6 +563,8 @@ public final class StockRestockGameTests {
                 .thenExecute(() -> {
                     WarehouseControllerBlockEntity controller = aisle.controller();
                     helper.assertValueEqual(controller.restockOutcomeOf(PLANK).name(), "WAITING_FOR_FLUID", "and stays so");
+                    helper.assertValueEqual(controller.restockMissingIngredient(PLANK), Optional.of(WATER_BUCKET),
+                            "naming the water by its bucket");
                     helper.assertTrue(controller.restockOutcomeOf(PLANK).isBlocked(), "a player can act on it");
                     helper.assertTrue(controller.openProductionOrders().isEmpty(), "nothing is ordered by itself");
                     helper.assertTrue(controller.producibleAmounts().containsKey(PLANK),
@@ -570,8 +576,11 @@ public final class StockRestockGameTests {
                     RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
                             helper.getLevel().registryAccess(), ConnectionType.NEOFORGE);
                     row.write(buffer);
-                    helper.assertValueEqual(StockKeeperScreenState.RowView.read(buffer).restock().name(),
-                            "WAITING_FOR_FLUID", "and the keeper's screen is told");
+                    StockKeeperScreenState.RowView read = StockKeeperScreenState.RowView.read(buffer);
+                    helper.assertValueEqual(read.restock().name(), "WAITING_FOR_FLUID",
+                            "and the keeper's screen is told");
+                    helper.assertValueEqual(read.missingIngredient(), Optional.of(WATER_BUCKET),
+                            "and what is missing");
 
                     // A second pattern for the same item without a fluid: the rule orders as it always did.
                     WarehouseProductionBlockEntity station = aisle.productionAt(PRODUCTION_RACK);

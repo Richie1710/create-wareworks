@@ -3,6 +3,7 @@ package dev.wareworks.gametest;
 import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
 
 import java.util.List;
+import java.util.Optional;
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
@@ -13,16 +14,21 @@ import dev.wareworks.content.station.StockKeeperRules;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.content.station.WarehouseStockKeeperBlockEntity;
 import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.address.Side;
 import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.ProductionOrder;
+import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.stock.StockRuleEvaluation;
 import dev.wareworks.core.stock.StockRuleStatus;
+import dev.wareworks.core.warehouse.FluidRoute;
+import dev.wareworks.registry.WareworksItems;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -39,7 +45,15 @@ public final class FluidRestockGameTests {
     private static final int TIMEOUT_TICKS = 2400;
 
     private static final ItemKey WATER_BUCKET = ItemKey.of(Items.WATER_BUCKET);
+    private static final ItemKey BUCKET = ItemKey.of(Items.BUCKET);
+    private static final ItemKey DIRT = ItemKey.of(Items.DIRT);
+    private static final ItemKey MUD = ItemKey.of(Items.MUD);
     private static final FluidKey WATER = FluidKey.of(Fluids.WATER);
+    /** The keeper's place in {@link CraneTankPlanGameTests#warehouse}: its free left 4. */
+    private static final RackPosition MUD_KEEPER = CraneTankPlanGameTests.LAVA_BAY_RACK;
+    /** A spare chest in {@link CraneTankPlanGameTests#warehouse}: its free left 5. */
+    private static final RackPosition MUD_SPARE = new RackPosition(5, 0, Side.LEFT);
+    private static final RackPosition MUD_STATION = CraneTankPlanGameTests.STATION_RACK;
 
     private FluidRestockGameTests() {
     }
@@ -135,6 +149,301 @@ public final class FluidRestockGameTests {
                     helper.assertTrue(controller.productionOrders().isEmpty(), "nothing is ordered");
                 })
                 .thenSucceed();
+    }
+
+    // --- item rows through patterns with a fluid cell (D2, D9) ----------------------------------------------------
+
+    /**
+     * A mud row (minimum 4) through the mud pattern (1 dirt + 250 mB water) without a tank crane: one restock order
+     * whose water line is one bucket (4 x 250 mB). The test plays the machine: it takes the dirt and the filled bucket
+     * out of the station and puts 4 mud and the empty bucket into the input. The order completes and the row is met.
+     * Item census (a water bucket counted as its empty) and fluid census exact on every tick.
+     * <p>
+     * <b>Teeth:</b> leave patterns with a fluid cell out of the item decision again and nothing is ordered.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void itemRowRestocksByBucketRoute(GameTestHelper helper) {
+        AisleFixture aisle = mudWarehouse(helper, false);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper).fills(BUCKET,
+                WATER_BUCKET);
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> waterIn(helper, aisle))
+                .thenWaitUntil(() -> waterIndexed(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    keep(aisle, 0, MUD, 4L);
+                })
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "the rule orders"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertTrue(order.isRestock(), "a restock order");
+                    helper.assertTrue(order.makes(Made.item(MUD)), "for mud");
+                    SupplyLine<ItemKey> water = CraneTankPlanGameTests.fluidLine(helper, order);
+                    helper.assertValueEqual(water.route(), FluidRoute.BUCKET, "no tank crane: by bucket");
+                    helper.assertValueEqual(water.required(), 1, "4 x 250 mB is one bucket");
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(aisle.stationCount(MUD_STATION, WATER_BUCKET), 1L, "the bucket arrived");
+                    helper.assertValueEqual(aisle.stationCount(MUD_STATION, DIRT), 4L, "and the dirt");
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is done");
+                })
+                .thenExecute(() -> {
+                    // The player's machine: the water and the dirt go in, the mud and the empty bucket come back.
+                    IItemHandler station = aisle.handlerAt(aisle.rackPos(MUD_STATION));
+                    helper.assertValueEqual(extract(station, WATER_BUCKET, 1), 1, "the machine took the bucket");
+                    helper.assertValueEqual(extract(station, DIRT, 4), 4, "and the dirt");
+                    census.item(WATER_BUCKET, -1);
+                    census.fluid(WATER, -1000);
+                    census.item(DIRT, -4);
+                    IItemHandler input = aisle.handlerAt(aisle.rackPos(CraneTankPlanGameTests.INPUT_RACK));
+                    aisle.insertAll(input, BUCKET.toStack(1));
+                    aisle.insertAll(input, MUD.toStack(4));
+                    census.item(BUCKET, 1);
+                    census.item(MUD, 4);
+                })
+                .thenWaitUntil(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    helper.assertValueEqual(controller.countOf(MUD), 4L, "the mud is stored");
+                    helper.assertTrue(controller.openProductionOrders().isEmpty(), "the order completed");
+                    helper.assertValueEqual(controller.restockOutcomeOf(MUD), RestockOutcome.NOT_GOVERNING,
+                            "the row says nothing any more");
+                    helper.assertValueEqual(row(helper, aisle, MUD_KEEPER, 0).status(), StockRuleStatus.SATISFIED,
+                            "the row is met");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The same row without empty buckets and without a tank crane: the bucket route cannot carry the water, so the row
+     * waits naming the empty Bucket, and nothing is ordered for three rule intervals.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void itemRowWaitsNamingTheEmptyBucket(GameTestHelper helper) {
+        AisleFixture aisle = mudWarehouse(helper, false);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    waterIn(helper, aisle);
+                    IItemHandler buckets = aisle.handlerAt(aisle.inventoryPos(CraneTankPlanGameTests.BUCKET_RACK));
+                    helper.assertValueEqual(extract(buckets, BUCKET, 16), 16, "the empties are taken away");
+                })
+                .thenWaitUntil(() -> {
+                    waterIndexed(helper, aisle);
+                    helper.assertValueEqual(aisle.controller().countOf(BUCKET), 0L, "no empty bucket is left");
+                })
+                .thenExecute(() -> keep(aisle, 0, MUD, 4L))
+                .thenWaitUntil(() -> assertWaiting(helper, aisle, MUD, RestockOutcome.WAITING_FOR_INGREDIENTS, BUCKET))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    assertWaiting(helper, aisle, MUD, RestockOutcome.WAITING_FOR_INGREDIENTS, BUCKET);
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * One run that does not fit the station's buffer (default 9 slots): 9 different items of one each and a water cell
+     * by bucket need 10 slots. The decision would order; the plan refuses {@code BUFFER_TOO_SMALL}, the row reads
+     * {@link RestockOutcome#STATION_TOO_SMALL} and nothing is ordered for three rule intervals.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void stationTooSmallForOneRun(GameTestHelper helper) {
+        AisleFixture aisle = mudWarehouse(helper, false);
+        List<ItemKey> more = List.of(ItemKey.of(Items.COBBLESTONE), ItemKey.of(Items.SAND), ItemKey.of(Items.GRAVEL),
+                ItemKey.of(Items.CLAY_BALL), ItemKey.of(Items.FLINT), ItemKey.of(Items.STICK), ItemKey.of(Items.STRING),
+                ItemKey.of(Items.BONE));
+        aisle.storage(MUD_SPARE);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    waterIn(helper, aisle);
+                    WarehouseProductionBlockEntity station = aisle.productionAt(MUD_STATION);
+                    IItemHandler spare = aisle.handlerAt(aisle.inventoryPos(MUD_SPARE));
+                    for (int cell = 0; cell < more.size(); cell++) {
+                        helper.assertTrue(station.setPatternEntry(0, cell + 1, more.get(cell), 1),
+                                "one " + more.get(cell));
+                        aisle.insertAll(spare, more.get(cell).toStack(4));
+                    }
+                })
+                .thenWaitUntil(() -> {
+                    waterIndexed(helper, aisle);
+                    for (ItemKey key : more)
+                        helper.assertValueEqual(aisle.controller().countOf(key), 4L, key + " is in stock");
+                })
+                .thenExecute(() -> keep(aisle, 0, MUD, 1L))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().restockOutcomeOf(MUD),
+                        RestockOutcome.STATION_TOO_SMALL, "one run does not fit the buffer"))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().restockOutcomeOf(MUD), RestockOutcome.STATION_TOO_SMALL,
+                            "and stays so");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D4, "one run is always allowed": one run of 65 dirt and 250 mB of water by tank costs 66 ingredient items, above
+     * the default bound of 64. The first plan is refused; the plan for one run without the bound is accepted: one
+     * restock order of one run, its dirt line 65, its water line 250 mB by tank. The row never reads
+     * {@link RestockOutcome#STATION_TOO_SMALL}.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void itemRowOneRunAboveTheIngredientCapIsOrdered(GameTestHelper helper) {
+        AisleFixture aisle = mudWarehouse(helper, true);
+        aisle.storage(MUD_SPARE, DIRT.toStack(1));
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> helper.assertFalse(
+                controller.restockOutcomeOf(MUD) == RestockOutcome.STATION_TOO_SMALL, "one run is always allowed")));
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    waterIn(helper, aisle);
+                    WarehouseProductionBlockEntity station = aisle.productionAt(MUD_STATION);
+                    helper.assertTrue(station.setPatternEntry(0, 0, DIRT, 64), "64 dirt");
+                    helper.assertTrue(station.setPatternEntry(0, 1, DIRT, 1), "and one more");
+                })
+                .thenWaitUntil(() -> {
+                    waterIndexed(helper, aisle);
+                    helper.assertValueEqual(aisle.controller().countOf(DIRT), 65L, "65 dirt in stock");
+                })
+                .thenExecute(() -> keep(aisle, 0, MUD, 1L))
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "the rule orders"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertTrue(order.isRestock(), "a restock order");
+                    helper.assertValueEqual(order.resultAmount(), 1, "of one run");
+                    SupplyLine<ItemKey> dirt = order.lines().stream().filter(line -> !line.isFluid()).findFirst()
+                            .orElseThrow();
+                    helper.assertValueEqual(dirt.key(), DIRT, "its item line is dirt");
+                    helper.assertValueEqual(dirt.required(), 65, "65 of it");
+                    SupplyLine<ItemKey> water = CraneTankPlanGameTests.fluidLine(helper, order);
+                    helper.assertValueEqual(water.route(), FluidRoute.TANK, "the water by tank");
+                    helper.assertValueEqual(water.required(), 250, "250 mB");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D9 for containers (builder check 13): an empty Bucket row short of its minimum holds the empties back, so the mud
+     * row waits naming Bucket while the water would go by bucket; once a tank crane is fitted it orders by tank, which
+     * needs no empties.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void emptyBucketRowBlocksBucketRouteButNotTank(GameTestHelper helper) {
+        AisleFixture aisle = mudWarehouse(helper, false);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> waterIn(helper, aisle))
+                .thenWaitUntil(() -> waterIndexed(helper, aisle))
+                .thenExecute(() -> {
+                    keep(aisle, 0, BUCKET, 64L);
+                    keep(aisle, 1, MUD, 4L);
+                })
+                .thenWaitUntil(() -> assertWaiting(helper, aisle, MUD, RestockOutcome.WAITING_FOR_INGREDIENTS, BUCKET))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    assertWaiting(helper, aisle, MUD, RestockOutcome.WAITING_FOR_INGREDIENTS, BUCKET);
+                    helper.assertValueEqual(controller.restockOutcomeOf(BUCKET), RestockOutcome.NO_PATTERN,
+                            "nothing makes empty buckets");
+                    helper.assertTrue(controller.productionOrders().isEmpty(), "nothing is ordered");
+                    aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                })
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "with a tank crane the mud row orders"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertTrue(order.isRestock() && order.makes(Made.item(MUD)), "a mud restock order");
+                    helper.assertValueEqual(CraneTankPlanGameTests.fluidLine(helper, order).route(), FluidRoute.TANK,
+                            "by tank");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D9 across units: a FLUID water row short of its minimum (64 000 mB, nothing makes water) holds the water back, so
+     * the mud row waits naming Water ({@link RestockOutcome#WAITING_FOR_FLUID}) and nothing is ordered for three rule
+     * intervals; a terminal order of 4 mud is still accepted, because called-for binds restock only.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void calledForFluidBlocksTheItemRow(GameTestHelper helper) {
+        AisleFixture aisle = mudWarehouse(helper, false);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> waterIn(helper, aisle))
+                .thenWaitUntil(() -> waterIndexed(helper, aisle))
+                .thenExecute(() -> {
+                    keep(aisle, 0, WATER_BUCKET, 64_000L);
+                    keep(aisle, 1, MUD, 4L);
+                })
+                .thenWaitUntil(() -> assertWaiting(helper, aisle, MUD, RestockOutcome.WAITING_FOR_FLUID, WATER_BUCKET))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    assertWaiting(helper, aisle, MUD, RestockOutcome.WAITING_FOR_FLUID, WATER_BUCKET);
+                    helper.assertFalse(aisle.controller().fluidStockRules().isEmpty(), "the water row is a fluid rule");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered");
+                    CraneTankPlanGameTests.order(helper, aisle, MUD, 4);
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertFalse(order.isRestock(), "the player's order is no restock order");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * {@link CraneTankPlanGameTests#warehouse} (the mud station, dirt, 16 empty buckets, an empty copper bay) with a
+     * keeper at its free left 4.
+     */
+    private static AisleFixture mudWarehouse(GameTestHelper helper, boolean tank) {
+        AisleFixture aisle = CraneTankPlanGameTests.warehouse(helper, tank);
+        aisle.stockKeeper(MUD_KEEPER);
+        return aisle;
+    }
+
+    private static void waterIn(GameTestHelper helper, AisleFixture aisle) {
+        CraneTankPlanGameTests.fill(helper, CraneTankPlanGameTests.bayAt(helper, aisle,
+                CraneTankPlanGameTests.BAY_RACK), Fluids.WATER, 8000);
+    }
+
+    private static void waterIndexed(GameTestHelper helper, AisleFixture aisle) {
+        helper.assertValueEqual(aisle.controller().availableFluid(WATER), 8000L, "the water is indexed");
+    }
+
+    /** Row {@code row} of the mud keeper keeps {@code minimum} of {@code key}, in the unit the key starts in. */
+    private static void keep(AisleFixture aisle, int row, ItemKey key, long minimum) {
+        WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(MUD_KEEPER);
+        keeper.editRule(row, StockKeeperRules.FIELD_ITEM, key, 0L);
+        keeper.editRule(row, StockKeeperRules.FIELD_MINIMUM, null, minimum);
+    }
+
+    private static void assertWaiting(GameTestHelper helper, AisleFixture aisle, ItemKey key, RestockOutcome outcome,
+            ItemKey missing) {
+        WarehouseControllerBlockEntity controller = aisle.controller();
+        helper.assertValueEqual(controller.restockOutcomeOf(key), outcome, key + " waits");
+        helper.assertValueEqual(controller.restockMissingIngredient(key), Optional.of(missing), "naming " + missing);
+    }
+
+    private static int extract(IItemHandler handler, ItemKey key, int count) {
+        int taken = 0;
+        for (int slot = 0; slot < handler.getSlots() && taken < count; slot++) {
+            if (!key.matches(handler.getStackInSlot(slot)))
+                continue;
+            taken += handler.extractItem(slot, count - taken, false).getCount();
+        }
+        return taken;
+    }
+
+    private static StockRuleEvaluation<ItemKey> row(GameTestHelper helper, AisleFixture aisle, RackPosition keeper,
+            int index) {
+        List<StockRuleEvaluation<ItemKey>> views = aisle.controller().stockRuleViewsAt(aisle.absoluteRackPos(keeper));
+        helper.assertTrue(views.size() > index, "the keeper's row " + index + " is judged: " + views);
+        return views.get(index);
     }
 
     private static StockRuleEvaluation<ItemKey> row(GameTestHelper helper, AisleFixture aisle, int index) {

@@ -2,7 +2,7 @@ package dev.wareworks.content.controller;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -18,16 +18,26 @@ import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.KeeperRule;
 import dev.wareworks.content.station.PatternFluids;
+import dev.wareworks.core.address.RackPosition;
+import dev.wareworks.core.production.CalledForFluidSupply;
+import dev.wareworks.core.production.FluidSupply;
 import dev.wareworks.core.production.IngredientChoices;
+import dev.wareworks.core.production.PlanLimits;
+import dev.wareworks.core.production.PlanRefusal;
 import dev.wareworks.core.production.ProduciblePlanner;
 import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionPattern;
+import dev.wareworks.core.production.ProductionPlanInput;
+import dev.wareworks.core.production.ProductionPlanResult;
+import dev.wareworks.core.production.ProductionPlanner;
 import dev.wareworks.core.stock.RestockDecision;
+import dev.wareworks.core.stock.RestockFluids;
 import dev.wareworks.core.stock.RestockInput;
 import dev.wareworks.core.stock.RestockLimits;
 import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.stock.RestockPass;
 import dev.wareworks.core.stock.RestockPlanner;
+import dev.wareworks.core.stock.RestockRefusals;
 import dev.wareworks.core.stock.RuleUnit;
 import dev.wareworks.core.stock.StockRuleEvaluation;
 import dev.wareworks.core.stock.StockRuleStatus;
@@ -55,17 +65,46 @@ final class RestockRows {
      * @param calledForItems  items an ITEMS row of the aisle is itself below its minimum on (ADR-027)
      * @param calledForFluids fluid ids a FLUID row of the aisle is below its minimum on, paused rows included
      * @param patterns        every pattern the aisle offers this pass (empty when nothing could order)
+     * @param fluidBase       the aisle's fluid as automation sees it ({@code ControllerFluidSupply} for
+     *                        {@code AUTOMATION}), or {@link FluidSupply#none()} when no offered item pattern has a fluid
+     *                        cell
      */
     record Pass(RestockLimits limits, int openRestockOrders, boolean queueFull, ToLongFunction<ItemKey> available,
             IngredientChoices<ItemKey> choices, Set<ItemKey> calledForItems, Set<String> calledForFluids,
-            List<AislePattern> patterns) {
+            List<AislePattern> patterns, FluidSupply<ItemKey> fluidBase) {
         Pass {
             Objects.requireNonNull(limits, "limits");
             Objects.requireNonNull(available, "available");
             Objects.requireNonNull(choices, "choices");
+            Objects.requireNonNull(fluidBase, "fluidBase");
             calledForItems = Set.copyOf(calledForItems);
             calledForFluids = Set.copyOf(calledForFluids);
             patterns = List.copyOf(patterns);
+        }
+
+        /** The items another row calls for, without {@code own}: a row's own key is never held back from itself (D9). */
+        Set<ItemKey> calledForItemsBesides(ItemKey own) {
+            if (!calledForItems.contains(own))
+                return calledForItems;
+            Set<ItemKey> others = new LinkedHashSet<>(calledForItems);
+            others.remove(own);
+            return Set.copyOf(others);
+        }
+
+        /**
+         * The budget of a row on {@code own} (issue #83, D9): {@link #available} with every item another row calls for
+         * at 0, so neither the decision nor the plan spends it, the empty containers of a bucket route included.
+         */
+        ToLongFunction<ItemKey> budgetFor(ItemKey own) {
+            Set<ItemKey> others = calledForItemsBesides(own);
+            if (others.isEmpty())
+                return available;
+            return key -> others.contains(key) ? 0L : available.applyAsLong(key);
+        }
+
+        /** {@link #fluidBase} holding back every fluid a FLUID row calls for (D9). */
+        FluidSupply<ItemKey> fluids() {
+            return CalledForFluidSupply.of(fluidBase, calledForFluids);
         }
 
         /** {@link #available} with every called-for item at 0: what no other rule's order may spend. */
@@ -81,27 +120,23 @@ final class RestockRows {
     }
 
     /**
-     * An ITEMS row. It decides through {@link RestockPlanner#decide} over the plain patterns that make its item, and
-     * starts through the controller's {@code startRestockOrder}; a start the controller refuses hands the turn to the
-     * next row with the reason it was refused.
-     * <p>
-     * Patterns with a fluid cell are still left out of the decision (until the fluid-aware item decision lands): a row
-     * whose only patterns have one reads {@link RestockOutcome#WAITING_FOR_FLUID} instead of
-     * {@link RestockOutcome#NO_PATTERN}.
+     * An ITEMS row. It decides through {@link RestockPlanner#decide} over every item pattern that makes its item, those
+     * with a fluid cell included (issue #83, D2): their fluid is weighed through the pass's called-for supply and the
+     * route each station takes, as a terminal's makeable count weighs it. A plain chosen pattern starts through the
+     * controller's {@code startRestockOrder}; one with a fluid cell through a one-pattern production plan started as a
+     * restock root, whose refusal is read by {@link RestockRefusals#map}. A refused start hands the turn to the next row
+     * with the reason it was refused.
      */
     static final class ItemRow implements KeeperRow {
         private final WarehouseControllerBlockEntity controller;
         private final Pass pass;
         private final RestockInput<ItemKey> input;
-        private final boolean onlyFluidPatterns;
         private RestockDecision<ItemKey> decision;
 
-        ItemRow(WarehouseControllerBlockEntity controller, Pass pass, RestockInput<ItemKey> input,
-                boolean onlyFluidPatterns) {
+        ItemRow(WarehouseControllerBlockEntity controller, Pass pass, RestockInput<ItemKey> input) {
             this.controller = controller;
             this.pass = pass;
             this.input = input;
-            this.onlyFluidPatterns = onlyFluidPatterns;
         }
 
         ItemKey key() {
@@ -111,22 +146,53 @@ final class RestockRows {
         @Override
         public RestockPass.Verdict<ItemKey> decide() {
             decision = RestockPlanner.decide(input, pass.limits(), pass.openRestockOrders(), pass.queueFull(),
-                    pass.available(), pass.calledForItems());
+                    pass.budgetFor(key()), pass.calledForItemsBesides(key()));
             if (decision.ordered())
                 return RestockPass.Verdict.ordering();
-            RestockOutcome outcome = decision.outcome();
-            if (outcome == RestockOutcome.NO_PATTERN && onlyFluidPatterns)
-                // The interim reading of a row whose patterns all use a fluid: no missing key to name yet.
-                return RestockPass.Verdict.finalOutcome(RestockPass.Result.of(RestockOutcome.WAITING_FOR_FLUID));
-            return RestockPass.Verdict.finalOutcome(new RestockPass.Result<>(outcome, decision.missingIngredient()));
+            return RestockPass.Verdict.finalOutcome(new RestockPass.Result<>(decision.outcome(),
+                    decision.missingIngredient()));
         }
 
         @Override
         public RestockPass.Attempt<ItemKey> tryStart() {
+            Optional<ProductionPattern<ItemKey>> chosen = decision.pattern();
+            if (chosen.isPresent() && chosen.get().hasFluids())
+                return startThroughPlan(chosen.get());
             IngredientChoices<ItemKey> payWith = pass.choices().excluding(pass.calledForItems());
             if (controller.startRestockOrder(decision, pass.patterns(), pass.available(), payWith))
                 return RestockPass.Attempt.startedOrder();
             return RestockPass.Attempt.refused(refusal(payWith));
+        }
+
+        /**
+         * Starts a pattern with a fluid cell (D2): planned alone for the decided amount, under the restock bounds; a plan
+         * whose first run is above the ingredient bound is planned once more for one run without it (D4, "one run is
+         * always allowed"). The plan's word wins over the decision's.
+         */
+        private RestockPass.Attempt<ItemKey> startThroughPlan(ProductionPattern<ItemKey> chosen) {
+            Optional<AislePattern> station = pass.patterns().stream().filter(candidate -> candidate.pattern() == chosen)
+                    .findFirst();
+            if (station.isEmpty())
+                return RestockPass.Attempt.refused(RestockPass.Result.of(RestockOutcome.NO_PATTERN));
+            FluidSupply<ItemKey> fluids = pass.fluids();
+            ProductionPlanResult<ItemKey, RackPosition> result = plan(station.get(), fluids, decision.amount(),
+                    pass.limits().ingredientItemsPerOrder());
+            if (result.refusedWith(PlanRefusal.TOO_MANY_INGREDIENT_ITEMS))
+                result = plan(station.get(), fluids, chosen.resultFor(1), PlanLimits.MAX_INGREDIENT_ITEMS);
+            if (!result.accepted())
+                return RestockPass.Attempt.refused(RestockRefusals.map(result.refusal().orElseThrow(), result.about(),
+                        List.of(chosen), key(), fluids, false, false));
+            if (controller.startRestockPlan(result.orElseThrow()))
+                return RestockPass.Attempt.startedOrder();
+            return RestockPass.Attempt.refused(RestockPass.Result.of(RestockOutcome.ORDERS_BUSY));
+        }
+
+        private ProductionPlanResult<ItemKey, RackPosition> plan(AislePattern station, FluidSupply<ItemKey> fluids,
+                long amount, long ingredientItems) {
+            ProductionPlanInput<ItemKey, RackPosition> planInput = controller.restockPlanInput(List.of(station),
+                    pass.budgetFor(key()), new PlanLimits(1, ingredientItems), pass.fluidBase(), fluids,
+                    pass.calledForItemsBesides(key()));
+            return ProductionPlanner.plan(planInput, key(), Math.max(1L, amount));
         }
 
         /**
@@ -232,18 +298,22 @@ final class RestockRows {
         Map<Integer, StockRuleEvaluation<ItemKey>> byIndex = new HashMap<>();
         for (StockRuleEvaluation<ItemKey> evaluation : items)
             byIndex.put(evaluation.index(), evaluation);
-        Map<ItemKey, List<ProductionPattern<ItemKey>>> plainByResult = new LinkedHashMap<>();
-        Set<ItemKey> madeWithFluid = new HashSet<>();
+        // Every item pattern, those with a fluid cell included (D2); a pattern that makes a fluid is no item row's.
+        Map<ItemKey, List<ProductionPattern<ItemKey>>> byResult = new LinkedHashMap<>();
+        Map<ProductionPattern<ItemKey>, RackPosition> stations = new IdentityHashMap<>();
         for (AislePattern candidate : pass.patterns()) {
             ProductionPattern<ItemKey> pattern = candidate.pattern();
             if (pattern.makesFluid())
                 continue;
-            if (pattern.hasFluids()) {
-                pattern.itemResult().ifPresent(result -> madeWithFluid.add(result.key()));
-                continue;
-            }
-            plainByResult.computeIfAbsent(pattern.result().key(), key -> new ArrayList<>()).add(pattern);
+            byResult.computeIfAbsent(pattern.result().key(), key -> new ArrayList<>()).add(pattern);
+            stations.put(pattern, candidate.station());
         }
+        FluidSupply<ItemKey> base = pass.fluidBase();
+        RestockFluids<ItemKey> fluidContext = new RestockFluids<>(pass.fluids(), pattern -> {
+            RackPosition station = stations.get(pattern);
+            return station == null ? ProduciblePlanner.FluidRoutes.buckets()
+                    : WarehouseControllerBlockEntity.fluidRoutesAt(base, station);
+        });
         int count = rules.rules().size();
         List<KeeperRow> rows = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
@@ -258,11 +328,11 @@ final class RestockRows {
             if (configured.isEmpty() || configured.get().unit() != RuleUnit.ITEMS || evaluation == null)
                 continue;
             ItemKey key = evaluation.key();
-            List<ProductionPattern<ItemKey>> patterns = plainByResult.getOrDefault(key, List.of());
+            List<ProductionPattern<ItemKey>> patterns = byResult.getOrDefault(key, List.of());
             RestockInput<ItemKey> input = new RestockInput<>(evaluation.rule(), evaluation.levels(),
                     evaluation.governs(), controller.stockRulePause(key).isPresent(),
-                    controller.openRestockOrdersFor(key), patterns, pass.choices());
-            rows.add(new ItemRow(controller, pass, input, patterns.isEmpty() && madeWithFluid.contains(key)));
+                    controller.openRestockOrdersFor(key), patterns, pass.choices(), fluidContext);
+            rows.add(new ItemRow(controller, pass, input));
         }
         return List.copyOf(rows);
     }
