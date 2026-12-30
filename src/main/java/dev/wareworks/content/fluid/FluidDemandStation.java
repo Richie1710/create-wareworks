@@ -53,6 +53,15 @@ public interface FluidDemandStation extends CraneFluidPort {
     /** The fluid a reclaim trip takes back, empty when nothing must go back. */
     Optional<FluidKey> reclaimFluid();
 
+    /**
+     * Whether a pulse the stock cannot serve may start production of the demand fluid (issue #84, ADR-098): the fluid
+     * output's per-output option, off by default. The fluid filling station keeps this default and never starts
+     * production.
+     */
+    default boolean makesFluid() {
+        return false;
+    }
+
     /** What the block holds of {@code fluid}, for a reclaim trip; 0 for a block that never holds fluid. */
     default int heldMb(FluidKey fluid) {
         return 0;

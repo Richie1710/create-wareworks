@@ -15,19 +15,30 @@ import com.simibubi.create.AllItems;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.simibubi.create.content.kinetics.simpleRelays.CogWheelBlock;
+import com.simibubi.create.content.logistics.funnel.FunnelBlock;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBoard;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour.ValueSettings;
+import com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringBehaviour;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.crane.CraneFluidTankItem;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.station.FluidAmountBehaviour;
+import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.FluidFillingStationBlockEntity;
+import dev.wareworks.content.station.FluidIntakeBlockEntity;
 import dev.wareworks.content.station.FluidOutputBlock;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.FluidOutputFilterBehaviour;
+import dev.wareworks.content.station.FluidStationGoggleSummary;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.job.NoJobReason;
+import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
@@ -42,9 +53,17 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
@@ -54,6 +73,8 @@ import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
@@ -295,6 +316,7 @@ public final class FluidOutputGameTests {
         HolderLookup.Provider registries = helper.getLevel().registryAccess();
         output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
         output.amountBehaviour().setValueSettings(null, new ValueSettings(1, 30), false);
+        output.setMakesFluid(true);
         output.onRedstoneChanged(true);
         output.cranePour(WATER, 500, false);
         helper.assertValueEqual(output.pendingMb(), 250, "750 ordered, 500 poured");
@@ -307,6 +329,7 @@ public final class FluidOutputGameTests {
         helper.assertValueEqual(loaded.demandId(), output.demandId(), "the demand id loads");
         helper.assertValueEqual(loaded.amountMb(), 750, "the amount loads");
         helper.assertValueEqual(loaded.filterFluid(), Optional.of(WATER), "the filter loads");
+        helper.assertTrue(loaded.makesFluid(), "the make option loads");
         helper.succeed();
     }
 
@@ -401,6 +424,7 @@ public final class FluidOutputGameTests {
         output.cranePour(WATER, 1000, false);
         output.amountBehaviour().setValueSettings(null, new ValueSettings(1, 30), false);
         output.onRedstoneChanged(true);
+        output.setMakesFluid(true);
         UUID demand = output.demandId();
         helper.assertValueEqual(output.released().millibuckets(), 1000, "1000 mB released");
         helper.assertValueEqual(output.pendingMb(), 750, "750 mB pending");
@@ -412,12 +436,20 @@ public final class FluidOutputGameTests {
         helper.assertFalse(safe.contains(FluidOutputBlockEntity.DEMAND_TAG), "nor a demand id");
         helper.assertTrue(safe.contains(FluidAmountBehaviour.AMOUNT_TAG), "but the amount");
         helper.assertTrue(safe.contains("Filter"), "and the filter");
+        helper.assertTrue(safe.getBoolean(FluidOutputFilterBehaviour.MAKE_FLUID_TAG), "and the make option");
+        CompoundTag safeOff = safe.copy();
+        safeOff.remove(FluidOutputFilterBehaviour.MAKE_FLUID_TAG);
         output.loadWithComponents(safe, registries);
         helper.assertValueEqual(output.released().millibuckets(), 1000, "the print kept the released tank");
         helper.assertValueEqual(output.pendingMb(), 750, "and the pulses");
         helper.assertValueEqual(output.amountMb(), 750, "and the amount");
         helper.assertValueEqual(output.demandId(), demand, "and the demand id");
         helper.assertValueEqual(output.filterFluid(), Optional.of(WATER), "and the filter");
+        helper.assertTrue(output.makesFluid(), "and the make option");
+        output.loadWithComponents(safeOff, registries);
+        helper.assertFalse(output.makesFluid(), "a print from an output with the option off turns it off");
+        helper.assertValueEqual(output.pendingMb(), 750, "and keeps the pulses");
+        helper.assertValueEqual(output.demandId(), demand, "and the demand id");
         FluidCensus.assertEquals(helper, FluidCensus.of(WATER, 1000), "after the print");
         output.clearContent();
         helper.assertTrue(output.released().isEmpty() && output.stock().isEmpty(), "cleared tanks");
@@ -462,6 +494,195 @@ public final class FluidOutputGameTests {
         helper.succeed();
     }
 
+    // --- the make option (issue #84, ADR-098) ------------------------------------------------------------------------
+
+    /** An output at its defaults writes no make option anywhere and does not make; a filling station never makes. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void defaultOutputWritesNoMakeFluid(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        helper.assertFalse(output.makesFluid(), "off by default");
+        CompoundTag saved = output.saveWithFullMetadata(registries);
+        helper.assertFalse(containsKeyDeep(saved, FluidOutputFilterBehaviour.MAKE_FLUID_TAG),
+                "no MakeFluid in the save: " + saved);
+        CompoundTag safe = new CompoundTag();
+        output.writeSafe(safe, registries);
+        helper.assertFalse(containsKeyDeep(safe, FluidOutputFilterBehaviour.MAKE_FLUID_TAG), "nor in a schematic");
+        BlockPos stationPos = LONE.east(2);
+        helper.setBlock(stationPos, WareworksBlocks.FLUID_FILLING_STATION.getDefaultState());
+        FluidFillingStationBlockEntity station = WareworksBlockEntityTypes.FLUID_FILLING_STATION.getNullable(
+                helper.getLevel(), helper.absolutePos(stationPos));
+        if (station == null)
+            throw new AssertionError("no filling station at " + stationPos);
+        helper.assertFalse(station.makesFluid(), "a filling station never makes");
+        helper.succeed();
+    }
+
+    /** Row 1 of the filter board turns the option on, row 0 off; the filter and Create's count stay as they were. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void boardRowSetsTheOption(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        FluidOutputFilterBehaviour filter = output.filterBehaviour();
+        filter.setFilter(new ItemStack(Items.WATER_BUCKET));
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        int count = filter.getAmount();
+        helper.assertValueEqual(filter.getValueSettings().row(), 0, "the cursor opens on row 0");
+        filter.setValueSettings(player, new ValueSettings(1, 1), false);
+        helper.assertTrue(output.makesFluid(), "row 1 turns the option on");
+        helper.assertValueEqual(filter.getValueSettings().row(), 1, "and the cursor opens on row 1");
+        helper.assertValueEqual(output.filterFluid(), Optional.of(WATER), "the filter is unchanged");
+        helper.assertValueEqual(filter.getAmount(), count, "and so is Create's count");
+        filter.setValueSettings(player, new ValueSettings(0, 1), false);
+        helper.assertFalse(output.makesFluid(), "row 0 turns it off");
+        helper.assertValueEqual(filter.getAmount(), count, "the count is still unchanged");
+        ValueSettingsBoard board = filter.createBoard(player, filterSlotHit(output));
+        helper.assertValueEqual(board.rows().size(), 2, "two rows");
+        helper.assertValueEqual(board.maxValue(), 1, "one column");
+        helper.assertTrue(filter.acceptsValueSettings(), "the board is reachable");
+        helper.assertTrue(filter.isCountVisible(), "and its hint is shown");
+        helper.assertValueEqual(filter.getCountLabelForValueBox().getString(), "", "no count on the box");
+        helper.succeed();
+    }
+
+    /**
+     * A funnel's clipboard carries Create's generic {@code Row} 1 ("exactly") and {@code Value} 16: it sets the filter
+     * but never the option, neither on nor off.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void funnelClipboardLeavesTheOptionOff(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        Player player = helper.makeMockPlayer(GameType.CREATIVE);
+        CompoundTag funnel = new CompoundTag();
+        funnel.put("Filter", new ItemStack(Items.LAVA_BUCKET).saveOptional(registries));
+        funnel.putInt("Row", 1);
+        funnel.putInt("Value", 16);
+        helper.assertTrue(output.filterBehaviour().readFromClipboard(registries, funnel, player, Direction.SOUTH, false),
+                "the paste is taken");
+        helper.assertValueEqual(output.filterFluid(), Optional.of(LAVA), "the filter is lava");
+        helper.assertFalse(output.makesFluid(), "the funnel's row did not switch the option on");
+        output.setMakesFluid(true);
+        output.filterBehaviour().readFromClipboard(registries, funnel, player, Direction.SOUTH, false);
+        helper.assertTrue(output.makesFluid(), "nor off");
+        helper.succeed();
+    }
+
+    /** An output's clipboard carries the option, on and off, without Create's generic pair. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void outputClipboardCarriesTheOption(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        Player player = helper.makeMockPlayer(GameType.CREATIVE);
+        FluidOutputBlockEntity a = place(helper, Direction.NORTH);
+        a.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        a.setMakesFluid(true);
+        CompoundTag on = new CompoundTag();
+        helper.assertTrue(a.filterBehaviour().writeToClipboard(registries, on, Direction.SOUTH), "A writes");
+        helper.assertTrue(on.contains(FluidOutputFilterBehaviour.MAKE_FLUID_TAG), "with the option");
+        helper.assertTrue(on.getBoolean(FluidOutputFilterBehaviour.MAKE_FLUID_TAG), "on");
+        helper.assertFalse(on.contains("Row"), "no Row");
+        helper.assertFalse(on.contains("Value"), "no Value");
+        a.setMakesFluid(false);
+        CompoundTag off = new CompoundTag();
+        a.filterBehaviour().writeToClipboard(registries, off, Direction.SOUTH);
+        helper.assertTrue(off.contains(FluidOutputFilterBehaviour.MAKE_FLUID_TAG), "off is written too");
+        helper.assertFalse(off.getBoolean(FluidOutputFilterBehaviour.MAKE_FLUID_TAG), "as off");
+
+        FluidOutputBlockEntity b = placeAt(helper, LONE.east(2), Direction.NORTH);
+        helper.assertTrue(b.filterBehaviour().readFromClipboard(registries, on, player, Direction.SOUTH, false),
+                "B takes the paste");
+        helper.assertTrue(b.makesFluid(), "B is on");
+        helper.assertValueEqual(b.filterFluid(), Optional.of(WATER), "with A's filter");
+        b.filterBehaviour().readFromClipboard(registries, off, player, Direction.SOUTH, false);
+        helper.assertFalse(b.makesFluid(), "an off clipboard turns B off");
+        helper.succeed();
+    }
+
+    /**
+     * An output's clipboard on an extracting brass funnel sets the funnel's filter, as before, and leaves its amount and
+     * mode alone: the option's board row would read as "exactly" and its column as an amount of 1.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void outputClipboardLeavesAFunnelAlone(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        Player player = helper.makeMockPlayer(GameType.CREATIVE);
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        output.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        output.setMakesFluid(true);
+        CompoundTag on = new CompoundTag();
+        output.filterBehaviour().writeToClipboard(registries, on, Direction.SOUTH);
+
+        BlockPos funnelPos = LONE.west(2);
+        helper.setBlock(funnelPos, AllBlocks.BRASS_FUNNEL.getDefaultState().setValue(FunnelBlock.FACING, Direction.UP)
+                .setValue(FunnelBlock.EXTRACTING, true));
+        FilteringBehaviour funnel = BlockEntityBehaviour.get(helper.getLevel(), helper.absolutePos(funnelPos),
+                FilteringBehaviour.TYPE);
+        if (funnel == null)
+            throw new AssertionError("no funnel filter at " + funnelPos);
+        funnel.setValueSettings(player, new ValueSettings(0, 16), false);
+        helper.assertTrue(funnel.acceptsValueSettings(), "the funnel has an amount");
+        helper.assertValueEqual(funnel.getValueSettings(), new ValueSettings(0, 16), "up to 16");
+        funnel.readFromClipboard(registries, on, player, Direction.UP, false);
+        helper.assertValueEqual(funnel.getAmount(), 16, "the funnel's amount is unchanged");
+        helper.assertValueEqual(funnel.getValueSettings().row(), 0, "and so is its mode");
+        helper.assertTrue(ItemStack.isSameItem(funnel.getFilter(), new ItemStack(Items.WATER_BUCKET)),
+                "its filter became the water bucket");
+        helper.succeed();
+    }
+
+    /** A player who may not interact (adventure mode) pastes nothing: neither the filter nor the option. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void clipboardWithoutInteractRightsChangesNothing(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        FluidOutputBlockEntity a = place(helper, Direction.NORTH);
+        a.filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+        a.setMakesFluid(true);
+        CompoundTag on = new CompoundTag();
+        a.filterBehaviour().writeToClipboard(registries, on, Direction.SOUTH);
+        FluidOutputBlockEntity b = placeAt(helper, LONE.east(2), Direction.NORTH);
+        Player adventurer = helper.makeMockPlayer(GameType.ADVENTURE);
+        GameType.ADVENTURE.updatePlayerAbilities(adventurer.getAbilities());
+        helper.assertFalse(b.filterBehaviour().mayInteract(adventurer), "an adventurer may not interact");
+        helper.assertFalse(b.filterBehaviour().readFromClipboard(registries, on, adventurer, Direction.SOUTH, false),
+                "the paste is refused");
+        helper.assertValueEqual(b.filterFluid(), Optional.empty(), "no filter");
+        helper.assertFalse(b.makesFluid(), "and no option");
+        helper.succeed();
+    }
+
+    /**
+     * Documents how a short click reaches the filter now that the slot has a board (R5): a real player's click on the
+     * server is cancelled by Create and left to the client's release, whose packet calls {@code onShortInteract}. A
+     * {@code FakePlayer} (a Deployer) skips Create's hit test and reaches the amount box first, so it does not set this
+     * filter, as before.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void realPlayerServerClickLeavesTheFilterToTheClient(GameTestHelper helper) {
+        FluidOutputBlockEntity output = place(helper, Direction.NORTH);
+        BlockHitResult slot = filterSlotHit(output);
+        ClickingPlayer player = ClickingPlayer.at(helper, LONE.south(2));
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.LAVA_BUCKET));
+        InteractionResult result = player.gameMode.useItemOn(player, helper.getLevel(), player.getMainHandItem(),
+                InteractionHand.MAIN_HAND, slot);
+        helper.assertTrue(result.consumesAction(), "Create takes the click: " + result);
+        helper.assertValueEqual(output.filterFluid(), Optional.empty(), "but leaves the filter to the client");
+        FakePlayer deployer = FakePlayerFactory.getMinecraft(helper.getLevel());
+        deployer.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.LAVA_BUCKET));
+        try {
+            deployer.gameMode.useItemOn(deployer, helper.getLevel(), deployer.getMainHandItem(),
+                    InteractionHand.MAIN_HAND, slot);
+        } finally {
+            deployer.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        }
+        helper.assertValueEqual(output.filterFluid(), Optional.empty(), "a deployer reaches the amount box first");
+        FluidOutputFilterBehaviour filter = output.filterBehaviour();
+        ((ValueBoxTransform.Sided) filter.getSlotPositioning()).fromSide(slot.getDirection());
+        helper.assertTrue(filter.testHit(slot.getLocation()), "the hit is on the filter slot");
+        filter.onShortInteract(player, InteractionHand.MAIN_HAND, slot.getDirection(), slot);
+        helper.assertValueEqual(output.filterFluid(), Optional.of(LAVA), "the client's release sets the filter");
+        helper.succeed();
+    }
+
     /** Breaking an output with 1500 mB released loses exactly that, with one log line naming fluid and amount. */
     @GameTest(template = EMPTY_7X5X7, timeoutTicks = 40)
     public static void breakingLosesTheReleasedTankWithALogLine(GameTestHelper helper) {
@@ -491,17 +712,127 @@ public final class FluidOutputGameTests {
         });
     }
 
+    // --- the goggle summary's make fields (issue #84, ADR-098, Task 4) ----------------------------------------------
+    // Round trips need the registries for the missing item's components, which no JUnit test of this repo can build,
+    // so they are GameTests.
+
+    /** A summary of the shape before issue #84 writes none of the make tags. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void makeSummaryOldShapeWritesNoMakeTags(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        CompoundTag tag = new CompoundTag();
+        new FluidStationGoggleSummary("", Optional.of(NoJobReason.NOT_IN_STOCK)).write(tag, registries);
+        for (String key : List.of("Making", "MakeRefused", "MakeAbout"))
+            helper.assertFalse(tag.contains(key), key + " written: " + tag);
+        helper.assertTrue(FluidStationGoggleSummary.read(tag, registries)
+                .equals(new FluidStationGoggleSummary("", Optional.of(NoJobReason.NOT_IN_STOCK))), "read back");
+        helper.succeed();
+    }
+
+    /** Being made, the refusal and the missing item survive a write and a read. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void makeSummaryFieldsRoundTrip(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        FluidStationGoggleSummary summary = new FluidStationGoggleSummary("", Optional.empty()).withMaking(2000L,
+                Optional.of(RestockOutcome.WAITING_FOR_INGREDIENTS), Optional.of(ItemKey.of(Items.SUGAR)));
+        CompoundTag tag = new CompoundTag();
+        summary.write(tag, registries);
+        FluidStationGoggleSummary read = FluidStationGoggleSummary.read(tag, registries);
+        helper.assertTrue(read.equals(summary), "read " + read + " from " + tag + ", wrote " + summary);
+        helper.assertTrue(read.makingMb() == 2000L, "making " + read.makingMb());
+        helper.succeed();
+    }
+
+    /** A missing item with data components (a water bottle) is read back with them, not as the plain potion. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void makeSummaryKeepsTheMissingItemsComponents(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        ItemKey waterBottle = ItemKey.of(PotionContents.createItemStack(Items.POTION, Potions.WATER));
+        FluidStationGoggleSummary summary = new FluidStationGoggleSummary("", Optional.empty()).withMaking(0L,
+                Optional.of(RestockOutcome.WAITING_FOR_INGREDIENTS), Optional.of(waterBottle));
+        CompoundTag tag = new CompoundTag();
+        summary.write(tag, registries);
+        Optional<ItemKey> about = FluidStationGoggleSummary.read(tag, registries).makeAbout();
+        helper.assertTrue(about.equals(Optional.of(waterBottle)), "read " + about + " from " + tag);
+        helper.assertFalse(about.equals(Optional.of(ItemKey.of(Items.POTION))), "not the plain potion");
+        helper.succeed();
+    }
+
+    /** A refusal this build does not know, or an unreadable missing item, reads as none and never throws. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void makeSummaryUnknownOutcomeReadsAsNone(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        CompoundTag tag = new CompoundTag();
+        tag.putString("MakeRefused", "SOMETHING_NEW");
+        tag.putString("MakeAbout", "not an item");
+        tag.putLong("Making", 500L);
+        FluidStationGoggleSummary read = FluidStationGoggleSummary.read(tag, registries);
+        helper.assertTrue(read.makeRefused().isEmpty(), "refused " + read.makeRefused());
+        helper.assertTrue(read.makeAbout().isEmpty(), "about " + read.makeAbout());
+        helper.assertTrue(read.makingMb() == 500L, "making " + read.makingMb());
+        helper.succeed();
+    }
+
+    /** A fluid intake and a filling station never send the make tags to clients. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void intakeAndFillingSummariesCarryNoMakeTags(GameTestHelper helper) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        BlockPos intakePos = LONE.west(2);
+        helper.setBlock(intakePos, WareworksBlocks.FLUID_INTAKE.getDefaultState());
+        FluidIntakeBlockEntity intake = WareworksBlockEntityTypes.FLUID_INTAKE.getNullable(helper.getLevel(),
+                helper.absolutePos(intakePos));
+        BlockPos stationPos = LONE.east(2);
+        helper.setBlock(stationPos, WareworksBlocks.FLUID_FILLING_STATION.getDefaultState());
+        FluidFillingStationBlockEntity station = WareworksBlockEntityTypes.FLUID_FILLING_STATION.getNullable(
+                helper.getLevel(), helper.absolutePos(stationPos));
+        if (intake == null || station == null)
+            throw new AssertionError("intake " + intake + ", station " + station);
+        intake.onGoggleObserved();
+        station.onGoggleObserved();
+        for (CompoundTag tag : List.of(intake.getUpdateTag(registries), station.getUpdateTag(registries)))
+            for (String key : List.of("Making", "MakeRefused", "MakeAbout"))
+                helper.assertFalse(containsKeyDeep(tag, key), key + " in a client packet: " + tag);
+        helper.succeed();
+    }
+
     // --- helpers ----------------------------------------------------------------------------------------------------
 
     private static FluidOutputBlockEntity place(GameTestHelper helper, Direction facing) {
-        Clearable.tryClear(helper.getLevel().getBlockEntity(helper.absolutePos(LONE)));
-        helper.setBlock(LONE, Blocks.AIR);
-        helper.setBlock(LONE, WareworksBlocks.FLUID_OUTPUT.getDefaultState().setValue(FluidOutputBlock.FACING, facing));
+        return placeAt(helper, LONE, facing);
+    }
+
+    private static FluidOutputBlockEntity placeAt(GameTestHelper helper, BlockPos pos, Direction facing) {
+        Clearable.tryClear(helper.getLevel().getBlockEntity(helper.absolutePos(pos)));
+        helper.setBlock(pos, Blocks.AIR);
+        helper.setBlock(pos, WareworksBlocks.FLUID_OUTPUT.getDefaultState().setValue(FluidOutputBlock.FACING, facing));
         FluidOutputBlockEntity be = WareworksBlockEntityTypes.FLUID_OUTPUT.getNullable(helper.getLevel(),
-                helper.absolutePos(LONE));
+                helper.absolutePos(pos));
         if (be == null)
-            throw new AssertionError("no fluid output at " + LONE);
+            throw new AssertionError("no fluid output at " + pos);
         return be;
+    }
+
+    /** A hit on the filter slot of the output's back face: 5.5 px up, centred, on the face. */
+    private static BlockHitResult filterSlotHit(FluidOutputBlockEntity output) {
+        Direction back = output.getBlockState().getValue(FluidOutputBlock.FACING).getOpposite();
+        BlockPos pos = output.getBlockPos();
+        Vec3 face = Vec3.atCenterOf(pos).add(Vec3.atLowerCornerOf(back.getNormal()).scale(0.5));
+        return new BlockHitResult(new Vec3(face.x, pos.getY() + dev.wareworks.content.station.FluidAmountValueBox.FILTER_Y_PIXELS / 16.0, face.z), back,
+                pos, false);
+    }
+
+    /** Whether {@code key} is anywhere in {@code tag}, nested compounds and lists included. */
+    private static boolean containsKeyDeep(net.minecraft.nbt.Tag tag, String key) {
+        if (tag instanceof CompoundTag compound) {
+            for (String name : compound.getAllKeys())
+                if (name.equals(key) || containsKeyDeep(compound.get(name), key))
+                    return true;
+        } else if (tag instanceof net.minecraft.nbt.ListTag list) {
+            for (net.minecraft.nbt.Tag element : list)
+                if (containsKeyDeep(element, key))
+                    return true;
+        }
+        return false;
     }
 
     private static FluidOutputBlockEntity fresh(GameTestHelper helper) {

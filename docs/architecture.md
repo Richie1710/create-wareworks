@@ -229,7 +229,10 @@ dev.wareworks
 │   │                          candidates looked at, an unloaded one costing no look, 16 rows listed, a spent bound
 │   │                          said, a door seen earlier remembered while its chunk is not loaded) and BoxWait (when a
 │   │                          box resting in a Packager's tray has waited long enough to say so, ten seconds, counted
-│   │                          from looks, never from a tick)
+│   │                          from looks, never from a tick);
+│   │                          FluidOutputNeed (how much a Fluid Output set to make its fluid still needs made: its
+│   │                          pending less what is available to its line or in flight, less what is already being made
+│   │                          for it, plus the keeper reserve's gap; issue #84, ADR-098)
 │   ├── handtruck              the hand truck's pure numbers (issue #37, ADR-070): HandTruckPenalty (the movement input
 │   │                          scaled by the speed multiplier, the forward impulse capped below a sprint's 0.8, the
 │   │                          one-tick carry window) and HandTruckLimits (the size budget of one carried container;
@@ -395,7 +398,11 @@ dev.wareworks
 │   │                          SelectorStations (the controller side of the Recipe Selector, ADR-085: the views of the
 │   │                          selector stations, the gate per station and tick, arming and read-back, the quarantine
 │   │                          of the return inputs, the pending holds and what was last seen of an unloaded station,
-│   │                          both saved as SelectorHolds and SelectorLastSeen)
+│   │                          both saved as SelectorHolds and SelectorLastSeen);
+│   │                          FluidMakeRefusal (why a Fluid Output's fluid cannot be made, kept per demand id and
+│   │                          never saved) and FluidMakeBounds (the smallest run of a fluid's patterns and whether a
+│   │                          keeper maximum bites, shared by RestockRows and the output's make evaluation) (issue #84,
+│   │                          ADR-098)
 │   ├── crane                  StackerCraneBlock / BlockEntity, WarehouseRailBlock (since M21 four derived cosmetic
 │   │   │                      connection booleans and a CLOSED state the topology really reads; the wrench toggles
 │   │   │                      CLOSED instead of turning the now cosmetic AXIS), RailNetworkScan (M2 as RailScan,
@@ -10034,7 +10041,9 @@ has none of: dropped); **two station kinds of their own, three job types and one
   while `PendingMb > 0` the block moves more across at once (`settle`). The arithmetic is the pure calculator
   `core.port.FluidOutputDemand` over a view read from both buffers; the block keeps only `PendingMb`. While
   `needsReclaim()` (a fluid in either tank that is not the filter's, or no filter while one holds fluid) nothing moves
-  towards the pipes, so an old fluid never reaches them.
+  towards the pipes, so an old fluid never reaches them. *Forward note (ADR-098, [issue #84](https://github.com/Richie1710/create-wareworks/issues/84)):* a pulse the stock
+  cannot serve may now start production of the filter fluid, when the output's option "From stock, else make it" is
+  set on the filter box's hold board (off by default, so this decision is unchanged for every existing output).
 * **D6 The demand id and live demands.** Each output saves a `DemandId` (UUID), the request id of its deliveries and
   the id of its `PourLedger` line. Every change that lowers what an output wants (filter changed or cleared, stock
   tank taken out, block broken) gives it a fresh id and cancels the old one (`CraneDispatch#onOwnersCancelled`), so a
@@ -10054,6 +10063,9 @@ has none of: dropped); **two station kinds of their own, three job types and one
   last-priority need sized by what is available net of everything owed; it owes nothing in `PourLedger`, so a stock
   tank waiting for water never makes a bucket request or a tank line see 0 available. A delivery is
   `TankTrip.size(output room net of inbound, pending minus in flight, bay fluid)`, capped by the tank's room.
+  *Forward note (ADR-098):* the delivery rule is unchanged; an output set to make its fluid orders what this
+  `fluidAvailableToLine` net (before the reserve clamp) and its trips in flight leave short, and the made fluid lands as
+  plain stock that this rule then hands out in the same order (earlier outputs, fills and tank lines first).
 * **D8 Filter change and reclaim.** A filter change drops the pending pulses (they were for the old fluid) and renews
   the id; released and stock fluid of the old kind go back by `TANK_RECLAIM` into a bay (its ceiling passes no keeper
   maximum, as the tank return does: fluid leaving an output is never held there by a maximum), and only then does the
@@ -10350,7 +10362,8 @@ meaning, and an order timed out while its made fluid waits at an intake for a fu
 *Not in this version:* Stock Keeper restock of a fluid
 ([issue #83](https://github.com/Richie1710/create-wareworks/issues/83); `RestockOutcome.FLUID_PATTERN` stays; *forward note:* done
 in ADR-097, which renamed that value `WAITING_FOR_FLUID`), a
-Fluid Output pulse that starts production ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)),
+Fluid Output pulse that starts production ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84);
+*forward note:* done in ADR-098, as an option per output),
 fluid results at Recipe Selector stations (the check stays `FLUID`/`FLUID_FAR`), the Crafter Feeder (refuses), fluids
 without a bucket (tea, potions: no intake takes them, ADR-094 D9) and mixed results.
 
@@ -10534,7 +10547,8 @@ one crane timing only; (5) every keeper reopening in `fluidrestock` is a real em
 made waits and names it; a minimum for the in-between product makes it), restocking an ITEMS row of a filled bucket by
 filling buckets from a bay, restocking a FLUID row through an item pattern whose result is the filled bucket, fluids
 with components (`NO_PATTERN`), new config values, a Fluid Output pulse starting production
-([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)), Recipe Selector stations for fluid results,
+([issue #84](https://github.com/Richie1710/create-wareworks/issues/84); *forward note:* done in ADR-098, which maps its
+plan refusals through the same `RestockRefusals.map` and counts open restock orders toward the keeper reserve), Recipe Selector stations for fluid results,
 restock in package mode, a fluid ghost in the keeper.
 
 *Consequences:* a keeper row is made by a pattern, item or fluid alike, and a row that cannot be served says which one
@@ -10553,6 +10567,162 @@ a reload, pause, resume, prune and edit) and the rewritten `restocksaysafluidpat
 `fluidpattern` (keeper chapter), and the reruns of `fluidresult`, `keeper` and `restock`; `runRobustnessTest` as a
 regression gate (no new phase: the GameTest reloads and `fluidrestock`'s real rejoin cover an open fluid restock
 order).
+
+### ADR-098 — A Fluid Output may start production of its fluid when the stock cannot serve a pulse ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84), M47, amends ADR-094 D5 and D7, extends ADR-096 and ADR-097)
+
+*Context:* a redstone pulse at a Fluid Output (ADR-094) asks for its amount from the fluid stock. With none in the
+bays it waits ("Waiting: Not in stock") until some is stored, although since ADR-096 a pattern can make a fluid. The
+owner let the design be decided without him ("selbstständig"; spec `2026-12-30-fluid-output-production-design`, decisions
+D1 to D11 and its revision R1 to R10). Five things would make it a failure even if it worked: a second order for pending
+fluid an open order already covers (pending stays above the stock for the whole life of the order, so the trigger
+invites a loop); made fluid credited or delivered twice; an output with the option off, or an existing world, starting
+production (also through a funnel's clipboard); cancelling or trimming a running order because the output changed
+(ADR-081 R1); an item port's chain blocked by an output's fluid chain.
+
+The sentence a player should be able to say: "I set the output to *From stock, else make it*. When the bays have none,
+a pulse has it made, and the goggles say how much is being made or why it cannot be."
+
+*Decision:*
+
+* **D1 "Made for this output" is the order's backing id.** The root of a chain started for an output is backed by the
+  output's `DemandId` (`startPlan(plan, demandId, false)`), already saved as the order's `Request` tag. "Being made"
+  `M` is `ProductionOrders#outstandingFor(UUID, fluid)`: the outstanding result of open fluid roots backed by that id.
+  The id is no request, so every request hook ignores it, and `hasOpenProductionPlan` blocks no item port for such a
+  chain (anti-goal 5). New pure `ProductionOrder#withBackingRequest` and `ProductionOrders#rebindBacking(old, new)` (a
+  chain A→B→C in one tick ends on C; an id with no orders is a no-op). Rejected: a new order component (a dozen copies
+  and persistence for the same fact), a pool per fluid against `outstandingFluid` (a keeper or terminal order would
+  count as covering the output). Accepted imprecision: when another open order of the fluid takes a landing's credit
+  first, `M` overstates for a while; the output under-orders, never duplicates.
+* **D2 When: the pulse and a pass.** A rising edge with the option on and pending fluid queues the output's demand id
+  (`onFluidOutputPulse`, unsaved); `tickFluidOutputPulses` evaluates each queued output once on the controller's next
+  tick, never inside a neighbour update. A rule pass, `tickFluidOutputMakes`, runs right after the keepers'
+  `tickRestocking` every `stockRuleIntervalTicks`, walks the loaded outputs (`loadedFluidOutputs()`, no world scan) whose
+  `FluidDemandStation#makesFluid()` is true, round robin, and ends its turn at the **first output that reaches the
+  planner**, started or refused. Outputs below a need of 1 or stopped by a cheap pre-check cost no planner run. So a pass
+  runs at most one planner, and an output is evaluated at most once per tick (an id the pulse drain evaluated is
+  skipped by the pass in that tick). Rejected: pulse only (a refusal would never heal), pass only (up to a second of lag
+  that hides cause and effect).
+* **D3 How much (R1, R3).** For the output's fluid `f` and line `L`, from one set of ledgers: `P` pending,
+  `I = pours.inFlight(L)`, `net` = bays plus what cranes hold for `L` less what every other line is owed
+  (`fluidNetToLine`, the term inside `fluidAvailableToLine` before the reserve clamp, extracted unchanged; it already
+  contains the line's own planned and pumped trips), `R` = outstanding mB of open **restock** orders of `f`
+  (`ProductionOrders#outstandingRestockFluid`), `reserved` = the keeper reserve for automation, and `M`. Then
+  `A' = min(net, max(0, net + R - reserved))`, `need = P - max(A', I) - M`, start when `need >= 1`, and
+  `reserveGap = max(0, reserved - max(0, net) - R)`; the plan asks for `need + reserveGap` (fluid made while the reserve
+  is short lands under it). Pure `core.port.FluidOutputNeed.of(P, I, net, R, reserved, M)`, saturating. Terminal and
+  requester orders of `f` are not counted: their own requests consume them. The dispatch keeps today's
+  `fluidAvailableToLine`. The plan is clamped by `MadeFluidRoom` as every made fluid is; a clamp below the need leaves the
+  rest to a later pass.
+* **D4 Chains.** `makeFluidFor(FluidDemandStation, mb)` shares the body of `makeFluid` (`StockAccess.AUTOMATION`, the
+  aisle's `planLimits()`) and backs the root with the demand id, so a fluid whose ingredient must be made first is made.
+  "One open plan per output" is the need formula: while `M` covers the pending, nothing starts. Rejected: one step only,
+  which would refuse for a reason the player cannot fix at the output.
+* **D5 Pre-checks and refusals (R7).** In order: package mode → `PACKAGE_MODE`; the fluid paused → `PAUSED`; the
+  production queue full → `ORDERS_BUSY`; no tank crane → `NO_TANK_CRANE`; no bay takes the fluid at all →
+  `NO_FLUID_BAY`; no intake a tank crane reaches → `NO_FLUID_INTAKE`; no aisle pattern makes it → `NO_PATTERN` (P2);
+  then the planner. There is no "room for one run" pre-check: the planner's `MadeFluidRoom` clamp is the one judge and
+  returns `NO_ROOM`. A plan refusal is mapped by `RestockRefusals.map` exactly as `RestockRows`' fluid row maps it (the
+  row key is the fluid's filled bucket, `fluidRow = true`, `ruleMaximumBites` from `FluidMakeBounds`, extracted from
+  `RestockRows` and shared). The outcome and its optional missing key are kept in an unsaved map per demand id
+  (`FluidMakeRefusal`), cleared when the need drops below 1 or an order starts. A paused fluid (R6) is lifted only by a
+  player at the **production station** (`resumeStoppedProducts`); an output-started order is not rule-born
+  (`restock = false`), so a keeper edit does not lift it, and its goggle text points at the station. Once lifted, the
+  next pass plans without a pulse. An order that times out before an ingredient reached the machine pauses nothing; the
+  pass orders again (R9, accepted).
+* **D6 Goggles.** `NoJobReason` stays the crane's vocabulary. `FluidStationGoggleSummary` gains `makingMb`,
+  `makeRefused` and `makeAbout` (tags `Making`, `MakeRefused`, `MakeAbout`, each written only while present; the
+  missing key as a full `ItemKey`, so a component-bearing ingredient is named exactly). The old constructors fill the
+  defaults, so the Fluid Intake and the Fluid Filling Station write no new tag. Lines under the unchanged wait line:
+  "Being made: X mB" (shown whatever the option, while orders backed by the output are open), else "Cannot be made:
+  <reason>" with "Missing: <name>" (only while the option is on); "Makes the fluid when none is stored" after the amount
+  line while the option is on. Reasons have their own keys (`gui.goggles.fluid_output_make_reason.*`, P3); the missing
+  name follows the keeper screen's rule (a filled bucket named by its fluid), moved into common code as
+  `FluidContainers#missingName`.
+* **D7 The option (R2, R5).** A boolean `MakeFluid` on `FluidOutputFilterBehaviour`, written only while on (old saves
+  and schematics stay byte-identical; safe NBT, so a print carries it), read through `FluidDemandStation#makesFluid()`
+  (default `false`; the controller never casts). The filter box gets a two-row hold board after `RequestFilterBehaviour`'s
+  precedent: rows "From stock only" (0, default) and "From stock, else make it" (1), title "When the stock has none", one
+  column showing no value; `setValueSettings` reads the row only. `isCountVisible()` is constant true with the tip "Hold
+  use: from stock or make it", the only way Create's renderer tells a player the board exists; the box draws no count.
+  With `acceptsValueSettings()` true a real player's short filter click now goes Create's client release path
+  (`ValueSettingsClient`, `ValueSettingsPacket`), as every item port's has since M17; holding use with an empty hand and
+  releasing early is a short click and clears the filter (documented, no guard). The Crane Fluid Tank and the wrench
+  still pass the slot by. **Clipboard:** `writeToClipboard` removes Create's generic `Row`/`Value` (so a paste onto a
+  funnel or an item port changes neither count nor mode) and always writes `MakeFluid`; `readFromClipboard` ignores the
+  generic `Row` behind a `pastingClipboard` guard (a funnel's "exactly" never switches the option) and applies
+  `MakeFluid` only when present. The item tooltip is unchanged (its budget). Rejected: a fourth row on the amount
+  board, a separate scroll box, a wrench or sneak toggle.
+* **D8 When the output changes (R4).** Filter changed or cleared, output broken, option turned off, chunk unloaded:
+  orders run on (nothing is cancelled or trimmed); with a dead id their fluid lands as stock. The stock tank taken out
+  (`takeTank`) or put back (`restoreTank`) renews the id with pending kept, through `renewDemandKeepingPending()`, which
+  calls `rebindFluidDemandAt(old, now, pos)`: `setFluidDemandAt` unchanged, then `rebindBacking`, the queued pulse moved
+  to the new id (read before the old id is ended) and the old refusal dropped. A data merge that loads another
+  `DemandId` with `PendingMb > 0` rebinds the same way, without pending it only replaces the id. `fitTank` renews
+  nothing.
+* **D9 Ranking (R9).** Made fluid is plain stock: earlier outputs in member order, open fill requests and production
+  tank lines take it first, and the output orders again for what is still missing. Nothing is lost or counted twice,
+  and the repeats end because each consumer's debt is finite. A reserved claim on made fluid is out of this version.
+* **D10 Persistence and wire.** Nothing new is saved for orders; the output saves `MakeFluid` only while on; the pulse
+  queue and the refusals are unsaved and rebuilt by the next pass. No load-time check drops an order backed by an id
+  that is no request (`outputOrderSurvivesSaveMidCarry`). No packet format changed: network version stays 39.
+* **D11 Notes amended.** Forward notes in ADR-094 D5 and D7, ADR-096 and ADR-097 "Not in this version", the
+  `requestFill` Javadoc ("automation is never offered made fluid" holds for fills; an output's made fluid comes as
+  stock) and the README.
+
+*Revision R1 to R10 (the builder check of the spec), each worked into the decisions above:* R1 the need does not
+subtract in-flight fluid twice (`max(A', I)`); R2 the clipboard's own tag and the paste guard; R3 open restock orders
+count toward the reserve, terminal orders do not; R4 the rebind sites and `rebindFluidDemandAt`; R5 the board after
+`RequestFilterBehaviour`, the hover tip, the release path accepted, the tooltip unchanged; R6 a pause is lifted at the
+station; R7 the full `RestockRefusals.map` call and no room pre-check; R8 `makesFluid()` defaulting to false, the
+shared summary's defaults, one planner per pass; R9 ranking and re-order after a timeout accepted; R10 the Ponder step
+appended with a new key, the unsaved maps follow a rebind.
+
+*Decisions taken while building:*
+
+* **P1 Shapes.** `FluidOutputNeed(long need, long reserveGap)` with `starts()` and `planMb()`;
+  `content.controller.FluidMakeRefusal(RestockOutcome outcome, Optional<ItemKey> about, long atTick)`; the summary's
+  `write`/`read` take the registries (every caller changed with it).
+* **P2 A cheap "no pattern" check** before the planner (an aisle pattern whose `producesFluid(f)`), the outcome
+  `RestockRefusals.map` gives for the planner's own `NO_PATTERN` without a named ingredient, so a world of many
+  off-pattern outputs does not spend the pass's one planner run. A refinement of D5's order.
+* **P3 Own reason keys** for exactly the outcomes the evaluation gives (`WareworksLang.FLUID_MAKE_REASONS`); "Missing:
+  %1$s" reuses the keeper's key.
+* **P4 Pulse throttle.** A refusal keeps the tick it was made; a pulse on an output refused less than one rule interval
+  ago recomputes the need but leaves the planner to the pass, so a fast redstone clock on a refused output runs no more
+  planners than the pass does (`redstoneClockOnARefusedOutputIsThrottled`).
+* **P5 One run above the ingredient bound** (found while building, commit "Plan one run without the bound when a fluid
+  output's run does not fit"): when not even one run fits under `maxPlanIngredientItems` (`TOO_MANY_INGREDIENT_ITEMS`),
+  one run of the fluid's own pattern is planned once more, single level and without the bound, as a keeper's fluid row
+  does (ADR-097 D4), so a server with a low bound is not refused for ever. Part of the same evaluation and counted as
+  one planner run. A reserve gap larger than the bay's room is clamped by the planner and still starts.
+* **P6 Adventure mode.** `FluidOutputFilterBehaviour#mayInteract` refuses an adventure-mode player, since Create's
+  clipboard paste asks only `mayInteract` while its board click already refuses such a player
+  (`clipboardWithoutInteractRightsChangesNothing`).
+* **P7 Summary tests as GameTests.** The summary's round trips need registries, which no JUnit test here builds, so
+  they are four GameTests (`makeSummary*`) instead of a JUnit class.
+* **P8 Test probes** on the controller: `fluidMakePlanCountForTest()`, `fluidMakeRefusalFor(UUID)` (also what the
+  goggles read), `fluidMakingMbFor(UUID)`, `queuedFluidOutputPulsesForTest()`, `nextStockRuleTickForTest()`.
+* **P9 The `fluidmake` output** is placed by the scenario from its item on a free rack position of
+  `dev.ChocolateHallLayout`'s hall, with a pump into an empty Create Fluid Tank; the hall gets no new block.
+
+*Not in this version:* the Fluid Filling Station (no pulses; its demand is the containers in its slot; `makesFluid()`
+stays `false`), refilling an output's fitted stock tank through production, a reserved claim on made fluid, a new item
+tooltip line.
+
+*Consequences:* an output can be set to have its fluid made, the default keeps every existing world, schematic, test
+and scenario as it was, and the order loop the trigger invites is closed by one pure formula over one set of ledgers.
+Tests: JUnit `FluidOutputNeedTest` (the builder-check numbers: a planned but unpumped trip and a held trip count once,
+the reserve with and without a restock order, a landing credited to either order, saturation), `ProductionOrderTest`,
+`ProductionOrdersTest` (`rebindChainEndsOnTheLastId`, `outstandingFor`, `outstandingRestockFluid`),
+`FluidStationTextWidthTest`, `HoverTipWidthTest`, `LangConsistencyTest`; GameTests `FluidOutputProductionGameTests`
+(39: option off, one order per pulse, no second order while a delivery is planned, credited once and delivered once,
+goggles, the plan's size, one planner per pass, a two-step chain, an item port's chain beside it, the pulse throttle,
+every refusal and its healing, paused and resumed at the station, a timeout that orders again, the rebinds of D8, a
+filter change and a broken output mid order, a save mid carry, the keeper reserve twins, two outputs with mixed options,
+a production tank line first) and `FluidOutputGameTests` (the option's default, board row, the three clipboard cases, an
+adventure player's clipboard, the release path, the summary tags and that the intake and filling station write none);
+the robustness phase "fluid output make in flight"; the visual scenario `fluidmake` (new) and the reruns of `fluidio`,
+`fluidworld`, `fluidresult`, `fluidrestock` and `ponder` (one step appended to the Fluid Output scene).
 
 ## Persistence & sync
 
@@ -10711,6 +10881,12 @@ order).
 * **Fluid restock** (ADR-097) adds no tag: a fluid-result order now keeps its existing `Restock` flag on load, and a
   rule-born fluid pause is the existing `FluidPauses` entry with its `Cause`. The restock outcomes are derived and
   never saved; the keeper's rows carry them by ordinal, network version 39.
+* **Fluid Output production** (ADR-098) adds one optional tag on the output's filter, `MakeFluid`, written only while
+  the option is on (so an output at its default saves byte for byte as before, and a schematic print carries it), and
+  three optional tags in its goggle summary (`Making`, `MakeRefused`, `MakeAbout`, client packet only, written only
+  while present). An order made for an output is backed by the output's `DemandId` in the existing `Request` tag; a
+  stock tank taken out or put back rebinds such orders to the renewed id. The pulse queue and the refusals are rebuilt
+  by the next pass and never saved; network version 39.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules

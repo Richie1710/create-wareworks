@@ -31,6 +31,7 @@ import java.util.function.Consumer;
 
 import com.simibubi.create.AllItems;
 import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.content.crane.CraneFluidTankItem;
@@ -40,6 +41,7 @@ import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.FluidOutputBlock;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
+import dev.wareworks.content.station.FluidOutputFilterBehaviour;
 import dev.wareworks.content.station.StockKeeperRules;
 import dev.wareworks.content.station.WarehouseStockKeeperBlockEntity;
 import dev.wareworks.content.storage.FluidBayBlock;
@@ -240,6 +242,12 @@ public final class FluidOutputStockGameTests {
     /**
      * A click on the filter slot with a lava bucket sets the filter (the hit is the slot's); the same hit with a Crane
      * Fluid Tank in hand fits the tank and leaves the filter alone, because the slot lets the tank through.
+     * <p>
+     * Since the slot has a hold board (issue #84), Create cancels a real player's click on the server and leaves the short
+     * click to the client's release, whose {@code ValueSettingsPacket} calls {@code onShortInteract} on the server: the
+     * bucket half therefore checks that the server click is taken, that the hit is the slot's ({@code testHit}), and then
+     * runs that packet's server side. The tank half stays a real server click: {@code bypassesInput} is asked before the
+     * board.
      */
     @GameTest(template = EMPTY_7X5X7)
     public static void tankClickOnTheFilterSlotFitsTheTank(GameTestHelper helper) {
@@ -249,7 +257,11 @@ public final class FluidOutputStockGameTests {
         player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.LAVA_BUCKET));
         InteractionResult bucket = click(helper, player, slot);
         helper.assertTrue(bucket.consumesAction(), "the bucket click answers: " + bucket);
-        helper.assertValueEqual(output.filterFluid(), Optional.of(LAVA), "the hit is on the filter slot");
+        FluidOutputFilterBehaviour filter = output.filterBehaviour();
+        ((ValueBoxTransform.Sided) filter.getSlotPositioning()).fromSide(slot.getDirection());
+        helper.assertTrue(filter.testHit(slot.getLocation()), "the hit is on the filter slot");
+        filter.onShortInteract(player, InteractionHand.MAIN_HAND, slot.getDirection(), slot);
+        helper.assertValueEqual(output.filterFluid(), Optional.of(LAVA), "the release sets the filter");
         helper.assertFalse(output.stockFitted(), "no tank yet");
         player.setItemInHand(InteractionHand.MAIN_HAND, WareworksItems.CRANE_FLUID_TANK.asStack());
         InteractionResult tank = click(helper, player, slot);

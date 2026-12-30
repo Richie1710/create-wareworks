@@ -907,6 +907,19 @@ public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int 
     }
 
     /**
+     * This order backed by {@code backing} instead of its current backing id, everything else unchanged (issue #84,
+     * ADR-098). Only for rebinding an order that already has a backing id: a Fluid Output renews its demand id
+     * (a stock tank taken out or put back) while it keeps its pending fluid, and the orders made for that demand
+     * follow it. A restock order is never rebound: the compact constructor would clear its flag.
+     */
+    public ProductionOrder<K, L> withBackingRequest(UUID backing) {
+        Objects.requireNonNull(backing, "backing");
+        return new ProductionOrder<K, L>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
+                resultStockSeen, Optional.of(backing), promisedToRequest, restock, parentLine, selectorReturn,
+                selectorRuns, resultFluid);
+    }
+
+    /**
      * This order promising its backing request up to {@code amount} fewer of the items it has not made yet (issue #24
      * review fix): an asker of a merged request gave its own share back, and the part of that share production was to
      * make goes with it. Only the unfulfilled part is lowered — what was already made stays counted — and the backing

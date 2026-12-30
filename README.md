@@ -964,6 +964,10 @@ output, and are served only by cranes with a **Crane Fluid Tank**:
   to 4000 mB, **1000 mB** at first. Each **rising redstone edge** orders that amount once (pulses add up, at most
   `maxOpenRequestsPerOutput` of them); a tank crane pumps it from a Fluid Bay and pours it into the output, and your
   **Mechanical Pump** draws it off on any face but the aisle. Nothing can be piped into the output.
+* **Or have it made.** **Hold use on the filter box** with an empty hand and choose **"From stock, else make it"**
+  ("From stock only" is the default). A pulse the Fluid Bays cannot serve then has the missing fluid made through a
+  pattern that makes it (see **A pattern can make a fluid** below), and the crane delivers it once it is stored; the
+  goggles say "Being made" or why it cannot be made, and the order starts by itself once the cause is fixed.
 * **With a stock.** Right-click a **Crane Fluid Tank** onto the output and it keeps **4000 mB** of the filter fluid in
   stock: the crane fills it when it has nothing more urgent to do, and a pulse is served from it at once. A Wrench
   takes the tank out with its fluid; breaking the output drops it with its fluid.
@@ -1010,8 +1014,7 @@ and cocoa beans in a heated Basin under a Mixer (250 mB per run).
   crane reaches and a Fluid Bay with room; if one is missing, or an ingredient such as milk, the row says which and
   orders nothing. Restock stays one step: if milk must be made too, give milk its own minimum.
 * **Not yet:** a pattern with two results (an item and a fluid, or two fluids), a fluid without a bucket (tea) or more
-  than 1000 mB per run is refused. A Fluid Output pulse does not start production, and Recipe Selector stations and
-  the Crafter Feeder do not take such patterns.
+  than 1000 mB per run is refused. Recipe Selector stations and the Crafter Feeder do not take such patterns.
 
 **One machine, several products: the Recipe Selector.** Sneak-click the production station with a **Recipe
 Selector**, place it against the saw (facing up) or against the Basin under a Mixer or Press, and sneak-click the

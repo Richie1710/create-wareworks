@@ -925,4 +925,29 @@ class ProductionOrderTest {
         assertSame(order, order.withSelectorReturn("rack"));
         assertFalse(order.selectorBound());
     }
+
+    // --- Rebinding an output's fluid demand (issue #84, ADR-098) ---
+
+    @Test
+    void withBackingRequestKeepsEverythingElse() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        ProductionOrder<String, String> started = ProductionOrder.start(UUID.randomUUID(), STATION, chocolate(), 8,
+                lineIds, START, TIMEOUT, 0L, a, 2000L);
+        ProductionOrder<String, String> order = started.withDelivered(started.lines().getFirst().id(), 8, START,
+                TIMEOUT).withIngredientsTaken(START, TIMEOUT).withStored(500L, START + 10L, TIMEOUT);
+        assertEquals(500L, order.produced());
+
+        ProductionOrder<String, String> rebound = order.withBackingRequest(b);
+        assertEquals(Optional.of(b), rebound.backingRequest());
+        assertEquals(2000L, rebound.promisedToRequest());
+        assertEquals(500L, rebound.produced());
+        assertEquals(order.resultFluid(), rebound.resultFluid());
+        assertEquals(order.state(), rebound.state());
+        assertEquals(order.lines(), rebound.lines());
+        assertEquals(order.deadlineTick(), rebound.deadlineTick());
+        assertEquals(order.id(), rebound.id());
+        assertEquals(order.resultAmount(), rebound.resultAmount());
+        assertThrows(NullPointerException.class, () -> order.withBackingRequest(null));
+    }
 }

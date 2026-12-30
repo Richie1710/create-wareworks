@@ -350,6 +350,25 @@ public final class WareworksLangGen {
                 "Taking %1$s back before %2$s comes");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_RECLAIMING_UNFILTERED),
                 "Taking %1$s back into storage");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKES), "Makes the fluid when none is stored");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKING), "Being made: %1$s mB");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKE_REFUSED), "Cannot be made: %1$s");
+        java.util.Map<RestockOutcome, String> makeReasons = new java.util.EnumMap<>(RestockOutcome.class);
+        makeReasons.put(RestockOutcome.PACKAGE_MODE, "package mode is on");
+        makeReasons.put(RestockOutcome.PAUSED, "stopped at the production station, resume it there");
+        makeReasons.put(RestockOutcome.ORDERS_BUSY, "too many production orders");
+        makeReasons.put(RestockOutcome.NO_TANK_CRANE, "no crane has a Crane Fluid Tank");
+        makeReasons.put(RestockOutcome.NO_FLUID_BAY, "no Fluid Bay takes it");
+        makeReasons.put(RestockOutcome.NO_FLUID_INTAKE, "no Fluid Intake a tank crane reaches");
+        makeReasons.put(RestockOutcome.NO_PATTERN, "no pattern makes it");
+        makeReasons.put(RestockOutcome.WAITING_FOR_INGREDIENTS, "ingredients are missing");
+        makeReasons.put(RestockOutcome.WAITING_FOR_FLUID, "a fluid is missing");
+        makeReasons.put(RestockOutcome.STATION_TOO_SMALL, "the station's buffer cannot hold one run");
+        makeReasons.put(RestockOutcome.NO_ROOM, "a Stock Keeper maximum leaves no room");
+        if (!makeReasons.keySet().equals(WareworksLang.FLUID_MAKE_REASONS))
+            throw new IllegalStateException("fluid make reasons without a text: " + WareworksLang.FLUID_MAKE_REASONS);
+        makeReasons.forEach((outcome, text) -> lang.accept(WareworksLang.key(WareworksLang.fluidMakeReasonKey(outcome)),
+                text));
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_TANK_ALREADY_FITTED),
                 "This output already has a stock tank");
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_TANK_WRONG_FLUID),
@@ -360,6 +379,11 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_ONES), "\u00d71 mB");
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_QUARTERS), "\u00d725 mB");
         lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_AMOUNT_ROW_HUNDREDS), "\u00d7100 mB");
+        // The filter slot's hold board of a fluid output: whether a pulse the stock cannot serve may start production.
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_MAKE_BOARD), "When the stock has none");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_MAKE_STOCK_ONLY), "From stock only");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_MAKE_OR_MAKE), "From stock, else make it");
+        lang.accept(WareworksLang.key(WareworksLang.FLUID_OUTPUT_MAKE_TIP), "Hold use: from stock or make it");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_PATTERNS), "Patterns: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_NO_PATTERNS), "No patterns set");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_ORDERS), "Production orders: %1$s");

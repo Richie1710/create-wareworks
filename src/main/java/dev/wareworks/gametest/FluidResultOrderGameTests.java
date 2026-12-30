@@ -1055,7 +1055,7 @@ public final class FluidResultOrderGameTests {
     // --- helpers ------------------------------------------------------------------------------------------------------
 
     /** 250 mB of lava make one obsidian, the press of the chain tests. */
-    private static void pressPattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
+    static void pressPattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
         helper.assertTrue(station.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, OBSIDIAN, 1), "makes obsidian");
         helper.assertValueEqual(station.editFluidCell(0, 0, LAVA_ID, 250),
                 WarehouseProductionBlockEntity.EditOutcome.CHANGED, "from 250 mB of lava");
@@ -1339,7 +1339,7 @@ public final class FluidResultOrderGameTests {
         return player;
     }
 
-    private static <T extends BlockEntity> T loadCopy(GameTestHelper helper, T live, CompoundTag tag, Class<T> type) {
+    static <T extends BlockEntity> T loadCopy(GameTestHelper helper, T live, CompoundTag tag, Class<T> type) {
         BlockEntity loaded = BlockEntity.loadStatic(live.getBlockPos(), live.getBlockState(), tag,
                 helper.getLevel().registryAccess());
         if (!type.isInstance(loaded)) {

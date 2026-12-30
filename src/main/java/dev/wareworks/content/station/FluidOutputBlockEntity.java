@@ -10,17 +10,20 @@ import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
+import dev.wareworks.content.controller.FluidMakeRefusal;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.crane.CraneFluidTankItem;
 import dev.wareworks.content.crane.CraneTankContent;
 import dev.wareworks.content.fluid.CraneFluidPort;
+import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidDemandStation;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.SingleFluidBuffer;
 import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.port.FluidAmountSteps;
 import dev.wareworks.core.port.FluidOutputDemand;
+import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.warehouse.LocationKind;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksItems;
@@ -177,6 +180,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         behaviours.add(amount);
         filter = new FluidOutputFilterBehaviour(this, FluidAmountValueBox.filter());
         filter.withCallback(stack -> applyFilterFluid());
+        filter.withMakeFluidCallback(this::onMakeFluidChanged);
         behaviours.add(filter);
     }
 
@@ -377,8 +381,8 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
 
     /**
      * Server: takes the fitted tank out as one item keeping the stock's fluid, or {@link ItemStack#EMPTY} without one.
-     * The output now wants less, so it orders under a fresh demand id ({@link #renewDemand()}): a crane carrying a
-     * refill pours it back into a bay. Pending pulses stay.
+     * The output now wants less, so it orders under a fresh demand id ({@link #renewDemandKeepingPending()}): a crane
+     * carrying a refill pours it back into a bay. Pending pulses stay, and so do the production orders made for them.
      */
     public ItemStack takeTank() {
         if (fittedTank.isEmpty() || level == null || level.isClientSide)
@@ -386,7 +390,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         ItemStack taken = CraneFluidTankItem.setContent(fittedTank.copy(), stock.fluid(), stock.millibuckets());
         fittedTank = ItemStack.EMPTY;
         stock.clear();
-        renewDemand();
+        renewDemandKeepingPending();
         stateChanged();
         return taken;
     }
@@ -402,8 +406,13 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         Optional<CraneTankContent> content = CraneFluidTankItem.content(tank);
         fittedTank = CraneFluidTankItem.setContent(tank.copyWithCount(1), Optional.empty(), 0);
         stock.set(content.flatMap(CraneTankContent::fluidKey), content.map(CraneTankContent::millibuckets).orElse(0));
-        renewDemand();
+        renewDemandKeepingPending();
         stateChanged();
+    }
+
+    /** GameTests only (issue #84): {@link #restoreTank}, which the block calls from its own package. */
+    public void restoreTankForTest(ItemStack tank) {
+        restoreTank(tank);
     }
 
     /** Whether old fluid must go back into storage before anything moves ({@link FluidOutputDemand#needsReclaim}). */
@@ -427,6 +436,9 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         moveStockToReleased(pulse.stockToReleased());
         pendingMb = pulse.newPendingMb();
         stateChanged();
+        // With "From stock, else make it" the warehouse weighs starting production on its next tick (issue #84).
+        if (makesFluid() && pendingMb > 0)
+            controller().ifPresent(controller -> controller.onFluidOutputPulse(demandId));
     }
 
     // --- the crane ------------------------------------------------------------------------------------------------
@@ -552,6 +564,33 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         markSummaryDirty();
     }
 
+    /**
+     * Whether a pulse the stock cannot serve may start production of the filter fluid (issue #84, ADR-098): the option on
+     * the filter slot's hold board, off by default.
+     */
+    @Override
+    public boolean makesFluid() {
+        return filter.makeFluid();
+    }
+
+    /**
+     * Sets the option as the filter slot's hold board would (tests and harness steps; a player reaches it only through
+     * the board or a clipboard).
+     *
+     * @return whether it changed
+     */
+    public boolean setMakesFluid(boolean on) {
+        return filter.setMakeFluid(on);
+    }
+
+    /**
+     * The option changed: saved, synced and told to the warehouse, whose next pass reads it. Nothing is cancelled when
+     * it is turned off; orders already started run on.
+     */
+    private void onMakeFluidChanged() {
+        stateChanged();
+    }
+
     /** Pending pulses or the tanks changed for a reason the warehouse must hear about: saved, synced and told. */
     private void stateChanged() {
         setChanged();
@@ -597,6 +636,21 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         if (level instanceof ServerLevel && !isRemoved())
             WarehouseRegistry.findController(level, worldPosition)
                     .ifPresent(controller -> controller.setFluidDemandAt(old, demandId, worldPosition));
+    }
+
+    /**
+     * Server: like {@link #renewDemand()}, for a renewal that keeps the pending fluid (the stock tank taken out or put
+     * back; issue #84, ADR-098 D8): the production orders started for the pending fluid are rebound to the new id
+     * ({@link WarehouseControllerBlockEntity#rebindFluidDemandAt}), so they stay counted as made for this output and no
+     * second order starts for the same fluid.
+     */
+    private void renewDemandKeepingPending() {
+        UUID old = demandId;
+        demandId = UUID.randomUUID();
+        setChanged();
+        if (level instanceof ServerLevel && !isRemoved())
+            WarehouseRegistry.findController(level, worldPosition)
+                    .ifPresent(controller -> controller.rebindFluidDemandAt(old, demandId, worldPosition));
     }
 
     private Optional<WarehouseControllerBlockEntity> controller() {
@@ -678,7 +732,12 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             return;
         Optional<WarehouseControllerBlockEntity> controller = controller();
         long carried = controller.map(c -> c.pourLedger().inFlight(demandId)).orElse(0L);
-        FluidStationGoggleSummary next = new FluidStationGoggleSummary("", waitReason());
+        // Being made is shown whatever the option (orders started while it was on run on); a refusal only while on.
+        long making = controller.map(c -> c.fluidMakingMbFor(demandId)).orElse(0L);
+        Optional<FluidMakeRefusal> refusal = makesFluid()
+                ? controller.flatMap(c -> c.fluidMakeRefusalFor(demandId)) : Optional.empty();
+        FluidStationGoggleSummary next = new FluidStationGoggleSummary("", waitReason()).withMaking(making,
+                refusal.map(FluidMakeRefusal::outcome), refusal.flatMap(FluidMakeRefusal::about));
         if (carried != inFlightMb || !next.equals(fluidSummary)) {
             inFlightMb = carried;
             fluidSummary = next;
@@ -702,7 +761,10 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         return WareworksLang.GOGGLES_FLUID_OUTPUT;
     }
 
-    /** Header, aisle assignment, amount, filter, released tank, pending pulses, stock and why it waits. */
+    /**
+     * Header, aisle assignment, amount, the make option, filter, released tank, pending pulses, stock, why it waits, and
+     * what is being made for it or why it cannot be made (issue #84).
+     */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
         WareworksLang.translate(goggleHeaderKey()).forGoggles(tooltip);
@@ -710,6 +772,9 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_AMOUNT,
                 WareworksLang.number(amountMb()).style(ChatFormatting.GOLD)).style(ChatFormatting.GRAY)
                 .forGoggles(tooltip, 1);
+        if (makesFluid())
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKES).style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip, 1);
         Optional<FluidKey> filterFluid = filterFluid();
         if (filterFluid.isEmpty())
             WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_NO_FILTER).style(ChatFormatting.GOLD)
@@ -747,7 +812,28 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         fluidSummary.waiting().ifPresent(reason -> WareworksLang.translate(WareworksLang.GOGGLES_FLUID_STATION_WAITING,
                 WareworksLang.translate(WareworksLang.noJobReasonKey(reason)).style(ChatFormatting.WHITE))
                 .style(ChatFormatting.GOLD).forGoggles(tooltip, 1));
+        addMakeLines(tooltip);
         return true;
+    }
+
+    /** "Being made: X mB" while orders for this output are open, else why its fluid cannot be made (issue #84). */
+    private void addMakeLines(List<Component> tooltip) {
+        if (fluidSummary.makingMb() > 0) {
+            WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKING,
+                    WareworksLang.number(fluidSummary.makingMb()).style(ChatFormatting.GOLD))
+                    .style(ChatFormatting.GRAY).forGoggles(tooltip, 1);
+            return;
+        }
+        Optional<RestockOutcome> refused = fluidSummary.makeRefused()
+                .filter(WareworksLang.FLUID_MAKE_REASONS::contains);
+        if (refused.isEmpty())
+            return;
+        WareworksLang.translate(WareworksLang.GOGGLES_FLUID_OUTPUT_MAKE_REFUSED,
+                WareworksLang.translate(WareworksLang.fluidMakeReasonKey(refused.get())).style(ChatFormatting.WHITE))
+                .style(ChatFormatting.GOLD).forGoggles(tooltip, 1);
+        fluidSummary.makeAbout().ifPresent(about -> WareworksLang.translate(WareworksLang.KEEPER_MISSING_INGREDIENT,
+                FluidContainers.missingName(refused.get() == RestockOutcome.WAITING_FOR_FLUID, about))
+                .style(ChatFormatting.GOLD).forGoggles(tooltip, 1));
     }
 
     // --- persistence and sync -------------------------------------------------------------------------------------
@@ -768,7 +854,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             tag.putBoolean(STOCK_FITTED_TAG, stockFitted());
             tag.putLong(IN_FLIGHT_TAG, inFlightMb);
             CompoundTag summary = new CompoundTag();
-            fluidSummary.write(summary);
+            fluidSummary.write(summary, registries);
             tag.put(FLUID_SUMMARY_TAG, summary);
             return;
         }
@@ -787,7 +873,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             // The client needs only whether one is fitted: a plain tank stands in for the real stack.
             fittedTank = tag.getBoolean(STOCK_FITTED_TAG) ? WareworksItems.CRANE_FLUID_TANK.asStack() : ItemStack.EMPTY;
             inFlightMb = Math.max(0L, tag.getLong(IN_FLIGHT_TAG));
-            fluidSummary = FluidStationGoggleSummary.read(tag.getCompound(FLUID_SUMMARY_TAG));
+            fluidSummary = FluidStationGoggleSummary.read(tag.getCompound(FLUID_SUMMARY_TAG), registries);
             return;
         }
         // A tag that is no full save is a schematic print landing on an output that is already standing (isFullSave):
@@ -822,10 +908,16 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             UUID loaded = tag.getUUID(DEMAND_TAG);
             UUID old = demandId;
             demandId = loaded;
-            // A load onto a standing output (a data merge) replaces its demand: the warehouse hears about it.
+            // A load onto a standing output (a data merge) replaces its demand: the warehouse hears about it. With pulses
+            // still pending, the orders made for them follow the loaded id (issue #84, ADR-098 D8); without, they run on
+            // and their fluid lands as stock.
             if (!loaded.equals(old) && level instanceof ServerLevel && !isRemoved())
-                WarehouseRegistry.findController(level, worldPosition)
-                        .ifPresent(controller -> controller.setFluidDemandAt(old, loaded, worldPosition));
+                WarehouseRegistry.findController(level, worldPosition).ifPresent(controller -> {
+                    if (pendingMb > 0)
+                        controller.rebindFluidDemandAt(old, loaded, worldPosition);
+                    else
+                        controller.setFluidDemandAt(old, loaded, worldPosition);
+                });
         }
     }
 

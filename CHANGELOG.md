@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Fluid Output can have its fluid made when the warehouse has none
+  ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)).** Hold use on the output's filter box with
+  an empty hand and choose "From stock, else make it" (the default stays "From stock only", so existing outputs keep
+  working as before). A redstone pulse that the Fluid Bays cannot serve then has the missing fluid made through a
+  pattern whose result is that fluid, such as chocolate from milk, sugar and cocoa beans, also when an ingredient must
+  be made first. The made fluid comes back through a Fluid Intake into a Fluid Bay and a tank crane delivers it to the
+  output, once per pulse: the warehouse orders only what is not already in stock, on its way or being made for that
+  output. The goggles show "Being made: 1000 mB", or "Cannot be made" with the reason (no pattern, a missing ingredient
+  or fluid, no tank crane, no Fluid Intake, no Fluid Bay with room, a keeper maximum, package mode, the fluid stopped at
+  the production station) and the missing ingredient. Once the cause is fixed the order starts by itself, without a new
+  pulse. The option travels with the output in schematics and on a Create clipboard between Fluid Outputs; a funnel's
+  clipboard does not change it. The Fluid Output's Ponder scene shows the new option. English, German and Spanish
+  texts.
 - **The Stock Keeper restocks through patterns that use fluids, and keeps fluid minimums
   ([issue #83](https://github.com/Richie1710/create-wareworks/issues/83)).** An item minimum is now restocked through a
   pattern with fluid cells too, such as mud from dirt and water: the crane brings the fluid by tank or in buckets, just
@@ -50,8 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for room in a bay or for a tank crane, the order does not time out. The station's goggles show each fluid order's
   progress and, while nothing arrives, say where the made fluid must go; a lost batch stops only that fluid, shown and
   resumed at the station like an item. A pattern with two results, a fluid without a bucket (such as tea) or more than
-  1000 mB per run is refused. Not yet: a Fluid Output pulse starting production, Recipe Selector stations and the
-  Crafter Feeder. English, German and Spanish texts.
+  1000 mB per run is refused. Not yet: Recipe Selector stations and the Crafter Feeder. English, German and Spanish
+  texts.
 
 ## [0.32.0-beta] - 2026-12-29
 

@@ -764,6 +764,27 @@ public final class ProductionOrders<K, L> {
     }
 
     /**
+     * Moves every order (open or not) backed by {@code old} to {@code now} (issue #84, ADR-098): a Fluid Output renewed
+     * its demand id while keeping its pending fluid, and the orders started for it must stay counted for it.
+     *
+     * @return how many orders were rebound; 0 when {@code old} equals {@code now} or no order names {@code old}
+     */
+    public int rebindBacking(UUID old, UUID now) {
+        Objects.requireNonNull(old, "old");
+        Objects.requireNonNull(now, "now");
+        if (old.equals(now))
+            return 0;
+        int rebound = 0;
+        for (ProductionOrder<K, L> order : List.copyOf(orders.values())) {
+            if (order.backingRequest().filter(old::equals).isPresent()) {
+                store(order.withBackingRequest(now));
+                rebound++;
+            }
+        }
+        return rebound;
+    }
+
+    /**
      * Lowers what the open orders backing request {@code requestId} promise it by {@code amount} in total, oldest order
      * first, never below what each has already made (issue #24 review fix). How a terminal's list order gives back the
      * made part of its share of a merged request: the click left in the request must not lose its amount when the
@@ -1313,6 +1334,35 @@ public final class ProductionOrders<K, L> {
     public long outstandingFluid(String fluid) {
         Objects.requireNonNull(fluid, "fluid");
         return outstandingOf(Made.fluid(fluid));
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the open orders backed by {@code backing} still expect (issue #84, ADR-098): what
+     * is already being made for one Fluid Output's demand.
+     */
+    public long outstandingFor(UUID backing, String fluid) {
+        Objects.requireNonNull(backing, "backing");
+        Made<K> target = Made.fluid(Objects.requireNonNull(fluid, "fluid"));
+        long total = 0L;
+        for (ProductionOrder<K, L> order : orders.values()) {
+            if (order.isOpen() && order.makes(target) && order.backingRequest().filter(backing::equals).isPresent())
+                total = saturatedAdd(total, order.outstandingResult());
+        }
+        return total;
+    }
+
+    /**
+     * Millibuckets of {@code fluid} the open restock orders still expect, whatever backs them (issue #84, ADR-098): the
+     * part of a keeper's reserve already on its way.
+     */
+    public long outstandingRestockFluid(String fluid) {
+        Made<K> target = Made.fluid(Objects.requireNonNull(fluid, "fluid"));
+        long total = 0L;
+        for (ProductionOrder<K, L> order : orders.values()) {
+            if (order.isOpen() && order.isRestock() && order.makes(target))
+                total = saturatedAdd(total, order.outstandingResult());
+        }
+        return total;
     }
 
     private long outstandingOf(Made<K> target) {

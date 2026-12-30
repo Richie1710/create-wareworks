@@ -1342,4 +1342,105 @@ class ProductionOrdersTest {
         assertEquals(1, plans.openRestockCount());
         assertEquals(2000L, plans.outstandingFluid(LAVA));
     }
+
+    // --- Orders backed by a Fluid Output's demand (issue #84, ADR-098) ---
+
+    private static final String WATER = "minecraft:water";
+
+    private ProductionOrder<String, String> backedFluid(String fluid, int mb, UUID backing) {
+        return ProductionOrder.start(UUID.randomUUID(), STATION_A, halfBuckets(fluid), mb / 500, lineIds, START,
+                TIMEOUT, 0L, backing, mb);
+    }
+
+    private ProductionOrder<String, String> restockFluid(String fluid, int mb) {
+        return ProductionOrder.restock(UUID.randomUUID(), STATION_B, halfBuckets(fluid), mb / 500, lineIds, START,
+                TIMEOUT);
+    }
+
+    /** A pattern making 500 mB of {@code fluid} per run, so every amount of these tests is whole runs. */
+    private static ProductionPattern<String> halfBuckets(String fluid) {
+        return ProductionPattern.makingFluid(List.of(new ProductionEntry<>(TREE, 1)), Set.of(), List.of(),
+                new FluidCell(fluid, 500));
+    }
+
+    @Test
+    void outstandingForCountsOnlyOrdersBackedByTheId() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        plans.add(backedFluid(LAVA, 1000, a));
+        plans.add(backedFluid(LAVA, 2000, b));
+        plans.add(restockFluid(LAVA, 3000));
+        plans.add(backedFluid(WATER, 500, a));
+        assertEquals(1000L, plans.outstandingFor(a, LAVA));
+        assertEquals(2000L, plans.outstandingFor(b, LAVA));
+        assertEquals(500L, plans.outstandingFor(a, WATER));
+        assertEquals(0L, plans.outstandingFor(UUID.randomUUID(), LAVA));
+    }
+
+    @Test
+    void outstandingForIgnoresFinishedOrders() {
+        UUID a = UUID.randomUUID();
+        ProductionOrder<String, String> lava = backedFluid(LAVA, 1000, a);
+        plans.add(lava);
+        engage(plans, lava);
+        plans.observeStoredFluid(LAVA, 1000L, START + 1L, TIMEOUT);
+        assertEquals(ProductionOrderState.COMPLETE, plans.get(lava.id()).orElseThrow().state());
+        assertEquals(0L, plans.outstandingFor(a, LAVA));
+    }
+
+    @Test
+    void outstandingRestockFluidCountsRestockOrdersOnly() {
+        UUID a = UUID.randomUUID();
+        plans.add(backedFluid(LAVA, 1000, a));
+        plans.add(backedFluid(LAVA, 2000, UUID.randomUUID()));
+        ProductionOrder<String, String> restock = restockFluid(LAVA, 3000);
+        plans.add(restock);
+        plans.add(backedFluid(WATER, 500, a));
+        assertEquals(3000L, plans.outstandingRestockFluid(LAVA));
+        assertEquals(0L, plans.outstandingRestockFluid(WATER));
+
+        ProductionOrder<String, String> done = restockFluid(LAVA, 1000);
+        plans.add(done);
+        assertEquals(4000L, plans.outstandingRestockFluid(LAVA));
+        plans.cancel(done.id(), START + 1L);
+        assertEquals(3000L, plans.outstandingRestockFluid(LAVA), "a finished restock order adds nothing");
+    }
+
+    @Test
+    void rebindBackingMovesEveryOrderOfTheId() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        plans.add(backedFluid(LAVA, 1000, a));
+        plans.add(backedFluid(LAVA, 2000, a));
+        assertEquals(2, plans.rebindBacking(a, b));
+        assertEquals(3000L, plans.outstandingFor(b, LAVA));
+        assertEquals(0L, plans.outstandingFor(a, LAVA));
+    }
+
+    @Test
+    void rebindChainEndsOnTheLastId() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        UUID c = UUID.randomUUID();
+        plans.add(backedFluid(LAVA, 1000, a));
+        plans.add(backedFluid(LAVA, 2000, a));
+        plans.rebindBacking(a, b);
+        assertEquals(2, plans.rebindBacking(b, c));
+        assertEquals(3000L, plans.outstandingFor(c, LAVA));
+        assertEquals(0L, plans.outstandingFor(a, LAVA));
+        assertEquals(0L, plans.outstandingFor(b, LAVA));
+        assertTrue(plans.all().stream().allMatch(order -> order.backingRequest().equals(Optional.of(c))));
+    }
+
+    @Test
+    void rebindOfAnUnknownIdIsANoOp() {
+        UUID a = UUID.randomUUID();
+        plans.add(backedFluid(LAVA, 1000, a));
+        plans.add(restockFluid(LAVA, 2000));
+        List<ProductionOrder<String, String>> before = plans.all();
+        assertEquals(0, plans.rebindBacking(UUID.randomUUID(), UUID.randomUUID()));
+        assertEquals(0, plans.rebindBacking(a, a));
+        for (ProductionOrder<String, String> order : before)
+            assertEquals(order, plans.get(order.id()).orElseThrow());
+    }
 }

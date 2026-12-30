@@ -393,6 +393,18 @@ public final class FluidStationScenes {
         crane.moveTo(StackerCraneBlockEntity.HOME_POSE, CranePhase.IDLE);
         scene.idle(FADE_IDLE);
 
+        // --- 7. the make option on the filter box's board (issue #84, ADR-098) --------------------------------------
+        scene.overlay().showControls(outputTop, Pointing.DOWN, CONTROL_TICKS)
+                .rightClick();
+        scene.idle(CONTROL_LEAD);
+        scene.overlay().showText(TEXT_TICKS)
+                .text("Hold use on the filter box to choose: from stock only, or from stock, else make it with a "
+                        + "pattern")
+                .attachKeyFrame()
+                .placeNearTarget()
+                .pointAt(outputTop);
+        scene.idle(TEXT_IDLE);
+
         scene.markAsFinished();
     }
 

@@ -71,6 +71,7 @@ final class VisualScenarios {
             Map.entry(FluidWorldShowcaseScenario.NAME, FluidWorldShowcaseScenario::new),
             Map.entry(FluidResultVisualScenario.NAME, FluidResultVisualScenario::new),
             Map.entry(FluidRestockVisualScenario.NAME, FluidRestockVisualScenario::new),
+            Map.entry(FluidMakeVisualScenario.NAME, FluidMakeVisualScenario::new),
             Map.entry(ArmDedicatedServerScenario.NAME, ArmDedicatedServerScenario::new));
 
     private VisualScenarios() {

@@ -102,6 +102,22 @@ class TransportJobTest {
         assertThrows(IllegalArgumentException.class, () -> store.withTarget("machine", LocationKind.PRODUCTION));
     }
 
+    /** Issue #84 (ADR-098 D8): a job moves to its owner's new id and keeps everything else; a job of nobody refuses. */
+    @Test
+    void withRequestMovesTheJobToTheNewId() {
+        UUID now = new UUID(0L, 3L);
+        TransportJob<String, String> carrying = TransportJob.tankDeliver(JOB, "bay", "output", "lava_bucket", 1000,
+                REQUEST).withPicked(1000);
+        TransportJob<String, String> moved = carrying.withRequest(now);
+        assertEquals(Optional.of(now), moved.requestId());
+        assertEquals(carrying.withoutRequest(), moved.withoutRequest(), "nothing else changes");
+        assertTrue(moved.picked());
+        assertEquals(1000, moved.heldAmount());
+        assertSame(moved, moved.withRequest(now), "moving to the same id is a no-op");
+        assertThrows(IllegalStateException.class, () -> TransportJob.store(JOB, "in", "chest", ORE, 4)
+                .withRequest(now), "a job of nobody has no request to move");
+    }
+
     @Test
     void invalidJobsAreRejected() {
         assertThrows(IllegalArgumentException.class, () -> TransportJob.store(JOB, "in", "chest", ORE, 0));
