@@ -233,6 +233,7 @@ public final class SelectorOutletGameTests {
     /** NBT keys the saves are checked against (spec D9). */
     private static final String OUTLETS = "Outlets";
     private static final String ROLE = "Role";
+    private static final String KEPT_COUNT = "KeptCount";
     private static final String MODE = "Mode";
 
     /**
@@ -482,6 +483,33 @@ public final class SelectorOutletGameTests {
                     helper.assertTrue(rig.funnelFilterItem(far) == Items.DEEPSLATE_TILE_STAIRS,
                             "the kept output selector is still written");
                     helper.assertValueEqual(outlet.status(), RecipeSelectorStatus.SET, "the output is set");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D9, R9 (review fix): a saved {@code KeptCount} below 1 is not an amount. 0 means "any amount" in Create's
+     * {@code FilteringBehaviour}, so it loads as "not known yet" and the first write takes the funnel's own amount.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletKeptCountBelowOneIsIgnoredAtLoad(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    RecipeSelectorBlockEntity outlet = rig.linkOutlet(0, rig.line.station());
+                    CompoundTag tag = outlet.saveWithFullMetadata(helper.getLevel().registryAccess());
+                    CompoundTag state = tag.getCompound(RecipeSelectorBlockEntity.STATE_TAG);
+                    state.putInt(KEPT_COUNT, 0);
+                    helper.assertValueEqual(loadCopy(helper, outlet, tag, RecipeSelectorBlockEntity.class).keptCount(),
+                            OptionalInt.empty(), "a kept count of 0 is not known");
+                    state.putInt(KEPT_COUNT, -3);
+                    helper.assertValueEqual(loadCopy(helper, outlet, tag, RecipeSelectorBlockEntity.class).keptCount(),
+                            OptionalInt.empty(), "a negative kept count is not known");
+                    state.putInt(KEPT_COUNT, 5);
+                    helper.assertValueEqual(loadCopy(helper, outlet, tag, RecipeSelectorBlockEntity.class).keptCount(),
+                            OptionalInt.of(5), "a kept count of 5 is kept");
                 })
                 .thenSucceed();
     }

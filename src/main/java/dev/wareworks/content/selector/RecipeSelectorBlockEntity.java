@@ -1169,8 +1169,9 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
                 : Optional.empty();
         setBackCount = Math.max(0, state.getInt(SET_BACK));
         machineKind = SelectorMachine.Kind.byName(state.getString(KIND));
+        // Below 1 is no amount (0 means "any amount" in Create's FilteringBehaviour): not known, as when absent.
         keptCount = role == SelectorRole.OUTLET && state.contains(KEPT_COUNT, Tag.TAG_INT)
-                ? OptionalInt.of(Math.max(0, state.getInt(KEPT_COUNT))) : OptionalInt.empty();
+                && state.getInt(KEPT_COUNT) >= 1 ? OptionalInt.of(state.getInt(KEPT_COUNT)) : OptionalInt.empty();
         if (!isEnder() && station.isEmpty() && status != RecipeSelectorStatus.NO_LINK)
             status = RecipeSelectorStatus.NO_LINK;
     }
