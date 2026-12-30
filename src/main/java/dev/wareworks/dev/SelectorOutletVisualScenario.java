@@ -225,6 +225,8 @@ public final class SelectorOutletVisualScenario implements VisualScenario {
     private static final int HOTBAR_ALLOY = 6;
     private static final int HOTBAR_SELECTORS = 7;
     private static final int HOTBAR_CAKE = 8;
+    /** Cobblestone in the off hand during act 3's plain click, so an off-hand retry would show in the filter. */
+    private static final int PLAIN_CLICK_OFF_HAND = 5;
     /** Emptied by the baseline: the iron ingot of the first hand change. */
     private static final int HOTBAR_IRON = HOTBAR_SUGAR;
     /** Emptied by the baseline: the empty main hand of the second hand change. */
@@ -594,13 +596,22 @@ public final class SelectorOutletVisualScenario implements VisualScenario {
     private void plainClickChapter(VisualScript script) {
         RequesterVisualScenario.selectHotbar(script, HOTBAR_SELECTORS, "the linked Recipe Selectors",
                 stack -> stack.is(WareworksBlocks.RECIPE_SELECTOR.asItem()));
-        script.server(TAG + "note the selectors in hand", (server, context) -> {
+        script.server(TAG + "note the selectors in hand; cobblestone into the off hand", (server, context) -> {
             ServerPlayer player = context.serverPlayer(server);
             selectorsBefore = player.getMainHandItem().getCount();
             if (!player.getOffhandItem().isEmpty() || selectorsBefore < 3)
                 throw new VisualTestException("the player holds " + player.getMainHandItem() + " and "
                         + player.getOffhandItem() + " before the plain click");
+            // Review Focus #2: a real client retries a use click that did not FAIL with the off hand, and Create
+            // writes a held item into the filter. With an empty off hand that retry would be Create's empty-hand
+            // click on an empty filter, which looks the same as a caught click; with cobblestone it would not.
+            player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.COBBLESTONE, PLAIN_CLICK_OFF_HAND));
+            player.inventoryMenu.broadcastChanges();
         });
+        script.until(TAG + "the client holds the cobblestone in the off hand", context -> {
+            LocalPlayer player = context.minecraft().player;
+            return player != null && plainClickOffHand(player.getOffhandItem());
+        }, SYNC_TIMEOUT_TICKS);
         clickFunnelBox(script, "with the linked Recipe Selector");
         RequesterVisualScenario.actionBar(script, "the plain click on the belt funnel",
                 context -> WareworksLang.translateDirect(WareworksLang.SELECTOR_SNEAK_TO_PLACE_OUTLET));
@@ -610,7 +621,7 @@ public final class SelectorOutletVisualScenario implements VisualScenario {
                     Item filter = outletFilter(server.overworld(), context.origin(), RETURN_FUNNEL);
                     if (filter != Items.AIR || !player.getMainHandItem().is(WareworksBlocks.RECIPE_SELECTOR.asItem())
                             || player.getMainHandItem().getCount() != selectorsBefore
-                            || !player.getOffhandItem().isEmpty())
+                            || !plainClickOffHand(player.getOffhandItem()))
                         throw new VisualTestException("after the plain click the funnel's filter is " + filter
                                 + ", the hands hold " + player.getMainHandItem() + " and " + player.getOffhandItem());
                 })
@@ -619,16 +630,31 @@ public final class SelectorOutletVisualScenario implements VisualScenario {
                     ItemStack filter = clientFilter(context, RETURN_FUNNEL);
                     if (!filter.isEmpty() || !player.getMainHandItem().is(WareworksBlocks.RECIPE_SELECTOR.asItem())
                             || player.getMainHandItem().getCount() != selectorsBefore
-                            || !player.getOffhandItem().isEmpty())
+                            || !plainClickOffHand(player.getOffhandItem()))
                         throw new VisualTestException("the client shows the filter " + filter + " and the hands "
                                 + player.getMainHandItem() + " and " + player.getOffhandItem());
                     LOGGER.info(PREFIX + TAG + "CHECK PASS a plain click with the linked selector on the belt "
                             + "funnel's filter box is caught: the filter stays empty on the client and the server, the {} "
-                            + "selectors stay in the main hand, the off hand stays empty, the action bar says to sneak",
-                            selectorsBefore);
+                            + "selectors stay in the main hand, the {} cobblestone stay in the off hand (no off-hand retry wrote "
+                            + "them into the filter), the action bar says to sneak", selectorsBefore,
+                            PLAIN_CLICK_OFF_HAND);
                 })
-                .shotWithGui("selectoroutlet-plain-click");
+                .shotWithGui("selectoroutlet-plain-click")
+                .server(TAG + "take the cobblestone out of the off hand again", (server, context) -> {
+                    ServerPlayer player = context.serverPlayer(server);
+                    player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+                    player.inventoryMenu.broadcastChanges();
+                });
+        script.until(TAG + "the client's off hand is empty again", context -> {
+            LocalPlayer player = context.minecraft().player;
+            return player != null && player.getOffhandItem().isEmpty();
+        }, SYNC_TIMEOUT_TICKS);
         GoggleShots.reach(script, NAME, 0.0);
+    }
+
+    /** The off hand of act 3's plain click: exactly the cobblestone put there, nothing taken, nothing swapped. */
+    private static boolean plainClickOffHand(ItemStack offHand) {
+        return offHand.is(Items.COBBLESTONE) && offHand.getCount() == PLAIN_CLICK_OFF_HAND;
     }
 
     /**
