@@ -43,6 +43,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -1089,6 +1090,359 @@ public final class SelectorOutletGameTests {
                 .thenExecute(() -> {
                     long waited = helper.getTick() - loadedAt[0];
                     helper.assertTrue(waited <= 40, "pruned within two passes, took " + waited + " ticks");
+                })
+                .thenSucceed();
+    }
+
+    // --- sneak-placement on funnels and pipes (Task 6: D1, D2, D6, R4, R5, R10) ------------------------------------
+
+    /** A clicker of its own whose {@code items} selectors are linked to the saw line's station by a real sneak-click. */
+    private static RecipeSelectorBlockGameTests.Clicker linkedClicker(OutletRig rig, int items) {
+        RecipeSelectorBlockGameTests.Clicker clicker = new RecipeSelectorBlockGameTests.Clicker(rig.helper, items);
+        clicker.click(rig.line.stationPos(), Direction.UP, true);
+        clicker.assertTold(WareworksLang.SELECTOR_LINKED_STATION);
+        return clicker;
+    }
+
+    /** A brass funnel at the rig's slot {@code i}, facing up, with nothing on it. */
+    private static void setBrassFunnel(OutletRig rig, int i) {
+        rig.helper.setBlock(rig.funnelPos(i), AllBlocks.BRASS_FUNNEL.getDefaultState()
+                .setValue(FunnelBlock.FACING, Direction.UP));
+    }
+
+    /**
+     * A sneak-click on {@code face} of the block at {@code pos} that must place an output selector: told so, one item
+     * used, the plate in front of that face. Returns the placed selector.
+     */
+    private static RecipeSelectorBlockEntity placeOutlet(GameTestHelper helper,
+            RecipeSelectorBlockGameTests.Clicker clicker, BlockPos pos, Direction face) {
+        int before = clicker.hand().getCount();
+        helper.assertTrue(clicker.click(pos, face, true).consumesAction(), "a selector is placed on " + pos);
+        clicker.assertTold(WareworksLang.SELECTOR_PLACED_OUTLET);
+        helper.assertValueEqual(clicker.hand().getCount(), before - 1, "the placement used one item");
+        BlockPos plate = pos.relative(face);
+        if (helper.getBlockEntity(plate) instanceof RecipeSelectorBlockEntity selector)
+            return selector;
+        helper.fail("no Recipe Selector", plate);
+        throw new IllegalStateException("unreachable");
+    }
+
+    /** {@code outlet} is an output selector of {@code kind}, linked to the saw line's station and listed by it. */
+    private static void assertOutletOf(OutletRig rig, RecipeSelectorBlockEntity outlet, SelectorOutlet.Kind kind) {
+        GameTestHelper helper = rig.helper;
+        WarehouseProductionBlockEntity station = rig.line.station();
+        helper.assertValueEqual(outlet.role(), SelectorRole.OUTLET, "an output selector");
+        helper.assertValueEqual(outlet.outletKind(), Optional.of(kind), "of the kind " + kind);
+        helper.assertValueEqual(outlet.linkedStation(), Optional.of(station.getBlockPos()), "linked to the station");
+        helper.assertTrue(station.selectorOutlets().contains(outlet.getBlockPos()), "the station lists it");
+        helper.assertTrue(outlet.linksBackAsOutlet(), "and the station links back");
+    }
+
+    /** What the filter of the block at the test-relative {@code pos} names. */
+    private static Item filterItemAt(GameTestHelper helper, BlockPos pos) {
+        FilteringBehaviour filter = BlockEntityBehaviour.get(helper.getLevel(), helper.absolutePos(pos),
+                FilteringBehaviour.TYPE);
+        if (filter == null)
+            helper.fail("no filter", pos);
+        return filter.getFilter().getItem();
+    }
+
+    /**
+     * D1, D2: a sneak-click on a brass funnel's side places an output selector; with the station on the slab line the
+     * funnel reads the slab at once.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletSneakPlacedOnBrassFunnel(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "the station on the slab line");
+                    setBrassFunnel(rig, 0);
+                    RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 2);
+                    RecipeSelectorBlockEntity outlet = placeOutlet(helper, clicker, rig.funnelPos(0), Direction.EAST);
+                    assertOutletOf(rig, outlet, SelectorOutlet.Kind.FUNNEL);
+                    helper.assertValueEqual(rig.line.station().selectorOutlets(),
+                            List.of(helper.absolutePos(rig.funnelPos(0).east())), "the only output");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB,
+                            "the funnel reads the slab at once");
+                    helper.assertValueEqual(rig.line.selector().role(), SelectorRole.MACHINE,
+                            "the machine selector stays one");
+                })
+                .thenSucceed();
+    }
+
+    /** D2: a brass belt funnel on a real belt takes an output selector on its side. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletSneakPlacedOnBrassBeltFunnel(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        BlockPos beltStart = new BlockPos(10, BASE_Y, 4);
+        BlockPos beltEnd = new BlockPos(10, BASE_Y, 6);
+        BlockPos beltFunnel = beltStart.south().above();
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    BeltConnectorItem.createBelts(helper.getLevel(), helper.absolutePos(beltStart),
+                            helper.absolutePos(beltEnd));
+                    helper.setBlock(beltFunnel, AllBlocks.BRASS_BELT_FUNNEL.getDefaultState()
+                            .setValue(BeltFunnelBlock.HORIZONTAL_FACING, Direction.EAST));
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    helper.assertTrue(AllBlocks.BRASS_BELT_FUNNEL.has(helper.getBlockState(beltFunnel)),
+                            "a brass belt funnel on the belt");
+                    rig.placeMachineSelector();
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "the station on the slab line");
+                    RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 2);
+                    RecipeSelectorBlockEntity outlet = placeOutlet(helper, clicker, beltFunnel, Direction.EAST);
+                    assertOutletOf(rig, outlet, SelectorOutlet.Kind.FUNNEL);
+                    helper.assertTrue(filterItemAt(helper, beltFunnel) == Items.DEEPSLATE_TILE_SLAB,
+                            "the belt funnel reads the slab at once");
+                })
+                .thenSucceed();
+    }
+
+    /** D2: a Smart Fluid Pipe takes an output selector on its top; on the slab line it reads the slab, which no fluid is. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletSneakPlacedOnSmartPipe(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "the station on the slab line");
+                    BlockPos pipe = rig.funnelPos(0);
+                    helper.setBlock(pipe, AllBlocks.SMART_FLUID_PIPE.getDefaultState());
+                    RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 2);
+                    RecipeSelectorBlockEntity outlet = placeOutlet(helper, clicker, pipe, Direction.UP);
+                    assertOutletOf(rig, outlet, SelectorOutlet.Kind.SMART_PIPE);
+                    helper.assertTrue(filterItemAt(helper, pipe) == Items.DEEPSLATE_TILE_SLAB,
+                            "the pipe reads the slab item at once");
+                })
+                .thenSucceed();
+    }
+
+    /** D2: an andesite funnel has no filter: refused with its own reason, nothing placed, the item kept. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletRefusedOnAndesiteFunnel(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    helper.setBlock(rig.funnelPos(0), AllBlocks.ANDESITE_FUNNEL.getDefaultState()
+                            .setValue(FunnelBlock.FACING, Direction.UP));
+                    RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 2);
+                    clicker.refused(rig.funnelPos(0), Direction.UP, WareworksLang.SELECTOR_REFUSED_OUTLET_NOT_FILTERING);
+                    helper.assertValueEqual(rig.line.station().selectorOutlets(), List.of(), "nothing listed");
+                })
+                .thenSucceed();
+    }
+
+    /** D6: a station without a machine selector refuses an output selector; so does a slip station. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletRefusedWithoutMachineSelector(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    setBrassFunnel(rig, 0);
+                    RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 2);
+                    clicker.refused(rig.funnelPos(0), Direction.UP, WareworksLang.SELECTOR_REFUSED_OUTLET_NO_MACHINE);
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    helper.assertValueEqual(station.setSelectorMode(SelectorMode.SLIPS, Optional.empty()),
+                            WarehouseProductionBlockEntity.SelectorModeChange.ACCEPTED, "a slip station");
+                    clicker.refused(rig.funnelPos(0), Direction.UP, WareworksLang.SELECTOR_REFUSED_SLIPS_ACTIVE);
+                    helper.assertValueEqual(station.selectorOutlets(), List.of(), "nothing listed");
+                })
+                .thenSucceed();
+    }
+
+    /** D2: the Ender Recipe Selector never drives a funnel or pipe. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletRefusedForEnderTier(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    setBrassFunnel(rig, 0);
+                    BlockPos pipe = rig.funnelPos(2);
+                    helper.setBlock(pipe, AllBlocks.SMART_FLUID_PIPE.getDefaultState());
+                    RecipeSelectorBlockGameTests.Clicker clicker = new RecipeSelectorBlockGameTests.Clicker(helper, 1);
+                    clicker.player.setItemInHand(InteractionHand.MAIN_HAND,
+                            new ItemStack(WareworksBlocks.ENDER_RECIPE_SELECTOR.asItem(), 2));
+                    clicker.refused(rig.funnelPos(0), Direction.UP, WareworksLang.SELECTOR_REFUSED_ENDER_OUTLET);
+                    clicker.refused(pipe, Direction.UP, WareworksLang.SELECTOR_REFUSED_ENDER_OUTLET);
+                    helper.assertFalse(helper.getBlockState(rig.platePos(0))
+                            .is(WareworksBlocks.ENDER_RECIPE_SELECTOR.get()), "no Ender selector on the funnel");
+                    helper.assertFalse(helper.getBlockState(pipe.above())
+                            .is(WareworksBlocks.ENDER_RECIPE_SELECTOR.get()), "no Ender selector on the pipe");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D2, R4: four output selectors per station; a fifth is refused, and a stale entry the station never heard of is
+     * pruned before the cap is tested, so the fifth then takes its place.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletRefusedOverTheLimitCountsOnlyLiveEntries(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 8);
+                    for (int i = 0; i <= 4; i++)
+                        setBrassFunnel(rig, i);
+                    for (int i = 0; i < WarehouseProductionBlockEntity.MAX_SELECTOR_OUTLETS; i++)
+                        placeOutlet(helper, clicker, rig.funnelPos(i), Direction.UP);
+                    helper.assertValueEqual(station.selectorOutlets(), listOf(rig, 0, 1, 2, 3), "four outputs");
+                    clicker.refused(rig.funnelPos(4), Direction.UP, WareworksLang.SELECTOR_REFUSED_OUTLET_LIMIT);
+                    rig.breakUnseen(0);
+                    helper.assertValueEqual(station.selectorOutlets(), listOf(rig, 0, 1, 2, 3),
+                            "the station did not hear of the broken one");
+                    placeOutlet(helper, clicker, rig.funnelPos(4), Direction.UP);
+                    helper.assertValueEqual(station.selectorOutlets(), listOf(rig, 1, 2, 3, 4),
+                            "the stale entry was pruned and the fifth took its place");
+                })
+                .thenSucceed();
+    }
+
+    /** D2, I8: one writer per filter: a second selector on another face of the same funnel is refused. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletRefusedForASecondWriter(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    setBrassFunnel(rig, 0);
+                    RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 4);
+                    placeOutlet(helper, clicker, rig.funnelPos(0), Direction.UP);
+                    clicker.refused(rig.funnelPos(0), Direction.EAST, WareworksLang.SELECTOR_REFUSED_MACHINE_TAKEN);
+                    helper.assertValueEqual(rig.line.station().selectorOutlets(), listOf(rig, 0), "one output");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R10: a brass funnel that inserts into the station's machine feeds it and is refused; the same funnel extracting
+     * takes the machine's output and is accepted.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletRefusedOnAFunnelFeedingTheMachine(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    // Attached to the saw's west face: it faces west, so the block it hangs on is the saw.
+                    BlockPos funnel = rig.line.sawPos().west();
+                    BlockState inserting = AllBlocks.BRASS_FUNNEL.getDefaultState()
+                            .setValue(FunnelBlock.FACING, Direction.WEST).setValue(FunnelBlock.EXTRACTING, false);
+                    helper.setBlock(funnel, inserting);
+                    RecipeSelectorBlockGameTests.Clicker clicker = linkedClicker(rig, 2);
+                    clicker.refused(funnel, Direction.UP, WareworksLang.SELECTOR_REFUSED_OUTLET_FEEDS_MACHINE);
+                    helper.setBlock(funnel, inserting.setValue(FunnelBlock.EXTRACTING, true));
+                    RecipeSelectorBlockEntity outlet = placeOutlet(helper, clicker, funnel, Direction.UP);
+                    assertOutletOf(rig, outlet, SelectorOutlet.Kind.FUNNEL);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R5 (review focus 4): an output selector whose plate would stand beside a Basin is refused, since a plate there
+     * turns the Basin's spout down; on another face of the same funnel, away from the Basin, it is placed. The rig's
+     * blocks only: no item moves here.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletRefusedWhenThePlateBlocksTheSpout(GameTestHelper helper) {
+        SelectorFluidGameTests.BasinRig rig = new SelectorFluidGameTests.BasinRig(helper);
+        BlockPos basin = rig.basinPos;
+        // Below the Basin's east neighbour: y 1 is the floor layer and may be replaced; the burner is under the Basin.
+        BlockPos funnel = basin.east().below();
+        rig.start()
+                .thenExecute(() -> {
+                    helper.setBlock(funnel, AllBlocks.BRASS_FUNNEL.getDefaultState()
+                            .setValue(FunnelBlock.FACING, Direction.EAST).setValue(FunnelBlock.EXTRACTING, true));
+                    helper.setBlock(funnel.east(), Blocks.AIR);
+                    RecipeSelectorBlockGameTests.Clicker clicker = new RecipeSelectorBlockGameTests.Clicker(helper, 2);
+                    clicker.click(rig.aisle.rackPos(SelectorFluidGameTests.STATION_A), Direction.UP, true);
+                    clicker.assertTold(WareworksLang.SELECTOR_LINKED_STATION);
+                    // On top of the funnel the plate stands at the Basin's east side, where its spout may turn.
+                    clicker.refused(funnel, Direction.UP, WareworksLang.SELECTOR_REFUSED_OUTLET_BLOCKS_SPOUT);
+                    RecipeSelectorBlockEntity outlet = placeOutlet(helper, clicker, funnel, Direction.EAST);
+                    helper.assertValueEqual(outlet.role(), SelectorRole.OUTLET, "an output selector");
+                    helper.assertValueEqual(rig.station().selectorOutlets(),
+                            List.of(helper.absolutePos(funnel.east())), "listed by the Basin's station");
+                })
+                .thenSucceed();
+    }
+
+    /** D6: a broken output selector leaves its station's list; the funnel keeps the filter it was given. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletBrokenUnregistersKeepsFilter(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "the station on the slab line");
+                    setBrassFunnel(rig, 0);
+                    placeOutlet(helper, linkedClicker(rig, 2), rig.funnelPos(0), Direction.UP);
+                    helper.assertValueEqual(rig.line.station().selectorOutlets(), listOf(rig, 0), "listed");
+                    helper.destroyBlock(rig.platePos(0));
+                    helper.assertValueEqual(rig.line.station().selectorOutlets(), List.of(), "the list is empty");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB,
+                            "the funnel keeps its filter");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D6: with the machine selector broken the output selectors stay listed and wait for it, writing nothing; a new
+     * machine selector picks them up, and the next switch writes the saw and the funnel in one tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void selectorMachineSelectorBrokenOutletsWait(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        OutletWatch watch = new OutletWatch(rig, false);
+        RecipeSelectorBlockEntity[] outlet = new RecipeSelectorBlockEntity[1];
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    rig.bindReturn();
+                    setBrassFunnel(rig, 0);
+                    outlet[0] = placeOutlet(helper, linkedClicker(rig, 2), rig.funnelPos(0), Direction.UP);
+                    helper.destroyBlock(rig.line.selectorPos());
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    helper.assertValueEqual(station.linkedSelector(), Optional.empty(), "the machine selector is gone");
+                    helper.assertValueEqual(station.selectorOutlets(), listOf(rig, 0), "the output stays listed");
+                    watch.start();
+                    rig.line.order(STAIRS, 2);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(outlet[0] != null, "the output selector was placed");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.WAITS_FOR_MACHINE_SELECTOR,
+                            "the output waits for the machine selector");
+                })
+                .thenExecute(() -> {
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.AIR, "the funnel was not written");
+                    helper.assertTrue(rig.line.sawFilter() == Items.AIR, "nor the saw");
+                    rig.placeMachineSelector();
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(rig.line.sawFilter() == Items.DEEPSLATE_TILE_STAIRS, "the saw on stairs");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_STAIRS, "the funnel on stairs");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(watch.switches, 1, "one switch, the saw and the funnel together");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.SET, "the output is set");
                 })
                 .thenSucceed();
     }

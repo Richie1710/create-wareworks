@@ -116,7 +116,9 @@ public class RecipeSelectorBlock extends DirectionalBlock implements IBE<RecipeS
 
     /**
      * Placement by a player with a station-linked item (the item checked every rule before the block was placed):
-     * links the block entity to that station and registers it there (design §3.3). The far tier registers nowhere.
+     * links the block entity to that station and registers it there (design §3.3), as an output selector when it faces
+     * a brass funnel, brass belt funnel or Smart Fluid Pipe (issue #88, ADR-101), else as the machine's selector. The
+     * far tier registers nowhere.
      */
     @Override
     public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
@@ -134,7 +136,12 @@ public class RecipeSelectorBlock extends DirectionalBlock implements IBE<RecipeS
         }
         if (link == null || link.station().isEmpty() || !link.station().get().dimension().equals(level.dimension()))
             return;
-        withBlockEntityDo(level, pos, selector -> selector.linkAndRegister(link.station().get().pos()));
+        BlockPos stationPos = link.station().get().pos();
+        BlockPos faced = pos.relative(state.getValue(FACING));
+        if (level.isLoaded(faced) && SelectorOutlet.resolve(level, faced).isPresent())
+            withBlockEntityDo(level, pos, selector -> selector.linkAsOutlet(stationPos));
+        else
+            withBlockEntityDo(level, pos, selector -> selector.linkAndRegister(stationPos));
     }
 
     /** The machine in front changed: set a hand-changed filter back (design §6.2). Server only, local tier only. */

@@ -59,7 +59,11 @@ import net.neoforged.neoforge.common.util.FakePlayer;
  * <li><b>Placement</b>, local tier: against an up-facing Mechanical Saw or a Basin (never on its top), checked before
  * the block is placed: linked, near enough, the station loaded and there, a machine a selector serves, no other
  * selector on that machine (I8), and a station that takes a selector now. The placed block registers with the station
- * ({@code RecipeSelectorBlock#setPlacedBy}). Ender tier: <b>sneak-placed</b> on a factory's unpacking Packager (a plain
+ * ({@code RecipeSelectorBlock#setPlacedBy}). Also local: <b>sneak-placed</b> on any face of a brass funnel, a brass
+ * belt funnel or a Smart Fluid Pipe, it becomes an <b>output selector</b> of the linked station (issue #88, ADR-101):
+ * refused on an andesite funnel, without the station's machine selector, at a slip station, past
+ * {@value WarehouseProductionBlockEntity#MAX_SELECTOR_OUTLETS} outputs, on a second writer, on a funnel that feeds the
+ * machine and where the plate would stand beside a Basin. Ender tier: <b>sneak-placed</b> on a factory's unpacking Packager (a plain
  * click is Create's: it unpacks or hands a box out), in the Packager's chunk, one per Packager, its machine link (if
  * any) within {@code selector.machineRange}.</li>
  * <li><b>Sneak-use into the air</b> clears the links.</li>
@@ -345,7 +349,8 @@ public class RecipeSelectorBlockItem extends BlockItem {
         if (!isEnder() && result.consumesAction() && context.getPlayer() instanceof ServerPlayer player
                 && level.getBlockEntity(context.getClickedPos()) instanceof RecipeSelectorBlockEntity selector
                 && selector.linkedStation().isPresent())
-            tell(player, WareworksLang.SELECTOR_PLACED, label(selector.linkedStation().get()));
+            tell(player, selector.role() == SelectorRole.OUTLET ? WareworksLang.SELECTOR_PLACED_OUTLET
+                    : WareworksLang.SELECTOR_PLACED, label(selector.linkedStation().get()));
         return result;
     }
 
@@ -364,6 +369,10 @@ public class RecipeSelectorBlockItem extends BlockItem {
         Level level = context.getLevel();
         BlockPos pos = context.getClickedPos();
         BlockPos packager = machineOf(context);
+        // A far factory's outputs are no business of the warehouse: no Ender selector on a funnel or pipe (ADR-101).
+        if (level.isLoaded(packager) && (SelectorOutlet.resolve(level, packager).isPresent()
+                || SelectorOutlet.refusalAt(level, packager) == SelectorOutlet.Refusal.NOT_FILTERING))
+            return new Refusal(WareworksLang.SELECTOR_REFUSED_ENDER_OUTLET);
         if (!level.isLoaded(packager) || !SlipVeto.isUnpackingPackager(level.getBlockEntity(packager)))
             return new Refusal(WareworksLang.SELECTOR_NEEDS_PACKAGER);
         // The capability provider only looks at loaded neighbours of the Packager: the selector must be loaded with it.
@@ -404,6 +413,11 @@ public class RecipeSelectorBlockItem extends BlockItem {
         if (machine.isEmpty()) {
             if (!level.isLoaded(machinePos))
                 return new Refusal(WareworksLang.SELECTOR_NO_MACHINE);
+            Optional<SelectorOutlet> outlet = SelectorOutlet.resolve(level, machinePos);
+            if (outlet.isPresent())
+                return outletRefusalOf(context, station, outlet.get());
+            if (SelectorOutlet.refusalAt(level, machinePos) == SelectorOutlet.Refusal.NOT_FILTERING)
+                return new Refusal(WareworksLang.SELECTOR_REFUSED_OUTLET_NOT_FILTERING);
             return switch (SelectorMachine.refusalAt(level, machinePos)) {
                 case HORIZONTAL_SAW -> new Refusal(WareworksLang.SELECTOR_HORIZONTAL_SAW);
                 case OPERATOR -> new Refusal(WareworksLang.SELECTOR_PLACE_ON_BASIN,
@@ -427,6 +441,49 @@ public class RecipeSelectorBlockItem extends BlockItem {
                 case ACCEPTED, UNCHANGED -> null;
             };
         return null;
+    }
+
+    /**
+     * Why the local selector must not become an output selector of {@code station} on {@code outlet} (issue #88,
+     * ADR-101, spec D2, D6), or {@code null}; called once the link, range and station checks passed. Every face is
+     * allowed and open orders refuse nothing: writing the current line into an output is safe. Reads the station's
+     * machine selector (one block), the plate's four horizontal neighbours and the outlet's six neighbours.
+     */
+    @Nullable
+    private static Refusal outletRefusalOf(BlockPlaceContext context, WarehouseProductionBlockEntity station,
+            SelectorOutlet outlet) {
+        Level level = context.getLevel();
+        BlockPos pos = context.getClickedPos();
+        // R10: a funnel that inserts into the station's machine feeds it; known only while the machine selector is.
+        Optional<BlockPos> machinePos = stationMachine(level, station);
+        if (machinePos.isPresent() && outlet.feeds(machinePos.get()))
+            return new Refusal(WareworksLang.SELECTOR_REFUSED_OUTLET_FEEDS_MACHINE);
+        // R5: a plate beside a Basin would turn its spout down, and the Basin would never become empty.
+        if (SelectorOutlet.besideABasin(level, pos))
+            return new Refusal(WareworksLang.SELECTOR_REFUSED_OUTLET_BLOCKS_SPOUT);
+        if (outlet.otherWriter(pos).isPresent())
+            return new Refusal(WareworksLang.SELECTOR_REFUSED_MACHINE_TAKEN);
+        Optional<WarehouseProductionBlockEntity.OutletRegistration> refused = station.outletRegistrationRefusal(pos);
+        if (refused.isEmpty())
+            return null;
+        return switch (refused.get()) {
+            case REFUSED_NO_MACHINE_SELECTOR -> new Refusal(WareworksLang.SELECTOR_REFUSED_OUTLET_NO_MACHINE);
+            case REFUSED_SLIPS -> new Refusal(WareworksLang.SELECTOR_REFUSED_SLIPS_ACTIVE);
+            case REFUSED_LIMIT -> new Refusal(WareworksLang.SELECTOR_REFUSED_OUTLET_LIMIT,
+                    WarehouseProductionBlockEntity.MAX_SELECTOR_OUTLETS);
+            case ACCEPTED -> null;
+        };
+    }
+
+    /** The block the station's machine selector faces, while that selector is loaded and there. */
+    private static Optional<BlockPos> stationMachine(Level level, WarehouseProductionBlockEntity station) {
+        Optional<BlockPos> selectorPos = station.linkedSelector();
+        if (selectorPos.isEmpty() || !level.isLoaded(selectorPos.get()))
+            return Optional.empty();
+        BlockState state = level.getBlockState(selectorPos.get());
+        if (!(state.getBlock() instanceof RecipeSelectorBlock selector) || selector.isEnder())
+            return Optional.empty();
+        return Optional.of(selectorPos.get().relative(state.getValue(RecipeSelectorBlock.FACING)));
     }
 
     // --- tooltip and helpers -----------------------------------------------------------------------------------------
