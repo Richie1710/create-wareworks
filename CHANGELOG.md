@@ -66,6 +66,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1000 mB per run is refused. Not yet: Recipe Selector stations and the Crafter Feeder. English, German and Spanish
   texts.
 
+### Fixed
+
+- **A parked Stacker Crane no longer turns around on its dock when a Warehouse Controller is placed or broken behind a
+  neighbouring dock ([issue #76](https://github.com/Richie1710/create-wareworks/issues/76)).** Each time a dock joined
+  or left a warehouse, its resting crane flipped half a turn in one frame. Now it stays as it stands, also when it
+  later goes home after idling, and turns on its next trip, like at any corner. A dock placed beside a running warehouse
+  joins it without a turn too.
+- **A Stacker Crane whose Warehouse Controller is broken while it is out on a side aisle no longer jumps to its dock
+  ([issue #76](https://github.com/Richie1710/create-wareworks/issues/76)).** It used to land 5 to 7 blocks away on its
+  own line in one tick, turned a quarter, and dropped its job. Now it finishes a carry, drives back to its dock over the
+  rails and waits there, also across a save, quit and rejoin. It takes no new job on the way. A controller placed
+  again meanwhile takes it over where it stands. If a rail on its way home is broken, it is put back on its dock as
+  before.
+- **Stacker Cranes are no longer drawn on the wrong aisle after a warehouse renumbers its aisles
+  ([issue #76](https://github.com/Richie1710/create-wareworks/issues/76)).** When a controller or dock appeared or
+  vanished, a client could keep drawing a crane on another aisle until it moved. Now every client draws it on the
+  block the server has it on at once.
+
 ## [0.32.0-beta] - 2026-12-29
 
 ### Added

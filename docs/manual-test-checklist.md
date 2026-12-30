@@ -4669,3 +4669,29 @@ you get tired of waiting, and put it back before judging check 160.
 619. **Dedicated server save and restart.** On a dedicated server, set an output to make its fluid, pulse, and stop
      the server while the crane carries the collected chocolate. Start it again: **does the same order finish, counted
      once, is exactly one delivery made to the output, and do the goggles read right after the restart?**
+
+## CM. Cranes that stay put when warehouses change ([issue #76](https://github.com/Richie1710/create-wareworks/issues/76), second report)
+
+> A parked crane keeps its yaw when a controller is placed or broken behind a neighbouring dock, a lone crane whose
+> controller is broken while it is out drives back to its dock, and every client draws each crane where the server has
+> it (ADR-100, `docs/warehouse-system.md` §1.2 and §8.2, `docs/stacker-crane.md` §5.2). `CranePoseTest` and
+> `CraneResyncTest` check the rules, `CraneTurnGameTests` the server side, and the `cranepair` scenario a real client
+> with real clicks and a check of every drawn frame. What only eyes and hands can judge is below.
+
+620. **No turn on the dock.** Build two docks side by side facing one rail, a controller behind the right one only, so
+     the left crane is crane 2 of that warehouse; let both park. Place a Warehouse Controller behind the left dock, wait
+     a few seconds, break it, wait again; do it three times. **Does neither crane turn or move on its dock, not even for
+     one frame?** Wait longer than `returnHomeIdleTicks` (10 s at the default): **does still nothing turn?** Give the
+     left crane a job: **does it turn on its way, smoothly like at a corner, and park again without a snap?**
+621. **Controller broken while the crane is out.** A crane by itself on a T: its own line and a side aisle with racks.
+     Order something from the side aisle and break the controller while the crane stands there, once while it carries
+     and once while it is empty. **Does it finish the carry, drive back to its dock over the rails (no jump, no quarter
+     turn in one frame), wait there, and are all items where they belong?** Place the controller again while it is
+     still on its way: **does it simply carry on under the new controller?**
+622. **A far crane drawn right.** On a dedicated server with two players, stand where you see a warehouse with several
+     cranes while the other player places and breaks a controller behind one of its docks. **Is every crane always drawn
+     on its rails where it stands, never on another aisle for a moment?**
+623. **Rejoin on the way home.** Break a lone crane's controller while it is out on a side aisle (check 621) and save
+     and quit before it is home, in single player and on a dedicated server (stop and start it). **After the rejoin, is
+     the crane where it was, does it drive the rest of the way home, and does it then work again once a controller is
+     placed?**

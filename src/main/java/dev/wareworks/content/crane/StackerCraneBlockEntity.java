@@ -190,6 +190,26 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public static final String CRANE_TANK_TAG = "CraneTank";
 
     /**
+     * Key of {@link #isRestingSenseKept()} (issue #76, ADR-100): written only while true, in saves only (never in a
+     * client packet; the client draws the synced yaw). An old save without it reads false.
+     */
+    public static final String RESTING_SENSE_KEPT_TAG = "RestingSenseKept";
+    /**
+     * Key of {@link #isReturningHome()} (issue #76, ADR-100): written only while true, in saves only. An old save
+     * without it reads false; a schematic never carries it.
+     */
+    public static final String RETURNING_HOME_TAG = "ReturningHome";
+
+    /** Last-resort park fallbacks taken by any dock since the server started (issue #76, read by the GameTests). */
+    private static final java.util.concurrent.atomic.AtomicInteger LAST_RESORT_FALLBACKS =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Why a resting crane is aligned: its frame changed (join, leave, unlink, adoption) or the geometry cadence. */
+    enum AlignCause {
+        FRAME_CHANGE, CADENCE
+    }
+
+    /**
      * "Mast Height" value box. Assigned in {@link #addBehaviours}, which {@code SmartBlockEntity} calls from its
      * constructor, so this field must not have an initializer (it would reset the behaviour to {@code null}).
      */
@@ -271,6 +291,32 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * crane that loads finds its controller gone again and comes back to the same state.
      */
     private boolean dissolvePending;
+    /**
+     * Whether the parked crane deliberately rests facing the same axis as its frame's resting yaw in the opposite
+     * sense (issue #76, ADR-100): it was aligned when a warehouse took it in or let it go, and a half turn on its own
+     * dock for that would be a snap nobody asked for. Kept while it rests on its own dock; cleared by any trip, any job,
+     * or any alignment that sets the yaw for another reason. Saved, never synced.
+     */
+    private boolean restingSenseKept;
+    /**
+     * Whether this crane by itself lost its controller while its pose, target or job lay off its own straight aisle,
+     * and drives back to its dock on the network that controller named (issue #76, ADR-100). Only meaningful without a
+     * controller and without a membership ({@link #isReturningHome()}). While set the crane has no controller, no home
+     * point and takes no new job; once it is parked on its own dock the kept network is dropped. Saved, never synced.
+     */
+    private boolean returningHome;
+    /**
+     * The member frame a crane left in {@link #leaveWarehouse(boolean) a deferred leave} (issue #76, ADR-100): its pose,
+     * target or job named blocks off its own straight aisle, so its labels are still that frame's until
+     * {@link #adoptNetwork}, a few lines later in the same controller relink, relabels them into the new controller's
+     * frame. Transient, never saved or synced; set for no longer than that one relink.
+     */
+    private @Nullable WarehouseLayout deferredFrame;
+    /** {@link #restingAligned()} taken before the deferred leave, for the frame change {@link #adoptNetwork} completes. */
+    private boolean deferredWasAligned;
+    /** Lost-aisle recoveries and last-resort fallbacks of this dock since it was created (issue #76, GameTests). */
+    private int lostAisleRecoveryCount;
+    private int lastResortFallbackCount;
 
     // --- both sides ---
     /**
@@ -338,6 +384,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     /** The last frame's tank draw record, kept while {@link #recordingDrawn} (dev hook, issue #70). */
     @Nullable
     private DrawnTank lastDrawnTank;
+    /** The last frame's machine block and yaw, kept while {@link #recordingDrawn} (dev hook, issue #76). */
+    @Nullable
+    private DrawnPose lastDrawnPose;
     /**
      * Client: how many ticks the synced phase has run, so the tank's fill animation knows how far a pump or pour has
      * run. Counted like the server's phase clock: started from the server's phase ticks with the packet that brings a
@@ -637,10 +686,18 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * dead end no other crane's route crosses (issue #14, ADR-075 §2.5).
      */
     public boolean parkedOnOwnDock() {
+        return !craneState.isMoving() && standsOnOwnDock();
+    }
+
+    /**
+     * Server: {@link #parkedOnOwnDock()} without asking whether the machine moved in its last tick: idle, without a
+     * job, its arm in, on its own dock block. A crane whose home return only puts its arm's side or level straight on
+     * that block still stands there, so it keeps its sense (issue #76).
+     */
+    private boolean standsOnOwnDock() {
         CraneState<ItemKey, RackPosition> state = craneState;
         CranePose pose = state.pose();
-        if (state.phase() != CranePhase.IDLE || state.job().isPresent() || pose.arm() > CranePose.RETRACTED
-                || state.isMoving())
+        if (state.phase() != CranePhase.IDLE || state.job().isPresent() || pose.arm() > CranePose.RETRACTED)
             return false;
         double x = pose.x();
         if (Math.abs(x - Math.rint(x)) > 1.0e-3 || pose.branch() >= networkGeometry().branchCount())
@@ -688,6 +745,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     /** The crane by itself again: a member leaves, the crane at the warehouse's own dock drops its role and link. */
     private void finishDissolve() {
         dissolvePending = false;
+        clearReturning();
         if (membership == null)
             return;
         if (membership.isMember()) {
@@ -873,7 +931,10 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         boolean sameFrame = before != null && before.isMember() && before.anchor().equals(joined.anchor())
                 && before.anchorFacing() == joined.anchorFacing() && warehouseNetwork != null;
         WarehouseLayout from = warehouse();
+        boolean wasAligned = restingAligned();
         membership = joined;
+        // The warehouse's frame replaces the one it was driving home in (issue #76): the relabel below covers it.
+        clearReturning();
         if (!sameFrame) {
             warehouseNetwork = network;
             cachedWarehouse = null;
@@ -883,8 +944,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             relabel(from, to, pose -> joined.dockPose(dockYaw));
             setTrafficState(CraneTrafficClaim.NONE, false, null);
             // An idle crane faces the aisle it now stands on at once, not on its next refresh: its first trip in the
-            // warehouse is then the trip every other crane of it would make from the same block.
-            alignRestingCrane();
+            // warehouse is then the trip every other crane of it would make from the same block. A crane parked on its
+            // own dock keeps its sense instead of a half turn on the spot (issue #76).
+            alignRestingCrane(AlignCause.FRAME_CHANGE, wasAligned);
         } else {
             setWarehouseNetwork(network);
         }
@@ -904,6 +966,17 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * ({@link WarehouseLayout#parkedAtDock}). The crane at a warehouse's own dock only drops its role.
      */
     public void leaveWarehouse() {
+        leaveWarehouse(false);
+    }
+
+    /**
+     * {@link #leaveWarehouse()}, optionally with the relabel deferred (issue #76, ADR-100, candidate 7). Only a
+     * controller relink that takes this dock over as its own passes {@code true}: when the crane's pose, target or a job
+     * location is no block of its own straight aisle, the labels are left in the member frame (kept in
+     * {@link #deferredFrame}) and {@link #adoptNetwork}, called later in that same relink, relabels them into the new
+     * controller's frame through the world blocks. Every other caller relabels at once, as before.
+     */
+    public void leaveWarehouse(boolean deferRelabel) {
         if (level == null || level.isClientSide || membership == null)
             return;
         CraneMembership left = membership;
@@ -912,12 +985,23 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return;
         }
         WarehouseLayout from = warehouse();
+        boolean wasAligned = restingAligned();
         membership = null;
         warehouseNetwork = null;
         homePoint = null;
+        clearReturning();
         cachedWarehouse = null;
         WarehouseLayout to = warehouse();
-        relabel(from, to, to::parkedAtDock);
+        if (deferRelabel && !relabelsInto(from, to)) {
+            // Off its own straight aisle: put back on its dock here, it would stand elsewhere in one tick. The relink
+            // that asked for this hands over its network next and relabels from the kept frame (issue #76).
+            deferredFrame = from;
+            deferredWasAligned = wasAligned;
+        } else {
+            relabel(from, to, to::parkedAtDock);
+            // A parked crane keeps its sense in its own frame instead of a half turn on its dock (issue #76).
+            alignRestingCrane(AlignCause.FRAME_CHANGE, wasAligned);
+        }
         setTrafficState(CraneTrafficClaim.NONE, false, null);
         trafficInfo = null;
         refreshGoggleInfo();
@@ -1006,7 +1090,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public boolean remapOnto(UnaryOperator<CranePose> poses, UnaryOperator<RackPosition> racks) {
         Objects.requireNonNull(poses, "poses");
         Objects.requireNonNull(racks, "racks");
-        if (level == null || level.isClientSide || isRemoved())
+        // Labels left in a member frame by a deferred leave are not the previous layout's: adoptNetwork relabels them
+        // from that frame into the new one later in the same relink (issue #76).
+        if (level == null || level.isClientSide || isRemoved() || deferredFrame != null)
             return false;
         CraneState<ItemKey, RackPosition> state = craneState;
         CranePose pose = poses.apply(state.pose());
@@ -1047,7 +1133,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return false;
         geometryRefreshRequested = false;
         nextGeometryRefreshTick = level.getGameTime() + WareworksConfig.geometryRefreshTicks();
-        alignRestingCrane();
+        alignRestingCrane(AlignCause.CADENCE, false);
         AisleGeometry before = publishedGeometry != null ? publishedGeometry : geometry();
 
         // Only the range of the value box follows the config; the stored value stays as the player set it.
@@ -1145,19 +1231,151 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * <p>
      * It also puts a crane straight again after a wrench turned its dock, which is the same kind of change as the
      * whole aisle moving to another line of blocks.
+     * <p>
+     * <b>A parked crane keeps its sense</b> (issue #76, ADR-100): when it stands on its own dock and the wanted yaw
+     * lies on the same axis in the opposite sense ({@link CranePose#sameAxisOppositeSense}), it keeps the yaw it has,
+     * provided it was aligned before its frame changed ({@code wasAligned}, a frame change) or already keeps its sense
+     * ({@link #restingSenseKept}, the cadence). A member's stub heading points into its dock, so without this every
+     * warehouse that takes the dock in or lets it go would snap the crane half a turn on the spot. A quarter turn, and
+     * a fresh dock that was never aligned (a south dock's first half turn included), snap as before.
+     *
+     * @param wasAligned for a frame change: {@link #restingAligned()} taken before the frame changed
      */
-    private void alignRestingCrane() {
+    private void alignRestingCrane(AlignCause cause, boolean wasAligned) {
         CraneState<ItemKey, RackPosition> state = craneState;
-        if (state.phase() != CranePhase.IDLE || state.job().isPresent())
+        // Labels still named in a frame that was left with its relabel deferred would read as other blocks (issue #76).
+        if (deferredFrame != null || state.phase() != CranePhase.IDLE || state.job().isPresent())
+            return;
+        // An idle crane on its way somewhere (home, or aside) is not resting: its motion turns it. Aligning it here
+        // would give its target the yaw of whatever aisle it happens to cross at this refresh, and the crane would
+        // arrive on its dock facing that way, only to snap a quarter turn at the next one (issue #76).
+        if (!machineBlockOf(state.pose()).equals(machineBlockOf(state.target())))
             return;
         // The aisle the crane is parked on, not the dock's own: a machine idling round a corner faces the way that
         // aisle runs, and one on an aisle the warehouse no longer knows is left exactly as it stands.
-        double yaw = craneNetwork().restingYaw(state.pose().branch(), state.pose().yaw());
-        if (state.pose().yaw() == yaw && state.target().yaw() == yaw)
+        CranePose pose = state.pose();
+        double yaw = craneNetwork().restingYaw(pose.branch(), pose.yaw());
+        boolean keep = (cause == AlignCause.FRAME_CHANGE ? wasAligned : restingSenseKept)
+                && CranePose.sameAxisOppositeSense(pose.yaw(), yaw) && standsOnOwnDock();
+        if (keep) {
+            BlockPos machine = machineBlockOf(pose);
+            CranePose target = machineBlockOf(state.target()).equals(machine)
+                    ? state.target().withYaw(pose.yaw()) : state.target().withYaw(yaw);
+            if (!target.equals(state.target())) {
+                craneState = state.withTarget(target);
+                execution.requestSync();
+            }
+            if (!restingSenseKept) {
+                restingSenseKept = true;
+                setChanged();
+            }
             return;
-        CranePose straight = state.pose().withYaw(yaw);
+        }
+        if (pose.yaw() == yaw)
+            setRestingSenseKept(false);
+        if (pose.yaw() == yaw && state.target().yaw() == yaw)
+            return;
+        CranePose straight = pose.withYaw(yaw);
         craneState = state.withPoses(straight, straight).withTarget(state.target().withYaw(yaw));
+        setRestingSenseKept(false);
         execution.requestSync();
+    }
+
+    /**
+     * Whether the crane rests aligned in its current frame: parked on its own dock and facing the frame's resting yaw,
+     * or keeping its sense on purpose ({@link #restingSenseKept}). Taken before a frame change for
+     * {@link #alignRestingCrane}; without the flag term every later join or leave would snap a kept half turn back.
+     */
+    private boolean restingAligned() {
+        if (!standsOnOwnDock())
+            return false;
+        CranePose pose = craneState.pose();
+        return restingSenseKept || pose.yaw() == craneNetwork().restingYaw(pose.branch(), pose.yaw());
+    }
+
+    private void setRestingSenseKept(boolean kept) {
+        if (restingSenseKept == kept)
+            return;
+        restingSenseKept = kept;
+        setChanged();
+    }
+
+    /**
+     * Server: whether the parked crane keeps facing the same axis as its frame's resting yaw in the opposite sense on
+     * purpose (issue #76, ADR-100); see {@link #alignRestingCrane}.
+     */
+    public boolean isRestingSenseKept() {
+        return restingSenseKept;
+    }
+
+    /**
+     * Server, once per tick from {@link CraneExecution}: a crane that no longer rests on its own dock forgets that it
+     * kept its sense. Any phase but idle, a job, or a pose or target on another machine block clears it; lowering to
+     * another level on the same machine block keeps it. Decided in world blocks, because a member's own dock is no
+     * position 0 of its frame.
+     */
+    void dropKeptSenseUnlessResting() {
+        if (!restingSenseKept)
+            return;
+        CraneState<ItemKey, RackPosition> state = craneState;
+        if (state.phase() != CranePhase.IDLE || state.job().isPresent()
+                || !machineBlockOf(state.pose()).equals(worldPosition)
+                || !machineBlockOf(state.target()).equals(worldPosition))
+            setRestingSenseKept(false);
+    }
+
+    /** The block the crane's machine stands on, through the frame its pose is named in (server and client). */
+    public BlockPos machineBlock() {
+        return machineBlockOf(craneState.pose());
+    }
+
+    private BlockPos machineBlockOf(CranePose pose) {
+        WarehouseLayout frame = warehouse();
+        Vec3 offset = frame.railOffset(pose.branch(), (int) Math.rint(pose.x()));
+        return frame.dock().offset((int) Math.round(offset.x), 0, (int) Math.round(offset.z));
+    }
+
+    /** How many cranes any dock put back on the aisle at its dock because theirs was gone (issue #76). */
+    public static int lostAisleRecoveries() {
+        return CraneExecution.lostAisleRecoveries();
+    }
+
+    /** How often this dock's crane was put back on the aisle at its dock because its own was gone (issue #76). */
+    public int lostAisleRecoveryCount() {
+        return lostAisleRecoveryCount;
+    }
+
+    void countLostAisleRecovery() {
+        lostAisleRecoveryCount++;
+    }
+
+    /** How often this dock took the last-resort park fallback (issue #76). */
+    public int lastResortFallbackCount() {
+        return lastResortFallbackCount;
+    }
+
+    /** How many last-resort park fallbacks any dock took since the server started (issue #76). */
+    public static int lastResortFallbacks() {
+        return LAST_RESORT_FALLBACKS.get();
+    }
+
+    /**
+     * The last resort when a crane cannot be relabelled or driven home (issue #76): its pose and target are put on its
+     * own dock in one tick, logged at WARN and counted. The only exception to "a machine moves at most one block per
+     * tick"; no gate run may take it.
+     */
+    private void lastResortPark(String why) {
+        CraneState<ItemKey, RackPosition> state = craneState;
+        CranePose parked = parkedAtOwnDock(state.pose());
+        craneState = state.withPoses(parked, parked).withTarget(parkedAtOwnDock(state.target()));
+        Wareworks.LOGGER.warn("Stacker crane at {}: issue76 fallback: {}", worldPosition, why);
+        LAST_RESORT_FALLBACKS.incrementAndGet();
+        lastResortFallbackCount++;
+        setRestingSenseKept(false);
+        clearReturning();
+        execution.onGeometryChanged();
+        execution.requestSync();
+        setChanged();
     }
 
     /**
@@ -1270,6 +1488,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     void setCraneState(CraneState<ItemKey, RackPosition> state) {
         craneState = Objects.requireNonNull(state, "state");
+        dropKeptSenseUnlessResting();
     }
 
     /** Server: the job the crane is executing. */
@@ -1436,9 +1655,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     /**
      * The pose a crane of this dock parks in: position 0 of the aisle at the dock, at dock level, with the arm
-     * retracted and the machine facing the way that aisle runs.
+     * retracted and the machine facing the way that aisle runs. A crane that keeps its sense on that very block
+     * ({@link #isRestingSenseKept()}) keeps its yaw, so it never turns in place on its dock (issue #76).
      */
     public CranePose homePose() {
+        CranePose home = computedHomePose();
+        return restingSenseKept ? home.keepingSenseOf(craneState.pose()) : home;
+    }
+
+    private CranePose computedHomePose() {
         if (anchoredElsewhere()) {
             NetworkGeometry network = networkGeometry();
             if (membership.siteBranch() < network.branchCount())
@@ -1861,16 +2086,108 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return;
         }
         // The one crane of its warehouse again, which writes nothing of several cranes any more (issue #14).
+        // Nobody names its aisles any more, so it becomes the one straight aisle its own rails and facing describe. A
+        // crane whose pose, target and job all lie on that aisle is relabelled into it at once (ADR-033). A crane that
+        // is out on another aisle, or has a job or a target there, would stand on blocks the straight aisle does not
+        // name: it keeps the network for its way home instead (issue #76, ADR-100). That window is short and narrow:
+        // no controller, no home point and no new job; it ends once the crane is parked on its own dock (the network
+        // is dropped then, nothing moves), when a controller or a warehouse takes it in (relabelled through the world
+        // blocks), or, when a rail on its way home is found gone at the refresh cadence, with the logged last-resort
+        // park. Between two cadence checks it may still cross a rail broken in that interval, as any crane may until
+        // its controller relinks.
+        WarehouseLayout from = warehouse();
+        WarehouseLayout own = ownStraightFrame();
+        boolean relabels = warehouseNetwork == null || relabelsInto(from, own);
+        boolean wasAligned = restingAligned();
         setPrimaryRole(null);
         linkedController = null;
-        // Nobody names its aisles any more, so it is the one straight aisle its own rails and facing describe. A
-        // kept network would otherwise outlive the warehouse that defined it and let the crane drive on rails the
-        // world no longer has (ADR-033).
-        setWarehouseNetwork(null);
         // ... and with it the home point that controller named: nothing knows any more whether that block is still
         // there or still the first one, and a crane with no warehouse waits where it stands (M21, ADR-034).
         setHomePoint(null);
+        if (relabels) {
+            if (warehouseNetwork != null) {
+                setWarehouseNetwork(null);
+                relabel(from, warehouse(), warehouse()::parkedAtDock);
+                alignRestingCrane(AlignCause.FRAME_CHANGE, wasAligned);
+                setChanged();
+            }
+        } else {
+            returningHome = true;
+            setChanged();
+        }
         updateLinkFlag();
+    }
+
+    /** The frame of this dock's own straight aisle: what {@link #warehouse()} is without a network or a membership. */
+    private WarehouseLayout ownStraightFrame() {
+        return WarehouseLayout.of(worldPosition, facing(), NetworkGeometry.of(geometry(), Headings.of(facing())),
+                Optional.empty());
+    }
+
+    /** Whether the crane's pose, target and job locations all name blocks of {@code to} too. */
+    private boolean relabelsInto(WarehouseLayout from, WarehouseLayout to) {
+        CraneState<ItemKey, RackPosition> state = craneState;
+        if (relabelPose(from, to, state.pose()).isEmpty() || relabelPose(from, to, state.target()).isEmpty())
+            return false;
+        Optional<TransportJob<ItemKey, RackPosition>> job = state.job();
+        return job.isEmpty() || (to.rackFrom(from, job.get().source()).isPresent()
+                && to.rackFrom(from, job.get().target()).isPresent());
+    }
+
+    /**
+     * Server: whether this crane by itself drives back to its dock on the network its broken controller named
+     * (issue #76, ADR-100). Never true under a controller or as a member.
+     */
+    public boolean isReturningHome() {
+        return returningHome && linkedController == null && !isMember();
+    }
+
+    /** The one place the return window ends (issue #76): every path that installs a frame calls it. */
+    private void clearReturning() {
+        if (!returningHome)
+            return;
+        returningHome = false;
+        setChanged();
+    }
+
+    /**
+     * Server: the controller behind this dock hands over its network on every relink (replacing a plain
+     * {@link #setWarehouseNetwork}, issue #76, ADR-100). A crane that was driving home on a kept network is relabelled
+     * from that network into this one through the world blocks first: with an equal network the labels already name
+     * the same blocks; a pose that is no block of the new network (or no network at all) takes the logged last-resort
+     * park, while a target or job rack that left it does not (relabel handles those). A member frame left in this
+     * relink with its relabel deferred ({@link #leaveWarehouse(boolean)}) is completed the same way. The crane is
+     * aligned as at a frame change only when the network changed or a return was pending, never on a plain cadence
+     * relink, which would snap a kept sense.
+     *
+     * @param network the controller's network, or {@code null} when it has no layout
+     */
+    public void adoptNetwork(@Nullable NetworkGeometry network) {
+        if (level == null || level.isClientSide || isRemoved())
+            return;
+        // A member frame left with its relabel deferred (candidate 7) is completed here, in the relink that left it.
+        WarehouseLayout deferred = deferredFrame;
+        deferredFrame = null;
+        boolean pending = returningHome || deferred != null;
+        WarehouseLayout from = deferred != null ? deferred : warehouse();
+        boolean wasAligned = deferred != null ? deferredWasAligned : restingAligned();
+        boolean changed = setWarehouseNetwork(network);
+        // A deferred frame always differs from this one, even when the network field stays empty.
+        if (pending && (changed || deferred != null)) {
+            WarehouseLayout to = warehouse();
+            // Only the pose decides (issue #76): a target or a job rack that left the network is handled by relabel()
+            // itself (target -> the pose with the arm in, job racks kept for the location check). Teleporting a crane
+            // whose own block is still a rail of the new network would be the very jump this window exists to avoid.
+            if (network != null && relabelPose(from, to, craneState.pose()).isPresent()) {
+                relabel(from, to, to::parkedAtDock);
+                execution.requestSync();
+            } else {
+                lastResortPark("adopting a controller's network");
+            }
+        }
+        clearReturning();
+        if (changed || pending)
+            alignRestingCrane(AlignCause.FRAME_CHANGE, wasAligned);
     }
 
     /**
@@ -1880,6 +2197,30 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public void validateControllerLink() {
         if (level == null || level.isClientSide)
             return;
+        if (deferredFrame != null) {
+            // The relink that deferred a member's relabel completes it at once; reaching this is a bug (issue #76).
+            deferredFrame = null;
+            lastResortPark("a deferred member frame was never completed");
+        }
+        if (returningHome) {
+            if (linkedController != null || isMember()) {
+                // Every path that installs a frame ends the window first; reaching this is a bug, never acted on.
+                Wareworks.LOGGER.warn("Stacker crane at {}: a return home was still set under a controller or a "
+                        + "warehouse", worldPosition);
+                clearReturning();
+            } else if (parkedOnOwnDock()) {
+                // Home: branch 0, position 0 is this dock block in both frames, so dropping the network moves nothing.
+                clearReturning();
+                setWarehouseNetwork(null);
+                return;
+            } else if (!routeHomeIntact()) {
+                lastResortPark("a rail on the way home is gone");
+                setWarehouseNetwork(null);
+                return;
+            } else {
+                return;
+            }
+        }
         if (dissolvePending) {
             // Its warehouse is gone: it becomes a crane by itself the moment it stands parked on its own dock.
             if (parkedOnOwnDock())
@@ -1905,6 +2246,30 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         updateLinkFlag();
         if (membership != null)
             dropRoleIfControllerLost(lost);
+    }
+
+    /**
+     * Whether the way home of a returning crane is still rails in the world (issue #76, R7): every whole position of
+     * the route from its pose to its dock in the kept frame is an open rail or this dock. The kept network cannot see a
+     * rail broken after its controller went, so the blocks are read, at the refresh cadence only. Blocks in chunks that
+     * are not loaded are skipped.
+     */
+    private boolean routeHomeIntact() {
+        WarehouseLayout frame = warehouse();
+        CranePose pose = craneState.pose();
+        CranePose home = homePose();
+        if (pose.branch() >= frame.branchCount() || home.branch() >= frame.branchCount())
+            return false;
+        Optional<CraneRoute> route = frame.route(pose.branch(), pose.x(), home.branch(), home.x());
+        if (route.isEmpty())
+            return false;
+        for (BlockPos block : frame.blocksAlong(route.get())) {
+            if (block.equals(worldPosition) || !level.isLoaded(block))
+                continue;
+            if (!WarehouseRailBlock.isOpenRail(level.getBlockState(block)))
+                return false;
+        }
+        return true;
     }
 
     /**
@@ -2267,6 +2632,10 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         }
         CranePersistence.writeState(tag, craneState, registries, restingYaw());
         tag.put(CranePersistence.HEAD_TAG, head.save(registries));
+        if (restingSenseKept)
+            tag.putBoolean(RESTING_SENSE_KEPT_TAG, true);
+        if (returningHome)
+            tag.putBoolean(RETURNING_HOME_TAG, true);
     }
 
     @Override
@@ -2320,6 +2689,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             if (!tag.contains(CranePersistence.STATE_TAG) && !tag.contains(CranePersistence.HEAD_TAG))
                 return;
             craneState = CranePersistence.readState(tag, registries, restingYaw());
+            restingSenseKept = tag.getBoolean(RESTING_SENSE_KEPT_TAG);
+            returningHome = tag.getBoolean(RETURNING_HOME_TAG);
             head.load(tag.getCompound(CranePersistence.HEAD_TAG), registries);
             // Made consistent with the head and resumed on the first server tick.
             execution.onLoaded();
@@ -2330,7 +2701,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         int previousPourPreview = clientPourPreviewMb;
         clientPourPreviewMb = tag.contains(POUR_PREVIEW_TAG, Tag.TAG_INT)
                 ? Math.max(0, tag.getInt(POUR_PREVIEW_TAG)) : TankFillAnimation.UNKNOWN_ROOM;
-        readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG));
+        boolean frameChanged = !Objects.equals(networkBefore, warehouseNetwork)
+                || !CraneMembership.sameFrame(membershipBefore, membership);
+        readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG), frameChanged);
         // A pour's preview that comes after its phase started runs the pour from where the level stands over the ticks
         // the phase has left, so the level ends where the server's pour at the phase's end leaves it.
         if (TankFillAnimation.startsPourLate(craneState.phase() == CranePhase.DROP, previousPourPreview,
@@ -2347,8 +2720,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * Client: adopts the synced phase, target and pause flag. The pose snaps to the synced one on the first packet and
      * when the client's own simulation differs by more than the snap distance of an axis
      * ({@link CraneResync#diverges}); otherwise the client keeps its smooth pose and continues towards the new target.
+     * A packet that renames the frame (another network or membership frame) is adopted as it stands
+     * ({@link CraneResync#adopts}, issue #76 fix C); the server writes a renamed crane with its previous pose equal to
+     * its pose, so nothing sweeps.
      */
-    private void readClientCrane(CompoundTag syncTag) {
+    private void readClientCrane(CompoundTag syncTag, boolean frameChanged) {
         CraneState<ItemKey, RackPosition> synced = CranePersistence.readSync(syncTag, restingYaw());
         if (!clientSynced || synced.phase() != craneState.phase()) {
             // The server's own phase ticks: 0 at a phase change, the ticks already run after a load mid-phase.
@@ -2356,7 +2732,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             clientTransferStartTicks = 0;
         }
         CranePose own = craneState.pose();
-        if (!clientSynced || CraneResync.diverges(own, synced.pose(), currentSpeeds())) {
+        if (!clientSynced || CraneResync.adopts(frameChanged, own, synced.pose(), currentSpeeds())) {
             craneState = synced;
         } else {
             craneState = new CraneState<>(own, craneState.previousPose(), synced.target(), synced.phase(), 0, 0, false,
@@ -2506,7 +2882,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         return drawnCount;
     }
 
-    /** Forgets the recorded frames and starts recording, the lamps' frames and the tank's last one. */
+    /** Forgets the recorded frames and starts recording, the lamps' frames and the tank's and the pose's last one. */
     public void resetDrawn() {
         recordingDrawn = true;
         if (drawn == null)
@@ -2514,6 +2890,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         drawn.clear();
         drawnCount = 0;
         lastDrawnTank = null;
+        lastDrawnPose = null;
     }
 
     /** Stops recording and drops what was kept, so nothing is built per frame any more. */
@@ -2522,6 +2899,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         drawn = null;
         drawnCount = 0;
         lastDrawnTank = null;
+        lastDrawnPose = null;
     }
 
     /**
@@ -2545,5 +2923,28 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     @Nullable
     public DrawnTank lastDrawnTank() {
         return lastDrawnTank;
+    }
+
+    /**
+     * Where the renderer drew the crane in one frame (dev hook, issue #76): the block its machine stood on (this dock
+     * plus the rounded render offset, the same rounding as {@link #machineBlock()}), the drawn yaw in quarter turns and
+     * the level's game time of the frame.
+     */
+    public record DrawnPose(BlockPos machineBlock, double yaw, long gameTime) {
+    }
+
+    /**
+     * Render thread only: the renderer drew the machine at {@code pose} in one frame; kept, as the last frame, once a
+     * watcher has called {@link #resetDrawn()}, never before.
+     */
+    public void recordDrawnPose(DrawnPose pose) {
+        if (recordingDrawn)
+            lastDrawnPose = pose;
+    }
+
+    /** The machine of the last frame drawn since {@link #resetDrawn()}, or {@code null} before the first. */
+    @Nullable
+    public DrawnPose lastDrawnPose() {
+        return lastDrawnPose;
     }
 }

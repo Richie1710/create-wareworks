@@ -113,6 +113,9 @@ final class CraneExecution {
     private static final long CHECK_NOW = Long.MIN_VALUE;
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    /** Lost-aisle recoveries of any dock since the server started (issue #76, read by the GameTests' watches). */
+    private static final java.util.concurrent.atomic.AtomicInteger LOST_AISLE_RECOVERIES =
+            new java.util.concurrent.atomic.AtomicInteger();
     /**
      * One warning per server run is enough for a configuration that stops every crane. Reset by
      * {@link #onServerStarting()}: this is a class static, and a single-player client's JVM outlives every integrated
@@ -295,6 +298,11 @@ final class CraneExecution {
         return false;
     }
 
+    /** How many cranes were put back on the aisle at their dock because theirs was gone (issue #76). */
+    public static int lostAisleRecoveries() {
+        return LOST_AISLE_RECOVERIES.get();
+    }
+
     // --- tick ----------------------------------------------------------------------------------------------------
 
     void tick(Level level) {
@@ -353,6 +361,7 @@ final class CraneExecution {
         if (stuckClock.tick(new CraneStuckClock.Input(paused, after.job().isPresent(), after.phase(),
                 !before.pose().equals(after.pose()), traffic.step() == TrafficStep.HOLD, deliveredThisTick)))
             syncRequested = true;
+        crane.dropKeptSenseUnlessResting();
         publishIfRequested(level);
     }
 
@@ -407,9 +416,11 @@ final class CraneExecution {
         idleTicks = HomeReturn.countIdle(idleTicks, waiting);
         if (!waiting)
             return;
-        if (crane.isLeavingWarehouse()) {
-            // The warehouse has no room for this crane any more (issue #14, ADR-075 §2.5): it goes straight to its own
-            // dock, whatever the idle delay says, and the controller lets it go once it is parked there.
+        if (crane.isLeavingWarehouse() || crane.isReturningHome()) {
+            // The warehouse has no room for this crane any more (issue #14, ADR-075 §2.5), or its controller was broken
+            // while it was out off its own aisle (issue #76, ADR-100): it goes straight to its own dock, whatever the
+            // idle delay says, and is let go once it is parked there. A returning crane has no controller, so it is
+            // given no new job on the way.
             CranePose dock = crane.homePose();
             if (!state.target().equals(dock)) {
                 crane.setCraneState(state.withTarget(dock));
@@ -441,6 +452,9 @@ final class CraneExecution {
             BranchGeometry branch = network.branch(homeBranch);
             home = home.withXY(Mth.clamp(home.x(), 0.0, branch.length()),
                     Mth.clamp(home.y(), 0.0, network.height() - 1.0));
+            // A crane that keeps its sense on its own dock does not turn in place there (issue #76, ADR-100).
+            if (crane.isRestingSenseKept())
+                home = home.keepingSenseOf(state.pose());
         }
         // A machine already named on the aisle it has to reach always can, so the route question — which derives the
         // network's corner blocks — is asked only for a trip that really crosses one ({@code RouteTable#canDrive} says
@@ -1434,6 +1448,8 @@ final class CraneExecution {
             // A member goes back to its own dock, which is where it is drawn once its aisle is gone (issue #14).
             CranePose parked = crane.parkedAtOwnDock(pose);
             next = next.withPoses(parked, parked);
+            LOST_AISLE_RECOVERIES.incrementAndGet();
+            crane.countLostAisleRecovery();
             if (lostAisles.tryLog(level.getGameTime()))
                 LOGGER.info("Stacker crane at {}: its aisle {} is no longer part of the warehouse, so the machine is "
                         + "back on the aisle at the dock at position {}", crane.getBlockPos(), pose.branch(),

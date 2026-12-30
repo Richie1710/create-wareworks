@@ -58,4 +58,20 @@ public final class CraneResync {
                 || (own.side() != synced.side() && own.arm() > CranePose.RETRACTED
                         && synced.arm() > CranePose.RETRACTED);
     }
+
+    /**
+     * Whether a client adopts the synced crane as it stands: always when the packet changed the frame the poses are
+     * named in (the warehouse network or the crane's membership, issue #76 fix C), otherwise exactly when the client's
+     * own pose {@link #diverges}.
+     * <p>
+     * A renamed frame gives the same world block other numbers. {@link #diverges} only compares the yaw across
+     * branches, so a client that kept its old label would go on drawing the crane at the old (branch, x) read in the
+     * new frame: a crane standing still in the world drawn blocks away. The server writes a renamed crane with its
+     * previous pose equal to its pose, so adopting it never sweeps.
+     *
+     * @param frameChanged whether the packet changed the network or the frame of the membership
+     */
+    public static boolean adopts(boolean frameChanged, CranePose own, CranePose synced, CraneSpeeds speeds) {
+        return frameChanged || diverges(own, synced, speeds);
+    }
 }
