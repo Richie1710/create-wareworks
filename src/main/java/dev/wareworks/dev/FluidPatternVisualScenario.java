@@ -999,7 +999,7 @@ public final class FluidPatternVisualScenario implements VisualScenario {
                 .until("fluidpattern: the keeper's row says that the pattern uses a fluid",
                         context -> context.minecraft().screen instanceof WarehouseStockKeeperScreen screen
                                 && screen.state().row(0).map(StockKeeperScreenState.RowView::restock)
-                                        .filter(outcome -> outcome == RestockOutcome.FLUID_PATTERN).isPresent(),
+                                        .filter(outcome -> outcome == RestockOutcome.WAITING_FOR_FLUID).isPresent(),
                         MACHINE_TIMEOUT_TICKS)
                 .client("fluidpattern: rest the cursor on the mud rule",
                         context -> ScreenInput.hover(context.minecraft(), ScreenInput.keeperItemCell(
@@ -1010,7 +1010,7 @@ public final class FluidPatternVisualScenario implements VisualScenario {
                     List<String> tooltip = ScreenInput.keeperTooltip(screen, ScreenInput.keeperItemCell(screen, 0))
                             .stream().map(Component::getString).toList();
                     String line = WareworksLang.translateDirect(
-                            WareworksLang.keeperRestockKey(RestockOutcome.FLUID_PATTERN)).getString();
+                            WareworksLang.keeperRestockKey(RestockOutcome.WAITING_FOR_FLUID)).getString();
                     if (german)
                         requireTranslated(line, englishKeeperLine);
                     else

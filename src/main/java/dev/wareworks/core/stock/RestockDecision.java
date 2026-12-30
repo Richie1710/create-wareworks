@@ -25,8 +25,9 @@ import dev.wareworks.core.production.ProductionPattern;
  *                          orders, and the question of how much a rule may spend then has two answers (M15 review fix)
  * @param pattern           the pattern that would make it, present only for {@link RestockOutcome#ORDERED}
  * @param missingIngredient the first ingredient the order could not be paid for, for
- *                          {@link RestockOutcome#WAITING_FOR_INGREDIENTS}; empty otherwise. This is the item a player
- *                          has to supply, because stage 1 never produces an ingredient to produce something else
+ *                          {@link RestockOutcome#WAITING_FOR_INGREDIENTS}, or the missing fluid as its filled bucket
+ *                          for {@link RestockOutcome#WAITING_FOR_FLUID} ({@link RestockOutcome#namesMissing()}); empty
+ *                          otherwise. This is what a player has to supply
  * @param <K>               item key type
  */
 public record RestockDecision<K>(K key, RestockOutcome outcome, long amount, int runs,
@@ -42,7 +43,7 @@ public record RestockDecision<K>(K key, RestockOutcome outcome, long amount, int
         runs = outcome == RestockOutcome.ORDERED ? Math.max(1, runs) : 0;
         if (outcome != RestockOutcome.ORDERED)
             pattern = Optional.empty();
-        if (outcome != RestockOutcome.WAITING_FOR_INGREDIENTS)
+        if (!outcome.namesMissing())
             missingIngredient = Optional.empty();
     }
 
@@ -55,6 +56,15 @@ public record RestockDecision<K>(K key, RestockOutcome outcome, long amount, int
     public static <K> RestockDecision<K> waitingFor(K key, K missingIngredient) {
         return new RestockDecision<>(key, RestockOutcome.WAITING_FOR_INGREDIENTS, 0L, 0, Optional.empty(),
                 Optional.ofNullable(missingIngredient));
+    }
+
+    /**
+     * "A fluid the order needs is not there" (issue #83), naming the fluid by its filled bucket; {@code fluidBucket} is
+     * {@code null} for a fluid without one, and the wait then names nothing.
+     */
+    public static <K> RestockDecision<K> waitingForFluid(K key, K fluidBucket) {
+        return new RestockDecision<>(key, RestockOutcome.WAITING_FOR_FLUID, 0L, 0, Optional.empty(),
+                Optional.ofNullable(fluidBucket));
     }
 
     /** "Make {@code runs} runs of this pattern for {@code key}", which yield {@link #amount()} items. */

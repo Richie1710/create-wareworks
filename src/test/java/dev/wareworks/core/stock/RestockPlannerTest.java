@@ -458,17 +458,52 @@ class RestockPlannerTest {
         assertFalse(RestockOutcome.SATISFIED.isBlocked());
         assertFalse(RestockOutcome.DEFERRED.isBlocked());
         assertTrue(RestockOutcome.NO_ROOM.isBlocked());
-        assertTrue(RestockOutcome.FLUID_PATTERN.isBlocked());
-        assertFalse(RestockOutcome.FLUID_PATTERN.isOrdering());
-        assertEquals(StockRuleStatus.BELOW_MINIMUM, RestockOutcome.FLUID_PATTERN.refine(StockRuleStatus.BELOW_MINIMUM),
-                "the rule keeps calling for its item");
+        for (RestockOutcome fluid : List.of(RestockOutcome.WAITING_FOR_FLUID, RestockOutcome.NO_TANK_CRANE,
+                RestockOutcome.STATION_TOO_SMALL, RestockOutcome.NO_FLUID_BAY, RestockOutcome.NO_FLUID_INTAKE)) {
+            assertTrue(fluid.isBlocked(), fluid.name());
+            assertFalse(fluid.isOrdering(), fluid.name());
+        }
+        assertEquals(StockRuleStatus.WAITING_FOR_INGREDIENTS,
+                RestockOutcome.WAITING_FOR_FLUID.refine(StockRuleStatus.BELOW_MINIMUM),
+                "a missing fluid is a wait like a missing item");
+        for (RestockOutcome fixed : List.of(RestockOutcome.NO_TANK_CRANE, RestockOutcome.STATION_TOO_SMALL,
+                RestockOutcome.NO_FLUID_BAY, RestockOutcome.NO_FLUID_INTAKE))
+            assertEquals(StockRuleStatus.BELOW_MINIMUM, fixed.refine(StockRuleStatus.BELOW_MINIMUM),
+                    fixed.name() + ": the rule keeps calling for its item");
+        for (RestockOutcome outcome : RestockOutcome.values())
+            assertEquals(outcome == RestockOutcome.WAITING_FOR_INGREDIENTS
+                    || outcome == RestockOutcome.WAITING_FOR_FLUID, outcome.namesMissing(), outcome.name());
         // The keeper's screen sends the outcome by ordinal: a new value is appended, never inserted.
         assertEquals(11, RestockOutcome.ORDERED.ordinal());
-        assertEquals(12, RestockOutcome.FLUID_PATTERN.ordinal());
+        assertEquals(12, RestockOutcome.WAITING_FOR_FLUID.ordinal());
+        assertEquals(13, RestockOutcome.NO_TANK_CRANE.ordinal());
+        assertEquals(14, RestockOutcome.STATION_TOO_SMALL.ordinal());
+        assertEquals(15, RestockOutcome.NO_FLUID_BAY.ordinal());
+        assertEquals(16, RestockOutcome.NO_FLUID_INTAKE.ordinal());
         // Every outcome has a text of its own, because every one of them is shown to a player: the status folds several
         // of them back into a bare "below the minimum", and this line is what tells them apart (M15 review fix).
         for (RestockOutcome outcome : RestockOutcome.values())
             assertEquals("gui.keeper.restock." + outcome.name().toLowerCase(java.util.Locale.ROOT), outcome.langKey());
+    }
+
+    @Test
+    void aFluidWaitKeepsItsMissingBucket() {
+        assertEquals(Optional.of("water_bucket"),
+                RestockDecision.waitingForFluid("planks", "water_bucket").missingIngredient());
+        assertEquals(RestockOutcome.WAITING_FOR_FLUID, RestockDecision.waitingForFluid("planks", null).outcome());
+        assertEquals(Optional.empty(), RestockDecision.waitingForFluid("planks", null).missingIngredient());
+        assertEquals(Optional.empty(), new RestockDecision<>("planks", RestockOutcome.NO_TANK_CRANE, 0L, 0,
+                Optional.empty(), Optional.of("x")).missingIngredient());
+    }
+
+    @Test
+    void fluidAmountIsBoundedInBuckets() {
+        assertEquals(512_000L, RestockLimits.DEFAULT.boundFluidMb(1_000_000L));
+        assertEquals(750L, RestockLimits.DEFAULT.boundFluidMb(750L));
+        assertEquals(0L, RestockLimits.DEFAULT.boundFluidMb(-5L));
+        assertEquals(RestockLimits.MAX_AMOUNT * RestockLimits.MB_PER_ITEM,
+                new RestockLimits(1, 4, RestockLimits.MAX_AMOUNT, 64L).boundFluidMb(Long.MAX_VALUE),
+                "the largest bound is a thousand mB per item and does not overflow");
     }
 
     // --- the bounds are never trusted ------------------------------------------------------------------------------------

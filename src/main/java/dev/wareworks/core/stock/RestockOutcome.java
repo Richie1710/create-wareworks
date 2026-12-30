@@ -14,9 +14,12 @@ import java.util.Locale;
  * <b>Exactly one outcome is reported per rule</b>, in the order {@code RestockPlanner} tests them:
  * {@link #NOT_GOVERNING}, {@link #PAUSED}, {@link #SATISFIED}, {@link #DISABLED}, {@link #ORDER_OPEN},
  * {@link #ORDERS_BUSY}, {@link #NO_PATTERN}, {@link #NO_ROOM}, {@link #WAITING_FOR_INGREDIENTS}, {@link #DEFERRED},
- * {@link #ORDERED}. The structural answers come first because they make every later question meaningless. Two values are
- * never answered by the planner: the controller puts {@link #PACKAGE_MODE} in place of {@link #DISABLED} and
- * {@link #FLUID_PATTERN} in place of {@link #NO_PATTERN}.
+ * {@link #ORDERED}. The structural answers come first because they make every later question meaningless. One value is
+ * never answered by the planner: the controller puts {@link #PACKAGE_MODE} in place of {@link #DISABLED}. The values a
+ * pattern with fluid cells or a fluid row brings (issue #83, ADR-097) slot in beside the item ones:
+ * {@link #WAITING_FOR_FLUID} beside {@link #WAITING_FOR_INGREDIENTS}, and {@link #NO_TANK_CRANE},
+ * {@link #STATION_TOO_SMALL}, {@link #NO_FLUID_BAY} and {@link #NO_FLUID_INTAKE} beside {@link #NO_ROOM}, as things a
+ * player has to build or empty before anything can be ordered.
  * <p>
  * <b>Only {@link #ORDERED} ever spends anything.</b> Every other value is a statement about the world, and a rule that
  * cannot order keeps its lamp, its comparator and its reserve: "waiting for ingredients" is the normal, healthy state
@@ -94,12 +97,23 @@ public enum RestockOutcome {
     /** An automatic production order was started for this rule. */
     ORDERED,
     /**
-     * The only patterns of the aisle that make this item have a fluid cell, and automatic restocking skips those on
-     * purpose (issue #55, ADR-089 D8): a player orders the item at a terminal. Never answered by the planner, which is
-     * not given such a pattern; the controller turns its {@link #NO_PATTERN} into this. An item that also has a pattern
-     * without a fluid never gets it. Last because it was appended (the ordinal goes on the wire).
+     * A pattern exists, but a <b>fluid</b> it needs is not available to automation: the Fluid Bays hold too little of
+     * it, or what they hold is promised or called for (issue #83, ADR-097). Nothing is ordered;
+     * {@code RestockDecision#missingIngredient} names the fluid by its filled bucket, and every surface shows the
+     * fluid's own name. Ordinal 12, which until issue #83 meant "a pattern with a fluid cell is not restocked".
      */
-    FLUID_PATTERN;
+    WAITING_FOR_FLUID,
+    /** The order would need a crane with a Crane Fluid Tank (a made fluid is only ever collected by one), and the aisle has none. */
+    NO_TANK_CRANE,
+    /** One run of the pattern does not fit into the production station's buffer, so no order of it can ever be served. */
+    STATION_TOO_SMALL,
+    /**
+     * No Fluid Bay of the aisle can take the fluid the order would make: every bay is full, promised to open orders or
+     * holds another fluid.
+     */
+    NO_FLUID_BAY,
+    /** No Fluid Intake a tank crane reaches, so the fluid the order would make could never be collected. */
+    NO_FLUID_INTAKE;
 
     private static final String LANG_PREFIX = "gui.keeper.restock.";
 
@@ -123,7 +137,17 @@ public enum RestockOutcome {
      */
     public boolean isBlocked() {
         return this == PAUSED || this == DISABLED || this == PACKAGE_MODE || this == ORDERS_BUSY || this == NO_PATTERN
-                || this == FLUID_PATTERN || this == NO_ROOM || this == WAITING_FOR_INGREDIENTS;
+                || this == NO_ROOM || this == WAITING_FOR_INGREDIENTS || this == WAITING_FOR_FLUID
+                || this == NO_TANK_CRANE || this == STATION_TOO_SMALL || this == NO_FLUID_BAY
+                || this == NO_FLUID_INTAKE;
+    }
+
+    /**
+     * Whether this outcome names what is missing ({@code RestockDecision#missingIngredient}): an item for
+     * {@link #WAITING_FOR_INGREDIENTS}, a fluid as its filled bucket for {@link #WAITING_FOR_FLUID}.
+     */
+    public boolean namesMissing() {
+        return this == WAITING_FOR_INGREDIENTS || this == WAITING_FOR_FLUID;
     }
 
     /**
@@ -152,7 +176,7 @@ public enum RestockOutcome {
                     ? StockRuleStatus.ORDERING : base;
         if (base != StockRuleStatus.BELOW_MINIMUM)
             return base;
-        return this == WAITING_FOR_INGREDIENTS ? StockRuleStatus.WAITING_FOR_INGREDIENTS : base;
+        return namesMissing() ? StockRuleStatus.WAITING_FOR_INGREDIENTS : base;
     }
 
     /**

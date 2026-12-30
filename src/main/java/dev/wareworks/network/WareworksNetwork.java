@@ -300,8 +300,14 @@ public final class WareworksNetwork {
      * {@link TerminalFluidRequestPayload} the made fluid in mB and the made container count, and
      * {@code TerminalFluids.Row} (in {@link TerminalStockPayload}) a {@code makeableFluid} flag; its state travels by
      * name, so the appended {@code MAKEABLE} reads as {@code OK} on a build that does not know it.
+     * <p>
+     * <b>{@code "39"} is restock through patterns that use fluids</b> (issue #83, ADR-097): {@code RestockOutcome}
+     * ordinal 12 means {@code WAITING_FOR_FLUID} (it was {@code FLUID_PATTERN}) and 13..16 are appended
+     * ({@code NO_TANK_CRANE}, {@code STATION_TOO_SMALL}, {@code NO_FLUID_BAY}, {@code NO_FLUID_INTAKE});
+     * {@code StockKeeperScreenState.RowView} carries a missing fluid as its filled bucket in the missing item it
+     * already had, so its wire format is unchanged but an older build would read ordinal 12 wrongly.
      */
-    public static final String VERSION = "38";
+    public static final String VERSION = "39";
 
     private WareworksNetwork() {
     }

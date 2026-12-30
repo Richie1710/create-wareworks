@@ -952,10 +952,10 @@ public final class CraneTankPlanGameTests {
                     keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 8L);
                 })
                 .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().restockOutcomeOf(MUD),
-                        RestockOutcome.FLUID_PATTERN, "skipped: the pattern uses a fluid"))
+                        RestockOutcome.WAITING_FOR_FLUID, "skipped: the pattern uses a fluid"))
                 .thenIdle(40)
                 .thenExecute(() -> {
-                    helper.assertValueEqual(aisle.controller().restockOutcomeOf(MUD), RestockOutcome.FLUID_PATTERN,
+                    helper.assertValueEqual(aisle.controller().restockOutcomeOf(MUD), RestockOutcome.WAITING_FOR_FLUID,
                             "and stays so");
                     helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered by itself");
                 })

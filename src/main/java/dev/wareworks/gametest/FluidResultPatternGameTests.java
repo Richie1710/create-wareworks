@@ -706,7 +706,7 @@ public final class FluidResultPatternGameTests {
                     keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 4L);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(
-                        Set.of(RestockOutcome.NO_PATTERN, RestockOutcome.FLUID_PATTERN)
+                        Set.of(RestockOutcome.NO_PATTERN, RestockOutcome.WAITING_FOR_FLUID)
                                 .contains(aisle.controller().restockOutcomeOf(LAVA_BUCKET)),
                         "the restock pass ran: " + aisle.controller().restockOutcomeOf(LAVA_BUCKET)))
                 .thenIdle(20)

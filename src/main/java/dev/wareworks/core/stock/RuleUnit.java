@@ -10,8 +10,9 @@ package dev.wareworks.core.stock;
  * counting its fluid) and a player can switch it on the row; a row that has no unit in its save data counts items, so a
  * lava bucket rule written before M31 keeps meaning exactly what it meant.
  * <p>
- * A fluid rule counts <b>millibuckets</b> of the container's fluid, and its three numbers act like an item rule's with
- * one difference: the minimum is only shown, because no production pattern makes fluid.
+ * A fluid rule counts <b>millibuckets</b> of the container's fluid, and its three numbers act like an item rule's: its
+ * minimum is restocked through a production pattern that makes that fluid (issue #82 made such patterns, ADR-096;
+ * issue #83 restocks through them, ADR-097).
  * <p>
  * A <b>package</b> rule (issue #40, package mode) has a Create Package Filter as its ghost and counts the sealed packages
  * whose address the filter's address matches, Create's wildcards included. Its maximum and reserve act like an item

@@ -7157,7 +7157,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // Nor is a pattern that makes a fluid (issue #82, ADR-096; fluid restock is issue #83): no item rule asks for it.
         List<AislePattern> patterns = offered.stream()
                 .filter(candidate -> !candidate.pattern().hasFluids() && !candidate.pattern().makesFluid()).toList();
-        // What was skipped only for its fluid: a rule left without a pattern says so (RestockOutcome.FLUID_PATTERN).
+        // What was skipped only for its fluid: a rule left without a pattern says so (RestockOutcome.WAITING_FOR_FLUID,
+        // an interim reading until the pass restocks through such patterns, issue #83).
         Set<ItemKey> fluidResults = new HashSet<>();
         for (AislePattern candidate : offered) {
             if (candidate.pattern().hasFluids())
@@ -7288,7 +7289,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * which is what keeps the per-tick evaluation cache valid.
      *
      * @param fluidResults items an aisle pattern with a fluid cell makes; such a pattern was kept from the planner, so
-     *                     its {@link RestockOutcome#NO_PATTERN} about one of them is {@link RestockOutcome#FLUID_PATTERN}
+     *                     its {@link RestockOutcome#NO_PATTERN} about one of them is {@link RestockOutcome#WAITING_FOR_FLUID}
      */
     private void applyRestockOutcomes(RestockPlan<ItemKey> plan, boolean packageMode, Set<ItemKey> fluidResults) {
         Map<ItemKey, RestockOutcome> next = new LinkedHashMap<>();
@@ -7297,7 +7298,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             RestockOutcome outcome = packageMode && decision.outcome() == RestockOutcome.DISABLED
                     ? RestockOutcome.PACKAGE_MODE : decision.outcome();
             if (outcome == RestockOutcome.NO_PATTERN && fluidResults.contains(decision.key()))
-                outcome = RestockOutcome.FLUID_PATTERN;
+                outcome = RestockOutcome.WAITING_FOR_FLUID;
             if (outcome != RestockOutcome.NOT_GOVERNING && outcome != RestockOutcome.SATISFIED)
                 next.put(decision.key(), outcome);
             decision.missingIngredient().ifPresent(item -> missing.put(decision.key(), item));

@@ -554,24 +554,24 @@ public final class StockRestockGameTests {
                     keep(aisle, PLANK_MINIMUM);
                 })
                 .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().restockOutcomeOf(PLANK).name(),
-                        "FLUID_PATTERN", "a station makes it, but only with a fluid"))
+                        "WAITING_FOR_FLUID", "a station makes it, but only with a fluid"))
                 .thenIdle(SETTLE_TICKS)
                 .thenExecute(() -> {
                     WarehouseControllerBlockEntity controller = aisle.controller();
-                    helper.assertValueEqual(controller.restockOutcomeOf(PLANK).name(), "FLUID_PATTERN", "and stays so");
+                    helper.assertValueEqual(controller.restockOutcomeOf(PLANK).name(), "WAITING_FOR_FLUID", "and stays so");
                     helper.assertTrue(controller.restockOutcomeOf(PLANK).isBlocked(), "a player can act on it");
                     helper.assertTrue(controller.openProductionOrders().isEmpty(), "nothing is ordered by itself");
                     helper.assertTrue(controller.producibleAmounts().containsKey(PLANK),
                             "while the terminal still offers the item");
-                    helper.assertValueEqual(status(helper, aisle), StockRuleStatus.BELOW_MINIMUM,
-                            "the rule still calls for its item");
+                    helper.assertValueEqual(status(helper, aisle), StockRuleStatus.WAITING_FOR_INGREDIENTS,
+                            "the rule still calls for its item and waits like an item wait (issue #83)");
                     StockKeeperScreenState.RowView row = aisle.stockKeeperAt(KEEPER_RACK)
                             .screenState(StockRuleAdjustment.NONE, StockKeeperScreenState.NO_ROW).row(0).orElseThrow();
                     RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
                             helper.getLevel().registryAccess(), ConnectionType.NEOFORGE);
                     row.write(buffer);
                     helper.assertValueEqual(StockKeeperScreenState.RowView.read(buffer).restock().name(),
-                            "FLUID_PATTERN", "and the keeper's screen is told");
+                            "WAITING_FOR_FLUID", "and the keeper's screen is told");
 
                     // A second pattern for the same item without a fluid: the rule orders as it always did.
                     WarehouseProductionBlockEntity station = aisle.productionAt(PRODUCTION_RACK);

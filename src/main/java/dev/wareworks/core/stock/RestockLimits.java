@@ -43,6 +43,12 @@ public record RestockLimits(int ordersPerRule, int ordersPerAisle, long amountPe
     /** Largest amount one automatic order may ask for. */
     public static final long MAX_AMOUNT = StockRule.MAX_AMOUNT;
 
+    /**
+     * Millibuckets one unit of {@link #amountPerOrder()} stands for on a fluid row (issue #83): the bound of one fluid
+     * order is {@code amountPerOrder} buckets.
+     */
+    public static final long MB_PER_ITEM = 1000L;
+
     /** Automatic restocking switched off: rules still cap and still reserve, the warehouse just never orders. */
     public static final RestockLimits OFF = new RestockLimits(0, 0, 1L, 1L);
 
@@ -64,6 +70,20 @@ public record RestockLimits(int ordersPerRule, int ordersPerAisle, long amountPe
     /** How much one order may ask for, given what a rule is short of; never more than {@link #amountPerOrder()}. */
     public long boundAmount(long shortfall) {
         return Math.max(0L, Math.min(shortfall, amountPerOrder));
+    }
+
+    /**
+     * How much fluid one order may ask for, given what a fluid rule is short of in mB: never more than
+     * {@link #amountPerOrder()} buckets ({@link #MB_PER_ITEM} each).
+     */
+    public long boundFluidMb(long shortfallMb) {
+        long cap;
+        try {
+            cap = Math.multiplyExact(amountPerOrder, MB_PER_ITEM);
+        } catch (ArithmeticException overflow) {
+            cap = Long.MAX_VALUE;
+        }
+        return Math.max(0L, Math.min(shortfallMb, cap));
     }
 
     /**

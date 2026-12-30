@@ -1408,7 +1408,11 @@ public final class WareworksLangGen {
                 case WAITING_FOR_INGREDIENTS -> "The ingredients are not available";
                 case DEFERRED -> "Will be ordered next";
                 case ORDERED -> "Ordered from a production station";
-                case FLUID_PATTERN -> "Uses a fluid: not auto-restocked. Order it at the terminal";
+                case WAITING_FOR_FLUID -> "The fluid is not available";
+                case NO_TANK_CRANE -> "Made fluid needs a crane with a Crane Fluid Tank";
+                case STATION_TOO_SMALL -> "The station's buffer cannot hold one run";
+                case NO_FLUID_BAY -> "No Fluid Bay can take the made fluid";
+                case NO_FLUID_INTAKE -> "No Fluid Intake a tank crane reaches";
             });
         }
         for (StockRulePause.Cause cause : StockRulePause.Cause.values()) {
