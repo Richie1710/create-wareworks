@@ -2116,7 +2116,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * Server: the controller behind this dock hands over its network on every relink (replacing a plain
      * {@link #setWarehouseNetwork}, issue #76, ADR-100). A crane that was driving home on a kept network is relabelled
      * from that network into this one through the world blocks first: with an equal network the labels already name
-     * the same blocks; a pose that is no block of the new network takes the logged last-resort park. The crane is
+     * the same blocks; a pose that is no block of the new network (or no network at all) takes the logged last-resort
+     * park, while a target or job rack that left it does not (relabel handles those). The crane is
      * aligned as at a frame change only when the network changed or a return was pending, never on a plain cadence
      * relink, which would snap a kept sense.
      *
@@ -2131,7 +2132,10 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         boolean changed = setWarehouseNetwork(network);
         if (pending && changed) {
             WarehouseLayout to = warehouse();
-            if (relabelsInto(from, to)) {
+            // Only the pose decides (issue #76): a target or a job rack that left the network is handled by relabel()
+            // itself (target -> the pose with the arm in, job racks kept for the location check). Teleporting a crane
+            // whose own block is still a rail of the new network would be the very jump this window exists to avoid.
+            if (network != null && relabelPose(from, to, craneState.pose()).isPresent()) {
                 relabel(from, to, to::parkedAtDock);
                 execution.requestSync();
             } else {

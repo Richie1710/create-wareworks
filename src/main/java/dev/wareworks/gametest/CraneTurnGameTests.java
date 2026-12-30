@@ -888,6 +888,61 @@ public final class CraneTurnGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Only the pose decides the last resort at an adoption: a crane carrying iron on the branch towards an output at
+     * x = 12 drives home on the kept network (motor stopped), the rail in front of that output is broken and the
+     * controller placed again. The crane's own block is still a rail of the new network, so it is relabelled where it
+     * stands (machine block and yaw unchanged, no last-resort park); its lost target is left to the location check.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT * 2)
+    public static void issue76returningcranelosttargetrelabelledinplace(GameTestHelper helper) {
+        buildT(helper, false);
+        BlockPos farOutput = T_MEMBER_OUTPUT;
+        helper.setBlock(farOutput, outputState(Direction.NORTH));
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        AtomicInteger fallbacks = new AtomicInteger();
+        AtomicReference<BlockPos> machine = new AtomicReference<>();
+        AtomicReference<Double> yaw = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> assertTReady(helper))
+                .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
+                    RequestResult result = controllerAt(helper, T_CONTROLLER).request(helper.absolutePos(farOutput),
+                            IRON, 16);
+                    helper.assertTrue(result.isAccepted(), "the order is taken: " + result);
+                })
+                .thenWaitUntil(() -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    assertTCraneOnBranch(helper);
+                    helper.assertFalse(crane.heldItems().isEmpty(), "the crane carries");
+                })
+                .thenExecute(() -> {
+                    setMotor(helper, T_MOTOR, 0);
+                    fallbacks.set(tCrane(helper).lastResortFallbackCount());
+                    breakTControllerWhileOut(helper, null);
+                    // The output's rail: the job's target and the crane's target leave the network, its pose does not.
+                    helper.getLevel().destroyBlock(helper.absolutePos(new BlockPos(12, BASE_Y, 3)), false);
+                })
+                .thenExecuteAfter(cadences(1), () -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    helper.assertTrue(crane.isReturningHome(), "still driving home (the way home is intact)");
+                    machine.set(crane.machineBlock());
+                    yaw.set(crane.craneState().pose().yaw());
+                    helper.setBlock(T_CONTROLLER, controllerState(Direction.EAST));
+                })
+                .thenWaitUntil(() -> helper.assertTrue(tCrane(helper).linkedController().isPresent(), "relinked"))
+                .thenExecute(() -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    helper.assertValueEqual(crane.lastResortFallbackCount(), fallbacks.get(), "no last-resort park");
+                    helper.assertFalse(crane.isReturningHome(), "the return ended in the relink");
+                    helper.assertValueEqual(crane.machineBlock(), machine.get(), "the machine block");
+                    helper.assertValueEqual(crane.craneState().pose().yaw(), yaw.get(), "the yaw");
+                    helper.assertFalse(crane.heldItems().isEmpty(), "the crane still holds the iron");
+                    ItemCensus.assertEquals(helper, census.get(), "after the relink");
+                })
+                .thenSucceed();
+    }
+
     /** Review Focus 2: the dock is broken while its crane carries home on a kept network: every item drops. */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
     public static void issue76returningdockbrokendropsitems(GameTestHelper helper) {
