@@ -1039,7 +1039,8 @@ class ProductionOrdersTest {
     @Test
     void aQueuedOrderServedByResidueIsNotInTheLine() {
         String[] selection = {"other"};
-        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0]),
+                SelectorLineKey.items()));
         ProductionOrder<String, String> queued = residueOrder(STATION_A);
         plans.add(queued);
         assertEquals(1, plans.bindSelectorReturn(STATION_A, "new input").size(), "the new input is bound to it");
@@ -1058,7 +1059,8 @@ class ProductionOrdersTest {
 
     @Test
     void aFailingPlanCancelsAQueuedStepServedByResidue() {
-        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of("other")));
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of("other"),
+                SelectorLineKey.items()));
         ProductionOrder<String, String> parent = newOrder(STATION_B, 1);
         ProductionOrder<String, String> step = residueStep(parent);
         assertTrue(plans.addAll(List.of(step, parent)));
@@ -1072,7 +1074,8 @@ class ProductionOrdersTest {
     void validatePlansDecidesAResidueStepByTheInLineRule() {
         ProductionOrder<String, String> root = newOrder(STATION_B, 1);
         String[] selection = {"other"};
-        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0]),
+                SelectorLineKey.items()));
         ProductionOrder<String, String> queued = residueStep(root);
         plans.restore(List.of(queued));
         assertEquals(List.of(queued.id()), ids(plans.validatePlans(START)));
@@ -1080,7 +1083,8 @@ class ProductionOrdersTest {
 
         selection[0] = LOG;
         ProductionOrders<String, String> another = new ProductionOrders<>(8);
-        another.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        another.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0]),
+                SelectorLineKey.items()));
         ProductionOrder<String, String> inTurn = residueStep(root);
         another.restore(List.of(inTurn));
         assertEquals(List.of(inTurn.id()), ids(another.validatePlans(START)));
@@ -1232,7 +1236,7 @@ class ProductionOrdersTest {
         engage(plans, lava);
 
         ProductionOrders.Observation<String, String> fluid = plans.observeStoredFluid(LAVA, 1000L, START + 1L,
-                TIMEOUT);
+                TIMEOUT, Optional.empty());
         assertEquals(List.of(lava.id()), ids(fluid.changed()));
         assertEquals(1000L, fluid.credited());
         assertEquals(0L, plans.get(bucket.id()).orElseThrow().produced(), "the bucket order counted no mB");
@@ -1266,7 +1270,7 @@ class ProductionOrdersTest {
         assertEquals(ProductionOrderState.WAITING_FOR_RESULT, plans.get(waiting.id()).orElseThrow().state());
 
         ProductionOrders.Observation<String, String> first = plans.observeStoredFluid(CHOCOLATE, 1000L, START + 1L,
-                TIMEOUT);
+                TIMEOUT, Optional.empty());
         assertEquals(1000L, first.credited());
         assertEquals(ProductionOrderState.COMPLETE, plans.get(waiting.id()).orElseThrow().state(),
                 "the waiting order is served first");
@@ -1274,7 +1278,7 @@ class ProductionOrdersTest {
         assertEquals(500L, plans.get(delivered.id()).orElseThrow().produced(), "the rest goes to the other");
 
         ProductionOrders.Observation<String, String> second = plans.observeStoredFluid(CHOCOLATE, 1000L,
-                START + 2L, TIMEOUT);
+                START + 2L, TIMEOUT, Optional.empty());
         assertEquals(500L, second.credited(), "only what is left is credited");
         assertEquals(ProductionOrderState.COMPLETE, plans.get(delivered.id()).orElseThrow().state());
         assertEquals(1000L, plans.get(delivered.id()).orElseThrow().produced());
@@ -1285,10 +1289,153 @@ class ProductionOrdersTest {
         ProductionOrder<String, String> order = fluidOrder(STATION_A, CHOCOLATE, 250, 4);
         plans.add(order);
         ProductionOrders.Observation<String, String> seen = plans.observeStoredFluid(CHOCOLATE, 1000L, START + 1L,
-                TIMEOUT);
+                TIMEOUT, Optional.empty());
         assertEquals(0L, seen.credited());
         assertTrue(seen.isEmpty());
         assertEquals(0L, plans.get(order.id()).orElseThrow().produced());
+    }
+
+    // --- Selector-bound fluid orders (issue #91, ADR-099) ---
+
+    private ProductionOrder<String, String> boundFluid(String station, String intake, int runs) {
+        return fluidOrder(station, CHOCOLATE, 250, runs).withSelector(intake, runs);
+    }
+
+    @Test
+    void boundFluidOrderIsCreditedOnlyFromItsOwnIntake() {
+        ProductionOrder<String, String> order = boundFluid(STATION_A, "intakeA", 1);
+        plans.add(order);
+        engage(plans, order);
+        assertTrue(plans.get(order.id()).orElseThrow().countsArrivals());
+
+        assertEquals(0L, plans.observeStoredFluid(CHOCOLATE, 250L, START + 1L, TIMEOUT,
+                Optional.of("intakeB")).credited(), "another intake never credits a bound order");
+        assertEquals(0L, plans.observeStoredFluid(CHOCOLATE, 250L, START + 1L, TIMEOUT,
+                Optional.empty()).credited(), "an unknown source never credits a bound order");
+        assertEquals(250L, plans.observeStoredFluid(CHOCOLATE, 250L, START + 2L, TIMEOUT,
+                Optional.of("intakeA")).credited());
+        assertEquals(250L, plans.get(order.id()).orElseThrow().produced());
+        assertEquals(ProductionOrderState.COMPLETE, plans.get(order.id()).orElseThrow().state());
+    }
+
+    @Test
+    void unboundFluidOrderIsCreditedFromAnyIntake() {
+        ProductionOrder<String, String> order = fluidOrder(STATION_A, CHOCOLATE, 250, 1);
+        plans.add(order);
+        engage(plans, order);
+        assertEquals(250L, plans.observeStoredFluid(CHOCOLATE, 250L, START + 1L, TIMEOUT,
+                Optional.of("intakeB")).credited());
+        assertEquals(250L, plans.get(order.id()).orElseThrow().produced());
+    }
+
+    @Test
+    void boundFluidOrderIsServedBeforeAnUnboundOne() {
+        ProductionOrder<String, String> unbound = fluidOrder(STATION_B, CHOCOLATE, 250, 1);
+        ProductionOrder<String, String> bound = boundFluid(STATION_A, "intakeA", 1);
+        plans.add(unbound);
+        plans.add(bound);
+        engage(plans, unbound);
+        engage(plans, bound);
+        ProductionOrders.Observation<String, String> seen = plans.observeStoredFluid(CHOCOLATE, 250L, START + 1L,
+                TIMEOUT, Optional.of("intakeA"));
+        assertEquals(List.of(bound.id()), ids(seen.changed()));
+        assertEquals(250L, plans.get(bound.id()).orElseThrow().produced());
+        assertEquals(0L, plans.get(unbound.id()).orElseThrow().produced());
+    }
+
+    @Test
+    void bindSelectorReturnLeavesFluidOrdersAlone() {
+        ProductionOrder<String, String> item = newOrder("st", 1).withSelector(null, 1);
+        ProductionOrder<String, String> fluid = boundFluid("st", "intake", 1);
+        plans.add(item);
+        plans.add(fluid);
+        List<ProductionOrder<String, String>> changed = plans.bindSelectorReturn("st", "input2");
+        assertEquals(List.of(item.id()), ids(changed));
+        assertEquals(Optional.of("input2"), plans.get(item.id()).orElseThrow().selectorReturn());
+        assertEquals(Optional.of("intake"), plans.get(fluid.id()).orElseThrow().selectorReturn());
+    }
+
+    @Test
+    void bindSelectorFluidReturnMovesOnlyBoundFluidOrders() {
+        ProductionOrder<String, String> item = newOrder("st", 1).withSelector("input", 1);
+        ProductionOrder<String, String> fluid = boundFluid("st", "intake", 1);
+        ProductionOrder<String, String> unbound = fluidOrder("st", CHOCOLATE, 250, 1);
+        plans.add(item);
+        plans.add(fluid);
+        plans.add(unbound);
+        List<ProductionOrder<String, String>> changed = plans.bindSelectorFluidReturn("st", "intake2");
+        assertEquals(List.of(fluid.id()), ids(changed));
+        assertEquals(Optional.of("intake2"), plans.get(fluid.id()).orElseThrow().selectorReturn());
+        assertEquals(Optional.of("input"), plans.get(item.id()).orElseThrow().selectorReturn());
+        assertFalse(plans.get(unbound.id()).orElseThrow().selectorBound());
+
+        ProductionOrders<String, String> inLine = new ProductionOrders<>(8);
+        inLine.useInLineRule(order -> true);
+        ProductionOrder<String, String> held = boundFluid("st", "intake", 1);
+        inLine.add(held);
+        assertTrue(inLine.bindSelectorFluidReturn("st", "intake2").isEmpty(),
+                "an in-line order with a return keeps it");
+        assertEquals(Optional.of("intake"), inLine.get(held.id()).orElseThrow().selectorReturn());
+    }
+
+    /**
+     * Spec R2 through {@code useInLineRule} (ADR-099): the content rule asks {@link SelectorGate#inLine} with the line
+     * key, so a bound fluid order engaged by standing milk is in the line exactly while the station is set to its
+     * bucket.
+     */
+    @Test
+    void inLineRuleThroughTheLineKeyHoldsABoundFluidOrder() {
+        SelectorLineKey<String, String> buckets = o -> o.itemResult().or(() -> o.resultFluid().map(f -> f + "_bucket"));
+        String[] selection = {"create:chocolate_bucket"};
+        plans.useInLineRule(o -> SelectorGate.inLine(o, Optional.of(selection[0]), buckets));
+        ProductionOrder<String, String> held = milkChocolate(STATION_A);
+        plans.add(held);
+        assertTrue(plans.bindSelectorFluidReturn(STATION_A, "intake2").isEmpty(), "in its turn it keeps its intake");
+        assertEquals(Optional.of("intake"), plans.get(held.id()).orElseThrow().selectorReturn());
+        ProductionOrder<String, String> trimmed = plans.cancel(held.id(), START + 1L, TIMEOUT).orElseThrow();
+        assertTrue(trimmed.isOpen(), "its milk may be in the Basin: trimmed, not ended");
+
+        selection[0] = "stairs";
+        ProductionOrder<String, String> queued = milkChocolate(STATION_B);
+        plans.add(queued);
+        assertEquals(List.of(queued.id()), ids(plans.bindSelectorFluidReturn(STATION_B, "intake2")),
+                "not in the line on another selection: the new intake is bound");
+        ProductionOrder<String, String> ended = plans.cancel(queued.id(), START + 1L, TIMEOUT).orElseThrow();
+        assertEquals(ProductionOrderState.CANCELLED, ended.state(), "never made, so ended outright");
+    }
+
+    /** A bound order of 250 mB chocolate from 250 mB milk that already stood in the station's tank. */
+    private ProductionOrder<String, String> milkChocolate(String station) {
+        ProductionPattern<String> fromMilk = ProductionPattern.makingFluid(List.of(), Set.of(),
+                List.of(new FluidCell("create:milk", 250)), new FluidCell(CHOCOLATE, 250));
+        ProductionOrder<String, String> order = ProductionOrder.start(UUID.randomUUID(), station, fromMilk, 1,
+                List.of(NodeLine.fluid("milk_bucket", 250L, "create:milk",
+                        dev.wareworks.core.warehouse.FluidRoute.TANK)),
+                lineIds, START, TIMEOUT, 0L, null, 0L).withSelector("intake", 1);
+        ProductionOrder<String, String> credited = order.withCredited(order.lines().getFirst().id(), 250, START,
+                TIMEOUT);
+        assertTrue(credited.engaged() && !credited.handedOver());
+        return credited;
+    }
+
+    @Test
+    void cancelTrimsABoundFluidOrderToItsDeliveredLines() {
+        plans.useInLineRule(order -> true);
+        ProductionOrder<String, String> order = boundFluid(STATION_A, "intake", 2);
+        assertEquals(500, order.resultAmount());
+        plans.add(order);
+        plans.deliver(order.lines().getFirst().id(), 1, START, TIMEOUT);
+
+        ProductionOrder<String, String> trimmed = plans.cancel(order.id(), START + 1L, TIMEOUT).orElseThrow();
+        assertTrue(trimmed.isOpen(), "an engaged selector fluid order is trimmed, not ended");
+        assertEquals(1, trimmed.selectorRuns());
+        assertEquals(Optional.of("intake"), trimmed.selectorReturn());
+        assertEquals(250, trimmed.resultAmount());
+
+        ProductionOrders.Observation<String, String> seen = plans.observeStoredFluid(CHOCOLATE, 500L, START + 2L,
+                TIMEOUT, Optional.of("intake"));
+        assertEquals(250L, seen.credited());
+        assertEquals(ProductionOrderState.COMPLETE, plans.get(order.id()).orElseThrow().state());
     }
 
     @Test
@@ -1383,7 +1530,7 @@ class ProductionOrdersTest {
         ProductionOrder<String, String> lava = backedFluid(LAVA, 1000, a);
         plans.add(lava);
         engage(plans, lava);
-        plans.observeStoredFluid(LAVA, 1000L, START + 1L, TIMEOUT);
+        plans.observeStoredFluid(LAVA, 1000L, START + 1L, TIMEOUT, Optional.empty());
         assertEquals(ProductionOrderState.COMPLETE, plans.get(lava.id()).orElseThrow().state());
         assertEquals(0L, plans.outstandingFor(a, LAVA));
     }

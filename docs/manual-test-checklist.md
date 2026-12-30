@@ -4695,3 +4695,49 @@ you get tired of waiting, and put it back before judging check 160.
      and quit before it is home, in single player and on a dedicated server (stop and start it). **After the rejoin, is
      the crane where it was, does it drive the rest of the way home, and does it then work again once a controller is
      placed?**
+
+## CN. Recipe Selector fluid results ([issue #91](https://github.com/Richie1710/create-wareworks/issues/91))
+
+> A local Recipe Selector station makes fluid recipes in turn with its item recipes on one Basin; the made fluid comes
+> back through a Fluid Intake bound to the station with the selector and is credited only from it (ADR-099,
+> `docs/warehouse-system.md` §3.13.7). `SelectorGateTest` and `ProductionOrdersTest` check the rules,
+> `SelectorFluidGameTests` the server side (binding and refusals, credit only from the bound intake, the faults, the
+> refusals at terminal, keeper and Fluid Output, a real Basin switching only once empty, a save mid carry), and the
+> `selectorfluid` scenario the chocolate hall with real clicks and both ledgers on every tick. What only eyes and hands
+> can judge is below.
+
+624. **Binding the fluid return.** At a station with a Recipe Selector on a Basin, sneak-click a Fluid Intake of the
+     warehouse with the selector. **Does the action bar read "Fluid return bound for station ...; items still come back
+     through its return input"**, or, on a station without a return input, **"... now bind a return input for items
+     too"**, and is it clear what to do next? Sneak-click a Warehouse Input: **does it bind as the station's item return
+     input ("Warehouse Input bound as the return input of station ...")?** Sneak-click a chest: **is nothing bound (at
+     most the placement line "Place it against a Mechanical Saw facing up or against a Basin")?** Sneak-click an intake
+     of another warehouse: **"This is not a Fluid Intake of the station's warehouse"?** Bind the same intake for a
+     second station: **"This Fluid Intake already returns for another station"?**
+625. **The red line without an intake.** Write the chocolate pattern (1 sugar, 1 cocoa beans, 250 mB of milk into
+     250 mB of chocolate) at a selector station that has no fluid return. **Is the pattern drawn with the red line "Bind a
+     Fluid Intake with the Recipe Selector: this pattern makes a fluid", readable at GUI scale 4 and at the 320x240
+     floor?** Bind the intake: **is the line gone at once?** Write 1000 mB from four runs instead: **is it refused as
+     "write the pattern as one recipe run"?**
+626. **Nothing ordered without a return.** With no intake bound and no chocolate stored, **does the terminal show
+     chocolate at 0 mB with "Its station has no fluid return", refuse a click with that text, and do a keeper chocolate
+     row and a Fluid Output set to make it show the same reason and order nothing?** Bind the intake: **does each heal by
+     itself?**
+627. **The Basin filter shows the bucket.** Order chocolate, then an item recipe of the same Basin, then chocolate again.
+     **While chocolate is made, does the Basin's filter show a chocolate bucket, and does it switch to the item recipe
+     only after the Basin is empty and the chocolate has landed in the bay?** Does anything spill or stay in the Basin?
+628. **Goggles in three languages.** Read the station's and the selector's goggles on a chocolate line in English,
+     German and Spanish at GUI scale 4. **Do "Fluid return: ..." (or "none, bind a Fluid Intake ...") and the line named
+     by its fluid ("Chocolate", not "Bucket of Chocolate") fit and read naturally?**
+629. **A modpack fluid only line.** In a modpack with a fluid-only Basin recipe of its own (the reporter's red dye: red
+     dye and 250 mB of water into a red dye fluid), lay the recipe with JEI's "+" at a selector station, bind an intake
+     and a return input, and order the fluid. **Is the pattern valid, does the Basin make it, and is the order credited
+     once the fluid lands in a bay?** Is the need for an item return input on a station that only makes fluids
+     understandable from the texts?
+630. **The Ender item on an intake.** Sneak-click a Fluid Intake with an Ender Recipe Selector. **Is it refused with
+     "An Ender Recipe Selector's factory sends no fluid back: packages carry no fluid"?** Is a fluid pattern at an Ender
+     station still drawn red with the "packages carry no fluid" reason?
+631. **Dedicated server save and restart.** On a dedicated server, order chocolate at a selector station and stop the
+     server while the crane carries the collected chocolate from the bound intake. Start it again: **does the same order
+     finish, counted once, does the line switch to the next item order afterwards, and do the goggles read right after
+     the restart?**

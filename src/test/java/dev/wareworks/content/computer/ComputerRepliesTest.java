@@ -21,7 +21,7 @@ class ComputerRepliesTest {
         assertEquals(List.of("no_controller", "no_filter", "not_in_stock", "queue_full", "output_full", "out_of_reach",
                 "invalid_amount", "request_full", "production_busy", "reserved", "production_paused", "not_a_door",
                 "door_ignores_redstone", "no_empty_containers", "package_mode", "door_strips_address",
-                "package_order_elsewhere"),
+                "package_order_elsewhere", "no_fluid_return"),
                 Arrays.stream(RequestRejection.values()).map(ComputerReplies::rejection).toList());
     }
 

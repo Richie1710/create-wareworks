@@ -19,7 +19,7 @@ import java.util.Locale;
  * pattern with fluid cells or a fluid row brings (issue #83, ADR-097) slot in beside the item ones:
  * {@link #WAITING_FOR_FLUID} beside {@link #WAITING_FOR_INGREDIENTS}, and {@link #NO_TANK_CRANE},
  * {@link #STATION_TOO_SMALL}, {@link #NO_FLUID_BAY} and {@link #NO_FLUID_INTAKE} beside {@link #NO_ROOM}, as things a
- * player has to build or empty before anything can be ordered.
+ * player has to build or empty before anything can be ordered; since issue #91 {@link #NO_FLUID_RETURN} beside them.
  * <p>
  * <b>Only {@link #ORDERED} ever spends anything.</b> Every other value is a statement about the world, and a rule that
  * cannot order keeps its lamp, its comparator and its reserve: "waiting for ingredients" is the normal, healthy state
@@ -113,7 +113,13 @@ public enum RestockOutcome {
      */
     NO_FLUID_BAY,
     /** No Fluid Intake a tank crane reaches, so the fluid the order would make could never be collected. */
-    NO_FLUID_INTAKE;
+    NO_FLUID_INTAKE,
+    /**
+     * The only stations that make the fluid are LOCAL Recipe Selector stations without a ready fluid return (issue #91,
+     * ADR-099 R4): their made fluid would have no intake to be credited from, so nothing is ordered until a Fluid Intake
+     * is bound with the Recipe Selector. Ordinal 17.
+     */
+    NO_FLUID_RETURN;
 
     private static final String LANG_PREFIX = "gui.keeper.restock.";
 
@@ -139,7 +145,7 @@ public enum RestockOutcome {
         return this == PAUSED || this == DISABLED || this == PACKAGE_MODE || this == ORDERS_BUSY || this == NO_PATTERN
                 || this == NO_ROOM || this == WAITING_FOR_INGREDIENTS || this == WAITING_FOR_FLUID
                 || this == NO_TANK_CRANE || this == STATION_TOO_SMALL || this == NO_FLUID_BAY
-                || this == NO_FLUID_INTAKE;
+                || this == NO_FLUID_INTAKE || this == NO_FLUID_RETURN;
     }
 
     /**

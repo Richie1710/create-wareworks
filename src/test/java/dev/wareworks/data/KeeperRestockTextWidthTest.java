@@ -12,7 +12,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Keeps the Stock Keeper's restocking lines about fluid restock (issue #83: {@code RestockOutcome.WAITING_FOR_FLUID},
- * {@code NO_TANK_CRANE}, {@code STATION_TOO_SMALL}, {@code NO_FLUID_BAY}, {@code NO_FLUID_INTAKE}) each on
+ * {@code NO_TANK_CRANE}, {@code STATION_TOO_SMALL}, {@code NO_FLUID_BAY}, {@code NO_FLUID_INTAKE}; issue #91:
+ * {@code NO_FLUID_RETURN}) each on
  * one tooltip line at the 320 x 240 floor of the GUI, in English, German and Spanish, with the real advance of every
  * glyph of Minecraft 1.21.1's default font ({@link ItemTooltipLengthTest}).
  */
@@ -26,7 +27,8 @@ class KeeperRestockTextWidthTest {
             "wareworks.gui.keeper.restock.no_tank_crane",
             "wareworks.gui.keeper.restock.station_too_small",
             "wareworks.gui.keeper.restock.no_fluid_bay",
-            "wareworks.gui.keeper.restock.no_fluid_intake");
+            "wareworks.gui.keeper.restock.no_fluid_intake",
+            "wareworks.gui.keeper.restock.no_fluid_return");
     /** What a tooltip line may take at the floor. */
     private static final int TOOLTIP_ROOM = 300;
 

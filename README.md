@@ -1014,7 +1014,8 @@ and cocoa beans in a heated Basin under a Mixer (250 mB per run).
   crane reaches and a Fluid Bay with room; if one is missing, or an ingredient such as milk, the row says which and
   orders nothing. Restock stays one step: if milk must be made too, give milk its own minimum.
 * **Not yet:** a pattern with two results (an item and a fluid, or two fluids), a fluid without a bucket (tea) or more
-  than 1000 mB per run is refused. Recipe Selector stations and the Crafter Feeder do not take such patterns.
+  than 1000 mB per run is refused. The Crafter Feeder does not take such patterns; a Recipe Selector station does
+  (below).
 
 **One machine, several products: the Recipe Selector.** Sneak-click the production station with a **Recipe
 Selector**, place it against the saw (facing up) or against the Basin under a Mixer or Press, and sneak-click the
@@ -1041,6 +1042,13 @@ Warehouse Input the products come back through. From then on:
   saw and the chest behind the Packager are empty; old packages and packages of another station are refused. Never
   feed packages straight into the saw, and do not let a port push into the chest past the Packager: both bypass the
   selector.
+* **A Basin with a selector can make a fluid too**, in turn with its item recipes (chocolate, then Andesite Alloy, then
+  chocolate again). Write the pattern as one recipe run (250 mB of chocolate from 1 sugar, 1 cocoa beans and 250 mB of
+  milk) and **sneak-click a Fluid Intake with the selector**: it becomes the station's fluid return. The Basin's spout
+  pours into an Item Drain and a pump draws it into that intake; a crane with a Crane Fluid Tank stores it, and only
+  fluid from that intake counts for the station's orders. The station still needs its return input for items, also
+  when it only makes fluids. Without a bound intake the pattern has a red line and nothing orders the fluid ("Its
+  station has no fluid return"). The Ender Recipe Selector does not make fluids: packages carry none.
 * Switch a selector or the slips off in the station's screen. A Basin's fluid recipe works when the pattern has the matching fluid cells (the
   Basin's heat is not checked); the Ender tier refuses fluid cells. Deployers, presses on belts and Crafter
   Feeder stations are not supported. Server config: `selector.localRange` (32), `selector.machineRange` (16) and

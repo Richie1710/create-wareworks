@@ -160,9 +160,9 @@ of that item (often an ingredient, not the item asked for). A refusal is not an 
 | `door_strips_address` | package mode only: the door's Packager has no sign, so it would send a stored package out with no address |
 | `package_order_elsewhere` | package mode only, and never given to a computer: a terminal click on an address row named another destination than the terminal's running address order |
 
-The words are the lowercase names of Wareworks' request refusals. Four more exist there and never reach a computer:
+The words are the lowercase names of Wareworks' request refusals. Five more exist there and never reach a computer:
 `no_filter` (a warehouse output only), `out_of_reach` (a player only), `invalid_amount` (a computer's amount is a
-Lua error first) and `no_empty_containers` (a fluid request only; a computer asks for items).
+Lua error first), `no_empty_containers` and `no_fluid_return` (fluid requests only; a computer asks for items).
 
 ### `getRequests()`
 

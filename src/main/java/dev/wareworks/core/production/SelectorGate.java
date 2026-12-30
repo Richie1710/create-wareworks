@@ -26,6 +26,14 @@ import java.util.function.Predicate;
  * further back waits its turn (FIFO), and an engaged order of the selection keeps its lane even when an older order
  * becomes the head.
  * <p>
+ * <b>Fluid orders</b> (issue #91, ADR-099). A selector-bound fluid order takes part like an item order: its
+ * {@linkplain SelectorLineKey line key} is the result the line is set to (content: the fluid's filled bucket), so fluid
+ * and item orders queue in one FIFO. A fluid order whose fluid return is missing
+ * ({@link StationFacts#fluidReturnFault()}) is skipped while it has nothing in the line, so the item orders behind it
+ * run; in the line it keeps the line and fetches nothing. A fluid order whose key is empty can never be selected: it is
+ * never the head, and while it is in the line it still keeps the line. An unbound fluid order (created before the
+ * selector was switched on, ADR-096 P1a) runs outside the gate: admitted, never a switch target, stopped only by a hold.
+ * <p>
  * <b>Deadlines.</b> A queued order ({@link SelectorWait#queues()}) never times out; the head order that is not engaged
  * keeps a running deadline while it waits for something physical, so a broken line still ends visibly; nothing behind
  * the head and no engaged order stopped by a fault runs one (design §9). Under a hold nothing is admitted and nothing
@@ -49,17 +57,33 @@ public final class SelectorGate {
      * @param bufferEmpty   the station's buffer (and any tank) is empty
      * @param inboundZero   no crane trip is on its way to the station
      * @param packagersIdle slip mode: no Packager of the station holds or queues a box
+     * @param fluidReturnFault why the station's fluid orders cannot fetch (issue #91, R1):
+     *                      {@link SelectorWait#NO_FLUID_RETURN}, {@link SelectorWait#FLUID_RETURN_MISSING} or empty
      * @param <K>           item key type
      */
     public record StationFacts<K>(SelectorMode mode, Optional<K> selection, boolean armed,
                                   Optional<SelectorWait> fault, boolean hold, Optional<UUID> probeOrder,
-                                  boolean bufferEmpty, boolean inboundZero, boolean packagersIdle) {
+                                  boolean bufferEmpty, boolean inboundZero, boolean packagersIdle,
+                                  Optional<SelectorWait> fluidReturnFault) {
         public StationFacts {
             Objects.requireNonNull(mode, "mode");
             Objects.requireNonNull(selection, "selection");
             Objects.requireNonNull(fault, "fault");
             Objects.requireNonNull(probeOrder, "probeOrder");
+            Objects.requireNonNull(fluidReturnFault, "fluidReturnFault");
             fault = fault.filter(wait -> wait != SelectorWait.NONE);
+            fluidReturnFault.ifPresent(wait -> {
+                if (wait != SelectorWait.NO_FLUID_RETURN && wait != SelectorWait.FLUID_RETURN_MISSING)
+                    throw new IllegalArgumentException("not a fluid return fault: " + wait);
+            });
+        }
+
+        /** The facts of a station whose fluid return is fine (or that makes no fluid). */
+        public StationFacts(SelectorMode mode, Optional<K> selection, boolean armed, Optional<SelectorWait> fault,
+                boolean hold, Optional<UUID> probeOrder, boolean bufferEmpty, boolean inboundZero,
+                boolean packagersIdle) {
+            this(mode, selection, armed, fault, hold, probeOrder, bufferEmpty, inboundZero, packagersIdle,
+                    Optional.empty());
         }
     }
 
@@ -105,12 +129,14 @@ public final class SelectorGate {
      * @param chainBlocked  whether an order waits for a step of its own plan; such an order fetches nothing anyway
      *                      (ADR-032) and is no candidate, but still counts when it is engaged
      * @param facts         what the caller knows about the station
+     * @param key           the result the line must be set to for an order (issue #91)
      */
     public static <K, L> Decision<K> decide(List<ProductionOrder<K, L>> openAtStation, Predicate<UUID> chainBlocked,
-            StationFacts<K> facts) {
+            StationFacts<K> facts, SelectorLineKey<K, L> key) {
         Objects.requireNonNull(openAtStation, "openAtStation");
         Objects.requireNonNull(chainBlocked, "chainBlocked");
         Objects.requireNonNull(facts, "facts");
+        Objects.requireNonNull(key, "key");
         List<ProductionOrder<K, L>> open = new ArrayList<>(openAtStation.size());
         for (ProductionOrder<K, L> order : openAtStation) {
             if (order != null && order.isOpen())
@@ -123,21 +149,20 @@ public final class SelectorGate {
         }
         if (all.isEmpty())
             return Decision.empty();
-        // A fluid order is never selector-bound (issue #82, ADR-096 P1a): a selector station offers no fluid pattern,
-        // so one open here was created before the selector was switched on. It never takes part in a switch (its
-        // result is no item the line could be set to) and only a hold stops it; while it has something in the line it
-        // still keeps the line from switching to another result ({@link #engagedOther}).
+        // An unbound fluid order (issue #82, ADR-096 P1a, kept by issue #91 R7) was created before the selector was
+        // switched on. It never takes part in a switch and only a hold stops it; while it has something in the line it
+        // still keeps the line from switching to another result ({@link #engagedOther}). A bound fluid order is a
+        // candidate like an item order (issue #91).
         List<ProductionOrder<K, L>> candidates = new ArrayList<>(all.size());
-        List<UUID> fluidOrders = new ArrayList<>();
+        List<UUID> outside = new ArrayList<>();
         for (ProductionOrder<K, L> order : all) {
-            if (order.makesFluid())
-                fluidOrders.add(order.id());
+            if (order.makesFluid() && !order.selectorBound())
+                outside.add(order.id());
             else
                 candidates.add(order);
         }
         Optional<K> selection = facts.selection();
-        Optional<K> headResult = candidates.isEmpty() ? Optional.empty()
-                : Optional.of(candidates.getFirst().result());
+        Optional<K> headResult = candidates.isEmpty() ? Optional.empty() : key.keyOf(candidates.getFirst());
         Set<UUID> admitted = new LinkedHashSet<>();
         Map<UUID, SelectorWait> waits = new LinkedHashMap<>();
         Map<UUID, Integer> runCaps = new LinkedHashMap<>();
@@ -158,7 +183,27 @@ public final class SelectorGate {
             return new Decision<>(admitted, waits, runCaps, paused, Optional.empty(), selection.or(() -> headResult));
         }
 
-        admitted.addAll(fluidOrders);
+        // Fluid orders that cannot be the head (issue #91): one whose fluid the line cannot be set to (R6) never is, in
+        // the line or not; while it is in the line it still keeps it ({@link #engagedOther}). One whose fluid return is
+        // missing is skipped while it has nothing in the line (R1), so the orders behind it run; in the line it stays a
+        // candidate, keeps the line and fetches nothing (step 3). An order of any kind with an empty key is treated the
+        // same way, so no key is ever unwrapped below.
+        Optional<SelectorWait> fluidFault = facts.fluidReturnFault();
+        for (var it = candidates.iterator(); it.hasNext(); ) {
+            ProductionOrder<K, L> order = it.next();
+            SelectorWait skipped = null;
+            if (key.keyOf(order).isEmpty())
+                skipped = SelectorWait.FLUID_NO_BUCKET;
+            else if (order.makesFluid() && fluidFault.isPresent() && !inLine(order, selection, key))
+                skipped = fluidFault.get();
+            if (skipped != null) {
+                it.remove();
+                waits.put(order.id(), skipped);
+                paused.add(order.id());
+            }
+        }
+
+        admitted.addAll(outside);
         if (candidates.isEmpty())
             return new Decision<>(admitted, waits, runCaps, paused, Optional.empty(), selection);
         ProductionOrder<K, L> head = candidates.getFirst();
@@ -172,14 +217,14 @@ public final class SelectorGate {
         //    real switch needs. FIFO alone would leave the engaged order BEHIND an older head of another result, which
         //    waits LINE_BUSY for it, and nothing would ever move again or time out.
         if (selection.isEmpty()) {
-            Optional<K> inLine = oldestEngagedResult(open);
+            Optional<K> inLine = oldestEngagedResult(open, key);
             if (inLine.isPresent()) {
                 Optional<SelectorWait> otherFault = fault
                         .filter(wait -> wait != SelectorWait.MACHINE_BUSY && wait != SelectorWait.ARMING);
                 SelectorWait restoring = otherFault.orElse(fault.filter(SelectorWait.MACHINE_BUSY::equals).isPresent()
                         ? SelectorWait.MACHINE_BUSY : SelectorWait.SWITCHING);
                 for (ProductionOrder<K, L> order : candidates) {
-                    waits.put(order.id(), order.makes(Made.item(inLine.get())) ? restoring : SelectorWait.BEHIND);
+                    waits.put(order.id(), key.keyOf(order).equals(inLine) ? restoring : SelectorWait.BEHIND);
                     paused.add(order.id());
                 }
                 return new Decision<>(admitted, waits, runCaps, paused, inLine, inLine);
@@ -192,26 +237,27 @@ public final class SelectorGate {
             K selected = selection.get();
             boolean prefix = true;
             for (ProductionOrder<K, L> order : candidates) {
-                boolean same = order.result().equals(selected);
+                boolean same = key.keyOf(order).equals(Optional.of(selected));
                 prefix &= same;
                 // Sticky: an engaged order of the selection finishes its lane; FIFO: same-result neighbours of the head
                 // run together.
-                if (same && (inLine(order, selection) || prefix))
+                if (same && (inLine(order, selection, key) || prefix))
                     runSet.add(order);
             }
             // Never start a newcomer while another result is in the line.
-            if (engagedOther(open, selected, selection))
-                runSet.removeIf(order -> !inLine(order, selection));
+            if (engagedOther(open, selected, selection, key))
+                runSet.removeIf(order -> !inLine(order, selection, key));
         }
 
-        // 2. A switch to the head's result.
-        boolean switchDue = !selection.equals(Optional.of(head.result())) && !runSet.contains(head);
+        // 2. A switch to the head's result (never empty: empty keys left the candidates above).
+        Optional<K> headKey = key.keyOf(head);
+        boolean switchDue = !selection.equals(headKey) && !runSet.contains(head);
         Optional<K> switchTo = Optional.empty();
         SelectorWait headWait = SelectorWait.BEHIND;
         if (switchDue) {
             Optional<SelectorWait> otherFault = fault
                     .filter(wait -> wait != SelectorWait.MACHINE_BUSY && wait != SelectorWait.ARMING);
-            if (engagedOther(open, head.result(), selection)) {
+            if (engagedOther(open, headKey.orElseThrow(), selection, key)) {
                 headWait = SelectorWait.LINE_BUSY;
             } else if (!facts.bufferEmpty()) {
                 headWait = SelectorWait.BUFFER_NOT_EMPTY;
@@ -223,7 +269,7 @@ public final class SelectorGate {
                 headWait = otherFault.get();
             } else {
                 // The caller performs the switch (design §6.1, §7.4); a busy machine keeps it pending and retried.
-                switchTo = Optional.of(head.result());
+                switchTo = headKey;
                 headWait = fault.filter(SelectorWait.MACHINE_BUSY::equals).isPresent() ? SelectorWait.MACHINE_BUSY
                         : SelectorWait.SWITCHING;
             }
@@ -235,8 +281,11 @@ public final class SelectorGate {
         for (ProductionOrder<K, L> order : runSet) {
             if (stopping.isPresent()) {
                 waits.put(order.id(), stopping.get());
+            } else if (order.makesFluid() && fluidFault.isPresent()) {
+                // In the line with its fluid return missing (R1): it keeps the line and fetches nothing.
+                waits.put(order.id(), fluidFault.get());
             } else if (probe.isPresent() && !probe.get().equals(order.id())
-                    && !inLine(order, selection)) {
+                    && !inLine(order, selection, key)) {
                 waits.put(order.id(), SelectorWait.PROBE_BEHIND);
             } else {
                 admitted.add(order.id());
@@ -260,10 +309,10 @@ public final class SelectorGate {
             SelectorWait wait = waits.get(order.id());
             if (wait == null || admitted.contains(order.id()))
                 continue;
-            if (wait.queues() || order != head || inLine(order, selection))
+            if (wait.queues() || order != head || inLine(order, selection, key))
                 paused.add(order.id());
         }
-        Optional<K> firstResult = runSet.isEmpty() ? Optional.of(head.result()) : selection;
+        Optional<K> firstResult = runSet.isEmpty() ? headKey : selection;
         return new Decision<>(admitted, waits, runCaps, paused, switchTo, firstResult);
     }
 
@@ -274,32 +323,44 @@ public final class SelectorGate {
      * turn, and letting it hold the line would stop the head for an order that itself waits behind the head.
      * <p>
      * The one rule for "in the line": the gate, a cancel (trim or end), a failing plan, the binding of a return input
-     * and the products a return input expects all ask it.
+     * and the products a return input expects all ask it. "Set to its result" compares the selection with the order's
+     * {@linkplain SelectorLineKey line key} (issue #91, R2): a fluid order engaged by fluid standing in the tank is in
+     * the line only while the station is set to its fluid's bucket.
      */
-    public static <K, L> boolean inLine(ProductionOrder<K, L> order, Optional<K> selection) {
+    public static <K, L> boolean inLine(ProductionOrder<K, L> order, Optional<K> selection,
+            SelectorLineKey<K, L> key) {
         Objects.requireNonNull(order, "order");
         Objects.requireNonNull(selection, "selection");
+        Objects.requireNonNull(key, "key");
         return order.handedOver() || order.engaged() && selection.isPresent()
-                && selection.equals(order.itemResult());
+                && selection.equals(key.keyOf(order));
     }
 
     /**
      * Whether any open order of the station, chain-blocked and trimmed ones included, has something in the line for a
-     * result other than {@code result}.
+     * result other than {@code result}. An order whose key is empty counts as another result.
      */
-    private static <K, L> boolean engagedOther(List<ProductionOrder<K, L>> open, K result, Optional<K> selection) {
+    private static <K, L> boolean engagedOther(List<ProductionOrder<K, L>> open, K result, Optional<K> selection,
+            SelectorLineKey<K, L> key) {
         for (ProductionOrder<K, L> order : open) {
-            if (inLine(order, selection) && !order.makes(Made.item(result)))
+            if (inLine(order, selection, key) && !key.keyOf(order).equals(Optional.of(result)))
                 return true;
         }
         return false;
     }
 
-    /** The result of the oldest open order of the station that has handed something over, if any. */
-    private static <K, L> Optional<K> oldestEngagedResult(List<ProductionOrder<K, L>> open) {
+    /**
+     * The key of the oldest open item or selector-bound fluid order of the station that has handed something over, if
+     * any; an unbound fluid order never restores the line (R7), and an empty key is skipped.
+     */
+    private static <K, L> Optional<K> oldestEngagedResult(List<ProductionOrder<K, L>> open,
+            SelectorLineKey<K, L> key) {
         for (ProductionOrder<K, L> order : open) {
-            if (order.handedOver() && !order.makesFluid())
-                return Optional.of(order.result());
+            if (!order.handedOver() || order.makesFluid() && !order.selectorBound())
+                continue;
+            Optional<K> result = key.keyOf(order);
+            if (result.isPresent())
+                return result;
         }
         return Optional.empty();
     }

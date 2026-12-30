@@ -44,6 +44,8 @@ import net.minecraft.resources.ResourceLocation;
  * @param withoutSlip   Ender: packages let through without one
  * @param refused       Ender: refusals per reason
  * @param setBacks      local: how often a hand change of the filter was set back
+ * @param filterFluid   local: the fluid id the filter stands for when it is the filled bucket of the station's fluid line
+ *                      (issue #91, R8), so the goggles name the fluid, not the bucket
  */
 public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus status, List<Component> detail,
                                           Optional<RecipeSelectorStatus> warning, Optional<String> station,
@@ -51,10 +53,10 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
                                           Optional<ResourceLocation> filter, boolean filterKnown,
                                           Optional<ResourceLocation> lastSlip, String lastSlipFrom, long lastSlipTick,
                                           int slipsRead, int withoutSlip, Map<RecipeSelectorStatus, Integer> refused,
-                                          int setBacks) {
+                                          int setBacks, Optional<String> filterFluid) {
     public static final RecipeSelectorGoggleSummary NONE = new RecipeSelectorGoggleSummary(false,
             RecipeSelectorStatus.NO_LINK, List.of(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), false, Optional.empty(), "", 0L, 0, 0, Map.of(), 0);
+            Optional.empty(), Optional.empty(), false, Optional.empty(), "", 0L, 0, 0, Map.of(), 0, Optional.empty());
 
     /** Names a status text takes at most. */
     public static final int MAX_DETAIL = 2;
@@ -77,6 +79,7 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
     private static final String WITHOUT_SLIP = "WithoutSlip";
     private static final String REFUSED = "Refused";
     private static final String SET_BACKS = "SetBacks";
+    private static final String FILTER_FLUID = "FilterFluid";
 
     public RecipeSelectorGoggleSummary {
         Objects.requireNonNull(status, "status");
@@ -101,6 +104,18 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
         });
         refused = Map.copyOf(counts);
         setBacks = Math.max(0, setBacks);
+        filterFluid = filterFluid == null || filter.isEmpty() ? Optional.empty()
+                : filterFluid.filter(id -> !id.isBlank() && id.length() <= MAX_TEXT);
+    }
+
+    /** A summary whose filter stands for no fluid line: every summary was one before issue #91. */
+    public RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus status, List<Component> detail,
+            Optional<RecipeSelectorStatus> warning, Optional<String> station, Optional<BlockPos> machine,
+            Optional<SelectorMachine.Kind> kind, Optional<ResourceLocation> filter, boolean filterKnown,
+            Optional<ResourceLocation> lastSlip, String lastSlipFrom, long lastSlipTick, int slipsRead,
+            int withoutSlip, Map<RecipeSelectorStatus, Integer> refused, int setBacks) {
+        this(ender, status, detail, warning, station, machine, kind, filter, filterKnown, lastSlip, lastSlipFrom,
+                lastSlipTick, slipsRead, withoutSlip, refused, setBacks, Optional.empty());
     }
 
     private static String bounded(String text) {
@@ -159,6 +174,7 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
         }
         if (setBacks > 0)
             tag.putInt(SET_BACKS, setBacks);
+        filterFluid.ifPresent(id -> tag.putString(FILTER_FLUID, id));
     }
 
     /** Reads a summary written by {@link #write}; never throws, missing or invalid data reads as empty values. */
@@ -188,7 +204,9 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
                 tag.contains(MACHINE, Tag.TAG_LONG) ? Optional.of(BlockPos.of(tag.getLong(MACHINE))) : Optional.empty(),
                 SelectorMachine.Kind.byName(tag.getString(KIND)), id(tag, FILTER), tag.getBoolean(FILTER_KNOWN),
                 id(tag, LAST_SLIP), tag.getString(LAST_SLIP_FROM), tag.getLong(LAST_SLIP_TICK),
-                tag.getInt(SLIPS_READ), tag.getInt(WITHOUT_SLIP), refused, tag.getInt(SET_BACKS));
+                tag.getInt(SLIPS_READ), tag.getInt(WITHOUT_SLIP), refused, tag.getInt(SET_BACKS),
+                tag.contains(FILTER_FLUID, Tag.TAG_STRING) ? Optional.of(tag.getString(FILTER_FLUID))
+                        : Optional.empty());
     }
 
     private static Optional<ResourceLocation> id(CompoundTag tag, String key) {

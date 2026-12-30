@@ -238,7 +238,7 @@ public final class RecipeSlipGameTests {
                     helper.assertTrue(RecipeSlip.read(packager.heldBox).isEmpty(),
                             "a station in slip mode without a selection stamps nothing");
                     takeBox(packager);
-                    be.selectorSwitched(STAIRS, helper.getLevel().getGameTime());
+                    be.selectorSwitched(STAIRS, Optional.empty(), helper.getLevel().getGameTime());
                     be.insertIntoBufferForTest(COBBLED.toStack(64));
                     be.insertIntoBufferForTest(COBBLED.toStack(64));
                     packager.attemptToSend(null);
@@ -799,7 +799,7 @@ public final class RecipeSlipGameTests {
                 .thenExecute(() -> {
                     line.slipsOn();
                     WarehouseProductionBlockEntity station = line.station();
-                    station.selectorSwitched(PLANK, helper.getLevel().getGameTime());
+                    station.selectorSwitched(PLANK, Optional.empty(), helper.getLevel().getGameTime());
                     station.armSelectorHold(SelectorHold.lostIngredients(PLANK, UUID.randomUUID(),
                             helper.getLevel().getGameTime(), 1));
                     line.packager().heldBox = box(LOG.toStack(1));

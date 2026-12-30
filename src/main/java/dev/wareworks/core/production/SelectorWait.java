@@ -57,7 +57,19 @@ public enum SelectorWait {
     /** The station has no return input bound. */
     NO_RETURN_INPUT(false),
     /** The station's return input is unloaded or gone. */
-    RETURN_INPUT_MISSING(false);
+    RETURN_INPUT_MISSING(false),
+    /**
+     * A fluid order: the station has no Fluid Intake bound as its fluid return (issue #91, ADR-099). Only fluid orders
+     * wait for it; the item orders of the station run past them.
+     */
+    NO_FLUID_RETURN(false),
+    /** A fluid order: the station's fluid return is unloaded or gone (issue #91, ADR-099). */
+    FLUID_RETURN_MISSING(false),
+    /**
+     * A fluid order whose fluid has no filled bucket, so the selector cannot set the machine to it (issue #91, R6): it is
+     * never the head of a switch and waits until the player cancels it.
+     */
+    FLUID_NO_BUCKET(false);
 
     private final boolean queues;
 

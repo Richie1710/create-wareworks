@@ -76,7 +76,7 @@ class FluidStationTextWidthTest {
     private static final String OUTPUT_MAKE_REFUSED = "gui.goggles.fluid_output_make_refused";
     private static final List<String> MAKE_REASONS = List.of("package_mode", "paused", "orders_busy", "no_tank_crane",
             "no_fluid_bay", "no_fluid_intake", "no_pattern", "waiting_for_ingredients", "waiting_for_fluid",
-            "station_too_small", "no_room").stream().map(r -> "gui.goggles.fluid_output_make_reason." + r).toList();
+            "station_too_small", "no_room", "no_fluid_return").stream().map(r -> "gui.goggles.fluid_output_make_reason." + r).toList();
     /** {@code "Missing: %1$s"}: the keeper's line, under a refusal that names what is missing (issue #84). */
     private static final String MISSING = "gui.keeper.missing_ingredient";
 

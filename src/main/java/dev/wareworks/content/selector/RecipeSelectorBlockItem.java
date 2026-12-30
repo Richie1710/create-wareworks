@@ -50,6 +50,10 @@ import net.neoforged.neoforge.common.util.FakePlayer;
  * declares (it needs one first).</li>
  * <li><b>Sneak-click a Warehouse Input</b>: binds it as the linked station's return input, through the station's
  * controller ({@link WarehouseControllerBlockEntity#bindSelectorReturnInput}).</li>
+ * <li>Local only: <b>sneak-click a Fluid Intake</b>: binds it as the linked station's fluid return, the intake the
+ * fluids the station makes come back through (issue #91, ADR-099,
+ * {@link WarehouseControllerBlockEntity#bindSelectorFluidReturn}). The Ender item refuses it: a far factory is served
+ * by packages, and packages carry no fluid.</li>
  * <li>Ender only: <b>sneak-click a saw or basin</b> (a Mixer or Press stands for the Basin two below it) links the item
  * to that machine; <b>sneak-click a placed Ender selector</b> with a machine-linked item gives it that link.</li>
  * <li><b>Placement</b>, local tier: against an up-facing Mechanical Saw or a Basin (never on its top), checked before
@@ -83,7 +87,7 @@ public class RecipeSelectorBlockItem extends BlockItem {
 
     /** What a sneak-click with the item reaches. */
     private enum Target {
-        STATION, INPUT, MACHINE, ENDER_SELECTOR, NONE
+        STATION, INPUT, MACHINE, ENDER_SELECTOR, FLUID_INTAKE, NONE
     }
 
     @Override
@@ -110,6 +114,12 @@ public class RecipeSelectorBlockItem extends BlockItem {
                 switch (target) {
                     case STATION -> linkStation(serverPlayer, stack, level, pos);
                     case INPUT -> bindReturnInput(serverPlayer, stack, level, pos);
+                    case FLUID_INTAKE -> {
+                        if (isEnder())
+                            tell(serverPlayer, WareworksLang.SELECTOR_REFUSED_ENDER_INTAKE);
+                        else
+                            bindFluidReturn(serverPlayer, stack, level, pos);
+                    }
                     case MACHINE -> linkMachine(serverPlayer, stack, level, pos);
                     case ENDER_SELECTOR -> relink(serverPlayer, stack, level, pos);
                     case NONE -> {
@@ -126,6 +136,8 @@ public class RecipeSelectorBlockItem extends BlockItem {
             return Target.STATION;
         if (state.is(WareworksBlocks.WAREHOUSE_INPUT.get()))
             return Target.INPUT;
+        if (state.is(WareworksBlocks.FLUID_INTAKE.get()))
+            return Target.FLUID_INTAKE;
         if (!isEnder())
             return Target.NONE;
         if (state.getBlock() instanceof RecipeSelectorBlock selector && selector.isEnder())
@@ -174,34 +186,74 @@ public class RecipeSelectorBlockItem extends BlockItem {
 
     /** Server: binds the Warehouse Input at {@code pos} as the return input of the station {@code stack} links to. */
     private static void bindReturnInput(ServerPlayer player, ItemStack stack, Level level, BlockPos pos) {
-        Optional<GlobalPos> linked = link(stack).station();
-        if (linked.isEmpty()) {
-            tell(player, WareworksLang.SELECTOR_NOT_LINKED);
+        WarehouseProductionBlockEntity station = linkedStation(player, stack, level,
+                WareworksLang.SELECTOR_INPUT_NOT_IN_WAREHOUSE);
+        if (station == null)
             return;
-        }
-        BlockPos stationPos = linked.get().pos();
-        if (!linked.get().dimension().equals(level.dimension())) {
-            tell(player, WareworksLang.SELECTOR_INPUT_NOT_IN_WAREHOUSE);
-            return;
-        }
-        if (!level.isLoaded(stationPos)) {
-            tell(player, WareworksLang.SELECTOR_STATION_NOT_LOADED, label(stationPos));
-            return;
-        }
-        if (!(level.getBlockEntity(stationPos) instanceof WarehouseProductionBlockEntity station)
-                || station.isRemoved()) {
-            tell(player, WareworksLang.SELECTOR_STATION_MISSING, label(stationPos));
-            return;
-        }
+        BlockPos stationPos = station.getBlockPos();
         Optional<WarehouseControllerBlockEntity.ReturnInputBinding> binding = station.bindSelectorReturnInputAt(pos);
         String message = binding.map(found -> switch (found) {
             case BOUND -> WareworksLang.SELECTOR_BOUND_RETURN_INPUT;
             case REFUSED_OTHER_CONTROLLER -> WareworksLang.SELECTOR_REFUSED_OTHER_CONTROLLER;
             case REFUSED_INPUT_TAKEN -> WareworksLang.SELECTOR_REFUSED_INPUT_TAKEN;
             case REFUSED_ENGAGED -> WareworksLang.SELECTOR_REFUSED_ENGAGED;
-            case REFUSED_NOT_HERE, REFUSED_NOT_AN_INPUT -> WareworksLang.SELECTOR_INPUT_NOT_IN_WAREHOUSE;
+            case REFUSED_NOT_HERE, REFUSED_NOT_AN_INPUT, REFUSED_NOT_AN_INTAKE, REFUSED_SLIPS ->
+                    WareworksLang.SELECTOR_INPUT_NOT_IN_WAREHOUSE;
         }).orElse(WareworksLang.SELECTOR_INPUT_NOT_IN_WAREHOUSE);
         tell(player, message, label(stationPos));
+    }
+
+    /**
+     * Server, local: binds the Fluid Intake at {@code pos} as the fluid return of the station {@code stack} links to
+     * (issue #91, ADR-099). Bound, the line says whether the station still needs a return input for its items: every
+     * selector station needs one (empty containers and item byproducts come back that way).
+     */
+    private static void bindFluidReturn(ServerPlayer player, ItemStack stack, Level level, BlockPos pos) {
+        WarehouseProductionBlockEntity station = linkedStation(player, stack, level,
+                WareworksLang.SELECTOR_REFUSED_NOT_AN_INTAKE);
+        if (station == null)
+            return;
+        BlockPos stationPos = station.getBlockPos();
+        Optional<WarehouseControllerBlockEntity.ReturnInputBinding> binding = station.bindSelectorFluidReturnAt(pos);
+        String message = binding.map(found -> switch (found) {
+            case BOUND -> station.selectorReturnInput().isPresent() ? WareworksLang.SELECTOR_BOUND_FLUID_RETURN
+                    : WareworksLang.SELECTOR_BOUND_FLUID_RETURN_NEEDS_INPUT;
+            case REFUSED_OTHER_CONTROLLER, REFUSED_NOT_HERE, REFUSED_NOT_AN_INPUT, REFUSED_NOT_AN_INTAKE ->
+                    WareworksLang.SELECTOR_REFUSED_NOT_AN_INTAKE;
+            case REFUSED_INPUT_TAKEN -> WareworksLang.SELECTOR_REFUSED_INTAKE_TAKEN;
+            case REFUSED_ENGAGED -> WareworksLang.SELECTOR_REFUSED_ENGAGED;
+            case REFUSED_SLIPS -> WareworksLang.SELECTOR_REFUSED_ENDER_INTAKE;
+        }).orElse(WareworksLang.SELECTOR_REFUSED_NOT_AN_INTAKE);
+        tell(player, message, label(stationPos));
+    }
+
+    /**
+     * Server: the loaded production station {@code stack} links to in {@code level}, or {@code null} after telling the
+     * player why there is none ({@code otherDimension} for a station in another dimension).
+     */
+    @Nullable
+    private static WarehouseProductionBlockEntity linkedStation(ServerPlayer player, ItemStack stack, Level level,
+            String otherDimension) {
+        Optional<GlobalPos> linked = link(stack).station();
+        if (linked.isEmpty()) {
+            tell(player, WareworksLang.SELECTOR_NOT_LINKED);
+            return null;
+        }
+        BlockPos stationPos = linked.get().pos();
+        if (!linked.get().dimension().equals(level.dimension())) {
+            tell(player, otherDimension);
+            return null;
+        }
+        if (!level.isLoaded(stationPos)) {
+            tell(player, WareworksLang.SELECTOR_STATION_NOT_LOADED, label(stationPos));
+            return null;
+        }
+        if (!(level.getBlockEntity(stationPos) instanceof WarehouseProductionBlockEntity station)
+                || station.isRemoved()) {
+            tell(player, WareworksLang.SELECTOR_STATION_MISSING, label(stationPos));
+            return null;
+        }
+        return station;
     }
 
     /**

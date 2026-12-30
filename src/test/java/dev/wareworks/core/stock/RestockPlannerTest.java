@@ -648,7 +648,8 @@ class RestockPlannerTest {
         assertFalse(RestockOutcome.DEFERRED.isBlocked());
         assertTrue(RestockOutcome.NO_ROOM.isBlocked());
         for (RestockOutcome fluid : List.of(RestockOutcome.WAITING_FOR_FLUID, RestockOutcome.NO_TANK_CRANE,
-                RestockOutcome.STATION_TOO_SMALL, RestockOutcome.NO_FLUID_BAY, RestockOutcome.NO_FLUID_INTAKE)) {
+                RestockOutcome.STATION_TOO_SMALL, RestockOutcome.NO_FLUID_BAY, RestockOutcome.NO_FLUID_INTAKE,
+                RestockOutcome.NO_FLUID_RETURN)) {
             assertTrue(fluid.isBlocked(), fluid.name());
             assertFalse(fluid.isOrdering(), fluid.name());
         }
@@ -656,7 +657,7 @@ class RestockPlannerTest {
                 RestockOutcome.WAITING_FOR_FLUID.refine(StockRuleStatus.BELOW_MINIMUM),
                 "a missing fluid is a wait like a missing item");
         for (RestockOutcome fixed : List.of(RestockOutcome.NO_TANK_CRANE, RestockOutcome.STATION_TOO_SMALL,
-                RestockOutcome.NO_FLUID_BAY, RestockOutcome.NO_FLUID_INTAKE))
+                RestockOutcome.NO_FLUID_BAY, RestockOutcome.NO_FLUID_INTAKE, RestockOutcome.NO_FLUID_RETURN))
             assertEquals(StockRuleStatus.BELOW_MINIMUM, fixed.refine(StockRuleStatus.BELOW_MINIMUM),
                     fixed.name() + ": the rule keeps calling for its item");
         for (RestockOutcome outcome : RestockOutcome.values())
@@ -669,6 +670,7 @@ class RestockPlannerTest {
         assertEquals(14, RestockOutcome.STATION_TOO_SMALL.ordinal());
         assertEquals(15, RestockOutcome.NO_FLUID_BAY.ordinal());
         assertEquals(16, RestockOutcome.NO_FLUID_INTAKE.ordinal());
+        assertEquals(17, RestockOutcome.NO_FLUID_RETURN.ordinal());
         // Every outcome has a text of its own, because every one of them is shown to a player: the status folds several
         // of them back into a bare "below the minimum", and this line is what tells them apart (M15 review fix).
         for (RestockOutcome outcome : RestockOutcome.values())

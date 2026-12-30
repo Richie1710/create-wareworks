@@ -882,7 +882,7 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
      */
     private static Component orderStateText(ProductionScreenState.OrderView order) {
         if (order.selectorWait() != SelectorWait.NONE)
-            return SelectorTexts.waitText(order.selectorWait(), order.selectorItem());
+            return SelectorTexts.waitText(order.selectorWait(), order.selectorItem(), order.selectorWaitFluid());
         return orderStateText(order.state(), order.waitingForStep(), order.lostIngredients());
     }
 
@@ -947,7 +947,7 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
         // step below it is done, so "waiting for ingredients" would read as a crane that has forgotten it. It is the
         // sentence the terminal's step panel and this station's goggle line use, from the one shared key.
         Component status = order.selectorWait() != SelectorWait.NONE
-                ? SelectorTexts.waitText(order.selectorWait(), order.selectorItem())
+                ? SelectorTexts.waitText(order.selectorWait(), order.selectorItem(), order.selectorWaitFluid())
                 : WareworksLang.translateDirect(order.waitingForStep()
                         ? WareworksLang.PRODUCTION_WAITING_FOR_STEP : order.state().langKey());
         return WareworksLang.translateDirect(
@@ -1304,16 +1304,26 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
         return refusedAt(pattern).isPresent();
     }
 
-    /** Whether pattern slot {@code pattern} is drawn red: refused by the Crafter Feeder or by the selector check. */
+    /**
+     * Whether pattern slot {@code pattern} is drawn red: refused by the Crafter Feeder or by the selector check, or a
+     * fluid-result pattern the warehouse does not order while the station has no fluid return (issue #91, spec D3).
+     */
     public boolean isRed(int pattern) {
-        return refusedAt(pattern).isPresent() || state.selectorRefusal(pattern).isPresent();
+        return refusedAt(pattern).isPresent() || state.selectorRefusal(pattern).isPresent()
+                || state.selector().fluidPatternsWithoutReturn().contains(pattern);
     }
 
     /** Why the Recipe Selector's machine would not make pattern slot {@code pattern} exactly, and what follows. */
     private List<Component> selectorRefusalLines(int pattern) {
         Optional<SelectorRecipeCheck.Verdict> verdict = state.selectorRefusal(pattern);
-        if (verdict.isEmpty())
-            return List.of();
+        if (verdict.isEmpty()) {
+            // A valid fluid-result pattern without a fluid return (issue #91, spec D3): never ordered until one is bound.
+            if (!state.selector().fluidPatternsWithoutReturn().contains(pattern))
+                return List.of();
+            return List.of(WareworksLang.translateDirect(WareworksLang.PRODUCTION_SELECTOR_FLUID_NO_RETURN).copy()
+                            .withStyle(ChatFormatting.RED),
+                    gray(WareworksLang.translateDirect(WareworksLang.PRODUCTION_SELECTOR_CHECK_SKIPPED)));
+        }
         return List.of(SelectorTexts.checkText(verdict.get(), state.selector().kind()).copy()
                         .withStyle(ChatFormatting.RED),
                 gray(WareworksLang.translateDirect(WareworksLang.PRODUCTION_SELECTOR_CHECK_SKIPPED)));
@@ -1378,7 +1388,9 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
 
     /** "Recipe Selector set to Deepslate Tile Stairs" or "Recipe slips on: making ...": what the line is set to. */
     private static Component selectionText(ProductionScreenState.SelectorView view) {
-        Component selection = view.selection().map(key -> key.toStack().getHoverName())
+        // A fluid line is named by its fluid, not by the bucket the machine's filter is set to (issue #91, R8).
+        Component selection = view.selectionFluid().map(SelectorTexts::fluidName)
+                .or(() -> view.selection().map(key -> key.toStack().getHoverName()))
                 .orElseGet(() -> WareworksLang.translateDirect(WareworksLang.PRODUCTION_SELECTOR_NOTHING_YET));
         return WareworksLang.translateDirect(view.mode() == SelectorMode.SLIPS
                 ? WareworksLang.PRODUCTION_SELECTOR_ROW_SLIPS : WareworksLang.PRODUCTION_SELECTOR_ROW_LOCAL, selection);
@@ -1433,7 +1445,8 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
         List<Component> tooltip = new ArrayList<>();
         tooltip.add(selectionText(view).copy().withStyle(ChatFormatting.GOLD));
         if (view.held()) {
-            Component item = view.holdItem().map(key -> key.toStack().getHoverName()).orElse(Component.empty());
+            Component item = view.holdFluid().map(SelectorTexts::fluidName)
+                    .or(() -> view.holdItem().map(key -> key.toStack().getHoverName())).orElse(Component.empty());
             tooltip.add(WareworksLang.translateDirect(view.hold().get() == SelectorHold.Cause.UNEXPECTED_RETURN
                     ? WareworksLang.PRODUCTION_SELECTOR_HOLD_RETURN : WareworksLang.PRODUCTION_SELECTOR_HOLD_LOST,
                     item).copy().withStyle(ChatFormatting.RED));
@@ -1454,6 +1467,8 @@ public class WarehouseProductionScreen extends AbstractSimiContainerScreen<Produ
                 WareworksLang.PRODUCTION_SELECTOR_MACHINE, SelectorTexts.machineName(kind)))));
         view.returnInput().ifPresent(pos -> tooltip.add(gray(WareworksLang.translateDirect(
                 WareworksLang.PRODUCTION_SELECTOR_RETURN_INPUT, SelectorTexts.position(pos)))));
+        view.fluidReturn().ifPresent(pos -> tooltip.add(gray(WareworksLang.translateDirect(
+                WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN, SelectorTexts.position(pos)))));
         tooltip.add(gray(WareworksLang.translateDirect(WareworksLang.PRODUCTION_SELECTOR_SWITCHES,
                 LangNumberFormat.format(view.epoch()))));
         if (view.mode() == SelectorMode.SLIPS && !view.slipsTrusted())

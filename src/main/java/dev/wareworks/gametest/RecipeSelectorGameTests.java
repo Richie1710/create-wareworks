@@ -1501,7 +1501,7 @@ public final class RecipeSelectorGameTests {
                 .thenExecute(() -> {
                     line.select();
                     WarehouseProductionBlockEntity station = line.station();
-                    station.selectorSwitched(PLANK, helper.getLevel().getGameTime());
+                    station.selectorSwitched(PLANK, Optional.empty(), helper.getLevel().getGameTime());
                     HolderLookup.Provider registries = helper.getLevel().registryAccess();
                     CompoundTag full = station.saveWithFullMetadata(registries);
                     helper.assertTrue(full.contains(WarehouseProductionBlockEntity.RECIPE_SELECTOR_TAG),

@@ -21,8 +21,10 @@ import com.simibubi.create.content.processing.recipe.ProcessingOutput;
 import com.simibubi.create.content.processing.recipe.ProcessingRecipe;
 import com.simibubi.create.infrastructure.config.AllConfigs;
 
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.PatternFluids;
+import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.FluidNeeds;
 import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionPattern;
@@ -40,6 +42,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluid;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.FluidType;
+import net.neoforged.neoforge.fluids.FluidUtil;
 import net.neoforged.neoforge.fluids.crafting.SizedFluidIngredient;
 
 /**
@@ -59,6 +62,10 @@ import net.neoforged.neoforge.fluids.crafting.SizedFluidIngredient;
  * <li>{@link Verdict#VALID} iff at least one recipe passes and every passing one has exactly one output, the result
  * item, with no chance and the pattern's per-run count, and consumes exactly the pattern's per-run items. Several
  * passing recipes must agree ({@link Verdict#AMBIGUOUS} otherwise), because the machine may take any of them.</li>
+ * <li>A pattern that makes a fluid (issue #91, ADR-099) is judged the same way against the basin recipes that make
+ * only that fluid, by one run in millibuckets: Create matches such a recipe by testing the fluid against the filter,
+ * which holds the fluid's filled bucket ({@code BasinRecipe#match}), so a recipe making that bucket as an item passes
+ * the same filter and is judged beside them (two shapes: {@link Verdict#AMBIGUOUS}).</li>
  * </ul>
  * Why it is part of the line's safety (I3): a wrong or uncertain yield would complete an order early, with items still
  * in the line, or never.
@@ -78,8 +85,9 @@ public final class SelectorRecipeCheck {
         /** Only a stonecutting recipe would make it, and the server does not let saws stonecut. */
         STONECUTTING_OFF,
         /**
-         * The recipe makes a fluid, or needs more fluids than a pattern holds, which a selector station cannot handle.
-         * (Before issue #55 it was every recipe with a fluid.)
+         * The recipe makes an item and a fluid, or more than one fluid, or needs more fluids than a pattern holds: no
+         * pattern can describe it. (Before issue #55 it was every recipe with a fluid; before issue #91 every recipe that
+         * made a fluid.)
          */
         FLUID,
         /**
@@ -115,35 +123,66 @@ public final class SelectorRecipeCheck {
         }
     }
 
+    /** One fluid a recipe makes: the registry id of its source form, as a pattern stores it, and its amount. */
+    public record FluidOutput(String fluid, int millibuckets) {
+        public FluidOutput {
+            Objects.requireNonNull(fluid, "fluid");
+        }
+    }
+
+    /** Stands for a fluid result the old constructor did not name: it matches no pattern's fluid. */
+    private static final FluidOutput UNNAMED_FLUID = new FluidOutput("", 0);
+
     /**
      * One recipe as the check sees it: its item ingredients (one item each), its outputs, the fluid ingredients it
-     * takes (issue #55), whether it makes a fluid, and whether it is a stonecutting recipe (which a saw takes only where
-     * the server allows it).
+     * takes (issue #55), the fluids it makes (issue #91), and whether it is a stonecutting recipe (which a saw takes only
+     * where the server allows it).
      */
     public record Candidate(List<Ingredient> ingredients, List<Output> outputs, List<FluidNeeds.Need> fluidNeeds,
-                            boolean fluidResult, boolean stonecutting) {
+                            List<FluidOutput> fluidResults, boolean stonecutting) {
         public Candidate {
             ingredients = List.copyOf(ingredients);
             outputs = List.copyOf(outputs);
             fluidNeeds = List.copyOf(fluidNeeds);
+            fluidResults = List.copyOf(fluidResults);
         }
 
         /**
          * A candidate that only says whether it involves a fluid, as before issue #55: {@code fluid} marks a recipe that
-         * makes one, which no pattern can fit.
+         * makes one beside its outputs, which no pattern can fit.
          */
         public Candidate(List<Ingredient> ingredients, List<Output> outputs, boolean fluid, boolean stonecutting) {
-            this(ingredients, outputs, List.of(), fluid, stonecutting);
+            this(ingredients, outputs, List.of(), fluid ? List.of(UNNAMED_FLUID) : List.of(), stonecutting);
         }
 
-        /** Whether it needs or makes a fluid. */
+        /** Whether it needs or makes a fluid: the Ender Recipe Selector's veto ({@link #canMake}). */
         public boolean fluid() {
-            return fluidResult || !fluidNeeds.isEmpty();
+            return !fluidResults.isEmpty() || !fluidNeeds.isEmpty();
         }
 
-        /** Whether no pattern can fit it: it makes a fluid, or needs more fluids than a pattern has cells. */
+        /**
+         * Whether no pattern can fit it: it makes an item and a fluid, or more than one fluid, or needs more fluids than
+         * a pattern has cells.
+         */
         boolean beyondPatterns() {
-            return fluidResult || fluidNeeds.size() > FluidNeeds.MAX_NEEDS;
+            return (!outputs.isEmpty() && !fluidResults.isEmpty()) || fluidResults.size() > 1
+                    || fluidNeeds.size() > FluidNeeds.MAX_NEEDS;
+        }
+
+        /** The fluid result of a recipe that makes one fluid and no item, which a pattern's fluid result describes. */
+        Optional<FluidOutput> onlyFluid() {
+            return outputs.isEmpty() && fluidResults.size() == 1 ? Optional.of(fluidResults.get(0)) : Optional.empty();
+        }
+
+        /** Whether it makes the fluid {@code fluid} and no item: the fluids a basin's filter is tested against. */
+        boolean makesOnlyFluids(String fluid) {
+            if (!outputs.isEmpty())
+                return false;
+            for (FluidOutput output : fluidResults) {
+                if (output.fluid().equals(fluid))
+                    return true;
+            }
+            return false;
         }
 
         /** The item the machine's filter is tested against: the first output's. */
@@ -172,12 +211,47 @@ public final class SelectorRecipeCheck {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(pattern, "pattern");
         Objects.requireNonNull(options, "options");
-        // A Recipe Selector never serves a fluid result (issue #82): judged before anything reads an item result.
-        if (pattern.makesFluid())
-            return Verdict.FLUID;
         if (pattern.hasChoices())
             return Verdict.NO_RECIPE;
-        return judge(kind, candidatesFor(level, kind, pattern.result().key().getItem(), options), pattern, options);
+        Target target = Target.of(pattern);
+        // A fluid result is named by its filled bucket in the basin's filter; a fluid without one cannot be a result.
+        if (target.item() == null)
+            return Verdict.NO_RECIPE;
+        List<Candidate> candidates = new ArrayList<>(candidatesFor(level, kind, target.item(), options));
+        if (target.fluid() != null)
+            candidates.addAll(candidatesForFluid(level, kind, target.fluid(), options));
+        return judge(kind, candidates, pattern, options);
+    }
+
+    /**
+     * What a basin's filter set for {@code pattern} lets through: the item (a fluid result's filled bucket) and the fluid
+     * (a fluid result, or the fluid of a filled bucket result). Either may be null.
+     */
+    private record Target(Item item, String fluid) {
+        static Target of(ProductionPattern<ItemKey> pattern) {
+            if (pattern.makesFluid()) {
+                String fluid = pattern.fluidResult().orElseThrow().fluid();
+                return new Target(FluidResults.bucketOf(fluid).map(ItemKey::getItem).orElse(null), fluid);
+            }
+            ItemKey result = pattern.result().key();
+            return new Target(result.getItem(), fluidOfBucket(result));
+        }
+
+        boolean matches(Candidate candidate) {
+            return (item != null && candidate.primary() == item) || (fluid != null && candidate.makesOnlyFluids(fluid));
+        }
+    }
+
+    /**
+     * The fluid {@code key} holds when it is that fluid's own filled bucket ({@link FluidResults#bucketOf} gives it
+     * back), else null: a basin's filter holding it lets that fluid's recipes through too.
+     */
+    private static String fluidOfBucket(ItemKey key) {
+        Optional<FluidStack> contained = FluidUtil.getFluidContained(key.toStack());
+        if (contained.isEmpty() || contained.get().isEmpty())
+            return null;
+        String fluid = PatternFluids.idOf(contained.get().getFluid());
+        return FluidResults.bucketOf(fluid).filter(key::equals).isPresent() ? fluid : null;
     }
 
     /**
@@ -187,10 +261,8 @@ public final class SelectorRecipeCheck {
      */
     public static Verdict judge(SelectorMachine.Kind kind, List<Candidate> candidates, ProductionPattern<ItemKey> pattern,
             Options options) {
-        if (pattern.makesFluid())
-            return Verdict.FLUID;
-        Item result = pattern.result().key().getItem();
-        int perRun = pattern.result().count();
+        Target target = Target.of(pattern);
+        int perRun = pattern.resultPerRun();
         Map<ItemKey, Integer> items = aggregate(pattern.ingredients());
         int patternItems = 0;
         for (int count : items.values())
@@ -199,8 +271,9 @@ public final class SelectorRecipeCheck {
         boolean stonecuttingWould = false;
         boolean fluidWould = false;
         boolean fluidMismatch = false;
+        boolean countMismatch = false;
         for (Candidate candidate : candidates) {
-            if (candidate.primary() != result || !ingredientsFit(kind, candidate, items))
+            if (!target.matches(candidate) || !ingredientsFit(kind, candidate, items))
                 continue;
             if (candidate.stonecutting() && !options.stonecuttingOnSaw()) {
                 stonecuttingWould = true;
@@ -211,7 +284,13 @@ public final class SelectorRecipeCheck {
                 continue;
             }
             if (!FluidNeeds.fit(candidate.fluidNeeds(), pattern.fluids())) {
-                fluidMismatch = true;
+                // The fluids pair up but their amounts and the result differ from one run: the pattern is written as
+                // several runs (issue #91, spec D6), which is a count, not a fluid, mistake.
+                if (fitsIgnoringAmounts(candidate.fluidNeeds(), pattern.fluids())
+                        && madeOf(candidate) != perRun && fluidShaped(candidate) == pattern.makesFluid())
+                    countMismatch = true;
+                else
+                    fluidMismatch = true;
                 continue;
             }
             passing.add(candidate);
@@ -221,8 +300,12 @@ public final class SelectorRecipeCheck {
         if (passing.isEmpty()) {
             if (stonecuttingWould)
                 return Verdict.STONECUTTING_OFF;
+            if (countMismatch)
+                return Verdict.WRONG_COUNT;
             return fluidMismatch ? Verdict.FLUID_MISMATCH : Verdict.NO_RECIPE;
         }
+        // A shape is (kind, made, consumed, fluid needs): the kind tells an item result from a fluid one, so a fluid
+        // recipe beside a recipe of its filled bucket is never one shape (issue #91, R9).
         Set<List<Integer>> shapes = new LinkedHashSet<>();
         for (Candidate candidate : passing) {
             for (Output output : candidate.outputs()) {
@@ -230,15 +313,42 @@ public final class SelectorRecipeCheck {
                     return Verdict.CHANCE;
             }
             int consumed = kind == SelectorMachine.Kind.SAW ? 1 : candidate.ingredients().size();
-            int made = candidate.outputs().size() == 1 ? candidate.outputs().get(0).stack().getCount() : -1;
-            List<Integer> shape = new ArrayList<>(List.of(made, consumed));
+            List<Integer> shape = new ArrayList<>(List.of(fluidShaped(candidate) ? SHAPE_FLUID : SHAPE_ITEM,
+                    madeOf(candidate), consumed));
             candidate.fluidNeeds().stream().map(FluidNeeds.Need::millibuckets).sorted().forEach(shape::add);
             shapes.add(shape);
         }
         if (shapes.size() > 1)
             return Verdict.AMBIGUOUS;
         List<Integer> shape = shapes.iterator().next();
-        return shape.get(0) == perRun && shape.get(1) == patternItems ? Verdict.VALID : Verdict.WRONG_COUNT;
+        // The one recipe makes the other kind of result than the pattern (a bucket item for a fluid pattern): the
+        // pattern's result is not what the machine makes.
+        if (shape.get(0) != (pattern.makesFluid() ? SHAPE_FLUID : SHAPE_ITEM))
+            return Verdict.NO_RECIPE;
+        return shape.get(1) == perRun && shape.get(2) == patternItems ? Verdict.VALID : Verdict.WRONG_COUNT;
+    }
+
+    private static final int SHAPE_ITEM = 0;
+    private static final int SHAPE_FLUID = 1;
+
+    /** Whether the candidate makes one fluid and no item, so its run is counted in millibuckets. */
+    private static boolean fluidShaped(Candidate candidate) {
+        return candidate.onlyFluid().isPresent();
+    }
+
+    /** What one run of the candidate makes in its own unit: millibuckets, the one output's count, or -1. */
+    private static int madeOf(Candidate candidate) {
+        Optional<FluidOutput> fluid = candidate.onlyFluid();
+        if (fluid.isPresent())
+            return fluid.get().millibuckets();
+        return candidate.outputs().size() == 1 ? candidate.outputs().get(0).stack().getCount() : -1;
+    }
+
+    /** {@link FluidNeeds#fit} with every amount left out: the same fluids, paired one to one. */
+    private static boolean fitsIgnoringAmounts(List<FluidNeeds.Need> needs, List<FluidCell> cells) {
+        List<FluidNeeds.Need> anyAmount = needs.stream().map(need -> new FluidNeeds.Need(need.accepts(), 1)).toList();
+        List<FluidCell> anyCell = cells.stream().map(cell -> new FluidCell(cell.fluid(), 1)).toList();
+        return FluidNeeds.fit(anyAmount, anyCell);
     }
 
     /**
@@ -344,7 +454,18 @@ public final class SelectorRecipeCheck {
      * map lookup, the way Create's own {@code RecipeFinder} caches the saw's and the basins' searches. Weak keys, so an
      * old recipe set goes with its server.
      */
-    private static final Map<RecipeManager, Map<IndexKey, Map<Item, List<Candidate>>>> INDEX = new WeakHashMap<>();
+    private static final Map<RecipeManager, Map<IndexKey, Index>> INDEX = new WeakHashMap<>();
+
+    /**
+     * A machine kind's candidates: by result item, and the recipes that make fluids and no item by each fluid's registry
+     * id (issue #91). A recipe that makes an item and a fluid is listed under its item only.
+     */
+    public record Index(Map<Item, List<Candidate>> byItem, Map<String, List<Candidate>> byFluid) {
+        public Index {
+            byItem = Map.copyOf(byItem);
+            byFluid = Map.copyOf(byFluid);
+        }
+    }
 
     private record IndexKey(SelectorMachine.Kind kind, Options options) {
     }
@@ -355,17 +476,30 @@ public final class SelectorRecipeCheck {
      * check that a second lookup does not scan again.
      */
     public static List<Candidate> candidatesFor(Level level, SelectorMachine.Kind kind, Item result, Options options) {
+        return indexOf(level, kind, options).byItem().getOrDefault(result, List.of());
+    }
+
+    /**
+     * Every recipe of the machine kind that makes the fluid {@code fluid} (its registry id) and no item, as candidates,
+     * from the same cache as {@link #candidatesFor} (issue #91).
+     */
+    public static List<Candidate> candidatesForFluid(Level level, SelectorMachine.Kind kind, String fluid,
+            Options options) {
+        Objects.requireNonNull(fluid, "fluid");
+        return indexOf(level, kind, options).byFluid().getOrDefault(fluid, List.of());
+    }
+
+    private static Index indexOf(Level level, SelectorMachine.Kind kind, Options options) {
         Objects.requireNonNull(level, "level");
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(options, "options");
         RecipeManager recipes = level.getRecipeManager();
-        Map<IndexKey, Map<Item, List<Candidate>>> perSet;
+        Map<IndexKey, Index> perSet;
         synchronized (INDEX) {
             perSet = INDEX.computeIfAbsent(recipes, ignored -> new ConcurrentHashMap<>());
         }
-        Map<Item, List<Candidate>> byResult = perSet.computeIfAbsent(new IndexKey(kind, options),
+        return perSet.computeIfAbsent(new IndexKey(kind, options),
                 key -> index(kind, recipes.getRecipes(), options, level.registryAccess()));
-        return byResult.getOrDefault(result, List.of());
     }
 
     /**
@@ -375,19 +509,33 @@ public final class SelectorRecipeCheck {
      * borrow, never for their own mixing and compacting recipes ({@code #matchStaticFilters} of both). Public for the
      * GameTests, which feed it recipes no data pack has.
      */
-    public static Map<Item, List<Candidate>> index(SelectorMachine.Kind kind, Iterable<? extends RecipeHolder<?>> recipes,
-            Options options, HolderLookup.Provider registries) {
-        Map<Item, List<Candidate>> found = new HashMap<>();
+    public static Index index(SelectorMachine.Kind kind, Iterable<? extends RecipeHolder<?>> recipes, Options options,
+            HolderLookup.Provider registries) {
+        Map<Item, List<Candidate>> byItem = new HashMap<>();
+        Map<String, List<Candidate>> byFluid = new HashMap<>();
         for (RecipeHolder<?> holder : recipes) {
             if (!accepts(kind, holder, options))
                 continue;
             Candidate candidate = candidateOf(holder.value(), registries);
-            if (candidate != null)
-                found.computeIfAbsent(candidate.primary(), ignored -> new ArrayList<>()).add(candidate);
+            if (candidate == null)
+                continue;
+            if (candidate.primary() != null) {
+                byItem.computeIfAbsent(candidate.primary(), ignored -> new ArrayList<>()).add(candidate);
+                continue;
+            }
+            Set<String> fluids = new LinkedHashSet<>();
+            for (FluidOutput output : candidate.fluidResults())
+                fluids.add(output.fluid());
+            for (String fluid : fluids)
+                byFluid.computeIfAbsent(fluid, ignored -> new ArrayList<>()).add(candidate);
         }
-        Map<Item, List<Candidate>> frozen = new HashMap<>(found.size());
-        found.forEach((item, list) -> frozen.put(item, List.copyOf(list)));
-        return Map.copyOf(frozen);
+        return new Index(frozen(byItem), frozen(byFluid));
+    }
+
+    private static <T> Map<T, List<Candidate>> frozen(Map<T, List<Candidate>> found) {
+        Map<T, List<Candidate>> frozen = new HashMap<>(found.size());
+        found.forEach((key, list) -> frozen.put(key, List.copyOf(list)));
+        return frozen;
     }
 
     /** Whether the machine kind would take {@code holder} at all, mirroring Create's static recipe filters. */
@@ -422,19 +570,24 @@ public final class SelectorRecipeCheck {
                 && !AllRecipeTypes.shouldIgnoreInAutomation(holder);
     }
 
-    /** A recipe as a candidate, or {@code null} if it makes no item. */
+    /** A recipe as a candidate, or {@code null} if it makes neither an item nor a fluid. */
     private static Candidate candidateOf(Recipe<?> recipe, HolderLookup.Provider registries) {
         List<Ingredient> ingredients = nonEmpty(recipe.getIngredients());
         if (recipe instanceof ProcessingRecipe<?, ?> processing) {
             List<Output> outputs = new ArrayList<>();
             for (ProcessingOutput output : processing.getRollableResults())
                 outputs.add(new Output(output.getStack(), output.getChance()));
-            if (outputs.isEmpty())
+            List<FluidOutput> fluids = new ArrayList<>();
+            for (FluidStack fluid : processing.getFluidResults()) {
+                if (!fluid.isEmpty())
+                    fluids.add(new FluidOutput(PatternFluids.idOf(fluid.getFluid()), fluid.getAmount()));
+            }
+            if (outputs.isEmpty() && fluids.isEmpty())
                 return null;
             List<FluidNeeds.Need> needs = new ArrayList<>(processing.getFluidIngredients().size());
             for (SizedFluidIngredient fluid : processing.getFluidIngredients())
                 needs.add(needOf(fluid));
-            return new Candidate(ingredients, outputs, needs, !processing.getFluidResults().isEmpty(), false);
+            return new Candidate(ingredients, outputs, needs, fluids, false);
         }
         ItemStack made = recipe.getResultItem(registries);
         if (made.isEmpty())

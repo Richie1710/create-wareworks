@@ -1687,7 +1687,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * The cheap checks before a Fluid Output's fluid is planned (issue #84, ADR-098 D5, plan P2), in this order:
      * package mode, the fluid paused, the production queue full, no tank crane, no bay that takes the fluid, no intake a
-     * tank crane reaches, and no pattern of the aisle that makes it. Empty when the planner may run.
+     * tank crane reaches, only selector stations without a fluid return that make it (issue #91), and no pattern of the
+     * aisle that makes it. Empty when the planner may run.
      */
     private Optional<RestockOutcome> fluidMakePreCheck(FluidKey fluid, Optional<String> fluidId,
             List<AislePattern> own) {
@@ -1704,6 +1705,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return Optional.of(RestockOutcome.NO_FLUID_BAY);
         if (!madeFluidCollectable(fluid))
             return Optional.of(RestockOutcome.NO_FLUID_INTAKE);
+        // Issue #91, R4: the only stations that make it are selector stations without a fluid return.
+        if (own.isEmpty() && fluidsWithoutReturn().contains(fluid))
+            return Optional.of(RestockOutcome.NO_FLUID_RETURN);
         // P2: the planner's own NO_PATTERN with nothing named maps to the same outcome, so the two cannot disagree.
         if (own.isEmpty())
             return Optional.of(RestockOutcome.NO_PATTERN);
@@ -2315,8 +2319,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (!level.isLoaded(pos))
                 continue;
             if (level.getBlockEntity(pos) instanceof WarehouseProductionBlockEntity station && !station.isRemoved()) {
-                for (WarehouseProductionBlockEntity.SlotPattern slot : station.activeSlots())
+                // Issue #91, R4: a LOCAL selector station without a ready fluid return makes no fluid, so its fluid
+                // patterns are not offered (the terminal, keeper rows, Fluid Outputs and chains never plan them).
+                boolean noFluidReturn = lacksFluidReturn(station);
+                for (WarehouseProductionBlockEntity.SlotPattern slot : station.activeSlots()) {
+                    if (noFluidReturn && slot.pattern().makesFluid())
+                        continue;
                     found.add(new AislePattern(record.position(), slot.slot(), slot.pattern()));
+                }
                 ProductionPatterns patterns = station.patterns();
                 for (int slot = 0; slot < patterns.size(); slot++)
                     filters.addAll(patterns.filterGroups(slot).keySet());
@@ -3082,15 +3092,74 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      */
     private ProductionOrder<ItemKey, RackPosition> selectorBound(ProductionOrder<ItemKey, RackPosition> order,
             int runs) {
-        // A fluid order is never selector-bound (issue #82, ADR-096 P1a); the station is not even read for it.
-        if (order.makesFluid())
-            return order;
         Optional<WarehouseProductionBlockEntity> station = productionStationAt(order.station());
         if (station.isEmpty() || !station.get().selectorMode().selects())
             return order;
+        if (order.makesFluid()) {
+            // A fluid order is bound only at a LOCAL station whose fluid return is a loaded Fluid Intake of this aisle
+            // (issue #91, ADR-099): it is credited from there alone. Anywhere else it stays unbound and runs outside
+            // the gate as before (ADR-096 P1a); a LOCAL station without a ready fluid return gets no fluid order at all
+            // (R4, checked before an order is planned).
+            if (station.get().selectorMode() != SelectorMode.LOCAL)
+                return order;
+            return readyFluidReturn(station.get()).map(rack -> order.withSelector(rack, runs)).orElse(order);
+        }
         RackPosition returnInput = station.get().selectorReturnInput().flatMap(this::rackAt)
                 .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.INPUT).orElse(null);
         return order.withSelector(returnInput, runs);
+    }
+
+    /**
+     * The rack position of {@code station}'s fluid return when it is ready (issue #91, ADR-099): bound, loaded and a
+     * {@link LocationKind#FLUID_INPUT} member of this aisle. Empty otherwise.
+     */
+    private Optional<RackPosition> readyFluidReturn(WarehouseProductionBlockEntity station) {
+        return station.selectorFluidReturn().filter(pos -> level != null && level.isLoaded(pos)).flatMap(this::rackAt)
+                .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.FLUID_INPUT);
+    }
+
+    /**
+     * Whether {@code station}'s fluid return is ready (issue #91, ADR-099): bound, loaded and a Fluid Intake member of
+     * this aisle, the same rule the planner and the order binding use. The station's goggles and pattern screen ask it,
+     * so they never call a return ready that the controller would not use. Reads the membership map, no world search.
+     */
+    public boolean selectorFluidReturnReady(WarehouseProductionBlockEntity station) {
+        return level != null && !level.isClientSide && readyFluidReturn(station).isPresent();
+    }
+
+    /**
+     * Whether {@code station} is a LOCAL Recipe Selector station without a ready fluid return (issue #91, R4): its
+     * patterns that make a fluid are then left out of everything the planner sees, so no fluid order is created there.
+     */
+    private boolean lacksFluidReturn(WarehouseProductionBlockEntity station) {
+        return station.selectorMode() == SelectorMode.LOCAL && readyFluidReturn(station).isEmpty();
+    }
+
+    /**
+     * The fluids a pattern of a loaded LOCAL Recipe Selector station makes while that station has no ready fluid return
+     * (issue #91, R4), less every fluid another pattern of the aisle can still make ({@link #producibleFluids()}). The
+     * terminal keeps a cell for them and the terminal, a keeper's fluid row and a Fluid Output name the reason
+     * ({@code NO_FLUID_RETURN}) instead of "no pattern". One pass over the production stations, asked only when a
+     * fluid would otherwise read as not made; empty in package mode, where nothing is made anyway.
+     */
+    public Set<FluidKey> fluidsWithoutReturn() {
+        if (level == null || level.isClientSide || layout == null || PackageModeGate.enabled())
+            return Set.of();
+        Set<FluidKey> fluids = new LinkedHashSet<>();
+        for (LocationRecord record : membership.records(LocationKind.PRODUCTION)) {
+            BlockPos pos = layout.rackPos(record.position());
+            if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof WarehouseProductionBlockEntity station)
+                    || station.isRemoved() || !lacksFluidReturn(station))
+                continue;
+            for (WarehouseProductionBlockEntity.SlotPattern slot : station.activeSlots()) {
+                slot.pattern().fluidResult().filter(cell -> !fluidPauses.containsKey(cell.fluid()))
+                        .flatMap(cell -> PatternFluids.resolve(cell.fluid()))
+                        .ifPresent(fluid -> fluids.add(FluidKey.of(fluid)));
+            }
+        }
+        if (!fluids.isEmpty())
+            fluids.removeAll(producibleFluids());
+        return fluids;
     }
 
     private int startProductionPlan(ProductionPlan<ItemKey, RackPosition> plan, @Nullable UUID backingRequest) {
@@ -3307,7 +3376,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             views.add(new ProductionScreenState.OrderView(order.id(), order.state(), shown,
                     order.resultAmount(), order.produced(), order.outstandingIngredients(),
                     order.ingredientsAtMachine(), plan, depth, stationAddress(order.station()), waiting, uses,
-                    usesMore, selectorWait, selectorWaitItem(order, selectorWait), order.resultFluid()));
+                    usesMore, selectorWait, selectorWaitItem(order, selectorWait), order.resultFluid(),
+                    selectorWaitFluid(order, selectorWait)));
         }
         return List.copyOf(views);
     }
@@ -3431,6 +3501,34 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return view.station() == null ? Optional.empty()
                     : view.station().selectorHold().flatMap(SelectorHold::unexpected);
         return view.decision() == null ? Optional.empty() : view.decision().firstResult();
+    }
+
+    /**
+     * The fluid the wait text of {@code order} names instead of {@link #selectorWaitItem} (issue #91, R8): for a queue
+     * behind a fluid line, that line's fluid (the station's {@code selectionFluid} when the first result is the line it
+     * is set to, else the fluid of the open bound fluid order whose bucket goes first); empty for every other wait and
+     * for an item line.
+     */
+    public Optional<String> selectorWaitFluid(ProductionOrder<ItemKey, RackPosition> order, SelectorWait wait) {
+        if (level == null || level.isClientSide || order == null || wait == null)
+            return Optional.empty();
+        if (wait != SelectorWait.BEHIND && wait != SelectorWait.LINE_BUSY && wait != SelectorWait.PROBE_BEHIND)
+            return Optional.empty();
+        SelectorStations.View view = selectors.views().get(order.station());
+        if (view == null || view.decision() == null)
+            return Optional.empty();
+        Optional<ItemKey> first = view.decision().firstResult();
+        if (first.isEmpty())
+            return Optional.empty();
+        if (view.station() != null && view.station().selectionFluid().isPresent()
+                && view.station().selection().equals(first))
+            return view.station().selectionFluid();
+        for (ProductionOrder<ItemKey, RackPosition> other : productionOrders.ordersFor(order.station())) {
+            if (other.isOpen() && other.selectorBound() && other.makesFluid()
+                    && SelectorStations.LINE_KEY.keyOf(other).equals(first))
+                return other.resultFluid();
+        }
+        return Optional.empty();
     }
 
     /**
@@ -3621,7 +3719,14 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         /** The input is already the return input of another selector station. */
         REFUSED_INPUT_TAKEN,
         /** An order of the station has ingredients in its line: its products may be on their way back already. */
-        REFUSED_ENGAGED
+        REFUSED_ENGAGED,
+        /** The block is no Fluid Intake of this aisle (a fluid return, issue #91, ADR-099). */
+        REFUSED_NOT_AN_INTAKE,
+        /**
+         * The station runs recipe slips (an Ender Recipe Selector): its far factory sends no fluid back, so it gets no
+         * fluid return (issue #91, spec D2 and R7).
+         */
+        REFUSED_SLIPS
     }
 
     /**
@@ -3649,13 +3754,86 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // unloaded one through what was last seen of it and the orders it still has open.
         if (selectors.returnInputTaken(stationRack.get(), input, inputRack.get()))
             return ReturnInputBinding.REFUSED_INPUT_TAKEN;
-        if (selectors.engaged(stationRack.get()))
+        // Only item orders come back through it (issue #91, R10): a fluid order in the line does not stop this binding.
+        if (selectors.itemEngaged(stationRack.get()))
             return ReturnInputBinding.REFUSED_ENGAGED;
         station.setSelectorReturnInput(Optional.of(input));
         productionOrders.bindSelectorReturn(stationRack.get(), inputRack.get());
         selectors.markStale();
         setChanged();
         return ReturnInputBinding.BOUND;
+    }
+
+    /**
+     * Server: binds the Fluid Intake at {@code intake} as the fluid return of {@code station} (issue #91, ADR-099): the
+     * station's fluid orders are credited only from there. Refused, in this order: the station is no production station
+     * of this aisle; the station runs recipe slips (Ender tier, spec D2); the block is no Fluid Intake of this aisle
+     * (or of another warehouse); the intake already returns for another station; a fluid order of the station is in
+     * the line. An item order in the line never refuses it (R10). A rebinding replaces the old intake. Reads one block entity and the membership map, no world search.
+     */
+    public ReturnInputBinding bindSelectorFluidReturn(WarehouseProductionBlockEntity station, BlockPos intake) {
+        Objects.requireNonNull(station, "station");
+        Objects.requireNonNull(intake, "intake");
+        if (level == null || level.isClientSide || layout == null)
+            return ReturnInputBinding.REFUSED_NOT_HERE;
+        Optional<RackPosition> stationRack = rackAt(station.getBlockPos())
+                .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.PRODUCTION);
+        if (stationRack.isEmpty())
+            return ReturnInputBinding.REFUSED_NOT_HERE;
+        // A station without a selector yet may bind one (like its item return input) before the selector is placed.
+        if (station.selectorMode() == SelectorMode.SLIPS)
+            return ReturnInputBinding.REFUSED_SLIPS;
+        Optional<RackPosition> intakeRack = rackAt(intake)
+                .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.FLUID_INPUT);
+        if (intakeRack.isEmpty()) {
+            Optional<WarehouseControllerBlockEntity> owner = WarehouseRegistry.findController(level, intake);
+            return owner.isPresent() && owner.get() != this ? ReturnInputBinding.REFUSED_OTHER_CONTROLLER
+                    : ReturnInputBinding.REFUSED_NOT_AN_INTAKE;
+        }
+        if (selectors.fluidReturnTaken(stationRack.get(), intake, intakeRack.get()))
+            return ReturnInputBinding.REFUSED_INPUT_TAKEN;
+        if (selectors.fluidEngaged(stationRack.get()))
+            return ReturnInputBinding.REFUSED_ENGAGED;
+        station.setSelectorFluidReturn(Optional.of(intake));
+        productionOrders.bindSelectorFluidReturn(stationRack.get(), intakeRack.get());
+        selectors.markStale();
+        setChanged();
+        return ReturnInputBinding.BOUND;
+    }
+
+    /**
+     * GameTests only (issue #91): the fluid return remembered for the selector station at {@code station} (what the
+     * controller last saw of it, saved with the controller), empty when none is remembered.
+     */
+    public Optional<RackPosition> selectorFluidReturnSeenForTest(RackPosition station) {
+        return Optional.ofNullable(selectors.lastSeen().get(station))
+                .flatMap(SelectorStations.LastSeen::fluidReturnRack);
+    }
+
+    /**
+     * GameTests only (issue #91, R8): the fluid line remembered for the selector station at {@code station}, empty for
+     * an item line or none remembered.
+     */
+    public Optional<String> selectorSelectionFluidSeenForTest(RackPosition station) {
+        return Optional.ofNullable(selectors.lastSeen().get(station))
+                .flatMap(SelectorStations.LastSeen::selectionFluid);
+    }
+
+    /**
+     * GameTests only (issue #91, R3): the items the return input of the selector station at {@code station} may store in
+     * this tick (its view's expected set), empty without a view.
+     */
+    public Set<ItemKey> selectorExpectedForTest(RackPosition station) {
+        return Optional.ofNullable(selectors.views().get(station)).map(SelectorStations.View::expected)
+                .orElse(Set.of());
+    }
+
+    /**
+     * GameTests only (issue #91, R3): the return input the selector side guards for the station at {@code station} in
+     * this tick (its view's return rack), empty when it has none.
+     */
+    public Optional<RackPosition> selectorReturnRackForTest(RackPosition station) {
+        return Optional.ofNullable(selectors.views().get(station)).flatMap(SelectorStations.View::returnRack);
     }
 
     /**
@@ -3951,7 +4129,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * Server: {@code delivered} millibuckets of the fluid {@code job} collected out of a Fluid Intake landed in a bay
      * (issue #82, ADR-096): credited once to the open orders that make that fluid, ranked like item arrivals
-     * ({@link ProductionOrders#observeStoredFluid}). A fluid with data components is no pattern's result and credits
+     * ({@link ProductionOrders#observeStoredFluid}). The job's source, the intake, goes with it: a selector-bound fluid
+     * order is credited only from its own fluid return (issue #91, ADR-099). A fluid with data components is no pattern's result and credits
      * nothing. A completed order ends like one completed by items.
      */
     private void onFluidResultStored(TransportJob<ItemKey, RackPosition> job, int delivered) {
@@ -3963,7 +4142,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return;
         ProductionOrders.Observation<ItemKey, RackPosition> observed = productionOrders.observeStoredFluid(
                 PatternFluids.idOf(fluid.get().getFluid()), delivered, level.getGameTime(),
-                productionTimeoutTicks());
+                productionTimeoutTicks(), Optional.of(job.source()));
         if (observed.isEmpty())
             return;
         for (ProductionOrder<ItemKey, RackPosition> order : observed.changed()) {
@@ -6061,7 +6240,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return List.of();
         // Issue #82: a fluid a pattern makes keeps its cell at 0 mB, like a producible item at zero stock.
         Set<FluidKey> makeableFluids = producibleFluids();
-        if (fluidStock.distinctKeys() == 0 && makeableFluids.isEmpty())
+        // Issue #91, R4: a fluid only a selector station without a fluid return makes keeps its cell too, with the reason.
+        Set<FluidKey> withoutReturn = fluidsWithoutReturn();
+        if (fluidStock.distinctKeys() == 0 && makeableFluids.isEmpty() && withoutReturn.isEmpty())
             return List.of();
         List<ItemKey> empties = emptyContainersInStock();
         FillLedger<ItemKey, FluidKey, RackPosition> ledger = fillLedger();
@@ -6071,6 +6252,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 shown.add(stored.getKey());
         }
         shown.addAll(makeableFluids);
+        shown.addAll(withoutReturn);
         List<FluidKey> fluids = new ArrayList<>(shown);
         fluids.sort(FluidKey.ORDER);
         Set<ItemKey> producible = null;
@@ -6089,7 +6271,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (available <= 0L) {
                 // MAKEABLE says "none in stock": with fluid in the bays that open requests promised, the cell stays
                 // ALL_PROMISED and its tooltip adds that a pattern makes more.
-                state = makeableFluid && stored <= 0L ? FluidRowState.MAKEABLE : FluidRowState.ALL_PROMISED;
+                if (makeableFluid && stored <= 0L)
+                    state = FluidRowState.MAKEABLE;
+                else if (stored <= 0L && withoutReturn.contains(fluid))
+                    state = FluidRowState.NO_FLUID_RETURN;
+                else
+                    state = FluidRowState.ALL_PROMISED;
             } else if (containers.isEmpty()) {
                 if (producible == null)
                     producible = producibleKeys();
@@ -6471,6 +6658,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 || !isRequestDestination(layout, destination))
             return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NO_CONTROLLER));
         // A fluid the bays do not hold can still be asked for by a player when a pattern makes it (issue #82).
+        if (fluidStock.count(fluid) <= 0L && access == StockAccess.PLAYER && !producibleFluids().contains(fluid)
+                && fluidsWithoutReturn().contains(fluid))
+            // Issue #91, R4: only a selector station without a fluid return makes it; say so, not "not in stock".
+            return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NO_FLUID_RETURN));
         if (fluidStock.count(fluid) <= 0L && (access != StockAccess.PLAYER || !producibleFluids().contains(fluid)))
             return TerminalFluidOutcome.of(RequestResult.rejected(RequestRejection.NOT_IN_STOCK));
         long asked = Math.min(askedMb, Math.max(1L, maxMb));
@@ -10118,7 +10309,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             RackPosition to = moved.get(rack);
             if (to != null)
                 remappedSeen.put(to, new SelectorStations.LastSeen(seen.returnRack().map(moved::get),
-                        seen.selection()));
+                        seen.selection(), seen.fluidReturnRack().map(moved::get), seen.selectionFluid()));
         });
         selectors.restoreLastSeen(remappedSeen);
         int cancelled = 0;

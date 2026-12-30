@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Recipe Selector stations can make a fluid
+  ([issue #91](https://github.com/Richie1710/create-wareworks/issues/91)).** A Basin with a Recipe Selector now takes
+  patterns that make a fluid, in turn with its item patterns: for example chocolate from milk, sugar and cocoa beans,
+  then Andesite Alloy, then chocolate again. Write the pattern as one recipe run (250 mB of chocolate from 1 sugar,
+  1 cocoa beans and 250 mB of milk; JEI's "+" lays it so) and bind a **Fluid Intake** as the station's fluid return:
+  sneak-click it with the station's Recipe Selector. The made fluid goes from the Basin's spout into an Item Drain and
+  is pumped into that intake; a crane with a Crane Fluid Tank stores it, and only fluid from that intake counts for the
+  station's orders. The selector switches between fluid and item recipes only once the Basin is empty and the order is
+  done. The station still needs its return input for items, also when it only makes fluids. Without a bound intake the
+  pattern is drawn with a red line, the terminal, the Stock Keeper and a Fluid Output say "Its station has no fluid
+  return" and order nothing, and the station's goggles show the fluid return. A fluid line is named by its fluid in
+  the terminal, the hold texts and the selector's goggles. The Ender Recipe Selector stays without fluids: packages
+  carry none. English, German and Spanish texts.
 - **A Fluid Output can have its fluid made when the warehouse has none
   ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)).** Hold use on the output's filter box with
   an empty hand and choose "From stock, else make it" (the default stays "From stock only", so existing outputs keep
@@ -63,8 +76,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for room in a bay or for a tank crane, the order does not time out. The station's goggles show each fluid order's
   progress and, while nothing arrives, say where the made fluid must go; a lost batch stops only that fluid, shown and
   resumed at the station like an item. A pattern with two results, a fluid without a bucket (such as tea) or more than
-  1000 mB per run is refused. Not yet: Recipe Selector stations and the Crafter Feeder. English, German and Spanish
-  texts.
+  1000 mB per run is refused. Not yet: the Crafter Feeder. English, German and Spanish texts.
+
+### Changed
+
+- **Recipe Selector pattern check texts.** A pattern whose amounts differ from the recipe now reads "write the pattern
+  as one recipe run: the amounts differ", and the fluid refusal now names what is still refused: "This recipe makes an
+  item and a fluid, or more fluids than a pattern can hold".
+- **Server and players have to update together** again: a client of this version cannot join a 0.32 server and the
+  other way round.
 
 ### Fixed
 

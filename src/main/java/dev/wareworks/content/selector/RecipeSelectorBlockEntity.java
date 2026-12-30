@@ -21,6 +21,7 @@ import dev.wareworks.Wareworks;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.core.address.StorageAddress;
 import dev.wareworks.core.production.SelectorMode;
@@ -600,16 +601,31 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
                 .filter(stack -> !stack.isEmpty()).map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem()));
         Optional<String> stationLabel;
         Optional<RecipeSelectorStatus> warning = Optional.empty();
+        Optional<String> filterFluid = Optional.empty();
         if (ender) {
             stationLabel = latch.map(origin -> lastSlip.filter(slip -> slip.origin().equals(origin))
                     .map(RecipeSlip::from).orElseGet(() -> label(origin.pos())));
             warning = packagerWarning();
         } else {
             stationLabel = station.map(this::stationLabel);
+            filterFluid = filter.flatMap(this::fluidOfFilter);
         }
         return new RecipeSelectorGoggleSummary(ender, status, statusDetail, warning, stationLabel, machine, kind,
                 filter, filterKnown, lastSlip.map(RecipeSlip::result), lastSlip.map(RecipeSlip::from).orElse(""),
-                lastSlipTick, slipsRead, withoutSlip, refused, setBackCount);
+                lastSlipTick, slipsRead, withoutSlip, refused, setBackCount, filterFluid);
+    }
+
+    /**
+     * The fluid the machine's filter {@code filter} stands for (issue #91, R8): the linked station's fluid line, when the
+     * filter is that fluid's filled bucket. Reads the station only while it is loaded.
+     */
+    private Optional<String> fluidOfFilter(ResourceLocation filter) {
+        if (station.isEmpty() || !level.isLoaded(station.get())
+                || !(level.getBlockEntity(station.get()) instanceof WarehouseProductionBlockEntity found)
+                || found.isRemoved())
+            return Optional.empty();
+        return found.selectionFluid().filter(fluid -> FluidResults.bucketOf(fluid)
+                .filter(bucket -> BuiltInRegistries.ITEM.getKey(bucket.getItem()).equals(filter)).isPresent());
     }
 
     /** The station's address as the warehouse names it, else its position. */
@@ -690,7 +706,11 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
                 .style(ChatFormatting.GRAY).forGoggles(tooltip, 1));
         if (shown.filterKnown()) {
             Optional<Item> filter = shown.filter().flatMap(BuiltInRegistries.ITEM::getOptional);
-            if (filter.isPresent())
+            if (shown.filterFluid().isPresent())
+                WareworksLang.translate(WareworksLang.GOGGLES_SELECTOR_FILTER,
+                        SelectorTexts.fluidName(shown.filterFluid().get())).style(ChatFormatting.GRAY)
+                        .forGoggles(tooltip, 1);
+            else if (filter.isPresent())
                 WareworksLang.translate(WareworksLang.GOGGLES_SELECTOR_FILTER,
                         new ItemStack(filter.get()).getHoverName()).style(ChatFormatting.GRAY).forGoggles(tooltip, 1);
             else

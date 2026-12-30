@@ -22,7 +22,13 @@ public enum FluidRowState {
      * stays on screen at 0 mB, and a click offers to have it made. Fluid in the bays that open requests promised in full
      * stays {@link #ALL_PROMISED}, with the cell's makeable flag.
      */
-    MAKEABLE;
+    MAKEABLE,
+    /**
+     * The bays hold none of the fluid, and the only stations that make it are LOCAL Recipe Selector stations without a
+     * fluid return (issue #91, ADR-099 R4): the cell stays on screen, drawn dim, and its tooltip says why nothing can be
+     * made; a click is refused with the same reason.
+     */
+    NO_FLUID_RETURN;
 
     /** Whether the cell is framed red: no container to fill, made or not. */
     public boolean lacksContainers() {

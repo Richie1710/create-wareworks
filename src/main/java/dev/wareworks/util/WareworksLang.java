@@ -620,7 +620,8 @@ public final class WareworksLang {
                     dev.wareworks.core.stock.RestockOutcome.WAITING_FOR_INGREDIENTS,
                     dev.wareworks.core.stock.RestockOutcome.WAITING_FOR_FLUID,
                     dev.wareworks.core.stock.RestockOutcome.STATION_TOO_SMALL,
-                    dev.wareworks.core.stock.RestockOutcome.NO_ROOM));
+                    dev.wareworks.core.stock.RestockOutcome.NO_ROOM,
+                    dev.wareworks.core.stock.RestockOutcome.NO_FLUID_RETURN));
     /** Action bar text when a Crane Fluid Tank is used on a fluid output that already has one (issue #77). */
     public static final String FLUID_OUTPUT_TANK_ALREADY_FITTED = "message.fluid_output_tank_already_fitted";
     /** {@code "The tank holds %1$s; the filter asks for %2$s"}: a filled tank refused by a fluid output's filter. */
@@ -728,6 +729,16 @@ public final class WareworksLang {
     public static final String SELECTOR_INPUT_NOT_IN_WAREHOUSE = "selector.input_not_in_warehouse";
     /** {@code "This input already returns for another station"}: the clicked input is the return input of another station (ADR-085). */
     public static final String SELECTOR_REFUSED_INPUT_TAKEN = "selector.refused_input_taken";
+    /** {@code "Fluid return bound for station %1$s; items still come back through its return input"}: the clicked Fluid Intake is now the fluid return of station %1$s, which has a return input (issue #91, ADR-099). */
+    public static final String SELECTOR_BOUND_FLUID_RETURN = "selector.bound_fluid_return";
+    /** {@code "Fluid return bound for station %1$s; now bind a return input for items too"}: the clicked Fluid Intake is now the fluid return of station %1$s, which has no return input yet (issue #91, ADR-099). */
+    public static final String SELECTOR_BOUND_FLUID_RETURN_NEEDS_INPUT = "selector.bound_fluid_return_needs_input";
+    /** {@code "This is not a Fluid Intake of the station's warehouse"}: the clicked block is no Fluid Intake of the station's warehouse (issue #91, ADR-099). */
+    public static final String SELECTOR_REFUSED_NOT_AN_INTAKE = "selector.refused_not_an_intake";
+    /** {@code "This Fluid Intake already returns for another station"}: the clicked Fluid Intake is the fluid return of another station (issue #91, ADR-099). */
+    public static final String SELECTOR_REFUSED_INTAKE_TAKEN = "selector.refused_intake_taken";
+    /** {@code "An Ender Recipe Selector's factory sends no fluid back: packages carry no fluid"}: the Ender selector item was sneak-used on a Fluid Intake (issue #91, ADR-099). */
+    public static final String SELECTOR_REFUSED_ENDER_INTAKE = "selector.refused_ender_intake";
     /** {@code "An order of the station is in the machine. Wait until it is back"}: an order of the station has handed ingredients over (ADR-085). */
     public static final String SELECTOR_REFUSED_ENGAGED = "selector.refused_engaged";
     /** {@code "The station is stopped. Check its line and resume it first"}: switching the selector off while the station holds (ADR-085). */
@@ -827,6 +838,11 @@ public final class WareworksLang {
      * {@code "The warehouse never orders this pattern at this station"}: station screen tooltip: a pattern the selector check refused.
      */
     public static final String PRODUCTION_SELECTOR_CHECK_SKIPPED = "gui.production.selector.check.skipped";
+    /**
+     * {@code "Bind a Fluid Intake with the Recipe Selector: this pattern makes a fluid"}: station screen tooltip: a valid
+     * fluid-result pattern of a station without a fluid return (issue #91, spec D3).
+     */
+    public static final String PRODUCTION_SELECTOR_FLUID_NO_RETURN = "gui.production.selector.fluid_no_return";
     /** {@code "Recipe Selector: one recipe at a time"}: station goggles: the station has a local selector. */
     public static final String GOGGLES_PRODUCTION_SELECTOR_LOCAL = "gui.goggles.production_selector_local";
     /** {@code "Recipe slips: one recipe at a time"}: station goggles: the station sends recipe slips. */
@@ -837,6 +853,20 @@ public final class WareworksLang {
     public static final String GOGGLES_PRODUCTION_SELECTOR_WAITING = "gui.goggles.production_selector_waiting";
     /** {@code "Held: check the line, then sneak-click the station"}: station goggles: the station holds. */
     public static final String GOGGLES_PRODUCTION_SELECTOR_HOLD = "gui.goggles.production_selector_hold";
+    /** {@code "Fluid return: %1$s"}: station goggles: the station's Fluid Intake (issue #91). */
+    public static final String GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN = "gui.goggles.production_selector_fluid_return";
+    /**
+     * {@code "Fluid return: none, bind a Fluid Intake with the Recipe Selector"}: station goggles: a pattern makes a fluid
+     * but the station has no fluid return (issue #91, spec D3).
+     */
+    public static final String GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NONE =
+            "gui.goggles.production_selector_fluid_return_none";
+    /**
+     * {@code "Fluid return %1$s: its Fluid Intake is unloaded or gone"}: station goggles: the bound fluid return is not
+     * ready, so the warehouse orders none of the station's fluid patterns (issue #91, spec D3).
+     */
+    public static final String GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NOT_READY =
+            "gui.goggles.production_selector_fluid_return_not_ready";
     /** {@code "Recipe Selector:"}: goggle header of the local selector. */
     public static final String GOGGLES_RECIPE_SELECTOR = "gui.goggles.recipe_selector";
     /** {@code "Ender Recipe Selector:"}: goggle header of the Ender selector. */
@@ -1661,6 +1691,11 @@ public final class WareworksLang {
     public static final String TERMINAL_FLUID_MAKEABLE = "gui.terminal.fluid.makeable";
     /** A fluid cell with nothing left to promise whose fluid a pattern makes: a click orders it (issue #82). */
     public static final String TERMINAL_FLUID_NO_FLUID_MAKEABLE = "gui.terminal.fluid.no_fluid_makeable";
+    /**
+     * A fluid cell with none in stock whose fluid only selector stations without a fluid return make (issue #91, R4):
+     * the same text as the keeper row's {@code NO_FLUID_RETURN}.
+     */
+    public static final String TERMINAL_FLUID_NO_FLUID_RETURN = "gui.terminal.fluid.no_fluid_return";
     /** {@code "Make %1$s of %2$s first?"}: the fluid question's offer to make the fluid (issue #82). */
     public static final String TERMINAL_FLUID_MAKE_FLUID = "gui.terminal.fluid.make_fluid";
     /** {@code "Only %1$s can be made."}: the fluid chain promises less than the bays lack (issue #82). */

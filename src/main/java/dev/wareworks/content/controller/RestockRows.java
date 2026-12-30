@@ -263,6 +263,11 @@ final class RestockRows {
             Optional<RestockOutcome> gated = RestockPlanner.gate(evaluation.rule(), evaluation.levels(),
                     evaluation.governs(), paused, open, !own.isEmpty(), pass.limits(), pass.openRestockOrders(),
                     pass.queueFull());
+            // Issue #91, R4: no pattern is offered for the fluid because the only stations that make it are selector
+            // stations without a fluid return; the row names that instead of "no pattern".
+            if (gated.isPresent() && gated.get() == RestockOutcome.NO_PATTERN && own.isEmpty()
+                    && controller.fluidsWithoutReturn().contains(fluid()))
+                return finalOutcome(RestockOutcome.NO_FLUID_RETURN);
             if (gated.isPresent())
                 return finalOutcome(gated.get());
             if (!controller.hasTankCrane())
