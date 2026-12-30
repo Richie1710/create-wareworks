@@ -154,6 +154,14 @@ public final class StockKeeperRules {
         return inRange(row) ? Optional.ofNullable(rows.get(row)) : Optional.empty();
     }
 
+    /**
+     * The rule of one row with what it counts (issue #83, P6), so a FLUID row's {@link KeeperRule#fluid()} can be read
+     * without walking {@link #keeperRules()}; empty when that row is not configured.
+     */
+    public Optional<KeeperRule> keeperRuleAt(int row) {
+        return ruleAt(row).map(rule -> new KeeperRule(rule, units.get(row)));
+    }
+
     /** What the rule of one row counts; {@link RuleUnit#ITEMS} for an empty or out-of-range row. */
     public RuleUnit unitAt(int row) {
         return inRange(row) && rows.get(row) != null ? units.get(row) : RuleUnit.ITEMS;

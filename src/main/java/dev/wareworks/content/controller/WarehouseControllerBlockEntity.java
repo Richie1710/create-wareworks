@@ -22,6 +22,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.ToLongFunction;
 
 import org.jetbrains.annotations.Nullable;
@@ -6609,6 +6610,28 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * Server: {@link #stockRuleGoverns} for a <b>FLUID row</b> (issue #83, D8): whether the rule the keeper at
+     * {@code keeperPos} holds at {@code ruleIndex} is the fluid rule that governs {@code fluid} in this aisle. A FLUID
+     * row stands in the item rules as a placeholder that governs nothing, so its own question is asked of the fluid
+     * rules. Answered from the rule set alone, like its item sibling.
+     */
+    public boolean fluidRuleGoverns(BlockPos keeperPos, int ruleIndex, FluidKey fluid) {
+        Objects.requireNonNull(keeperPos, "keeperPos");
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || level.isClientSide || layout == null || ruleIndex < 0)
+            return false;
+        Optional<RackPosition> rack = rackAt(keeperPos);
+        if (rack.isEmpty())
+            return false;
+        OptionalInt offset = stockRules.offsetOf(rack.get());
+        if (offset.isEmpty() || ruleIndex >= stockRules.ruleCountAt(rack.get()))
+            return false;
+        OptionalInt fluidIndex = stockRules.fluidIndexAt(offset.getAsInt() + ruleIndex);
+        OptionalInt governing = stockRules.fluidRules().governingIndexOf(fluid);
+        return fluidIndex.isPresent() && governing.isPresent() && fluidIndex.getAsInt() == governing.getAsInt();
+    }
+
+    /**
      * Every rule of this aisle with its status and the levels it was judged against — <b>one</b> evaluation per tick,
      * reused by the rule tick, every keeper's lamp and comparator, its goggles and its open screen.
      * <p>
@@ -7775,9 +7798,43 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         Objects.requireNonNull(fluidId, "fluidId");
         if (level == null || level.isClientSide || fluidPauses.remove(fluidId) == null)
             return false;
+        dropFluidOutcome(fluidId);
         refreshProductionStops();
         setChanged();
         return true;
+    }
+
+    /**
+     * Server: {@link #resumeFluidProduction} for a stop a <b>rule</b> armed only (issue #83, D8): what an edit of the
+     * FLUID row that governs the fluid may lift, like an edit of an item row. A stop a player's order armed stays; only
+     * the row's resume click (or the station's) lifts it.
+     *
+     * @return whether a pause was really lifted
+     */
+    public boolean resumeRuleBornFluidPause(String fluidId) {
+        Objects.requireNonNull(fluidId, "fluidId");
+        StockRulePause pause = fluidPauses.get(fluidId);
+        return pause != null && pause.isRuleBorn() && resumeFluidProduction(fluidId);
+    }
+
+    /**
+     * Forgets what restocking last decided about the FLUID row of {@code fluidId} (issue #83), as a new map: the
+     * evaluation cache compares by identity (builder check 7), so a lifted stop never reads paused from a stale list.
+     */
+    private void dropFluidOutcome(String fluidId) {
+        if (fluidRestockOutcomes.isEmpty() && fluidRestockMissing.isEmpty())
+            return;
+        Predicate<FluidKey> named = fluid -> RestockRows.idOf(fluid).filter(fluidId::equals).isPresent();
+        if (fluidRestockOutcomes.keySet().stream().anyMatch(named)) {
+            Map<FluidKey, RestockOutcome> next = new LinkedHashMap<>(fluidRestockOutcomes);
+            next.keySet().removeIf(named);
+            fluidRestockOutcomes = Map.copyOf(next);
+        }
+        if (fluidRestockMissing.keySet().stream().anyMatch(named)) {
+            Map<FluidKey, ItemKey> next = new LinkedHashMap<>(fluidRestockMissing);
+            next.keySet().removeIf(named);
+            fluidRestockMissing = Map.copyOf(next);
+        }
     }
 
     /** Cancels every open order that makes the fluid {@code fluid}, as {@link #cancelOpenOrdersFor} does for an item. */
@@ -7792,9 +7849,18 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         }
     }
 
-    /** How many rules of this aisle the safety stop is holding — the count both goggle surfaces show. */
+    /**
+     * How many rules of this aisle the safety stop is holding — the count both goggle surfaces show. A fluid stop a
+     * FLUID row's own order armed counts too (issue #83, P15: it is a stopped product of a rule); a fluid stop a
+     * player's order armed does not, as a player-born item stop is not a rule's either.
+     */
     public int pausedStockRuleCount() {
-        return stockPauses.size();
+        int count = stockPauses.size();
+        for (StockRulePause pause : fluidPauses.values()) {
+            if (pause.isRuleBorn())
+                count++;
+        }
+        return count;
     }
 
     /**
@@ -7811,7 +7877,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * @return whether anything was forgotten
      */
     private boolean pruneStockPauses() {
-        if (stockPauses.isEmpty())
+        boolean fluidRuleBorn = fluidPauses.values().stream().anyMatch(StockRulePause::isRuleBorn);
+        if (stockPauses.isEmpty() && !fluidRuleBorn)
             return false;
         StockRules<ItemKey> rules = stockRules.rules();
         List<ItemKey> gone = new ArrayList<>();
@@ -7823,7 +7890,23 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             stockPauses.remove(key);
             restockOutcomes = withoutOutcome(key);
         }
-        return !gone.isEmpty();
+        // The fluid half (issue #83, D8): a stop a FLUID row's own order armed goes with the last governing row that
+        // names its fluid. It runs whenever such a stop exists, also with no item stop at all.
+        List<String> fluidsGone = new ArrayList<>();
+        if (fluidRuleBorn) {
+            Set<String> governed = new HashSet<>();
+            for (FluidKey fluid : fluidStockRules().governedKeys())
+                RestockRows.idOf(fluid).ifPresent(governed::add);
+            for (Map.Entry<String, StockRulePause> paused : fluidPauses.entrySet()) {
+                if (paused.getValue().isRuleBorn() && !governed.contains(paused.getKey()))
+                    fluidsGone.add(paused.getKey());
+            }
+            for (String fluid : fluidsGone) {
+                fluidPauses.remove(fluid);
+                dropFluidOutcome(fluid);
+            }
+        }
+        return !gone.isEmpty() || !fluidsGone.isEmpty();
     }
 
     /** {@link #restockOutcomes} with one more entry, as a new map (the cache compares by identity). */

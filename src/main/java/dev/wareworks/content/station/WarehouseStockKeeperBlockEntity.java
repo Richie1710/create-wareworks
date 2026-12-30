@@ -19,9 +19,9 @@ import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseMember;
 import dev.wareworks.content.controller.WarehouseRegistry;
 import dev.wareworks.content.fluid.FluidContainers;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.core.stock.RestockOutcome;
-import dev.wareworks.core.stock.RuleUnit;
 import dev.wareworks.core.stock.StockLevels;
 import dev.wareworks.core.stock.StockRule;
 import dev.wareworks.core.stock.StockRuleAdjustment;
@@ -158,6 +158,8 @@ public class WarehouseStockKeeperBlockEntity extends SmartBlockEntity
         // The item the row governed before the edit: re-editing a rule is one of the two ways to lift its safety stop
         // (the other is deleting it), so both the old and the new item are considered below.
         ItemKey before = rules.ruleAt(row).map(StockRule::key).orElse(null);
+        // A FLUID row's stop is held per fluid (issue #83, D8), so the fluid the row governed before the edit counts too.
+        Optional<FluidKey> fluidBefore = rules.keeperRuleAt(row).flatMap(KeeperRule::fluid);
         StockKeeperRules.Edit edit = rules.apply(row, field, key, value);
         if (!edit.changed())
             return edit;
@@ -167,6 +169,11 @@ public class WarehouseStockKeeperBlockEntity extends SmartBlockEntity
         notifyRulesChanged();
         boolean resumed = resumeAfterEdit(row, before);
         resumed |= resumeAfterEdit(row, rules.ruleAt(row).map(StockRule::key).orElse(null));
+        if (fluidBefore.isPresent())
+            resumed |= resumeAfterFluidEdit(row, fluidBefore.get());
+        Optional<FluidKey> fluidAfter = rules.keeperRuleAt(row).flatMap(KeeperRule::fluid);
+        if (fluidAfter.isPresent() && !fluidAfter.equals(fluidBefore))
+            resumed |= resumeAfterFluidEdit(row, fluidAfter.get());
         return resumed ? edit.asResumed() : edit;
     }
 
@@ -180,6 +187,16 @@ public class WarehouseStockKeeperBlockEntity extends SmartBlockEntity
     private StockKeeperRules.Edit resumeRule(int row) {
         Optional<StockRule<ItemKey>> rule = rules.ruleAt(row);
         WarehouseControllerBlockEntity controller = controller().orElse(null);
+        // A FLUID row resumes its fluid's stop (issue #83, D8): the player's explicit click lifts any stop of that fluid,
+        // rule-born or not, from the row that governs it.
+        Optional<FluidKey> fluid = rules.keeperRuleAt(row).flatMap(KeeperRule::fluid);
+        if (fluid.isPresent()) {
+            Optional<String> id = fluidIdOf(fluid.get());
+            if (controller == null || id.isEmpty() || !fluidGovernsAt(controller, row, fluid.get())
+                    || !controller.resumeFluidProduction(id.get()))
+                return StockKeeperRules.Edit.NONE;
+            return new StockKeeperRules.Edit(true, StockRuleAdjustment.NONE, true);
+        }
         if (rule.isEmpty() || controller == null || !governsAt(controller, row, rule.get().key())
                 || !controller.resumeStockRule(rule.get().key()))
             return StockKeeperRules.Edit.NONE;
@@ -213,6 +230,35 @@ public class WarehouseStockKeeperBlockEntity extends SmartBlockEntity
     private boolean governsAt(WarehouseControllerBlockEntity controller, int row, ItemKey key) {
         int index = ruleIndexOf(row);
         return index >= 0 && controller.stockRuleGoverns(worldPosition, index, key);
+    }
+
+    /**
+     * {@link #resumeAfterEdit} for a FLUID row (issue #83, builder check 11): an edit of the row that governs
+     * {@code fluid} lifts a stop its own order armed; a stop a player's order armed stays, and only the resume click
+     * lifts it.
+     *
+     * @return whether a pause was really lifted
+     */
+    private boolean resumeAfterFluidEdit(int row, FluidKey fluid) {
+        WarehouseControllerBlockEntity controller = controller().orElse(null);
+        Optional<String> id = fluidIdOf(fluid);
+        return controller != null && id.isPresent() && fluidGovernsAt(controller, row, fluid)
+                && controller.resumeRuleBornFluidPause(id.get());
+    }
+
+    /** {@link #governsAt} for a FLUID row: asked of the aisle's fluid rules (issue #83). */
+    private boolean fluidGovernsAt(WarehouseControllerBlockEntity controller, int row, FluidKey fluid) {
+        int index = ruleIndexOf(row);
+        return index >= 0 && controller.fluidRuleGoverns(worldPosition, index, fluid);
+    }
+
+    /**
+     * The id a fluid's stop is held under, or empty for a fluid with data components, which no pattern makes and so no
+     * order ever stopped (issue #83).
+     */
+    private static Optional<String> fluidIdOf(FluidKey fluid) {
+        return fluid.equals(FluidKey.of(fluid.getFluid())) ? Optional.of(PatternFluids.idOf(fluid.getFluid()))
+                : Optional.empty();
     }
 
     /**
@@ -363,17 +409,22 @@ public class WarehouseStockKeeperBlockEntity extends SmartBlockEntity
             StockLevels levels = evaluation == null ? StockLevels.NONE : evaluation.levels();
             // Only for a paused row, and only then is the controller asked: the number is the whole reason the screen
             // can say what the safety stop cost (M15 part 2).
-            long unrecovered = controller != null && status.isPaused()
-                    ? controller.stockRulePause(configured.key()).map(pause -> pause.unrecovered()).orElse(0L) : 0L;
+            // A FLUID row's stop is its fluid's, never the item stop of its filled container (issue #83, D8).
+            Optional<FluidKey> fluid = rules.keeperRuleAt(row).flatMap(KeeperRule::fluid);
+            long unrecovered = controller == null || !status.isPaused() ? 0L
+                    : fluid.isPresent()
+                            ? fluidIdOf(fluid.get()).flatMap(controller::fluidProductionPause)
+                                    .map(pause -> pause.unrecovered()).orElse(0L)
+                            : controller.stockRulePause(configured.key()).map(pause -> pause.unrecovered()).orElse(0L);
             // What automatic restocking last decided, and the ingredient it is waiting for: the status alone folds
             // several of those answers back into a bare "below the minimum", and the outcome is the line that says
             // which one it is (M15 review fix).
             RestockOutcome restock = evaluation == null ? RestockOutcome.NOT_GOVERNING : evaluation.restock();
-            // An item row names its missing item or fluid (issue #83: a fluid as its filled bucket); a fluid row names
-            // nothing yet.
-            Optional<ItemKey> missing = controller == null || !restock.namesMissing()
-                    || rules.unitAt(row) == RuleUnit.FLUID ? Optional.empty()
-                    : controller.restockMissingIngredient(configured.key());
+            // What the row waits for (issue #83: a fluid as its filled bucket): a FLUID row reads the fluid missing map,
+            // an item row the item map.
+            Optional<ItemKey> missing = controller == null || !restock.namesMissing() ? Optional.empty()
+                    : fluid.isPresent() ? controller.fluidRestockMissing(fluid.get())
+                            : controller.restockMissingIngredient(configured.key());
             // What the row counts (M31): a fluid row's numbers and levels are millibuckets of the fluid in the bays,
             // and only a filled container may switch between the two.
             int capacityMb = FluidContainers.contents(configured.key()).map(FluidContainers.Contents::millibuckets)

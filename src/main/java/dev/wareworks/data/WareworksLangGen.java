@@ -1441,8 +1441,6 @@ public final class WareworksLangGen {
                 "Click to count the fluid in the fluid bays");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_PIPES),
                 "Pipes at the back of a fluid bay are not held to it");
-        lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_MINIMUM_SHOWN),
-                "Only shown: fluid is not restocked");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_NUMBER_HINT),
                 "Scroll to change by a bucket, Shift for 16, Right-click to switch it off");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_AMOUNT), "%1$s buckets (%2$s mB)");

@@ -980,8 +980,6 @@ public final class WareworksLang {
     public static final String KEEPER_UNIT_TO_FLUID = "gui.keeper.unit_to_fluid";
     /** That a pipe at a bay's back is not held to a fluid rule (M31). */
     public static final String KEEPER_FLUID_PIPES = "gui.keeper.fluid_pipes";
-    /** That a fluid rule's minimum is only shown (M31): no pattern makes fluid. */
-    public static final String KEEPER_FLUID_MINIMUM_SHOWN = "gui.keeper.fluid_minimum_shown";
     /** How a fluid row's number is changed (number tooltip, M31). */
     public static final String KEEPER_FLUID_NUMBER_HINT = "gui.keeper.fluid_number_hint";
     /** {@code "%1$s buckets (%2$s mB)"}: a fluid rule's number, exact (M31). */

@@ -40,6 +40,7 @@ import dev.wareworks.registry.WareworksItems;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
@@ -73,6 +74,7 @@ public final class FluidRestockGameTests {
     private static final ItemKey DIRT = ItemKey.of(Items.DIRT);
     private static final ItemKey MUD = ItemKey.of(Items.MUD);
     private static final FluidKey WATER = FluidKey.of(Fluids.WATER);
+    private static final String WATER_ID = "minecraft:water";
     /** The keeper's place in {@link CraneTankPlanGameTests#warehouse}: its free left 4. */
     private static final RackPosition MUD_KEEPER = CraneTankPlanGameTests.LAVA_BAY_RACK;
     /** A spare chest in {@link CraneTankPlanGameTests#warehouse}: its free left 5. */
@@ -914,6 +916,166 @@ public final class FluidRestockGameTests {
                     helper.assertValueEqual(seen.size(), 1, "one lava order in all");
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * A lost fluid restock batch stops lava as a rule-born pause (D8): the lava row orders 2000 mB, the machine takes
+     * the two magma, the order is cancelled. The pause is rule-born, the row reads paused with the two lost magma, the
+     * aisle counts one stopped product (P15; a player-born water stop added beside it does not count), nothing is
+     * ordered for three intervals, and the row's resume click lifts the stop, after which the row orders again.
+     * <p>
+     * <b>Teeth:</b> let {@code resumeRule} ask the item rules for a FLUID row (the placeholder governs nothing): the
+     * click lifts nothing.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void lostFluidRestockBatchPausesAndResumes(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER);
+        pausedLava(helper, aisle)
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    StockKeeperScreenState.RowView row = lavaRow(aisle);
+                    helper.assertValueEqual(row.unrecovered(), 2L, "the two magma are lost");
+                    helper.assertValueEqual(controller.pausedStockRuleCount(), 1, "one stopped product");
+                    controller.pauseFluidProductionForTest(WATER_ID, StockRulePause.Cause.ORDER_CANCELLED);
+                    helper.assertValueEqual(controller.pausedStockRuleCount(), 1,
+                            "a player-born stop is not a rule's");
+                })
+                .thenIdle(WareworksConfig.stockRuleIntervalTicks() * 3)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(openLavaOrders(aisle), 0L, "nothing ordered while paused");
+                    helper.assertTrue(lavaRow(aisle).status().isPaused(), "still paused");
+                    StockKeeperRules.Edit edit = keeper.editRule(0, StockKeeperRules.FIELD_RESUME, null, 0L);
+                    helper.assertTrue(edit.changed() && edit.resumed(), "the row's click resumes it");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(), "lifted");
+                    helper.assertValueEqual(aisle.controller().pausedStockRuleCount(), 0, "no stopped product");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(WATER_ID).isPresent(),
+                            "the water stop is not touched");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(openLavaOrders(aisle), 1L, "the row orders again"))
+                .thenSucceed();
+    }
+
+    /**
+     * A rule-born fluid pause with no item row anywhere: the pass stays alive (builder check 6), the row still reads
+     * paused after three intervals, and deleting the row forgets the pause at once; a player-born stop of another
+     * fluid stays.
+     * <p>
+     * <b>Teeth:</b> let {@code pruneStockPauses} return early while {@code stockPauses} is empty: the lava stop outlives
+     * its row.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void fluidRestockPauseIsPrunedWithItsRow(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER);
+        pausedLava(helper, aisle)
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    helper.assertTrue(controller.stockRulePause(FluidResultOrderGameTests.LAVA_BUCKET).isEmpty(),
+                            "no item stop");
+                    controller.pauseFluidProductionForTest(WATER_ID, StockRulePause.Cause.ORDER_CANCELLED);
+                })
+                .thenIdle(WareworksConfig.stockRuleIntervalTicks() * 3)
+                .thenExecute(() -> {
+                    helper.assertTrue(lavaRow(aisle).status().isPaused(), "the row still reads paused");
+                    helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA), RestockOutcome.PAUSED,
+                            "and its outcome says so");
+                    keeper.editRule(0, StockKeeperRules.FIELD_ITEM, null, 0L);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(),
+                        "the lava stop went with its row"))
+                .thenExecute(() -> {
+                    helper.assertTrue(aisle.controller().fluidProductionPause(WATER_ID).isPresent(),
+                            "a player-born stop stays");
+                    helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA),
+                            RestockOutcome.NOT_GOVERNING, "no outcome is left for lava");
+                })
+                .thenSucceed();
+    }
+
+    /** A rule-born fluid pause is saved and loaded with its cause, and the row reads paused again after the load. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void fluidRestockPauseSurvivesAReload(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        pausedLava(helper, aisle)
+                .thenExecute(() -> reloadController(helper, aisle))
+                .thenExecute(() -> {
+                    StockRulePause pause = aisle.controller().fluidProductionPause(LAVA_ID).orElse(null);
+                    helper.assertTrue(pause != null, "the lava stop survived the load");
+                    helper.assertValueEqual(pause.cause(), StockRulePause.Cause.CANCELLED, "with its cause");
+                    helper.assertValueEqual(pause.unrecovered(), 2L, "and its loss");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(lavaRow(aisle).status().isPaused(), "the row reads paused"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(lavaRow(aisle).restock(), RestockOutcome.PAUSED, "paused outcome");
+                    helper.assertValueEqual(openLavaOrders(aisle), 0L, "nothing ordered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Editing a paused FLUID row's minimum lifts its rule-born stop, as for an item row (builder check 11); a
+     * player-born lava stop is not lifted by an edit, the row still reads paused, and its resume click lifts it.
+     * <p>
+     * <b>Teeth:</b> drop the fluid branch of {@code editRule}: the edit lifts nothing.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void editingAPausedFluidRowLiftsItsPause(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER);
+        pausedLava(helper, aisle)
+                .thenExecute(() -> {
+                    StockKeeperRules.Edit edit = keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 3000L);
+                    helper.assertTrue(edit.changed(), "the minimum changed");
+                    helper.assertTrue(edit.resumed(), "the edit lifted the rule-born stop");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(), "lifted");
+                    // At once, before a pass could order: a player's stop of the same fluid.
+                    aisle.controller().pauseFluidProductionForTest(LAVA_ID, StockRulePause.Cause.ORDER_CANCELLED);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(lavaRow(aisle).status().isPaused(), "paused again"))
+                .thenExecute(() -> {
+                    StockKeeperRules.Edit edit = keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 4000L);
+                    helper.assertTrue(edit.changed(), "the minimum changed");
+                    helper.assertFalse(edit.resumed(), "an edit does not lift a player's stop");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isPresent(), "still stopped");
+                })
+                .thenIdle(WareworksConfig.stockRuleIntervalTicks() + 1)
+                .thenExecute(() -> {
+                    helper.assertTrue(lavaRow(aisle).status().isPaused(), "the row still reads paused");
+                    StockKeeperRules.Edit edit = keeper.editRule(0, StockKeeperRules.FIELD_RESUME, null, 0L);
+                    helper.assertTrue(edit.resumed(), "the resume click lifts it");
+                    helper.assertTrue(aisle.controller().fluidProductionPause(LAVA_ID).isEmpty(), "lifted");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The lava row orders 2000 mB, the machine takes the two magma, and the order is cancelled at the station: a
+     * rule-born lava stop, and the row reads paused.
+     */
+    private static GameTestSequence pausedLava(GameTestHelper helper, AisleFixture aisle) {
+        return helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> keepLava(aisle, 0, 2000L))
+                .thenWaitUntil(() -> helper.assertFalse(lavaOrders(aisle).isEmpty(), "the lava row orders"))
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, FluidResultOrderGameTests.STATION,
+                        2, null))
+                .thenWaitUntil(() -> lavaState(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    ProductionOrder<ItemKey, RackPosition> order = onlyLavaOrder(helper, aisle);
+                    helper.assertTrue(order.isRestock(), "a restock order");
+                    helper.assertTrue(controller.cancelProductionOrder(order.id()).isPresent(), "cancelled");
+                    StockRulePause pause = controller.fluidProductionPause(LAVA_ID).orElse(null);
+                    helper.assertTrue(pause != null, "the lava is stopped");
+                    helper.assertTrue(pause.cause().isRuleBorn(), "by the rule's own order");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(lavaRow(aisle).status().isPaused(), "the row reads paused"));
+    }
+
+    private static long openLavaOrders(AisleFixture aisle) {
+        return aisle.controller().openProductionOrders().stream().filter(order -> order.makes(Made.fluid(LAVA_ID)))
+                .count();
     }
 
     // --- fluid row helpers ----------------------------------------------------------------------------------------

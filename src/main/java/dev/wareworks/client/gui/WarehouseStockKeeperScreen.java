@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.simibubi.create.foundation.gui.AllGuiTextures;
 import com.simibubi.create.foundation.gui.menu.AbstractSimiContainerScreen;
 
+import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.packagemode.PackageModeGate;
 import dev.wareworks.content.packagemode.PackageRuleKeys;
@@ -521,10 +522,7 @@ public class WarehouseStockKeeperScreen extends AbstractSimiContainerScreen<Stoc
                 long value = number(view.get(), field);
                 if (value != StockRule.UNSET)
                     tooltip.add(fluidAmount(value).copy().withStyle(ChatFormatting.GRAY));
-                if (field == StockKeeperMenuLayout.FIELD_MINIMUM)
-                    tooltip.add(WareworksLang.translateDirect(WareworksLang.KEEPER_FLUID_MINIMUM_SHOWN).copy()
-                            .withStyle(ChatFormatting.GOLD));
-                else if (field == StockKeeperMenuLayout.FIELD_MAXIMUM)
+                if (field == StockKeeperMenuLayout.FIELD_MAXIMUM)
                     tooltip.add(WareworksLang.translateDirect(WareworksLang.KEEPER_FLUID_PIPES).copy()
                             .withStyle(ChatFormatting.GRAY));
                 tooltip.add(WareworksLang.translateDirect(WareworksLang.KEEPER_FLUID_NUMBER_HINT).copy()
@@ -614,8 +612,22 @@ public class WarehouseStockKeeperScreen extends AbstractSimiContainerScreen<Stoc
         tooltip.add(WareworksLang.translateDirect(WareworksLang.keeperRestockKey(shown.restock())).copy()
                 .withStyle(restockFormat(shown.restock())));
         shown.missingIngredient().ifPresent(missing -> tooltip.add(WareworksLang.translateDirect(
-                WareworksLang.KEEPER_MISSING_INGREDIENT, missing.toStack().getHoverName()).copy()
+                WareworksLang.KEEPER_MISSING_INGREDIENT, missingName(shown.restock(), missing)).copy()
                 .withStyle(ChatFormatting.GOLD)));
+    }
+
+    /**
+     * What a row's missing line names (issue #83, P7): a missing fluid travels as its filled bucket, and is named by
+     * the fluid itself ("Water", not "Water Bucket"); the bucket's own name only if its contents cannot be read. Every
+     * other outcome names the item.
+     */
+    private static Component missingName(RestockOutcome restock, ItemKey missing) {
+        if (restock == RestockOutcome.WAITING_FOR_FLUID) {
+            Optional<FluidContainers.Contents> contents = FluidContainers.contents(missing);
+            if (contents.isPresent())
+                return contents.get().fluid().toStack(BucketFormat.BUCKET).getHoverName();
+        }
+        return missing.toStack().getHoverName();
     }
 
     private static ChatFormatting restockFormat(RestockOutcome outcome) {

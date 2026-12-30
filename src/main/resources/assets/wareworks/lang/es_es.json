@@ -700,7 +700,6 @@
   "wareworks.gui.keeper.available": "Disponible: %1$s",
   "wareworks.gui.keeper.empty_row": "Fila vacía",
   "wareworks.gui.keeper.fluid_amount": "%1$s cubos (%2$s mB)",
-  "wareworks.gui.keeper.fluid_minimum_shown": "Solo se muestra: el fluido no se repone",
   "wareworks.gui.keeper.fluid_number_hint": "Rueda para cambiar por cubo, Mayús para 16, Clic derecho para desactivar",
   "wareworks.gui.keeper.fluid_pipes": "Las tuberías en la parte trasera de una bahía de fluidos no lo respetan",
   "wareworks.gui.keeper.held_back": "Retenido de la automatización: %1$s",

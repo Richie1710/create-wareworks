@@ -717,7 +717,6 @@
   "wareworks.gui.keeper.available": "Available: %1$s",
   "wareworks.gui.keeper.empty_row": "Empty row",
   "wareworks.gui.keeper.fluid_amount": "%1$s buckets (%2$s mB)",
-  "wareworks.gui.keeper.fluid_minimum_shown": "Only shown: fluid is not restocked",
   "wareworks.gui.keeper.fluid_number_hint": "Scroll to change by a bucket, Shift for 16, Right-click to switch it off",
   "wareworks.gui.keeper.fluid_pipes": "Pipes at the back of a fluid bay are not held to it",
   "wareworks.gui.keeper.held_back": "Held back from automation: %1$s",
