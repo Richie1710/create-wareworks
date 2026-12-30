@@ -7,8 +7,10 @@ import static dev.wareworks.gametest.WareworksGameTests.EMPTY_7X5X7;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllItems;
 import com.simibubi.create.content.kinetics.belt.item.BeltConnectorItem;
 import com.simibubi.create.content.logistics.funnel.BeltFunnelBlock;
 import com.simibubi.create.content.logistics.funnel.FunnelBlock;
@@ -17,6 +19,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour
 import com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringBehaviour;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.RecipeSelectorBlock;
 import dev.wareworks.content.selector.RecipeSelectorBlockEntity;
 import dev.wareworks.content.selector.RecipeSelectorStatus;
@@ -26,8 +29,11 @@ import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity.OutletRegistration;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SelectorMode;
+import dev.wareworks.core.production.SelectorWait;
 import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.util.WareworksLang;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -264,6 +270,35 @@ public final class SelectorOutletGameTests {
 
         Item funnelFilterItem(int i) {
             return funnelFilter(i).getFilter().getItem();
+        }
+
+        /** Binds the saw line's return input with the rig's second selector item (link click, then the input). */
+        void bindReturn() {
+            clicker.click(line.stationPos(), Direction.UP, true);
+            clicker.click(line.aisle.rackPos(RETURN), Direction.UP, true);
+            clicker.assertTold(WareworksLang.SELECTOR_BOUND_RETURN_INPUT);
+        }
+
+        /**
+         * One arm pass of the station's controller, called directly (as {@code SelectorStations#run} does it): the arm
+         * step, then the switch and the armed state. Deterministic: nothing else runs between the steps.
+         */
+        Optional<SelectorWait> pass(ItemKey target, boolean switching) {
+            WarehouseProductionBlockEntity station = line.station();
+            Optional<SelectorWait> fault = station.armLocalSelector(target, switching);
+            if (fault.isEmpty()) {
+                if (switching)
+                    station.selectorSwitched(target, Optional.empty(), helper.getLevel().getGameTime());
+                station.setSelectorArmed(true, Optional.empty(), switching);
+            } else {
+                station.setSelectorArmed(false, fault, switching);
+            }
+            return fault;
+        }
+
+        /** A hand change of funnel {@code i}'s filter, the way Create's value box sets it. */
+        void handChange(int i, Item item) {
+            funnelFilter(i).setFilter(new ItemStack(item));
         }
 
         /**
@@ -521,6 +556,346 @@ public final class SelectorOutletGameTests {
                             "the stale place is freed");
                     helper.assertValueEqual(station.selectorOutlets(), listOf(rig, 1, 2, 3),
                             "the refusal check pruned first");
+                })
+                .thenSucceed();
+    }
+
+    // --- the commit point: outputs written with the machine, set-back (Task 4: D4, D5, R1, R12) -------------------
+
+    private static final int LONG_TIMEOUT_TICKS = 6000;
+    /** The saw line's return input (its {@code RETURN}). */
+    private static final RackPosition RETURN = new RackPosition(2, 0, Side.RIGHT);
+    private static final ItemKey STAIRS = ItemKey.of(Items.DEEPSLATE_TILE_STAIRS);
+    private static final ItemKey SLAB = ItemKey.of(Items.DEEPSLATE_TILE_SLAB);
+    private static final ItemKey WALL = ItemKey.of(Items.DEEPSLATE_TILE_WALL);
+
+    /**
+     * Watches the saw's filter and funnel 0's filter on every tick: they change only together, in one tick, to the same
+     * item, and only while the saw is empty (the switch rule: the machine idle and empty).
+     */
+    private static final class OutletWatch {
+        final OutletRig rig;
+        boolean running;
+        boolean feed;
+        Item lastSaw;
+        Item lastFunnel;
+        int switches;
+
+        OutletWatch(OutletRig rig, boolean feed) {
+            this.rig = rig;
+            this.feed = feed;
+            rig.helper.onEachTick(this::tick);
+        }
+
+        void start() {
+            lastSaw = rig.line.sawFilter();
+            lastFunnel = rig.funnelFilterItem(0);
+            running = true;
+        }
+
+        private void tick() {
+            if (!running)
+                return;
+            GameTestHelper helper = rig.helper;
+            Item saw = rig.line.sawFilter();
+            Item funnel = rig.funnelFilterItem(0);
+            boolean sawChanged = saw != lastSaw;
+            boolean funnelChanged = funnel != lastFunnel;
+            if (sawChanged || funnelChanged) {
+                helper.assertTrue(sawChanged && funnelChanged, "the saw (" + lastSaw + " -> " + saw
+                        + ") and the funnel (" + lastFunnel + " -> " + funnel + ") change in the same tick");
+                helper.assertTrue(saw == funnel, "the funnel reads the saw's new result " + saw + ", got " + funnel);
+                helper.assertTrue(rig.line.saw().inventory.isEmpty(), "the filters changed to " + saw
+                        + " while the saw was not empty");
+                switches++;
+            }
+            lastSaw = saw;
+            lastFunnel = funnel;
+            if (feed)
+                rig.line.feedSaw();
+        }
+    }
+
+    /**
+     * D4: three switches back to back; the funnel's filter follows the saw's in the very tick the saw's changes, only
+     * after an idle saw, and never in another tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = LONG_TIMEOUT_TICKS)
+    public static void selectorOutletFollowsSawSwitchesInTheSameTick(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        OutletWatch watch = new OutletWatch(rig, true);
+        UUID[] ids = new UUID[3];
+        RecipeSelectorBlockEntity[] outlet = new RecipeSelectorBlockEntity[1];
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    rig.bindReturn();
+                    outlet[0] = rig.linkOutlet(0, rig.line.station());
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.AIR, "no line yet: the funnel is left alone");
+                    ids[0] = rig.line.order(STAIRS, 2);
+                    ids[1] = rig.line.order(SLAB, 2);
+                    ids[2] = rig.line.order(WALL, 2);
+                    watch.start();
+                })
+                .thenWaitUntil(() -> {
+                    for (UUID id : ids)
+                        rig.line.assertState(id, ProductionOrderState.COMPLETE);
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(watch.switches, 3, "three switches, the funnel with the saw each time");
+                    helper.assertValueEqual(outlet[0].setBackCount(), 0, "nothing was ever set back");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.SET, "the output is set");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Review focus 1, R1: the switch write notifies the output selector inside {@code setFilter} while the station
+     * still names the old line; the write is not set back to it.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletSwitchWriteIsNotSetBack(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        RecipeSelectorBlockEntity[] outlet = new RecipeSelectorBlockEntity[1];
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    outlet[0] = rig.linkOutlet(0, rig.line.station());
+                    helper.assertValueEqual(rig.pass(STAIRS, true), Optional.empty(), "stairs armed");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_STAIRS, "the funnel on stairs");
+                })
+                .thenIdle(1)
+                .thenExecute(() -> {
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    helper.assertValueEqual(station.armLocalSelector(SLAB, true), Optional.empty(), "slab armed");
+                    // The controller commits the switch only after the arm step: the station still names stairs here.
+                    helper.assertValueEqual(station.selection(), Optional.of(STAIRS), "the station still on stairs");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB,
+                            "the funnel reads the slab after the write");
+                    helper.assertValueEqual(outlet[0].selection(), Optional.of(SLAB), "the output's own selection");
+                    station.selectorSwitched(SLAB, Optional.empty(), helper.getLevel().getGameTime());
+                    station.setSelectorArmed(true, Optional.empty(), true);
+                })
+                .thenIdle(1)
+                .thenExecute(() -> {
+                    helper.assertTrue(rig.line.sawFilter() == Items.DEEPSLATE_TILE_SLAB, "the saw on slabs");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB, "the funnel on slabs");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.SET, "set, not set back");
+                    helper.assertValueEqual(outlet[0].setBackCount(), 0, "nothing set back");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D5: a hand change of the funnel's filter is set back in the same call; the cap of four per tick leaves the fifth;
+     * the next arm pass answers OUTLET_CONTESTED once and writes nothing, the pass after it writes the funnel again.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletHandChangeSetBackCapped(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        RecipeSelectorBlockEntity[] outlet = new RecipeSelectorBlockEntity[1];
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    outlet[0] = rig.linkOutlet(0, rig.line.station());
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "slab armed");
+                    rig.handChange(0, Items.COBBLESTONE);
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB,
+                            "the hand change is set back in the same call");
+                    helper.assertValueEqual(outlet[0].setBackCount(), 1, "counted once");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.SET_BACK, "status");
+                })
+                .thenIdle(1)
+                .thenExecute(() -> {
+                    for (int change = 0; change < RecipeSelectorBlockEntity.MAX_SET_BACKS_PER_TICK; change++) {
+                        rig.handChange(0, Items.COBBLESTONE);
+                        helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB, "set back " + change);
+                    }
+                    rig.handChange(0, Items.COBBLESTONE);
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.COBBLESTONE, "the fifth in a tick stays");
+                    helper.assertValueEqual(outlet[0].setBackCount(),
+                            1 + RecipeSelectorBlockEntity.MAX_SET_BACKS_PER_TICK, "four more set-backs");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.CONTESTED, "capped");
+                    helper.assertValueEqual(rig.pass(STAIRS, true), Optional.of(SelectorWait.OUTLET_CONTESTED),
+                            "the next arm pass says it once");
+                    helper.assertTrue(rig.line.sawFilter() == Items.DEEPSLATE_TILE_SLAB, "the saw is not written");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.COBBLESTONE, "nor the funnel");
+                    helper.assertValueEqual(rig.line.station().selection(), Optional.of(SLAB), "no switch");
+                    helper.assertValueEqual(rig.pass(SLAB, false), Optional.empty(), "the pass after it arms");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB, "the funnel again");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.SET, "set");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D4, I6: a List Filter in the funnel is never overwritten; the switch waits with OUTLET_FILTER_ITEM and writes
+     * nothing, the machine included, and the order says so.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletFilterItemFailsClosed(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        RecipeSelectorBlockEntity[] outlet = new RecipeSelectorBlockEntity[1];
+        UUID[] id = new UUID[1];
+        ItemStack listFilter = AllItems.FILTER.asStack();
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    rig.bindReturn();
+                    outlet[0] = rig.linkOutlet(0, rig.line.station());
+                    helper.assertValueEqual(rig.pass(STAIRS, true), Optional.empty(), "stairs armed");
+                    rig.funnelFilter(0).setFilter(listFilter.copy());
+                    helper.assertTrue(ItemStack.matches(rig.funnelFilter(0).getFilter(), listFilter),
+                            "the List Filter went in");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.FILTER_ITEM, "the output says so");
+                    id[0] = rig.line.order(SLAB, 2);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(rig.line.station().selectorArmFault(),
+                            Optional.of(SelectorWait.OUTLET_FILTER_ITEM), "the station waits for the output");
+                    helper.assertValueEqual(rig.line.controller().waitsForSelector(
+                            rig.line.controller().productionOrder(id[0]).orElseThrow()),
+                            SelectorWait.OUTLET_FILTER_ITEM, "and the order says so");
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(rig.line.sawFilter() == Items.DEEPSLATE_TILE_STAIRS, "the saw is not switched");
+                    helper.assertValueEqual(rig.line.station().selection(), Optional.of(STAIRS), "still stairs");
+                    helper.assertTrue(ItemStack.matches(rig.funnelFilter(0).getFilter(), listFilter),
+                            "the List Filter is unchanged, nothing lost");
+                    helper.assertValueEqual(outlet[0].setBackCount(), 0, "nothing set back");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D4: the output's funnel gone, the switch waits with OUTLET_MISSING and leaves the saw; a funnel placed back lets
+     * the switch run, the saw and the funnel on the new result in one tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletMissingBlockFailsClosed(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        RecipeSelectorBlockEntity[] outlet = new RecipeSelectorBlockEntity[1];
+        long[] sawOnSlab = { -1L };
+        long[] funnelOnSlab = { -1L };
+        boolean[] watching = new boolean[1];
+        helper.onEachTick(() -> {
+            if (!watching[0])
+                return;
+            long now = helper.getLevel().getGameTime();
+            if (sawOnSlab[0] < 0 && rig.line.sawFilter() == Items.DEEPSLATE_TILE_SLAB)
+                sawOnSlab[0] = now;
+            if (funnelOnSlab[0] < 0 && helper.getBlockState(rig.funnelPos(0)).is(AllBlocks.BRASS_FUNNEL.get())
+                    && rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB)
+                funnelOnSlab[0] = now;
+        });
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    rig.bindReturn();
+                    outlet[0] = rig.linkOutlet(0, rig.line.station());
+                    helper.assertValueEqual(rig.pass(STAIRS, true), Optional.empty(), "stairs armed");
+                    helper.setBlock(rig.funnelPos(0), Blocks.AIR);
+                    rig.line.order(SLAB, 2);
+                    watching[0] = true;
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(rig.line.station().selectorArmFault(),
+                        Optional.of(SelectorWait.OUTLET_MISSING), "the station waits for the output"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(rig.line.sawFilter() == Items.DEEPSLATE_TILE_STAIRS, "the saw is not switched");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.NO_OUTLET, "no output");
+                    helper.setBlock(rig.funnelPos(0), AllBlocks.BRASS_FUNNEL.getDefaultState()
+                            .setValue(FunnelBlock.FACING, Direction.UP));
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(sawOnSlab[0] >= 0, "the saw switched to slabs");
+                    helper.assertTrue(funnelOnSlab[0] >= 0, "the funnel switched to slabs");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(funnelOnSlab[0], sawOnSlab[0], "both in one tick");
+                    helper.assertValueEqual(rig.line.station().selectorArmFault(), Optional.empty(), "no fault");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D4: a stale funnel filter (left by a hand while the output was latched contested) is written again on a
+     * non-switching pass with an open order; the saw is never written in that pass.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletStaleFilterRewrittenWithoutSwitch(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        RecipeSelectorBlockEntity[] outlet = new RecipeSelectorBlockEntity[1];
+        boolean[] watching = new boolean[1];
+        boolean[] sawContested = new boolean[1];
+        helper.onEachTick(() -> {
+            if (!watching[0])
+                return;
+            helper.assertTrue(rig.line.sawFilter() == Items.DEEPSLATE_TILE_SLAB, "the saw is never written");
+            helper.assertValueEqual(rig.line.station().selection(), Optional.of(SLAB), "no switch");
+            if (rig.line.station().selectorArmFault().equals(Optional.of(SelectorWait.OUTLET_CONTESTED)))
+                sawContested[0] = true;
+        });
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    rig.bindReturn();
+                    outlet[0] = rig.linkOutlet(0, rig.line.station());
+                    rig.line.order(SLAB, 2);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(rig.line.station().selection(), Optional.of(SLAB), "the line on slabs");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB, "the funnel on slabs");
+                })
+                .thenExecute(() -> {
+                    for (int change = 0; change <= RecipeSelectorBlockEntity.MAX_SET_BACKS_PER_TICK; change++)
+                        rig.handChange(0, Items.COBBLESTONE);
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.COBBLESTONE, "the latched output left it");
+                    helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.CONTESTED, "latched");
+                    watching[0] = true;
+                })
+                .thenWaitUntil(() -> helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB,
+                        "the funnel reads the line again"))
+                .thenExecute(() -> {
+                    helper.assertTrue(sawContested[0], "one pass said OUTLET_CONTESTED first");
+                    helper.assertValueEqual(rig.line.station().selectorArmFault(), Optional.empty(), "no fault now");
+                })
+                .thenSucceed();
+    }
+
+    /** D4, placement: a new output gets the station's line at once; without a line its filter is left alone. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletWritesTheLineAtPlacement(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    rig.setOutletBlocks(0);
+                    rig.funnelFilter(0).setFilter(new ItemStack(Items.STONE));
+                    RecipeSelectorBlockEntity first = rig.outlet(0);
+                    helper.assertTrue(first.linkAsOutlet(station.getBlockPos()), "output selector 0 is linked");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.STONE, "no line: the filter is untouched");
+                    helper.assertValueEqual(first.selection(), Optional.empty(), "and nothing selected");
+
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "the line on slabs");
+                    rig.setOutletBlocks(1);
+                    rig.funnelFilter(1).setFilter(new ItemStack(Items.STONE));
+                    RecipeSelectorBlockEntity second = rig.outlet(1);
+                    helper.assertTrue(second.linkAsOutlet(station.getBlockPos()), "output selector 1 is linked");
+                    helper.assertTrue(rig.funnelFilterItem(1) == Items.DEEPSLATE_TILE_SLAB,
+                            "a new output reads the line at once");
+                    helper.assertValueEqual(second.selection(), Optional.of(SLAB), "its selection");
+                    helper.assertValueEqual(second.status(), RecipeSelectorStatus.SET, "set");
+                    helper.assertValueEqual(second.setBackCount(), 0, "nothing set back");
                 })
                 .thenSucceed();
     }

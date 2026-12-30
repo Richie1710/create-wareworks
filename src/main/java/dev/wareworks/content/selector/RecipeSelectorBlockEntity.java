@@ -303,8 +303,133 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
             unlinkOutlet();
             return false;
         }
+        // Spec D4, placement: a station that already has a line gets it written into the new output at once (a
+        // non-switching pass for this output alone); without a line the filter is left alone until the first arm.
+        Optional<ItemKey> line = found.selection();
+        if (line.isPresent() && outletCheck().isEmpty())
+            writeOutlet(line.get());
         notifyUpdate();
         return true;
+    }
+
+    /**
+     * Server (spec D4 step 1): why this output selector's output could not be written now, or empty. Reads only: the
+     * faced block, the plate's four horizontal neighbours (R5) and the six neighbours of the filter (I8). A latched
+     * CONTESTED (the set-back cap was hit, or a read-back failed) is said once and then cleared, as for the machine.
+     */
+    @Override
+    public Optional<SelectorWait> outletCheck() {
+        if (role != SelectorRole.OUTLET || level == null || level.isClientSide || isEnder())
+            return Optional.empty();
+        BlockPos outletPos = machinePos();
+        if (!level.isLoaded(outletPos))
+            return fault(RecipeSelectorStatus.MACHINE_NOT_LOADED, SelectorWait.OUTLET_NOT_LOADED);
+        Optional<SelectorOutlet> outlet = SelectorOutlet.resolve(level, outletPos);
+        if (outlet.isEmpty())
+            return fault(RecipeSelectorStatus.NO_OUTLET, SelectorWait.OUTLET_MISSING);
+        if (SelectorOutlet.besideABasin(level, worldPosition))
+            return fault(RecipeSelectorStatus.BLOCKS_SPOUT, SelectorWait.OUTLET_BLOCKS_SPOUT);
+        if (outlet.get().holdsFilterItem())
+            return fault(RecipeSelectorStatus.FILTER_ITEM, SelectorWait.OUTLET_FILTER_ITEM);
+        if (outlet.get().otherWriter(worldPosition).isPresent())
+            return fault(RecipeSelectorStatus.CONTESTED, SelectorWait.OUTLET_CONTESTED);
+        if (contested) {
+            contested = false;
+            return fault(RecipeSelectorStatus.CONTESTED, SelectorWait.OUTLET_CONTESTED);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Server (spec D4 step 3, R1, R9, R12): sets the output's filter to {@code target}, after the machine reads it. The
+     * selection is recorded and the {@code applying} guard set before the write, so the notification the write causes
+     * is no set-back of the old line; a funnel's amount is put back as the player set it. A read-back that fails (only
+     * another mod's handler could do that) is logged, latched as CONTESTED and answered {@code OUTLET_CONTESTED}.
+     */
+    @Override
+    public Optional<SelectorWait> writeOutlet(ItemKey target) {
+        Objects.requireNonNull(target, "target");
+        if (role != SelectorRole.OUTLET || level == null || level.isClientSide || isEnder())
+            return Optional.empty();
+        BlockPos outletPos = machinePos();
+        if (!level.isLoaded(outletPos))
+            return fault(RecipeSelectorStatus.MACHINE_NOT_LOADED, SelectorWait.OUTLET_NOT_LOADED);
+        Optional<SelectorOutlet> outlet = SelectorOutlet.resolve(level, outletPos);
+        if (outlet.isEmpty())
+            return fault(RecipeSelectorStatus.NO_OUTLET, SelectorWait.OUTLET_MISSING);
+        Optional<ItemKey> previous = selection;
+        FilteringBehaviour filter = outlet.get().filter();
+        boolean funnel = outlet.get().kind() == SelectorOutlet.Kind.FUNNEL;
+        if (funnel)
+            takeOverAmount(filter);
+        SelectorMachine.ApplyResult result;
+        try {
+            result = outlet.get().apply(target.getItem(), () -> {
+                selection = Optional.of(target);
+                applying = true;
+            });
+            if (result == SelectorMachine.ApplyResult.SET && funnel)
+                restoreAmount(filter, target.getItem());
+        } finally {
+            applying = false;
+        }
+        switch (result) {
+            case ALREADY, SET -> {
+                if (!Optional.of(target).equals(previous)) {
+                    selection = Optional.of(target);
+                    notifyUpdate();
+                }
+                setStatus(RecipeSelectorStatus.SET);
+                return Optional.empty();
+            }
+            case FILTER_ITEM -> {
+                selection = previous;
+                return fault(RecipeSelectorStatus.FILTER_ITEM, SelectorWait.OUTLET_FILTER_ITEM);
+            }
+            default -> {
+                selection = previous;
+                contested = true;
+                Wareworks.LOGGER.error("Recipe Selector at {}: the output at {} does not read {} back after the write",
+                        worldPosition, outletPos, target);
+                return fault(RecipeSelectorStatus.CONTESTED, SelectorWait.OUTLET_CONTESTED);
+            }
+        }
+    }
+
+    /** Output selectors: the station has no loaded machine selector, so nothing is written (spec D6). */
+    @Override
+    public void waitForMachineSelector() {
+        if (role != SelectorRole.OUTLET)
+            return;
+        setStatus(RecipeSelectorStatus.WAITS_FOR_MACHINE_SELECTOR);
+    }
+
+    /**
+     * Spec R9, before a write: the funnel's amount as the player set it. Taken over whenever it differs from what this
+     * selector's own last write left ({@code min(KeptCount, max stack size of the filter now)}), or when none is known.
+     */
+    private void takeOverAmount(FilteringBehaviour filter) {
+        int ownLast = keptCount.isPresent()
+                ? Math.min(keptCount.getAsInt(), filter.getFilter().getMaxStackSize()) : -1;
+        if (keptCount.isEmpty() || filter.count != ownLast) {
+            keptCount = OptionalInt.of(filter.count);
+            setChanged();
+        }
+    }
+
+    /**
+     * Spec R9, right after a write and still under the {@code applying} guard: {@code setFilter} clamps an "exactly N"
+     * amount to the new item's max stack size; this puts the player's amount back as far as the item allows.
+     */
+    private void restoreAmount(FilteringBehaviour filter, Item written) {
+        if (filter.upTo || keptCount.isEmpty())
+            return;
+        int wanted = Math.min(keptCount.getAsInt(), new ItemStack(written).getMaxStackSize());
+        if (filter.count == wanted)
+            return;
+        filter.count = wanted;
+        filter.blockEntity.setChanged();
+        filter.blockEntity.sendData();
     }
 
     /** Back to an unlinked machine selector. */
@@ -429,6 +554,10 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
      * changes many times a second.
      */
     public void onMachineChanged() {
+        if (role == SelectorRole.OUTLET) {
+            onOutletChanged();
+            return;
+        }
         if (level == null || level.isClientSide || applying || selection.isEmpty() || isEnder())
             return;
         BlockPos machinePos = machinePos();
@@ -471,6 +600,65 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         applying = true;
         try {
             filter.setFilter(new ItemStack(wanted.getItem()));
+        } finally {
+            applying = false;
+        }
+        setBackCount++;
+        setStatus(RecipeSelectorStatus.SET_BACK);
+        setChanged();
+    }
+
+    /**
+     * Server (spec D5): the output in front of an output selector changed. The machine role's rules, with this
+     * selector's own recorded selection (R1, never the station's, which is stale during a switch write), the station's
+     * outlet list as the link back, the same cap and the same filter item rule; a funnel's amount is put back (R9).
+     */
+    void onOutletChanged() {
+        if (level == null || level.isClientSide || applying || selection.isEmpty() || isEnder())
+            return;
+        BlockPos outletPos = machinePos();
+        if (!level.isLoaded(outletPos))
+            return;
+        Optional<SelectorOutlet> outlet = SelectorOutlet.resolve(level, outletPos);
+        if (outlet.isEmpty())
+            return;
+        ItemKey wanted = selection.get();
+        if (outlet.get().filterReads(wanted.getItem()))
+            return;
+        if (outlet.get().holdsFilterItem()) {
+            setStatus(RecipeSelectorStatus.FILTER_ITEM);
+            return;
+        }
+        if (!linksBackAsOutlet()) {
+            selection = Optional.empty();
+            setStatus(RecipeSelectorStatus.STATION_MISSING);
+            notifyUpdate();
+            return;
+        }
+        if (outlet.get().otherWriter(worldPosition).isPresent()) {
+            setStatus(RecipeSelectorStatus.CONTESTED);
+            return;
+        }
+        long now = level.getGameTime();
+        if (now != setBackTick) {
+            setBackTick = now;
+            setBacksThisTick = 0;
+        }
+        if (contested || setBacksThisTick >= MAX_SET_BACKS_PER_TICK) {
+            contested = true;
+            setStatus(RecipeSelectorStatus.CONTESTED);
+            return;
+        }
+        setBacksThisTick++;
+        FilteringBehaviour filter = outlet.get().filter();
+        boolean funnel = outlet.get().kind() == SelectorOutlet.Kind.FUNNEL;
+        if (funnel)
+            takeOverAmount(filter);
+        applying = true;
+        try {
+            filter.setFilter(new ItemStack(wanted.getItem()));
+            if (funnel)
+                restoreAmount(filter, wanted.getItem());
         } finally {
             applying = false;
         }

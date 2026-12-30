@@ -1647,13 +1647,26 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         Objects.requireNonNull(target, "target");
         if (testSelectorArm != null)
             return testSelectorArm.arm(target, switching);
-        if (linkedSelector.isEmpty() || level == null)
+        if (level == null)
             return Optional.of(SelectorWait.NO_SELECTOR);
-        if (!level.isLoaded(linkedSelector.get()))
+        if (linkedSelector.isEmpty()) {
+            outletsWaitForMachineSelector();
+            return Optional.of(SelectorWait.NO_SELECTOR);
+        }
+        if (!level.isLoaded(linkedSelector.get())) {
+            outletsWaitForMachineSelector();
             return Optional.of(SelectorWait.SELECTOR_NOT_LOADED);
+        }
         Optional<LocalSelectorLink> selector = localSelector();
-        if (selector.isEmpty())
+        if (selector.isEmpty()) {
+            outletsWaitForMachineSelector();
             return Optional.of(SelectorWait.NO_SELECTOR);
+        }
+        // Spec D4 steps 0 and 1 (issue #88): every output must be writable before anything is written, machine
+        // included (fail closed).
+        Optional<SelectorWait> outletFault = checkOutlets();
+        if (outletFault.isPresent())
+            return outletFault;
         Optional<SelectorWait> fault = selector.get().armFor(target, switching);
         // The machine kind is read again on every pass (design §3.1): a Mixer set on the Basin later changes the
         // pattern check.
@@ -1662,7 +1675,53 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             machineKind = kind;
             setChanged();
         }
-        return fault;
+        if (fault.isPresent())
+            return fault;
+        // Step 3: only once the machine reads the target, in the same server step (R12: a failure is no rollback of
+        // the idle, empty machine, only a fault for the next pass).
+        return writeOutlets(target);
+    }
+
+    /**
+     * Spec D4 steps 0 and 1 (issue #88, ADR-101): prunes the outlet list (R4), then asks every listed output selector
+     * whether its output could be written now. An entry that is not loaded is a real fault. Reads only the listed
+     * positions (at most {@value #MAX_SELECTOR_OUTLETS}); every output is asked, so each shows its own status.
+     *
+     * @return the first fault, in list order
+     */
+    private Optional<SelectorWait> checkOutlets() {
+        pruneOutlets();
+        Optional<SelectorWait> first = Optional.empty();
+        for (BlockPos pos : List.copyOf(selectorOutlets)) {
+            Optional<SelectorWait> fault = level == null || !level.isLoaded(pos)
+                    ? Optional.of(SelectorWait.OUTLET_NOT_LOADED)
+                    : linkedOutletAt(pos).flatMap(LocalSelectorLink::outletCheck);
+            if (first.isEmpty())
+                first = fault;
+        }
+        return first;
+    }
+
+    /**
+     * Spec D4 step 3: writes {@code target} into every loaded output selector's output through its own block entity
+     * (R1). Every output is written, also after a failed one; a failure is logged there (R12).
+     *
+     * @return the first fault, in list order
+     */
+    private Optional<SelectorWait> writeOutlets(ItemKey target) {
+        Optional<SelectorWait> first = Optional.empty();
+        for (BlockPos pos : List.copyOf(selectorOutlets)) {
+            Optional<SelectorWait> fault = linkedOutletAt(pos).flatMap(link -> link.writeOutlet(target));
+            if (first.isEmpty())
+                first = fault;
+        }
+        return first;
+    }
+
+    /** Every loaded output selector linked back says that it waits for the machine's selector; nothing is written. */
+    private void outletsWaitForMachineSelector() {
+        for (BlockPos pos : List.copyOf(selectorOutlets))
+            linkedOutletAt(pos).ifPresent(LocalSelectorLink::waitForMachineSelector);
     }
 
     /**
