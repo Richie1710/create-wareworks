@@ -190,6 +190,21 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     public static final String CRANE_TANK_TAG = "CraneTank";
 
     /**
+     * Key of {@link #isRestingSenseKept()} (issue #76, ADR-100): written only while true, in saves only (never in a
+     * client packet; the client draws the synced yaw). An old save without it reads false.
+     */
+    public static final String RESTING_SENSE_KEPT_TAG = "RestingSenseKept";
+
+    /** Last-resort park fallbacks taken by any dock since the server started (issue #76, read by the GameTests). */
+    private static final java.util.concurrent.atomic.AtomicInteger LAST_RESORT_FALLBACKS =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Why a resting crane is aligned: its frame changed (join, leave, unlink, adoption) or the geometry cadence. */
+    enum AlignCause {
+        FRAME_CHANGE, CADENCE
+    }
+
+    /**
      * "Mast Height" value box. Assigned in {@link #addBehaviours}, which {@code SmartBlockEntity} calls from its
      * constructor, so this field must not have an initializer (it would reset the behaviour to {@code null}).
      */
@@ -271,6 +286,16 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * crane that loads finds its controller gone again and comes back to the same state.
      */
     private boolean dissolvePending;
+    /**
+     * Whether the parked crane deliberately rests facing the same axis as its frame's resting yaw in the opposite
+     * sense (issue #76, ADR-100): it was aligned when a warehouse took it in or let it go, and a half turn on its own
+     * dock for that would be a snap nobody asked for. Kept while it rests on its own dock; cleared by any trip, any job,
+     * or any alignment that sets the yaw for another reason. Saved, never synced.
+     */
+    private boolean restingSenseKept;
+    /** Lost-aisle recoveries and last-resort fallbacks of this dock since it was created (issue #76, GameTests). */
+    private int lostAisleRecoveryCount;
+    private int lastResortFallbackCount;
 
     // --- both sides ---
     /**
@@ -637,10 +662,18 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * dead end no other crane's route crosses (issue #14, ADR-075 §2.5).
      */
     public boolean parkedOnOwnDock() {
+        return !craneState.isMoving() && standsOnOwnDock();
+    }
+
+    /**
+     * Server: {@link #parkedOnOwnDock()} without asking whether the machine moved in its last tick: idle, without a
+     * job, its arm in, on its own dock block. A crane whose home return only puts its arm's side or level straight on
+     * that block still stands there, so it keeps its sense (issue #76).
+     */
+    private boolean standsOnOwnDock() {
         CraneState<ItemKey, RackPosition> state = craneState;
         CranePose pose = state.pose();
-        if (state.phase() != CranePhase.IDLE || state.job().isPresent() || pose.arm() > CranePose.RETRACTED
-                || state.isMoving())
+        if (state.phase() != CranePhase.IDLE || state.job().isPresent() || pose.arm() > CranePose.RETRACTED)
             return false;
         double x = pose.x();
         if (Math.abs(x - Math.rint(x)) > 1.0e-3 || pose.branch() >= networkGeometry().branchCount())
@@ -873,6 +906,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         boolean sameFrame = before != null && before.isMember() && before.anchor().equals(joined.anchor())
                 && before.anchorFacing() == joined.anchorFacing() && warehouseNetwork != null;
         WarehouseLayout from = warehouse();
+        boolean wasAligned = restingAligned();
         membership = joined;
         if (!sameFrame) {
             warehouseNetwork = network;
@@ -883,8 +917,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             relabel(from, to, pose -> joined.dockPose(dockYaw));
             setTrafficState(CraneTrafficClaim.NONE, false, null);
             // An idle crane faces the aisle it now stands on at once, not on its next refresh: its first trip in the
-            // warehouse is then the trip every other crane of it would make from the same block.
-            alignRestingCrane();
+            // warehouse is then the trip every other crane of it would make from the same block. A crane parked on its
+            // own dock keeps its sense instead of a half turn on the spot (issue #76).
+            alignRestingCrane(AlignCause.FRAME_CHANGE, wasAligned);
         } else {
             setWarehouseNetwork(network);
         }
@@ -912,12 +947,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return;
         }
         WarehouseLayout from = warehouse();
+        boolean wasAligned = restingAligned();
         membership = null;
         warehouseNetwork = null;
         homePoint = null;
         cachedWarehouse = null;
         WarehouseLayout to = warehouse();
         relabel(from, to, to::parkedAtDock);
+        // A parked crane keeps its sense in its own frame instead of a half turn on its dock (issue #76).
+        alignRestingCrane(AlignCause.FRAME_CHANGE, wasAligned);
         setTrafficState(CraneTrafficClaim.NONE, false, null);
         trafficInfo = null;
         refreshGoggleInfo();
@@ -1047,7 +1085,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             return false;
         geometryRefreshRequested = false;
         nextGeometryRefreshTick = level.getGameTime() + WareworksConfig.geometryRefreshTicks();
-        alignRestingCrane();
+        alignRestingCrane(AlignCause.CADENCE, false);
         AisleGeometry before = publishedGeometry != null ? publishedGeometry : geometry();
 
         // Only the range of the value box follows the config; the stored value stays as the player set it.
@@ -1145,19 +1183,145 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * <p>
      * It also puts a crane straight again after a wrench turned its dock, which is the same kind of change as the
      * whole aisle moving to another line of blocks.
+     * <p>
+     * <b>A parked crane keeps its sense</b> (issue #76, ADR-100): when it stands on its own dock and the wanted yaw
+     * lies on the same axis in the opposite sense ({@link CranePose#sameAxisOppositeSense}), it keeps the yaw it has,
+     * provided it was aligned before its frame changed ({@code wasAligned}, a frame change) or already keeps its sense
+     * ({@link #restingSenseKept}, the cadence). A member's stub heading points into its dock, so without this every
+     * warehouse that takes the dock in or lets it go would snap the crane half a turn on the spot. A quarter turn, and
+     * a fresh dock that was never aligned (a south dock's first half turn included), snap as before.
+     *
+     * @param wasAligned for a frame change: {@link #restingAligned()} taken before the frame changed
      */
-    private void alignRestingCrane() {
+    private void alignRestingCrane(AlignCause cause, boolean wasAligned) {
         CraneState<ItemKey, RackPosition> state = craneState;
         if (state.phase() != CranePhase.IDLE || state.job().isPresent())
             return;
         // The aisle the crane is parked on, not the dock's own: a machine idling round a corner faces the way that
         // aisle runs, and one on an aisle the warehouse no longer knows is left exactly as it stands.
-        double yaw = craneNetwork().restingYaw(state.pose().branch(), state.pose().yaw());
-        if (state.pose().yaw() == yaw && state.target().yaw() == yaw)
+        CranePose pose = state.pose();
+        double yaw = craneNetwork().restingYaw(pose.branch(), pose.yaw());
+        boolean keep = (cause == AlignCause.FRAME_CHANGE ? wasAligned : restingSenseKept)
+                && CranePose.sameAxisOppositeSense(pose.yaw(), yaw) && standsOnOwnDock();
+        if (keep) {
+            BlockPos machine = machineBlockOf(pose);
+            CranePose target = machineBlockOf(state.target()).equals(machine)
+                    ? state.target().withYaw(pose.yaw()) : state.target().withYaw(yaw);
+            if (!target.equals(state.target())) {
+                craneState = state.withTarget(target);
+                execution.requestSync();
+            }
+            if (!restingSenseKept) {
+                restingSenseKept = true;
+                setChanged();
+            }
             return;
-        CranePose straight = state.pose().withYaw(yaw);
+        }
+        if (pose.yaw() == yaw)
+            setRestingSenseKept(false);
+        if (pose.yaw() == yaw && state.target().yaw() == yaw)
+            return;
+        CranePose straight = pose.withYaw(yaw);
         craneState = state.withPoses(straight, straight).withTarget(state.target().withYaw(yaw));
+        setRestingSenseKept(false);
         execution.requestSync();
+    }
+
+    /**
+     * Whether the crane rests aligned in its current frame: parked on its own dock and facing the frame's resting yaw,
+     * or keeping its sense on purpose ({@link #restingSenseKept}). Taken before a frame change for
+     * {@link #alignRestingCrane}; without the flag term every later join or leave would snap a kept half turn back.
+     */
+    private boolean restingAligned() {
+        if (!standsOnOwnDock())
+            return false;
+        CranePose pose = craneState.pose();
+        return restingSenseKept || pose.yaw() == craneNetwork().restingYaw(pose.branch(), pose.yaw());
+    }
+
+    private void setRestingSenseKept(boolean kept) {
+        if (restingSenseKept == kept)
+            return;
+        restingSenseKept = kept;
+        setChanged();
+    }
+
+    /**
+     * Server: whether the parked crane keeps facing the same axis as its frame's resting yaw in the opposite sense on
+     * purpose (issue #76, ADR-100); see {@link #alignRestingCrane}.
+     */
+    public boolean isRestingSenseKept() {
+        return restingSenseKept;
+    }
+
+    /**
+     * Server, once per tick from {@link CraneExecution}: a crane that no longer rests on its own dock forgets that it
+     * kept its sense. Any phase but idle, a job, or a pose or target on another machine block clears it; lowering to
+     * another level on the same machine block keeps it. Decided in world blocks, because a member's own dock is no
+     * position 0 of its frame.
+     */
+    void dropKeptSenseUnlessResting() {
+        if (!restingSenseKept)
+            return;
+        CraneState<ItemKey, RackPosition> state = craneState;
+        if (state.phase() != CranePhase.IDLE || state.job().isPresent()
+                || !machineBlockOf(state.pose()).equals(worldPosition)
+                || !machineBlockOf(state.target()).equals(worldPosition))
+            setRestingSenseKept(false);
+    }
+
+    /** The block the crane's machine stands on, through the frame its pose is named in (server and client). */
+    public BlockPos machineBlock() {
+        return machineBlockOf(craneState.pose());
+    }
+
+    private BlockPos machineBlockOf(CranePose pose) {
+        WarehouseLayout frame = warehouse();
+        Vec3 offset = frame.railOffset(pose.branch(), (int) Math.rint(pose.x()));
+        return frame.dock().offset((int) Math.round(offset.x), 0, (int) Math.round(offset.z));
+    }
+
+    /** How many cranes any dock put back on the aisle at its dock because theirs was gone (issue #76). */
+    public static int lostAisleRecoveries() {
+        return CraneExecution.lostAisleRecoveries();
+    }
+
+    /** How often this dock's crane was put back on the aisle at its dock because its own was gone (issue #76). */
+    public int lostAisleRecoveryCount() {
+        return lostAisleRecoveryCount;
+    }
+
+    void countLostAisleRecovery() {
+        lostAisleRecoveryCount++;
+    }
+
+    /** How often this dock took the last-resort park fallback (issue #76). */
+    public int lastResortFallbackCount() {
+        return lastResortFallbackCount;
+    }
+
+    /** How many last-resort park fallbacks any dock took since the server started (issue #76). */
+    public static int lastResortFallbacks() {
+        return LAST_RESORT_FALLBACKS.get();
+    }
+
+    /**
+     * The last resort when a crane cannot be relabelled or driven home (issue #76): its pose and target are put on its
+     * own dock in one tick, logged at WARN and counted. The only exception to "a machine moves at most one block per
+     * tick"; no gate run may take it.
+     */
+    @SuppressWarnings("unused")
+    private void lastResortPark(String why) {
+        CraneState<ItemKey, RackPosition> state = craneState;
+        CranePose parked = parkedAtOwnDock(state.pose());
+        craneState = state.withPoses(parked, parked).withTarget(parkedAtOwnDock(state.target()));
+        Wareworks.LOGGER.warn("Stacker crane at {}: issue76 fallback: {}", worldPosition, why);
+        LAST_RESORT_FALLBACKS.incrementAndGet();
+        lastResortFallbackCount++;
+        setRestingSenseKept(false);
+        execution.onGeometryChanged();
+        execution.requestSync();
+        setChanged();
     }
 
     /**
@@ -1270,6 +1434,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     void setCraneState(CraneState<ItemKey, RackPosition> state) {
         craneState = Objects.requireNonNull(state, "state");
+        dropKeptSenseUnlessResting();
     }
 
     /** Server: the job the crane is executing. */
@@ -1436,9 +1601,15 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
 
     /**
      * The pose a crane of this dock parks in: position 0 of the aisle at the dock, at dock level, with the arm
-     * retracted and the machine facing the way that aisle runs.
+     * retracted and the machine facing the way that aisle runs. A crane that keeps its sense on that very block
+     * ({@link #isRestingSenseKept()}) keeps its yaw, so it never turns in place on its dock (issue #76).
      */
     public CranePose homePose() {
+        CranePose home = computedHomePose();
+        return restingSenseKept ? home.keepingSenseOf(craneState.pose()) : home;
+    }
+
+    private CranePose computedHomePose() {
         if (anchoredElsewhere()) {
             NetworkGeometry network = networkGeometry();
             if (membership.siteBranch() < network.branchCount())
@@ -2267,6 +2438,8 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         }
         CranePersistence.writeState(tag, craneState, registries, restingYaw());
         tag.put(CranePersistence.HEAD_TAG, head.save(registries));
+        if (restingSenseKept)
+            tag.putBoolean(RESTING_SENSE_KEPT_TAG, true);
     }
 
     @Override
@@ -2320,6 +2493,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             if (!tag.contains(CranePersistence.STATE_TAG) && !tag.contains(CranePersistence.HEAD_TAG))
                 return;
             craneState = CranePersistence.readState(tag, registries, restingYaw());
+            restingSenseKept = tag.getBoolean(RESTING_SENSE_KEPT_TAG);
             head.load(tag.getCompound(CranePersistence.HEAD_TAG), registries);
             // Made consistent with the head and resumed on the first server tick.
             execution.onLoaded();
