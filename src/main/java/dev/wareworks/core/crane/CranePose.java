@@ -195,4 +195,32 @@ public record CranePose(int branch, double x, double y, double arm, Side side, d
         double delta = normalizeYaw(to - from);
         return delta > FULL_TURN / 2.0 ? delta - FULL_TURN : delta;
     }
+
+    /** Tolerance of {@link #sameAxisOppositeSense} for a whole quarter turn and for the half turn between two yaws. */
+    private static final double SAME_AXIS_TOLERANCE = 1.0e-3;
+
+    /**
+     * Whether two yaws face the same axis in opposite senses: both are whole quarter turns and they lie a half turn
+     * apart. A member crane's stub heading and its dock's own facing are such a pair (issue #76, ADR-100); a yaw in
+     * mid-turn never matches, and neither does a quarter turn or an equal yaw.
+     */
+    public static boolean sameAxisOppositeSense(double a, double b) {
+        if (Math.abs(a - Math.rint(a)) >= SAME_AXIS_TOLERANCE || Math.abs(b - Math.rint(b)) >= SAME_AXIS_TOLERANCE)
+            return false;
+        return Math.abs(Math.abs(yawDelta(a, b)) - FULL_TURN / 2.0) < SAME_AXIS_TOLERANCE;
+    }
+
+    /**
+     * This pose with {@code current}'s yaw when {@code current} stands on the same machine block (same branch, same
+     * rounded {@code x}; level, arm and side do not matter) and faces the same axis in the opposite sense
+     * ({@link #sameAxisOppositeSense}); otherwise this pose unchanged. A resting crane keeps the sense it stands in
+     * instead of snapping a half turn on its own dock when a warehouse forms or dissolves around it (issue #76,
+     * ADR-100); a quarter turn is still taken.
+     */
+    public CranePose keepingSenseOf(CranePose current) {
+        Objects.requireNonNull(current, "current");
+        if (current.branch == branch && Math.rint(current.x) == Math.rint(x) && sameAxisOppositeSense(yaw, current.yaw))
+            return withYaw(current.yaw);
+        return this;
+    }
 }
