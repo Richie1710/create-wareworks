@@ -10,12 +10,21 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.simibubi.create.AllBlocks;
+import com.simibubi.create.AllItems;
+import com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
+import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
+import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import com.simibubi.create.content.processing.basin.BasinBlockEntity;
+import com.simibubi.create.content.processing.burner.BlazeBurnerBlock;
+import com.simibubi.create.content.processing.burner.BlazeBurnerBlockEntity;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.FluidMakeRefusal;
 import dev.wareworks.content.controller.RequestRejection;
+import dev.wareworks.content.controller.RequestResult;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity.ReturnInputBinding;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.FluidResults;
@@ -26,6 +35,7 @@ import dev.wareworks.content.selector.SelectorMachine;
 import dev.wareworks.content.selector.SelectorRecipeCheck;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.PatternFluids;
+import dev.wareworks.content.station.ProductionPatterns;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.ProductionScreenState;
 import dev.wareworks.content.station.SelectorHold;
@@ -38,6 +48,7 @@ import dev.wareworks.content.storage.FluidBayBlock;
 import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
@@ -56,8 +67,10 @@ import dev.wareworks.util.WareworksLang;
 import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -66,16 +79,22 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.items.ItemHandlerHelper;
 
 /**
  * GameTests of Recipe Selector stations that make a fluid (issue #91, ADR-099): the station's <b>fluid return</b>, a
@@ -84,7 +103,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * <p>
  * Layout ({@code aisle_16x10x7}): the {@link AisleFixture} aisle at z = 3 with {@value #RAILS} rails and no motor;
  * station A at 0 right, its return input at 1 right, two Fluid Intakes at 2 and 3 right, station B at 4 right, and a
- * second Warehouse Input at 1 left (station B's return input, or a block that is no intake).
+ * second Warehouse Input at 1 left (station B's return input, or a block that is no intake). The real-Basin test has its
+ * own layout ({@link BasinRig}).
  */
 @GameTestHolder(Wareworks.ID)
 @PrefixGameTestTemplate(false)
@@ -94,6 +114,10 @@ public final class SelectorFluidGameTests {
     private static final int TIMEOUT_TICKS = 400;
     private static final int CRANE_TIMEOUT_TICKS = 2400;
     private static final int SETTLE_TICKS = 10;
+    /** The real Basin test: the crane's trips, two Mixer runs and the settle while the Basin still holds chocolate. */
+    private static final int BASIN_TIMEOUT_TICKS = 3600;
+    private static final int BASIN_SETTLE_TICKS = 100;
+    private static final int BASIN_RPM = 128;
 
     private static final RackPosition STATION_A = new RackPosition(0, 0, Side.RIGHT);
     private static final RackPosition RETURN_A = new RackPosition(1, 0, Side.RIGHT);
@@ -109,6 +133,9 @@ public final class SelectorFluidGameTests {
     private static final RackPosition TERMINAL = new RackPosition(0, 0, Side.LEFT);
     private static final RackPosition KEEPER = new RackPosition(0, 1, Side.LEFT);
     private static final RackPosition FLUID_OUTPUT = new RackPosition(1, 1, Side.LEFT);
+    /** {@link BasinRig}: the output the alloy order delivers to, and the Basin behind the right plane. */
+    private static final RackPosition BASIN_OUTPUT = new RackPosition(3, 0, Side.RIGHT);
+    private static final BlockPos BASIN = new BlockPos(8, BASE_Y, 6);
 
     /** The station's machine tag (what a pre-#91 save lacks) and the controller's memory of its selector stations. */
     private static final String RECIPE_SELECTOR_TAG = WarehouseProductionBlockEntity.RECIPE_SELECTOR_TAG;
@@ -127,6 +154,9 @@ public final class SelectorFluidGameTests {
     private static final String CHOCOLATE_ID = "create:chocolate";
     private static final ItemKey SUGAR = ItemKey.of(Items.SUGAR);
     private static final ItemKey COCOA = ItemKey.of(Items.COCOA_BEANS);
+    private static final ItemKey ANDESITE = ItemKey.of(Items.ANDESITE);
+    private static final ItemKey IRON_NUGGET = ItemKey.of(Items.IRON_NUGGET);
+    private static final ItemKey ALLOY = ItemKey.of(AllItems.ANDESITE_ALLOY.get());
 
     private SelectorFluidGameTests() {
     }
@@ -1039,6 +1069,198 @@ public final class SelectorFluidGameTests {
                 .thenSucceed();
     }
 
+    // --- a real Basin and a save mid carry (Task 8) ----------------------------------------------------------------
+
+    /**
+     * Review focus 5: a real Basin under a Mechanical Mixer on a creative Blaze Burner, served by the real Recipe
+     * Selector (placed and bound with real sneak-clicks), makes 250 mB of chocolate for a bound fluid order, then
+     * switches to andesite alloy for the item order queued behind it. The filter changes away from the chocolate bucket
+     * only in a tick after which the Basin was idle ({@link SelectorMachine#idle()}), both its tanks were empty and the
+     * chocolate order was complete; it never names anything but the chocolate bucket and the alloy.
+     * <p>
+     * The order is completed first by 250 mB the test pours into the bound intake while the Basin still holds the
+     * chocolate of its run: complete, but not empty, so the filter must stay. Only once that chocolate has left the
+     * Basin (into the intake, where it lands as stock and credits nothing more) may the line switch.
+     * <p>
+     * The test carries between the warehouse and the machine, as the other real-Basin tests do
+     * ({@code SelectorReturnContainerGameTests}): the sugar and cocoa out of the station's buffer and the milk out of its
+     * tank (top face) into the Basin, the chocolate out of the Basin's output tank into the intake, the alloy out of the
+     * Basin into the return input. A drain-and-pump route was not built: Create's Basin pours its spout only into a
+     * block below the side it faces, and what this test pins is the filter rule, not Create's piping.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = BASIN_TIMEOUT_TICKS)
+    public static void selectorSwitchesFromChocolateOnlyAfterTheBasinIsEmpty(GameTestHelper helper) {
+        BasinRig rig = new BasinRig(helper);
+        UUID[] ids = new UUID[2];
+        rig.start()
+                .thenExecute(() -> {
+                    helper.assertValueEqual(rig.controller().makeFluid(rig.chocolate(), 250, StockAccess.PLAYER),
+                            250L, "250 mB of chocolate ordered");
+                    ids[0] = rig.onlyFluidOrder().id();
+                    helper.assertTrue(rig.order(ids[0]).selectorBound(), "bound to the line");
+                    helper.assertValueEqual(rig.order(ids[0]).selectorReturn(), Optional.of(INTAKE),
+                            "returning through the bound intake");
+                    RequestResult alloy = rig.controller().request(rig.abs(BASIN_OUTPUT), ALLOY, 1);
+                    helper.assertTrue(alloy.isAccepted(), "the alloy order is accepted: " + alloy);
+                    helper.assertValueEqual(alloy.producing(), 1, "and made");
+                    ids[1] = rig.onlyItemOrder().id();
+                    rig.watchSwitches(ids[0]);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(rig.basinFilter(), rig.chocolateBucket(),
+                            "the Basin is set to chocolate first");
+                    helper.assertValueEqual(rig.stationCount(SUGAR), 1, "the sugar is at the station");
+                    helper.assertValueEqual(rig.stationCount(COCOA), 1, "the cocoa is at the station");
+                    helper.assertValueEqual(rig.stationTank().drain(1000, IFluidHandler.FluidAction.SIMULATE)
+                            .getAmount(), 250, "250 mB of milk poured into the station");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(rig.stationCount(ANDESITE), 0, "no alloy ingredient yet");
+                    rig.carryIntoBasin(SUGAR, COCOA);
+                    FluidStack milk = rig.stationTank().drain(250, IFluidHandler.FluidAction.EXECUTE);
+                    helper.assertValueEqual(milk.getAmount(), 250, "the milk out of the station");
+                    helper.assertValueEqual(rig.basin().getTanks().getFirst().getCapability().fill(milk,
+                            IFluidHandler.FluidAction.EXECUTE), 250, "into the Basin");
+                    rig.basin().notifyChangeOfContents();
+                    rig.watch.observe();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(rig.basinOutputMb(rig.chocolate()), 250,
+                        "the Mixer made 250 mB of chocolate in the Basin"))
+                .thenExecute(() -> {
+                    helper.assertTrue(rig.order(ids[0]).isOpen(), "the chocolate order still waits for its return");
+                    rig.fillIntake(250);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(rig.order(ids[0]).state(),
+                        ProductionOrderState.COMPLETE, "the landing completes the chocolate order"))
+                .thenExecuteAfter(BASIN_SETTLE_TICKS, () -> {
+                    helper.assertValueEqual(rig.basinOutputMb(rig.chocolate()), 250, "the Basin still holds it");
+                    helper.assertValueEqual(rig.basinFilter(), rig.chocolateBucket(),
+                            "so the filter stays on chocolate");
+                    helper.assertValueEqual(rig.stationCount(ANDESITE), 0, "and no alloy ingredient is sent");
+                    FluidStack made = rig.basin().getTanks().getSecond().getCapability().drain(250,
+                            IFluidHandler.FluidAction.EXECUTE);
+                    helper.assertValueEqual(made.getAmount(), 250, "the chocolate out of the Basin");
+                    helper.assertValueEqual(rig.aisle.fluidIntakeAt(INTAKE).buffer().fill(rig.chocolate(), 250, false),
+                            250, "into the intake");
+                    rig.basin().notifyChangeOfContents();
+                    rig.watch.observe();
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(rig.basinFilter(), ALLOY.getItem(),
+                            "the line switched to alloy");
+                    helper.assertValueEqual(rig.stationCount(ANDESITE), 1, "the andesite is at the station");
+                    helper.assertValueEqual(rig.stationCount(IRON_NUGGET), 1, "the nugget is at the station");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(rig.order(ids[0]).produced(), 250L,
+                            "the Basin's own chocolate landed as stock, credited nothing more");
+                    rig.carryIntoBasin(ANDESITE, IRON_NUGGET);
+                    rig.watch.observe();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(rig.basinItems(ALLOY), 1, "the Mixer made the alloy"))
+                .thenExecute(() -> {
+                    rig.extractAll(rig.basin().getOutputInventory(), ALLOY);
+                    rig.basin().notifyChangeOfContents();
+                    rig.aisle.insertAll(rig.aisle.handlerAt(rig.aisle.rackPos(RETURN_A)), ALLOY.toStack(1));
+                    rig.watch.observe();
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(rig.aisle.stationCount(BASIN_OUTPUT, ALLOY), 1L,
+                            "the alloy reached the output");
+                    helper.assertValueEqual(rig.order(ids[1]).state(), ProductionOrderState.COMPLETE,
+                            "the alloy order is complete");
+                    helper.assertValueEqual(rig.basinFilter(), ALLOY.getItem(), "the filter is the alloy");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(rig.watch.switches, 2, "set to chocolate once, then to alloy once");
+                    helper.assertValueEqual(rig.bay(MADE_BAY).millibuckets(), 500,
+                            "both 250 mB of chocolate are stored");
+                    helper.assertValueEqual(rig.order(ids[0]).produced(), 250L, "the chocolate order once");
+                    helper.assertTrue(rig.station().selectorHold().isEmpty(), "and the station never holds");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Review focus 4: the crane carries a picked collect out of station A's bound intake when dock and controller are
+     * saved and replaced. The same job lands once and completes the bound order; its {@code selectorRuns} and
+     * {@code selectorReturn} read back as before the save; a second landing out of the same intake, and a second save,
+     * credit nothing more.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = CRANE_TIMEOUT_TICKS)
+    public static void selectorFluidCreditedOnceAfterSaveMidCarry(GameTestHelper helper) {
+        Hall hall = new Hall(helper, true, true);
+        UUID[] id = new UUID[1];
+        int[] runs = new int[1];
+        List<Optional<RackPosition>> returns = new ArrayList<>();
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    hall.select(hall.a(), true);
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    ProductionOrder<ItemKey, RackPosition> order = fluidOrderInLine(STATION_A, INTAKE);
+                    id[0] = order.id();
+                    runs[0] = order.selectorRuns();
+                    returns.add(order.selectorReturn());
+                    helper.assertTrue(hall.controller().addProductionOrderForTest(order), "a bound lava order");
+                    helper.assertValueEqual(hall.aisle.fluidIntakeAt(INTAKE).buffer().fill(LAVA, 1000, false), 1000,
+                            "1000 mB of lava into the bound intake");
+                })
+                .thenWaitUntil(() -> FluidResultOrderGameTests.carrying(helper, hall.aisle, 1000))
+                .thenExecute(() -> {
+                    ServerLevel level = helper.getLevel();
+                    HolderLookup.Provider registries = level.registryAccess();
+                    StackerCraneBlockEntity dock = hall.aisle.dock();
+                    WarehouseControllerBlockEntity controller = hall.controller();
+                    TransportJob<ItemKey, RackPosition> job = dock.currentJob().orElseThrow();
+                    CompoundTag dockTag = dock.saveWithFullMetadata(registries);
+                    CompoundTag controllerTag = controller.saveWithFullMetadata(registries);
+                    level.setBlockEntity(loadCopy(helper, dock, dockTag, StackerCraneBlockEntity.class));
+                    level.setBlockEntity(loadCopy(helper, controller, controllerTag,
+                            WarehouseControllerBlockEntity.class));
+                    helper.assertTrue(hall.aisle.dock() != dock && hall.controller() != controller, "both replaced");
+                    helper.assertValueEqual(hall.aisle.dock().currentJob().map(TransportJob::id),
+                            Optional.of(job.id()), "the same job id");
+                    ProductionOrder<ItemKey, RackPosition> read = hall.order(id[0]);
+                    helper.assertValueEqual(read.resultFluid(), Optional.of(LAVA_ID), "the order's fluid reads back");
+                    helper.assertValueEqual(read.produced(), 0L, "nothing produced yet");
+                    helper.assertTrue(read.selectorBound(), "still bound to the line");
+                    helper.assertValueEqual(read.selectorRuns(), runs[0], "its runs read back");
+                    helper.assertValueEqual(read.selectorReturn(), returns.getFirst(), "its fluid return reads back");
+                })
+                .thenWaitUntil(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = hall.order(id[0]);
+                    helper.assertValueEqual(order.produced(), 1000L, "credited once with the landing");
+                    helper.assertValueEqual(order.state(), ProductionOrderState.COMPLETE, "and complete");
+                    helper.assertTrue(hall.aisle.dock().currentJob().isEmpty(), "the crane is done");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(hall.bay(MADE_BAY).millibuckets() + hall.bay(MILK_BAY).millibuckets(),
+                            1000, "the lava is stored");
+                    helper.assertValueEqual(hall.aisle.fluidIntakeAt(INTAKE).buffer().fill(LAVA, 1000, false), 1000,
+                            "1000 mB more out of the same intake");
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(hall.bay(MADE_BAY).millibuckets() + hall.bay(MILK_BAY).millibuckets(),
+                            2000, "the second landing is stored too");
+                    helper.assertTrue(hall.aisle.dock().currentJob().isEmpty(), "the crane is done");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(hall.order(id[0]).produced(), 1000L, "the second landing credits nothing");
+                    WarehouseControllerBlockEntity controller = hall.controller();
+                    CompoundTag tag = controller.saveWithFullMetadata(helper.getLevel().registryAccess());
+                    helper.getLevel().setBlockEntity(loadCopy(helper, controller, tag,
+                            WarehouseControllerBlockEntity.class));
+                })
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    ProductionOrder<ItemKey, RackPosition> read = hall.order(id[0]);
+                    helper.assertValueEqual(read.produced(), 1000L, "still 1000 after a second save");
+                    helper.assertValueEqual(read.state(), ProductionOrderState.COMPLETE, "and complete");
+                })
+                .thenSucceed();
+    }
+
     /** The lang keys of {@code station}'s selector goggle rows, observed now. */
     private static List<String> selectorGoggleKeys(WarehouseProductionBlockEntity station) {
         station.onGoggleObserved();
@@ -1317,6 +1539,330 @@ public final class SelectorFluidGameTests {
             List<String> told = player.toldKeys();
             helper.assertTrue(!told.isEmpty() && told.get(told.size() - 1).equals(WareworksLang.key(key)),
                     "the player was told " + key + ", got " + (told.isEmpty() ? "nothing" : told.get(told.size() - 1)));
+        }
+    }
+
+    /**
+     * The aisle of {@link #selectorSwitchesFromChocolateOnlyAfterTheBasinIsEmpty}: station A at 0 right, its return
+     * input at 1, the intake at 2 and an output at 3; sugar, cocoa beans, andesite and iron nuggets at 2 left, a milk
+     * bay at 3 left and an empty copper bay at 4 left; a crane with a Crane Fluid Tank on a creative motor. Behind the
+     * right plane at {@link #BASIN} a Basin on a creative Blaze Burner (kindled) under a Mechanical Mixer that its own
+     * creative motor turns through a cogwheel; the selector goes on the Basin's west face.
+     */
+    private static final class BasinRig {
+        final GameTestHelper helper;
+        final AisleFixture aisle;
+        SwitchWatch watch;
+
+        BasinRig(GameTestHelper helper) {
+            this.helper = helper;
+            aisle = new AisleFixture(helper, AISLE_Z, RAILS);
+            for (RackPosition bay : List.of(MILK_BAY, MADE_BAY))
+                helper.setBlock(aisle.rackPos(bay), WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                        .setValue(FluidBayBlock.FACING, aisle.sideDirection(bay)));
+            aisle.build(true);
+            aisle.motor().generatedSpeed.setValue(CraneTankPlanGameTests.TEST_RPM);
+            aisle.storage(SUPPLY_CHEST, SUGAR.toStack(4), COCOA.toStack(4), ANDESITE.toStack(4),
+                    IRON_NUGGET.toStack(4));
+            aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+            aisle.production(STATION_A);
+            aisle.input(RETURN_A);
+            aisle.fluidIntake(INTAKE);
+            aisle.output(BASIN_OUTPUT);
+            // A creative burner keeps its heat level for good: its tick returns before it burns anything.
+            helper.setBlock(BASIN.below(), AllBlocks.BLAZE_BURNER.getDefaultState()
+                    .setValue(BlazeBurnerBlock.HEAT_LEVEL, BlazeBurnerBlock.HeatLevel.KINDLED));
+            if (helper.getBlockEntity(BASIN.below()) instanceof BlazeBurnerBlockEntity burner)
+                burner.isCreative = true;
+            else
+                helper.fail("no Blaze Burner", BASIN.below());
+            helper.setBlock(BASIN, AllBlocks.BASIN.getDefaultState());
+            BlockPos mixer = BASIN.above(2);
+            helper.setBlock(mixer, AllBlocks.MECHANICAL_MIXER.getDefaultState());
+            helper.setBlock(mixer.east(), AllBlocks.COGWHEEL.getDefaultState());
+            helper.setBlock(mixer.east().above(), AllBlocks.CREATIVE_MOTOR.getDefaultState()
+                    .setValue(CreativeMotorBlock.FACING, Direction.DOWN));
+            if (helper.getBlockEntity(mixer.east().above()) instanceof CreativeMotorBlockEntity motor)
+                motor.generatedSpeed.setValue(BASIN_RPM);
+            WarehouseProductionBlockEntity station = station();
+            helper.assertTrue(station.setPatternEntry(0, 0, SUGAR, 1), "sugar");
+            helper.assertTrue(station.setPatternEntry(0, 1, COCOA, 1), "cocoa");
+            helper.assertValueEqual(station.editFluidCell(0, 0, MILK_ID, 250),
+                    WarehouseProductionBlockEntity.EditOutcome.CHANGED, "milk");
+            helper.assertValueEqual(station.editFluidResult(0, Optional.of(new FluidCell(CHOCOLATE_ID, 250))),
+                    WarehouseProductionBlockEntity.EditOutcome.CHANGED, "makes chocolate");
+            helper.assertTrue(station.setPatternEntry(1, 0, ANDESITE, 1), "andesite");
+            helper.assertTrue(station.setPatternEntry(1, 1, IRON_NUGGET, 1), "an iron nugget");
+            helper.assertTrue(station.setPatternEntry(1, ProductionPatterns.RESULT_ENTRY, ALLOY, 1),
+                    "make andesite alloy");
+        }
+
+        /** The warehouse is ready and the milk stocked, then the selector is linked, bound and placed by sneak-clicks. */
+        GameTestSequence start() {
+            return helper.startSequence()
+                    .thenWaitUntil(() -> {
+                        aisle.assertReady(3, 1, 1);
+                        helper.assertValueEqual(controller().fluidInputStations().size(), 1, "the intake");
+                    })
+                    .thenExecute(() -> {
+                        helper.assertValueEqual(bay(MILK_BAY).fill(new FluidStack(milk(), 1000), false), 1000,
+                                "milk in its bay");
+                        select();
+                    })
+                    .thenWaitUntil(() -> {
+                        helper.assertValueEqual(controller().availableFluid(FluidKey.of(milk())), 1000L,
+                                "the milk is indexed");
+                        helper.assertValueEqual(controller().countOf(SUGAR), 4L, "sugar in stock");
+                        helper.assertValueEqual(controller().countOf(ANDESITE), 4L, "andesite in stock");
+                        helper.assertTrue(helper.getBlockEntity(BASIN.above(2)) instanceof MechanicalMixerBlockEntity
+                                mixer && mixer.getSpeed() != 0, "the Mixer turns");
+                        helper.assertValueEqual(BasinBlockEntity.getHeatLevelOf(helper.getBlockState(BASIN.below())),
+                                BlazeBurnerBlock.HeatLevel.KINDLED, "the Basin is heated");
+                        helper.assertTrue(controller().producibleFluids().contains(chocolate()),
+                                "the aisle can make chocolate");
+                    });
+        }
+
+        /** Link the station, bind the return input and the intake, then place the selector on the Basin's west face. */
+        private void select() {
+            ClickingPlayer player = ClickingPlayer.at(helper, new BlockPos(8, BASE_Y, 1));
+            player.setItemInHand(InteractionHand.MAIN_HAND, WareworksBlocks.RECIPE_SELECTOR.asItem()
+                    .getDefaultInstance());
+            sneakClick(player, aisle.rackPos(STATION_A), Direction.UP);
+            ItemStack linked = player.getMainHandItem().copy();
+            sneakClick(player, aisle.rackPos(RETURN_A), Direction.UP);
+            assertTold(player, WareworksLang.SELECTOR_BOUND_RETURN_INPUT);
+            sneakClick(player, aisle.rackPos(INTAKE), Direction.UP);
+            assertTold(player, WareworksLang.SELECTOR_BOUND_FLUID_RETURN);
+            player.setItemInHand(InteractionHand.MAIN_HAND, linked);
+            sneakClick(player, BASIN, Direction.WEST);
+            assertTold(player, WareworksLang.SELECTOR_PLACED);
+            WarehouseProductionBlockEntity station = station();
+            helper.assertValueEqual(station.selectorMode(), SelectorMode.LOCAL, "a real local selector");
+            helper.assertValueEqual(station.selectorReturnInput(), Optional.of(abs(RETURN_A)), "the return input");
+            helper.assertValueEqual(station.selectorFluidReturn(), Optional.of(abs(INTAKE)), "the fluid return");
+            helper.assertValueEqual(station.selectorCheck(0), Optional.of(SelectorRecipeCheck.Verdict.VALID),
+                    "the Mixer makes the chocolate pattern");
+            helper.assertValueEqual(station.selectorCheck(1), Optional.of(SelectorRecipeCheck.Verdict.VALID),
+                    "and the alloy pattern");
+        }
+
+        private void sneakClick(ClickingPlayer player, BlockPos pos, Direction face) {
+            BlockPos absolute = helper.absolutePos(pos);
+            BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(absolute).relative(face, 0.5), face, absolute,
+                    false);
+            player.setShiftKeyDown(true);
+            try {
+                player.gameMode.useItemOn(player, helper.getLevel(), player.getMainHandItem(),
+                        InteractionHand.MAIN_HAND, hit);
+            } finally {
+                player.setShiftKeyDown(false);
+            }
+        }
+
+        private void assertTold(ClickingPlayer player, String key) {
+            List<String> told = player.toldKeys();
+            helper.assertTrue(!told.isEmpty() && told.get(told.size() - 1).equals(WareworksLang.key(key)),
+                    "the player was told " + key + ", got " + told);
+        }
+
+        /** From now on every tick checks the filter rule of the class's switch test (and once right away). */
+        void watchSwitches(UUID chocolateOrder) {
+            watch = new SwitchWatch(this, chocolateOrder);
+            watch.observe();
+            helper.onEachTick(watch::observe);
+        }
+
+        WarehouseControllerBlockEntity controller() {
+            return aisle.controller();
+        }
+
+        WarehouseProductionBlockEntity station() {
+            return aisle.productionAt(STATION_A);
+        }
+
+        BlockPos abs(RackPosition rack) {
+            return aisle.absoluteRackPos(rack);
+        }
+
+        FluidBayBlockEntity bay(RackPosition rack) {
+            return CraneTankPlanGameTests.bayAt(helper, aisle, rack);
+        }
+
+        Fluid milk() {
+            return PatternFluids.resolve(MILK_ID).orElseThrow();
+        }
+
+        FluidKey chocolate() {
+            return FluidKey.of(PatternFluids.resolve(CHOCOLATE_ID).orElseThrow());
+        }
+
+        Item chocolateBucket() {
+            return FluidResults.bucketOf(CHOCOLATE_ID).orElseThrow().getItem();
+        }
+
+        BasinBlockEntity basin() {
+            if (helper.getBlockEntity(BASIN) instanceof BasinBlockEntity basin)
+                return basin;
+            helper.fail("no Basin", BASIN);
+            throw new IllegalStateException("unreachable");
+        }
+
+        SelectorMachine machine() {
+            Optional<SelectorMachine> machine = SelectorMachine.resolve(helper.getLevel(), helper.absolutePos(BASIN));
+            if (machine.isEmpty()) {
+                helper.fail("the Basin is no selector machine", BASIN);
+                throw new IllegalStateException("unreachable");
+            }
+            return machine.get();
+        }
+
+        /** The item the Basin's recipe filter names ({@link Items#AIR} for none). */
+        Item basinFilter() {
+            return machine().currentFilter().getItem();
+        }
+
+        /** Millibuckets of {@code fluid} in the Basin's output tanks. */
+        int basinOutputMb(FluidKey fluid) {
+            IFluidHandler output = basin().getTanks().getSecond().getCapability();
+            int total = 0;
+            for (int tank = 0; tank < output.getTanks(); tank++) {
+                if (fluid.matches(output.getFluidInTank(tank)))
+                    total += output.getFluidInTank(tank).getAmount();
+            }
+            return total;
+        }
+
+        int basinItems(ItemKey key) {
+            int total = 0;
+            for (IItemHandler handler : List.of(basin().getInputInventory(), basin().getOutputInventory())) {
+                for (int slot = 0; slot < handler.getSlots(); slot++) {
+                    if (key.matches(handler.getStackInSlot(slot)))
+                        total += handler.getStackInSlot(slot).getCount();
+                }
+            }
+            return total;
+        }
+
+        int stationCount(ItemKey key) {
+            IItemHandler handler = aisle.handlerAt(aisle.rackPos(STATION_A));
+            int total = 0;
+            for (int slot = 0; slot < handler.getSlots(); slot++) {
+                if (key.matches(handler.getStackInSlot(slot)))
+                    total += handler.getStackInSlot(slot).getCount();
+            }
+            return total;
+        }
+
+        /** The station's tank through its top face, where a player's pump draws it. */
+        IFluidHandler stationTank() {
+            IFluidHandler top = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK, abs(STATION_A),
+                    Direction.UP);
+            if (top == null) {
+                helper.fail("the station has no tank on its top face");
+                throw new IllegalStateException("unreachable");
+            }
+            return top;
+        }
+
+        /** The player's machine: every {@code keys} item out of the station's buffer into the Basin. */
+        void carryIntoBasin(ItemKey... keys) {
+            for (ItemKey key : keys) {
+                int taken = extractAll(aisle.handlerAt(aisle.rackPos(STATION_A)), key);
+                helper.assertTrue(taken > 0, "the station holds " + key);
+                ItemStack rest = ItemHandlerHelper.insertItem(basin().getInputInventory(), key.toStack(taken), false);
+                helper.assertTrue(rest.isEmpty(), "the Basin takes " + key);
+            }
+            basin().notifyChangeOfContents();
+        }
+
+        int extractAll(IItemHandler handler, ItemKey key) {
+            int taken = 0;
+            for (int slot = 0; slot < handler.getSlots(); slot++) {
+                if (key.matches(handler.getStackInSlot(slot)))
+                    taken += handler.extractItem(slot, Integer.MAX_VALUE, false).getCount();
+            }
+            return taken;
+        }
+
+        /** {@code mb} of chocolate from the test's own stock into the bound intake. */
+        void fillIntake(int mb) {
+            helper.assertValueEqual(aisle.fluidIntakeAt(INTAKE).buffer().fill(chocolate(), mb, false), mb,
+                    mb + " mB of chocolate into the intake");
+        }
+
+        ProductionOrder<ItemKey, RackPosition> order(UUID id) {
+            Optional<ProductionOrder<ItemKey, RackPosition>> order = controller().productionOrder(id);
+            if (order.isEmpty()) {
+                helper.fail("order " + id + " is gone");
+                throw new IllegalStateException("unreachable");
+            }
+            return order.get();
+        }
+
+        ProductionOrder<ItemKey, RackPosition> onlyFluidOrder() {
+            return only(true);
+        }
+
+        ProductionOrder<ItemKey, RackPosition> onlyItemOrder() {
+            return only(false);
+        }
+
+        private ProductionOrder<ItemKey, RackPosition> only(boolean fluid) {
+            List<ProductionOrder<ItemKey, RackPosition>> found = controller().productionOrders().stream()
+                    .filter(order -> order.makesFluid() == fluid).toList();
+            if (found.size() != 1) {
+                helper.fail("expected exactly one " + (fluid ? "fluid" : "item") + " order, found " + found);
+                throw new IllegalStateException("unreachable");
+            }
+            return found.getFirst();
+        }
+    }
+
+    /**
+     * The filter rule of the switch test, checked on every tick: the Basin's filter is first set to the chocolate
+     * bucket, and changes from it only to the alloy, only when at the end of the tick before the Basin was idle, its
+     * tanks were empty and the chocolate order was complete. The test calls {@link #observe()} again right after it
+     * changes the Basin, so "the tick before" is what the selector saw.
+     */
+    private static final class SwitchWatch {
+        final BasinRig rig;
+        final UUID chocolateOrder;
+        Item filter = Items.AIR;
+        boolean idle;
+        boolean tanksEmpty;
+        boolean complete;
+        int switches;
+
+        SwitchWatch(BasinRig rig, UUID chocolateOrder) {
+            this.rig = rig;
+            this.chocolateOrder = chocolateOrder;
+        }
+
+        void observe() {
+            SelectorMachine machine = rig.machine();
+            Item now = machine.currentFilter().getItem();
+            if (now != filter) {
+                if (filter == Items.AIR) {
+                    if (now != rig.chocolateBucket())
+                        rig.helper.fail("the Basin was first set to " + now + ", not to the chocolate bucket");
+                } else if (filter == rig.chocolateBucket()) {
+                    if (now != ALLOY.getItem())
+                        rig.helper.fail("the filter went from chocolate to " + now);
+                    if (!idle || !tanksEmpty || !complete)
+                        rig.helper.fail("the filter left chocolate after a tick with idle=" + idle + ", tanks empty="
+                                + tanksEmpty + ", chocolate order complete=" + complete);
+                } else {
+                    rig.helper.fail("the filter changed from " + filter + " to " + now);
+                }
+                switches++;
+            }
+            filter = now;
+            idle = machine.idle();
+            BasinBlockEntity basin = rig.basin();
+            tanksEmpty = basin.getTanks().getFirst().isEmpty() && basin.getTanks().getSecond().isEmpty();
+            complete = complete || rig.controller().productionOrder(chocolateOrder)
+                    .map(order -> order.state() == ProductionOrderState.COMPLETE).orElse(false);
         }
     }
 
