@@ -355,6 +355,30 @@ public final class WarehouseLayout {
     }
 
     /**
+     * The world blocks a crane drives over along {@code route}, leg by leg in driving order: every whole position a
+     * leg touches, the partly driven ones at either end included (issue #76). A junction block appears at the end of
+     * one leg and the start of the next.
+     */
+    public List<BlockPos> blocksAlong(CraneRoute route) {
+        Objects.requireNonNull(route, "route");
+        List<BlockPos> blocks = new ArrayList<>();
+        for (CraneRoute.Leg leg : route.legs()) {
+            double low = Math.min(leg.fromX(), leg.toX());
+            double high = Math.max(leg.fromX(), leg.toX());
+            int first = (int) Math.floor(low + 1.0e-6);
+            int last = (int) Math.ceil(high - 1.0e-6);
+            boolean forward = leg.isForward();
+            for (int i = 0; i <= last - first; i++) {
+                int x = forward ? first + i : last - i;
+                Vec3 offset = railOffset(leg.branch(), x);
+                blocks.add(dock.offset((int) Math.round(offset.x), (int) Math.round(offset.y),
+                        (int) Math.round(offset.z)));
+            }
+        }
+        return blocks;
+    }
+
+    /**
      * This warehouse's rails with their junction blocks and route costs derived ({@link RouteTable}), <b>held for the
      * life of this layout</b>.
      * <p>

@@ -9579,8 +9579,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         applyLayout(warehouseOf(dock, dockPos, facing));
         // The crane drives in this controller's numbering, not in the raw scan's: the branch table pins aisle letters
         // and origin ends, so only the network the controller resolved agrees with the rack positions of a job
-        // (M21, ADR-033). Handed over on every relink, which is also what a geometry change triggers.
-        dock.setWarehouseNetwork(layout == null ? null : layout.network());
+        // (M21, ADR-033). Handed over on every relink, which is also what a geometry change triggers. A crane that was
+        // driving home on the network of a controller broken before this one is relabelled into this network first
+        // (issue #76, ADR-100).
+        dock.adoptNetwork(layout == null ? null : layout.network());
         // Idempotent, and it keeps a dock that was just linked (or relinked after a save) in step at once rather than
         // one tick later: without a home point this hands over nothing, which means "the dock is home" (M21, ADR-034).
         dock.setHomePoint(layout == null ? null : servingHomePoint.orElse(null));
@@ -10235,7 +10237,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         if (dockPos != null && level != null && level.isLoaded(dockPos)
                 && level.getBlockEntity(dockPos) instanceof StackerCraneBlockEntity dock)
             // Which also puts its warehouse back to the one straight aisle its own rails describe: nobody names its
-            // further aisles any more (ADR-033).
+            // further aisles any more (ADR-033). A crane still out off that aisle keeps the network until it has
+            // driven back to its dock (issue #76, ADR-100).
             dock.unlinkController(worldPosition);
     }
 

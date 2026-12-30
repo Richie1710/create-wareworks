@@ -565,30 +565,125 @@ public final class CraneTurnGameTests {
         }
     }
 
-    /** The controller of a one-crane warehouse broken while its crane works on the branch. */
-    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT, required = false)
+    private static final BlockPos T_MOTOR = new BlockPos(T_DOCK.getX(), FLOOR_Y, T_DOCK.getZ());
+
+    private static void assertTReady(GameTestHelper helper) {
+        WarehouseControllerBlockEntity controller = controllerAt(helper, T_CONTROLLER);
+        helper.assertValueEqual(controller.status(), ControllerStatus.READY, "ready");
+        helper.assertValueEqual(controller.pendingSnapshotCount(), 0, "storage read");
+    }
+
+    private static StackerCraneBlockEntity tCrane(GameTestHelper helper) {
+        return MultiCraneGameTests.crane(helper, T_DOCK);
+    }
+
+    private static void orderIronT(GameTestHelper helper, Watch watch) {
+        RequestResult result = controllerAt(helper, T_CONTROLLER).request(helper.absolutePos(T_OUTPUT), IRON, 16);
+        helper.assertTrue(result.isAccepted(), "the order is taken: " + result);
+        if (watch != null)
+            watch.mark("order iron: " + result);
+    }
+
+    private static void assertTCraneOnBranch(GameTestHelper helper) {
+        CranePose pose = tCrane(helper).craneState().pose();
+        helper.assertTrue(pose.branch() != 0 && pose.x() >= 1.0, "the crane is out on the branch (" + pose + ")");
+    }
+
+    private static void setMotor(GameTestHelper helper, BlockPos motor, int rpm) {
+        MultiCraneGameTests.motor(helper, motor).generatedSpeed.setValue(rpm);
+    }
+
+    /** Breaks the T's controller and requires the crane to drive home on the kept network (issue #76, fix B). */
+    private static void breakTControllerWhileOut(GameTestHelper helper, Watch watch) {
+        if (watch != null)
+            watch.mark("breaking the controller while the crane is out on the branch");
+        helper.getLevel().destroyBlock(helper.absolutePos(T_CONTROLLER), false);
+        StackerCraneBlockEntity crane = tCrane(helper);
+        helper.assertTrue(crane.isReturningHome(), "the crane drives home on the kept network ("
+                + crane.craneState().pose() + ")");
+        helper.assertTrue(crane.networkGeometry().branchCount() > 1, "and keeps the bent network");
+    }
+
+    /** The crane parked on its own dock and, within one cadence, dropped the kept network. */
+    private static void assertTCraneParkedAndDropped(GameTestHelper helper) {
+        StackerCraneBlockEntity crane = tCrane(helper);
+        helper.assertTrue(crane.parkedOnOwnDock(), "the crane is parked on its dock (" + crane.craneState().pose()
+                + ")");
+        helper.assertFalse(crane.isReturningHome(), "the return ended");
+        helper.assertValueEqual(crane.networkGeometry().branchCount(), 1, "the kept network is dropped");
+        helper.assertValueEqual(crane.machineBlock(), helper.absolutePos(T_DOCK), "on its own dock block");
+    }
+
+    /**
+     * The controller of a one-crane warehouse broken while its crane works on the branch: the crane keeps the network,
+     * finishes its carry and drives home (the flag survives a save), parks, drops the network; the controller is then
+     * placed again.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
     public static void issue76lonecranecontrollerbrokenonbranch(GameTestHelper helper) {
         buildT(helper, false);
         Watch watch = new Watch(helper, "issue76lonecranecontrollerbrokenonbranch", List.of(T_DOCK));
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        int recoveriesBefore = StackerCraneBlockEntity.lostAisleRecoveries();
+        helper.startSequence()
+                .thenWaitUntil(() -> assertTReady(helper))
+                .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
+                    watch.start();
+                    orderIronT(helper, watch);
+                })
+                .thenWaitUntil(() -> assertTCraneOnBranch(helper))
+                .thenExecute(() -> breakTControllerWhileOut(helper, watch))
+                .thenExecuteAfter(1, () -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    CompoundTag tag = crane.saveWithFullMetadata(helper.getLevel().registryAccess());
+                    helper.assertTrue(tag.getBoolean(StackerCraneBlockEntity.RETURNING_HOME_TAG),
+                            "the save carries the return home");
+                    StackerCraneBlockEntity fresh = (StackerCraneBlockEntity) crane.getType().create(
+                            crane.getBlockPos(), crane.getBlockState());
+                    helper.assertTrue(fresh != null && !fresh.isReturningHome(), "a fresh dock returns nowhere");
+                    fresh.loadWithComponents(tag, helper.getLevel().registryAccess());
+                    helper.assertTrue(fresh.isReturningHome(), "a loaded dock drives home");
+                    helper.assertTrue(fresh.networkGeometry().branchCount() > 1, "on the kept network");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(tCrane(helper).parkedOnOwnDock(), "parked"))
+                .thenExecuteAfter(cadences(1), () -> assertTCraneParkedAndDropped(helper))
+                .thenExecuteAfter(200, () -> {
+                    watch.mark("placing the controller again");
+                    helper.setBlock(T_CONTROLLER, controllerState(Direction.EAST));
+                })
+                .thenExecuteAfter(settle(), () -> {
+                    watch.mark("end");
+                    ItemCensus.assertEquals(helper, census.get(), "after the order");
+                    helper.assertValueEqual(StackerCraneBlockEntity.lostAisleRecoveries(), recoveriesBefore,
+                            "no lost-aisle recovery");
+                })
+                .thenExecute(watch::assertClean)
+                .thenSucceed();
+    }
+
+    /** Idle: the crane rests at a home point on the branch when its controller is broken; it drives home. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
+    public static void issue76lonecranecontrollerbrokenathomepoint(GameTestHelper helper) {
+        buildT(helper, false);
+        helper.setBlock(T_HOME, WareworksBlocks.WAREHOUSE_HOME_POINT.getDefaultState()
+                .setValue(WarehouseHomePointBlock.FACING, Direction.EAST));
+        Watch watch = new Watch(helper, "issue76lonecranecontrollerbrokenathomepoint", List.of(T_DOCK));
         helper.startSequence()
                 .thenWaitUntil(() -> {
-                    WarehouseControllerBlockEntity controller = controllerAt(helper, T_CONTROLLER);
-                    helper.assertValueEqual(controller.status(), ControllerStatus.READY, "ready");
-                    helper.assertValueEqual(controller.pendingSnapshotCount(), 0, "storage read");
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    CranePose pose = crane.craneState().pose();
+                    helper.assertTrue(pose.branch() != 0 && crane.craneState().phase() == CranePhase.IDLE
+                            && crane.craneState().pose().equals(crane.craneState().target()),
+                            "the crane rests at the home point on the branch (" + pose + ", "
+                                    + crane.craneState().phase() + ")");
                 })
-                .thenExecute(() -> {
+                .thenExecuteAfter(20, () -> {
                     watch.start();
-                    watch.mark("order iron: " + controllerAt(helper, T_CONTROLLER)
-                            .request(helper.absolutePos(T_OUTPUT), IRON, 16));
+                    breakTControllerWhileOut(helper, watch);
                 })
-                .thenWaitUntil(() -> {
-                    CranePose pose = MultiCraneGameTests.crane(helper, T_DOCK).craneState().pose();
-                    helper.assertTrue(pose.branch() != 0 && pose.x() >= 1.0, "the crane is out on the branch");
-                })
-                .thenExecute(() -> {
-                    watch.mark("breaking the controller while the crane is on the branch");
-                    helper.getLevel().destroyBlock(helper.absolutePos(T_CONTROLLER), false);
-                })
+                .thenWaitUntil(() -> helper.assertTrue(tCrane(helper).parkedOnOwnDock(), "parked"))
+                .thenExecuteAfter(cadences(1), () -> assertTCraneParkedAndDropped(helper))
                 .thenExecuteAfter(200, () -> {
                     watch.mark("placing the controller again");
                     helper.setBlock(T_CONTROLLER, controllerState(Direction.EAST));
@@ -598,32 +693,325 @@ public final class CraneTurnGameTests {
                 .thenSucceed();
     }
 
-    /** Idle: the crane rests at a home point on the branch when its controller is broken. */
-    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT, required = false)
-    public static void issue76lonecranecontrollerbrokenathomepoint(GameTestHelper helper) {
+    /**
+     * R9: the controller is placed again while the crane still drives home (motor stopped): the same network is
+     * adopted, the return ends in that relink, and nothing moves or turns.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
+    public static void issue76controllerreplacedwhilereturning(GameTestHelper helper) {
+        replacedWhileReturning(helper, "issue76controllerreplacedwhilereturning", false);
+    }
+
+    /**
+     * R9 with another numbering: a branch is added at x = 5 while the crane drives home, so the fresh controller names
+     * the crane's branch differently; the crane is relabelled onto the same world block.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
+    public static void issue76controllerreplacedrenumberedwhilereturning(GameTestHelper helper) {
+        replacedWhileReturning(helper, "issue76controllerreplacedrenumberedwhilereturning", true);
+    }
+
+    private static void replacedWhileReturning(GameTestHelper helper, String test, boolean renumber) {
         buildT(helper, false);
-        helper.setBlock(T_HOME, WareworksBlocks.WAREHOUSE_HOME_POINT.getDefaultState()
-                .setValue(WarehouseHomePointBlock.FACING, Direction.EAST));
-        Watch watch = new Watch(helper, "issue76lonecranecontrollerbrokenathomepoint", List.of(T_DOCK));
+        Watch watch = new Watch(helper, test, List.of(T_DOCK));
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        AtomicReference<BlockPos> machine = new AtomicReference<>();
+        AtomicReference<Double> yaw = new AtomicReference<>();
+        AtomicInteger branch = new AtomicInteger();
         helper.startSequence()
+                .thenWaitUntil(() -> assertTReady(helper))
+                .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
+                    watch.start();
+                    orderIronT(helper, watch);
+                })
+                .thenWaitUntil(() -> assertTCraneOnBranch(helper))
+                .thenExecute(() -> {
+                    watch.mark("stopping the motor");
+                    setMotor(helper, T_MOTOR, 0);
+                    breakTControllerWhileOut(helper, watch);
+                })
+                .thenExecuteAfter(5, () -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    helper.assertTrue(crane.isReturningHome(), "still driving home");
+                    if (renumber) {
+                        watch.mark("adding a branch at x = 5");
+                        for (int z = 0; z <= 2; z++)
+                            helper.setBlock(new BlockPos(5, BASE_Y, z), WarehouseRailBlock.along(Direction.Axis.Z));
+                    }
+                })
+                .thenExecuteAfter(cadences(1), () -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    helper.assertTrue(crane.isReturningHome(), "the return is set at the re-placement");
+                    machine.set(crane.machineBlock());
+                    yaw.set(crane.craneState().pose().yaw());
+                    branch.set(crane.craneState().pose().branch());
+                    watch.mark("placing the controller again while the crane drives home");
+                    helper.setBlock(T_CONTROLLER, controllerState(Direction.EAST));
+                })
+                .thenWaitUntil(() -> helper.assertTrue(tCrane(helper).linkedController().isPresent(), "relinked"))
+                .thenExecute(() -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    helper.assertFalse(crane.isReturningHome(), "the return ended in the relink");
+                    helper.assertFalse(crane.saveWithFullMetadata(helper.getLevel().registryAccess())
+                            .contains(StackerCraneBlockEntity.RETURNING_HOME_TAG), "and is not saved");
+                    helper.assertValueEqual(crane.machineBlock(), machine.get(), "the machine block");
+                    helper.assertValueEqual(crane.craneState().pose().yaw(), yaw.get(), "the yaw");
+                    WarehouseLayout adopted = controllerAt(helper, T_CONTROLLER).warehouse().orElseThrow();
+                    int height = adopted.network().height();
+                    helper.assertTrue(crane.networkGeometry().withHeight(height).equals(adopted.network()),
+                            "the controller's network is adopted");
+                    if (renumber)
+                        helper.assertTrue(crane.craneState().pose().branch() != branch.get(),
+                                "the crane's branch is named anew (" + branch.get() + " -> "
+                                        + crane.craneState().pose().branch() + ")");
+                    watch.mark("starting the motor");
+                    setMotor(helper, T_MOTOR, RPM);
+                })
                 .thenWaitUntil(() -> {
-                    StackerCraneBlockEntity crane = MultiCraneGameTests.crane(helper, T_DOCK);
-                    CranePose pose = crane.craneState().pose();
-                    helper.assertTrue(pose.branch() != 0 && crane.craneState().phase() == CranePhase.IDLE
-                            && crane.craneState().pose().equals(crane.craneState().target()),
-                            "the crane rests at the home point on the branch (" + pose + ", "
-                                    + crane.craneState().phase() + ")");
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    helper.assertValueEqual(MultiCraneGameTests.stationCount(helper, T_OUTPUT, IRON), 16L,
+                            "the iron arrived");
+                    helper.assertTrue(crane.parkedOnOwnDock(), "the crane is home (" + crane.craneState().pose()
+                            + ")");
+                })
+                .thenExecute(() -> {
+                    watch.mark("end");
+                    ItemCensus.assertEquals(helper, census.get(), "after the order");
+                })
+                .thenExecute(watch::assertClean)
+                .thenSucceed();
+    }
+
+    /**
+     * R3: a returning crane taken in by a neighbouring warehouse becomes its member and the return ends there. L has its
+     * own controller and carries gold east of its dock; L's motor stops, L's controller is broken, and R's relink takes
+     * L in.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT * 2)
+    public static void issue76returningcranetakeninbyneighbourclearsflag(GameTestHelper helper) {
+        if (!MultiCraneGameTests.severalCranes()) {
+            helper.succeed();
+            return;
+        }
+        Pair pair = new Pair(false, true);
+        pair.build(helper);
+        BlockPos leftMotor = new BlockPos(Pair.L.getX(), FLOOR_Y, Pair.L.getZ());
+        Watch watch = new Watch(helper, "issue76returningcranetakeninbyneighbourclearsflag", pair.docks());
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        AtomicReference<BlockPos> machine = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> assertPairReady(helper))
+                .thenExecute(() -> helper.setBlock(Pair.L_CONTROLLER, controllerState(Direction.NORTH)))
+                .thenWaitUntil(() -> {
+                    WarehouseControllerBlockEntity controller = controllerAt(helper, Pair.L_CONTROLLER);
+                    helper.assertValueEqual(controller.status(), ControllerStatus.READY, "L's warehouse is ready");
+                    helper.assertValueEqual(controller.craneCount(), 1, "L is a warehouse by itself");
+                    helper.assertValueEqual(controller.pendingSnapshotCount(), 0, "storage read");
+                    helper.assertTrue(MultiCraneGameTests.crane(helper, Pair.L).parkedOnOwnDock(), "L parked");
+                })
+                .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
+                    watch.start();
+                    RequestResult result = controllerAt(helper, Pair.L_CONTROLLER)
+                            .request(helper.absolutePos(Pair.OUT_WEST), GOLD, 16);
+                    helper.assertTrue(result.isAccepted(), "L's warehouse takes the order: " + result);
+                    watch.mark("gold through L's controller: " + result);
+                })
+                .thenWaitUntil(() -> {
+                    BlockPos block = MultiCraneGameTests.crane(helper, Pair.L).machineBlock();
+                    helper.assertTrue(block.getZ() == helper.absolutePos(Pair.L).getZ() - 1
+                            && block.getX() >= helper.absolutePos(Pair.L).getX() + 2,
+                            "L is out east on the shared rail (" + block.toShortString() + ")");
+                })
+                .thenExecute(() -> {
+                    watch.mark("stopping L's motor and breaking L's controller");
+                    setMotor(helper, leftMotor, 0);
+                    helper.getLevel().destroyBlock(helper.absolutePos(Pair.L_CONTROLLER), false);
+                    StackerCraneBlockEntity l = MultiCraneGameTests.crane(helper, Pair.L);
+                    helper.assertTrue(l.isReturningHome(), "L drives home on the kept network");
+                    machine.set(l.machineBlock());
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(controllerAt(helper, Pair.R_CONTROLLER).craneCount(), 2,
+                        "R takes L in"))
+                .thenExecute(() -> {
+                    StackerCraneBlockEntity l = MultiCraneGameTests.crane(helper, Pair.L);
+                    helper.assertTrue(l.isMember(), "L is crane 2 of R");
+                    helper.assertFalse(l.isReturningHome(), "the return ended");
+                    helper.assertFalse(l.saveWithFullMetadata(helper.getLevel().registryAccess())
+                            .contains(StackerCraneBlockEntity.RETURNING_HOME_TAG), "and is not saved");
+                    helper.assertValueEqual(l.machineBlock(), machine.get(), "L's machine block");
+                    watch.mark("starting L's motor");
+                    setMotor(helper, leftMotor, RPM);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(MultiCraneGameTests.stationCount(helper, Pair.OUT_WEST,
+                        GOLD), 16L, "the gold arrived"))
+                .thenExecuteAfter(settle(), () -> {
+                    watch.mark("end");
+                    ItemCensus.assertEquals(helper, census.get(), "after the order");
+                })
+                .thenExecute(watch::assertClean)
+                .thenSucceed();
+    }
+
+    /**
+     * Review Focus 1: a rail on the way home is broken while the crane drives home: the next cadence takes the
+     * logged last-resort park once, the return ends, and no item is lost.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
+    public static void issue76returningcranerailbrokentakesfallback(GameTestHelper helper) {
+        buildT(helper, false);
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        AtomicInteger fallbacks = new AtomicInteger();
+        helper.startSequence()
+                .thenWaitUntil(() -> assertTReady(helper))
+                .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
+                    orderIronT(helper, null);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(tCrane(helper).machineBlock(),
+                        helper.absolutePos(new BlockPos(9, BASE_Y, 1)), "the crane is at the chest"))
+                .thenExecute(() -> {
+                    setMotor(helper, T_MOTOR, 0);
+                    fallbacks.set(tCrane(helper).lastResortFallbackCount());
+                    breakTControllerWhileOut(helper, null);
+                    helper.getLevel().destroyBlock(helper.absolutePos(new BlockPos(9, BASE_Y, 2)), false);
+                })
+                .thenExecuteAfter(cadences(2), () -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    helper.assertValueEqual(crane.lastResortFallbackCount(), fallbacks.get() + 1,
+                            "exactly one last-resort park");
+                    helper.assertFalse(crane.isReturningHome(), "the return ended");
+                    helper.assertValueEqual(crane.networkGeometry().branchCount(), 1, "the kept network is dropped");
+                    ItemCensus.assertEquals(helper, census.get(), "after the fallback");
+                })
+                .thenSucceed();
+    }
+
+    /** Review Focus 2: the dock is broken while its crane carries home on a kept network: every item drops. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
+    public static void issue76returningdockbrokendropsitems(GameTestHelper helper) {
+        buildT(helper, false);
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        AtomicInteger fallbacks = new AtomicInteger();
+        helper.startSequence()
+                .thenWaitUntil(() -> assertTReady(helper))
+                .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
+                    orderIronT(helper, null);
+                })
+                .thenWaitUntil(() -> {
+                    StackerCraneBlockEntity crane = tCrane(helper);
+                    assertTCraneOnBranch(helper);
+                    helper.assertFalse(crane.heldItems().isEmpty(), "the crane carries");
+                })
+                .thenExecute(() -> {
+                    setMotor(helper, T_MOTOR, 0);
+                    fallbacks.set(tCrane(helper).lastResortFallbackCount());
+                    breakTControllerWhileOut(helper, null);
+                })
+                .thenExecuteAfter(5, () -> {
+                    helper.assertValueEqual(tCrane(helper).lastResortFallbackCount(), fallbacks.get(),
+                            "no last-resort park");
+                    // Without drops: the head's items drop in the dock's destroy() all the same (no dock item counted).
+                    helper.getLevel().destroyBlock(helper.absolutePos(T_DOCK), false);
+                })
+                .thenExecuteAfter(5, () -> ItemCensus.assertEquals(helper, census.get(), "after the dock broke"))
+                .thenSucceed();
+    }
+
+    /**
+     * The adoption's align rule: a controller behind L relinks three times with an equal network (no align, the kept
+     * sense stays), then it is broken (a frame change with the flag); L's yaw and block never change.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT * 2)
+    public static void issue76keptsensesurvivesrelinks(GameTestHelper helper) {
+        if (!MultiCraneGameTests.severalCranes()) {
+            helper.succeed();
+            return;
+        }
+        Pair pair = new Pair(false, true);
+        pair.build(helper);
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        AtomicReference<Double> yaw = new AtomicReference<>();
+        AtomicReference<BlockPos> machine = new AtomicReference<>();
+        AtomicReference<String> fault = new AtomicReference<>();
+        helper.onEachTick(() -> {
+            if (yaw.get() == null || fault.get() != null)
+                return;
+            StackerCraneBlockEntity l = MultiCraneGameTests.crane(helper, Pair.L);
+            if (l.craneState().pose().yaw() != yaw.get() || !l.machineBlock().equals(machine.get()))
+                fault.set("tick " + helper.getTick() + ": L moved or turned: " + l.craneState().pose() + " block "
+                        + l.machineBlock().toShortString());
+        });
+        int cadence = cadences(1);
+        Runnable relink = () -> controllerAt(helper, Pair.L_CONTROLLER).relinkNow();
+        helper.startSequence()
+                .thenWaitUntil(() -> assertPairReady(helper))
+                .thenExecute(() -> sendBothCranesOut(helper, census))
+                .thenWaitUntil(() -> assertLeftRestsIntoItsDock(helper))
+                .thenExecute(() -> {
+                    StackerCraneBlockEntity l = MultiCraneGameTests.crane(helper, Pair.L);
+                    yaw.set(l.craneState().pose().yaw());
+                    machine.set(l.machineBlock());
+                    helper.setBlock(Pair.L_CONTROLLER, controllerState(Direction.NORTH));
+                })
+                .thenWaitUntil(() -> assertLeftKeepsItsSense(helper))
+                .thenExecuteAfter(cadence, relink)
+                .thenExecuteAfter(cadence, relink)
+                .thenExecuteAfter(cadence, relink)
+                .thenExecuteAfter(cadence, () -> {
+                    helper.assertTrue(MultiCraneGameTests.crane(helper, Pair.L).isRestingSenseKept(),
+                            "L still keeps its sense after three relinks");
+                    helper.getLevel().destroyBlock(helper.absolutePos(Pair.L_CONTROLLER), false);
+                })
+                .thenExecuteAfter(cadences(2), () -> {
+                    if (fault.get() != null)
+                        helper.fail(fault.get());
+                    StackerCraneBlockEntity l = MultiCraneGameTests.crane(helper, Pair.L);
+                    helper.assertValueEqual(l.craneState().pose().yaw(), yaw.get(), "L's yaw");
+                    helper.assertValueEqual(l.machineBlock(), machine.get(), "L's machine block");
+                    helper.assertValueEqual(l.lastResortFallbackCount(), 0, "no last-resort park");
+                })
+                .thenSucceed();
+    }
+
+    /** Review Focus 3: break, place and break the controller again while the crane is still out: it still drives home. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT)
+    public static void issue76controllertoggledtwicewhilereturning(GameTestHelper helper) {
+        buildT(helper, false);
+        Watch watch = new Watch(helper, "issue76controllertoggledtwicewhilereturning", List.of(T_DOCK));
+        AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> assertTReady(helper))
+                .thenExecute(() -> {
+                    census.set(ItemCensus.take(helper));
+                    watch.start();
+                    orderIronT(helper, watch);
+                })
+                .thenWaitUntil(() -> assertTCraneOnBranch(helper))
+                .thenExecute(() -> {
+                    watch.mark("stopping the motor");
+                    setMotor(helper, T_MOTOR, 0);
+                    breakTControllerWhileOut(helper, watch);
                 })
                 .thenExecuteAfter(20, () -> {
-                    watch.start();
-                    watch.mark("breaking the controller while the crane rests at its home point");
-                    helper.getLevel().destroyBlock(helper.absolutePos(T_CONTROLLER), false);
-                })
-                .thenExecuteAfter(200, () -> {
                     watch.mark("placing the controller again");
                     helper.setBlock(T_CONTROLLER, controllerState(Direction.EAST));
                 })
-                .thenExecuteAfter(settle(), () -> watch.mark("end"))
+                .thenWaitUntil(() -> helper.assertTrue(tCrane(helper).linkedController().isPresent(), "relinked"))
+                .thenExecute(() -> helper.assertFalse(tCrane(helper).isReturningHome(), "the return ended"))
+                .thenExecuteAfter(20, () -> breakTControllerWhileOut(helper, watch))
+                .thenExecuteAfter(20, () -> {
+                    watch.mark("starting the motor");
+                    setMotor(helper, T_MOTOR, RPM);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(tCrane(helper).parkedOnOwnDock(), "parked"))
+                .thenExecuteAfter(cadences(1), () -> assertTCraneParkedAndDropped(helper))
+                .thenExecuteAfter(settle(), () -> {
+                    watch.mark("end");
+                    ItemCensus.assertEquals(helper, census.get(), "at the end");
+                })
                 .thenExecute(watch::assertClean)
                 .thenSucceed();
     }

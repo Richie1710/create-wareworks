@@ -416,9 +416,11 @@ final class CraneExecution {
         idleTicks = HomeReturn.countIdle(idleTicks, waiting);
         if (!waiting)
             return;
-        if (crane.isLeavingWarehouse()) {
-            // The warehouse has no room for this crane any more (issue #14, ADR-075 §2.5): it goes straight to its own
-            // dock, whatever the idle delay says, and the controller lets it go once it is parked there.
+        if (crane.isLeavingWarehouse() || crane.isReturningHome()) {
+            // The warehouse has no room for this crane any more (issue #14, ADR-075 §2.5), or its controller was broken
+            // while it was out off its own aisle (issue #76, ADR-100): it goes straight to its own dock, whatever the
+            // idle delay says, and is let go once it is parked there. A returning crane has no controller, so it is
+            // given no new job on the way.
             CranePose dock = crane.homePose();
             if (!state.target().equals(dock)) {
                 crane.setCraneState(state.withTarget(dock));
