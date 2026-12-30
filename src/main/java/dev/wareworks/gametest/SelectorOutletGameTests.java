@@ -17,6 +17,7 @@ import com.simibubi.create.content.logistics.funnel.BeltFunnelBlock;
 import com.simibubi.create.content.logistics.funnel.FunnelBlock;
 
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 import com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringBehaviour;
 
 import dev.wareworks.Wareworks;
@@ -43,13 +44,17 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -1445,6 +1450,149 @@ public final class SelectorOutletGameTests {
                     helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.SET, "the output is set");
                 })
                 .thenSucceed();
+    }
+
+    // --- plain clicks caught before Create (Task 7: D7, R2) ---------------------------------------------------------
+
+    /**
+     * The hit at the centre of the filter box on {@code face} of the block at the test-relative {@code pos}, computed
+     * from Create's own {@code ValueBoxTransform}; fails unless Create's {@code testHit} takes it, so the click is the
+     * one {@code ValueSettingsInputHandler} would take.
+     */
+    private static BlockHitResult filterBoxHit(GameTestHelper helper, BlockPos pos, Direction face) {
+        BlockPos absolute = helper.absolutePos(pos);
+        FilteringBehaviour filter = BlockEntityBehaviour.get(helper.getLevel(), absolute, FilteringBehaviour.TYPE);
+        if (filter == null)
+            helper.fail("no filter", pos);
+        ValueBoxTransform slot = filter.getSlotPositioning();
+        if (slot instanceof ValueBoxTransform.Sided sided)
+            sided.fromSide(face);
+        Vec3 offset = slot.getLocalOffset(helper.getLevel(), absolute, helper.getBlockState(pos));
+        helper.assertTrue(offset != null, "the filter box is shown on " + face);
+        Vec3 hit = Vec3.atLowerCornerOf(absolute).add(offset);
+        helper.assertTrue(filter.testHit(hit), "Create's testHit takes the click on the filter box at " + pos);
+        return new BlockHitResult(hit, face, absolute, false);
+    }
+
+    /** A plain (not sneaking) main-hand click with {@code hit}, the only packet a client sends for it. */
+    private static InteractionResult plainClick(GameTestHelper helper, RecipeSelectorBlockGameTests.Clicker clicker,
+            BlockHitResult hit) {
+        clicker.player.setShiftKeyDown(false);
+        return clicker.player.gameMode.useItemOn(clicker.player, helper.getLevel(),
+                clicker.player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+    }
+
+    /** A brass funnel in insert mode facing up at the test-relative {@code pos}: Create applies a short click at once. */
+    private static void setCollectingBrassFunnel(GameTestHelper helper, BlockPos pos) {
+        helper.setBlock(pos, AllBlocks.BRASS_FUNNEL.getDefaultState().setValue(FunnelBlock.FACING, Direction.UP)
+                .setValue(FunnelBlock.EXTRACTING, false));
+    }
+
+    /**
+     * R2 (review focus 2): selector in the main hand, an iron ingot in the off hand, a plain main-hand click on a brass
+     * funnel's filter box: caught with FAIL (so a client never tries the off hand), the filter unchanged, both hands
+     * kept, the player told to sneak.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void selectorPlainClickWithOtherOffHandItemIsCaught(GameTestHelper helper) {
+        BlockPos funnel = new BlockPos(3, BASE_Y + 1, 3);
+        setCollectingBrassFunnel(helper, funnel);
+        RecipeSelectorBlockGameTests.Clicker clicker = new RecipeSelectorBlockGameTests.Clicker(helper, 2);
+        clicker.player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.IRON_INGOT, 5));
+        InteractionResult result = plainClick(helper, clicker, filterBoxHit(helper, funnel, Direction.EAST));
+        helper.assertValueEqual(result, InteractionResult.FAIL, "the plain click is caught");
+        helper.assertTrue(filterItemAt(helper, funnel) == Items.AIR, "the funnel's filter stays empty");
+        helper.assertTrue(clicker.hand().is(WareworksBlocks.RECIPE_SELECTOR.asItem()) && clicker.hand().getCount() == 2,
+                "the selector stays in the main hand");
+        ItemStack offHand = clicker.player.getOffhandItem();
+        helper.assertTrue(offHand.is(Items.IRON_INGOT) && offHand.getCount() == 5, "the ingot stays in the off hand");
+        clicker.assertTold(WareworksLang.SELECTOR_SNEAK_TO_PLACE_OUTLET);
+        helper.succeed();
+    }
+
+    /**
+     * R2 (review focus 2): with an empty main hand and the selector in the off hand, the main-hand click on an armed
+     * output's filter box is Create's empty-hand click: it clears the filter and the output sets it back in the same
+     * call; the selector stays in the off hand.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorEmptyMainHandClickIsSetBack(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    RecipeSelectorBlockEntity outlet = rig.linkOutlet(0, rig.line.station());
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "slab armed");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB, "the funnel reads the slab");
+                    RecipeSelectorBlockGameTests.Clicker clicker = new RecipeSelectorBlockGameTests.Clicker(helper, 1);
+                    clicker.player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                    clicker.player.setItemInHand(InteractionHand.OFF_HAND,
+                            new ItemStack(WareworksBlocks.RECIPE_SELECTOR.asItem(), 3));
+                    plainClick(helper, clicker, filterBoxHit(helper, rig.funnelPos(0), Direction.EAST));
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB,
+                            "Create cleared the filter and the output set it back");
+                    helper.assertValueEqual(outlet.setBackCount(), 1, "set back once");
+                    helper.assertValueEqual(outlet.status(), RecipeSelectorStatus.SET_BACK, "status");
+                    ItemStack offHand = clicker.player.getOffhandItem();
+                    helper.assertTrue(offHand.is(WareworksBlocks.RECIPE_SELECTOR.asItem()) && offHand.getCount() == 3,
+                            "the selector stays in the off hand");
+                })
+                .thenSucceed();
+    }
+
+    /** D7: a plain click with the selector on a Smart Fluid Pipe's filter box is caught the same way. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void selectorPlainClickOnSmartPipeIsCaught(GameTestHelper helper) {
+        BlockPos pipe = new BlockPos(3, BASE_Y, 3);
+        helper.setBlock(pipe, AllBlocks.SMART_FLUID_PIPE.getDefaultState());
+        RecipeSelectorBlockGameTests.Clicker clicker = new RecipeSelectorBlockGameTests.Clicker(helper, 2);
+        InteractionResult result = plainClick(helper, clicker, filterBoxHit(helper, pipe, Direction.UP));
+        helper.assertValueEqual(result, InteractionResult.FAIL, "the plain click is caught");
+        helper.assertTrue(filterItemAt(helper, pipe) == Items.AIR, "the pipe's filter stays empty");
+        helper.assertValueEqual(clicker.hand().getCount(), 2, "the selector stays in the hand");
+        clicker.assertTold(WareworksLang.SELECTOR_SNEAK_TO_PLACE_OUTLET);
+        helper.succeed();
+    }
+
+    /**
+     * D7: a plain click on a collecting brass funnel's open face, where Create's funnel would take the held stack into
+     * the chest behind it: caught, the selector stays in the hand, the chest stays empty.
+     */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void selectorPlainClickOnCollectingFunnelKeepsItem(GameTestHelper helper) {
+        BlockPos chest = new BlockPos(3, BASE_Y, 3);
+        helper.setBlock(chest, Blocks.CHEST);
+        BlockPos funnel = chest.above();
+        setCollectingBrassFunnel(helper, funnel);
+        RecipeSelectorBlockGameTests.Clicker clicker = new RecipeSelectorBlockGameTests.Clicker(helper, 2);
+        BlockPos absolute = helper.absolutePos(funnel);
+        BlockHitResult open = new BlockHitResult(Vec3.atCenterOf(absolute).relative(Direction.UP, 0.5), Direction.UP,
+                absolute, false);
+        InteractionResult result = plainClick(helper, clicker, open);
+        helper.assertValueEqual(result, InteractionResult.FAIL, "the plain click is caught");
+        helper.assertValueEqual(clicker.hand().getCount(), 2, "the selector stays in the hand");
+        if (!(helper.getBlockEntity(chest) instanceof Container container))
+            throw new IllegalStateException("no chest");
+        helper.assertTrue(container.isEmpty(), "nothing went into the chest");
+        helper.assertTrue(filterItemAt(helper, funnel) == Items.AIR, "the funnel's filter stays empty");
+        helper.succeed();
+    }
+
+    /** D7: the Ender Recipe Selector's plain click on a brass funnel is caught with its own refusal. */
+    @GameTest(template = EMPTY_7X5X7)
+    public static void enderPlainClickOnFunnelSaysEnderRefusal(GameTestHelper helper) {
+        BlockPos funnel = new BlockPos(3, BASE_Y + 1, 3);
+        setCollectingBrassFunnel(helper, funnel);
+        RecipeSelectorBlockGameTests.Clicker clicker = new RecipeSelectorBlockGameTests.Clicker(helper, 1);
+        clicker.player.setItemInHand(InteractionHand.MAIN_HAND,
+                new ItemStack(WareworksBlocks.ENDER_RECIPE_SELECTOR.asItem(), 2));
+        InteractionResult result = plainClick(helper, clicker, filterBoxHit(helper, funnel, Direction.EAST));
+        helper.assertValueEqual(result, InteractionResult.FAIL, "the plain click is caught");
+        helper.assertTrue(filterItemAt(helper, funnel) == Items.AIR, "the funnel's filter stays empty");
+        helper.assertValueEqual(clicker.hand().getCount(), 2, "the Ender selector stays in the hand");
+        clicker.assertTold(WareworksLang.SELECTOR_REFUSED_ENDER_OUTLET);
+        helper.succeed();
     }
 
     private static SelectorOutlet resolve(GameTestHelper helper, BlockPos pos) {
