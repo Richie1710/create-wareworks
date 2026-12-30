@@ -25,6 +25,7 @@ import dev.wareworks.content.crane.CraneJobSummary;
 import dev.wareworks.content.crane.CraneTank;
 import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.crane.StackerCraneBlockEntity.DrawnLamps;
+import dev.wareworks.content.crane.StackerCraneBlockEntity.DrawnPose;
 import dev.wareworks.content.crane.StackerCraneBlockEntity.DrawnTank;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
@@ -162,6 +163,9 @@ public class StackerCraneRenderer extends SafeBlockEntityRenderer<StackerCraneBl
         // position is interpolated through the rails, not through pose.x(): at a corner the machine is renamed onto
         // the next aisle, where the same number means another block (M21, ADR-033).
         Vec3 offset = crane.renderOffset(partialTicks);
+        if (crane.isRecordingDrawn())
+            crane.recordDrawnPose(new DrawnPose(crane.getBlockPos().offset((int) Math.round(offset.x), 0,
+                    (int) Math.round(offset.z)), pose.yaw(), level.getGameTime()));
         Direction armSide = warehouse.sideDirection(pose.branch(), pose.side());
         CraneLight lights = new CraneLight(level, crane.getBlockPos(), offset, armSide, pose);
         VertexConsumer geometry = buffer.getBuffer(RenderType.cutoutMipped());

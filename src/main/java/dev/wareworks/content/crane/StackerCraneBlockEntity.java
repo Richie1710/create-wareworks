@@ -384,6 +384,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     /** The last frame's tank draw record, kept while {@link #recordingDrawn} (dev hook, issue #70). */
     @Nullable
     private DrawnTank lastDrawnTank;
+    /** The last frame's machine block and yaw, kept while {@link #recordingDrawn} (dev hook, issue #76). */
+    @Nullable
+    private DrawnPose lastDrawnPose;
     /**
      * Client: how many ticks the synced phase has run, so the tank's fill animation knows how far a pump or pour has
      * run. Counted like the server's phase clock: started from the server's phase ticks with the packet that brings a
@@ -2879,7 +2882,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         return drawnCount;
     }
 
-    /** Forgets the recorded frames and starts recording, the lamps' frames and the tank's last one. */
+    /** Forgets the recorded frames and starts recording, the lamps' frames and the tank's and the pose's last one. */
     public void resetDrawn() {
         recordingDrawn = true;
         if (drawn == null)
@@ -2887,6 +2890,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         drawn.clear();
         drawnCount = 0;
         lastDrawnTank = null;
+        lastDrawnPose = null;
     }
 
     /** Stops recording and drops what was kept, so nothing is built per frame any more. */
@@ -2895,6 +2899,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         drawn = null;
         drawnCount = 0;
         lastDrawnTank = null;
+        lastDrawnPose = null;
     }
 
     /**
@@ -2918,5 +2923,28 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
     @Nullable
     public DrawnTank lastDrawnTank() {
         return lastDrawnTank;
+    }
+
+    /**
+     * Where the renderer drew the crane in one frame (dev hook, issue #76): the block its machine stood on (this dock
+     * plus the rounded render offset, the same rounding as {@link #machineBlock()}), the drawn yaw in quarter turns and
+     * the level's game time of the frame.
+     */
+    public record DrawnPose(BlockPos machineBlock, double yaw, long gameTime) {
+    }
+
+    /**
+     * Render thread only: the renderer drew the machine at {@code pose} in one frame; kept, as the last frame, once a
+     * watcher has called {@link #resetDrawn()}, never before.
+     */
+    public void recordDrawnPose(DrawnPose pose) {
+        if (recordingDrawn)
+            lastDrawnPose = pose;
+    }
+
+    /** The machine of the last frame drawn since {@link #resetDrawn()}, or {@code null} before the first. */
+    @Nullable
+    public DrawnPose lastDrawnPose() {
+        return lastDrawnPose;
     }
 }
