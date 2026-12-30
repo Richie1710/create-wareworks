@@ -561,7 +561,10 @@ dev.wareworks
 │   │                          tiers), SelectorMachine (the saw or basin and its filter), LocalSelectorLink,
 │   │                          SelectorLink, SelectorRecipeCheck (the pattern check), RecipeSlip (the slip on a box),
 │   │                          SelectorPackagerItemHandler / SlipVeto / EnderSelectorHooks (the veto at the factory's
-│   │                          Packager), RecipeSelectorStatus, RecipeSelectorGoggleSummary, SelectorTexts
+│   │                          Packager), RecipeSelectorStatus, RecipeSelectorGoggleSummary, SelectorTexts; since
+│   │                          issue #88 (ADR-101) SelectorRole (machine or output selector), SelectorOutlet (the
+│   │                          brass funnel or Smart Fluid Pipe and its filter), SelectorFilterWrite (the shared
+│   │                          write, read-back and filter item rule), SelectorOutletHooks (the plain-click catch)
 │   └── display                the seven Create display link sources a player may read off a Wareworks block
 │                              (M14, ADR-026): WarehouseDisplays (shared plumbing: the controller behind a source
 │                              block, the row limit), AisleSummaryDisplaySource, StockListDisplaySource,
@@ -9009,6 +9012,10 @@ player confirms it.
   (the machine is linked first, at most `selector.machineRange` away, then the station, which switches it to slip mode,
   then the return input; it is sneak-placed on the factory's unpacking Packager). One selector or slip mode per
   station, one selector per machine (I8).
+  **Amended for issue #88 (ADR-101):** a local Recipe Selector linked to a station that has its machine selector may
+  also be sneak-placed on a brass funnel, a brass belt funnel or a Smart Fluid Pipe as an **output selector** (at most
+  four per station, one writer per filter block), which sets that filter to the station's line key together with the
+  machine.
 * **D2 The gate sits at supply, not at the hand-over.** `core.production.SelectorGate#decide` answers per station and
   tick which open orders may fetch (`supplyNeeds`), with a run cap for a probe, why the others wait (`SelectorWait`,
   shown in the terminal, the station screen and the goggles) and whose deadline is paused. Nothing is ever taken back
@@ -9033,6 +9040,9 @@ player confirms it.
   before `FilteringBehaviour#setFilter`, a change of the filter by anybody else is set back in the same tick (re-entry
   guard, a cap per tick), there is one writer per filter, a filter **item** (List, Attribute, Package Filter) is never
   overwritten (Create does not refund it) and nothing is restored when a selector is removed.
+  **Amended for issue #88 (ADR-101 D4, D5):** the arm step also writes the station's output selectors, after the
+  machine's read-back in the same server step and only if every output passed its pre-check; the same rules (pending
+  selection, set-back, filter items, nothing restored) hold for output filters.
 * **D7 The slip is data on the box.** `content.selector.RecipeSlip` in `minecraft:custom_data` of the package: the
   result, the origin station as a `GlobalPos` and a sequence number from the game time of the line's last switch.
   It is stamped in Create's `notifyUpdate()` of the sending Packager, the one moment a box exists and has not moved;
@@ -9137,6 +9147,9 @@ bypasses the veto, and so does a fresh capability lookup made while the Ender se
 own handler answers it; refusing there would block every Packager beside an unloaded chunk, which is why the selector
 must stand in the Packager's chunk); a diverted product completes its order although it never entered stock; two
 different but equal boxes refused back to back for the same reason count as one refusal.
+**Amended for issue #88 (ADR-101):** output filters no longer have to be changed by hand at a switch; added to the
+limits: old-line items already downstream of the machine at a switch (ADR-101 R6), and output selectors on blocks that
+feed the machine or belong to another machine (R10).
 
 *Consequences:* `core.production` gains `SelectorGate`, `SelectorMode`, `SelectorWait` and the selector fields of
 `ProductionOrder` (`selectorReturn`, `selectorRuns`); `content.selector` is new; `content.controller.SelectorStations`
@@ -10828,6 +10841,8 @@ intake."
   line the switch is already guarded by the empty Basin and the line key, a wrong fluid can never credit an order, and
   a player cannot empty an intake by hand, so a hold would have no simple release. Rejected: a hold like ADR-085 D9,
   a pipe gate refusing other fluids (it backs up into the Basin, which then never becomes idle).
+  **Amended for issue #88 (ADR-101):** a Smart Fluid Pipe output selector is no such gate: its filter changes only with
+  the Basin's, on an idle, empty Basin, so it never backs fluid up into a Basin that must empty for the switch.
 * **D5 Switching away from a fluid line.** The line stays until the fluid order completes (all its mB landed from the
   bound intake) and `SelectorMachine.idle()` holds (Basin tanks, `spoutputFluidBuffer`, operator not running). Fluid
   still in the drain, the pipes or the intake past completion lands uncredited. The optional "intake empty" check of
@@ -11065,6 +11080,205 @@ client crane is drawn on the server's machine block with the server's yaw). The 
 branch of `unlinkController` (its `brokenBlocks` phase breaks the controller of a lone crane on its straight aisle,
 unchanged); the return window's save and chunk round trip are proven in `cranepair`.
 
+### ADR-101 — A Recipe Selector on a brass funnel or Smart Fluid Pipe follows the station's product ([issue #88](https://github.com/Richie1710/create-wareworks/issues/88), M49, amends ADR-085 D1, D6 and its *Limitations accepted*, and ADR-099 D4)
+
+*Context:* at a Recipe Selector station the product often leaves the machine through a filtered block: a brass funnel
+pulls the item out of the Basin or off the spout's Item Drain, a Smart Fluid Pipe lets only the made fluid pass. The
+selector switched the machine's filter, but the player had to change those output filters by hand at every switch. If
+not, the wrong thing was pulled out (an ingredient, the input milk), the product stayed stuck, or a brass funnel at the
+spout kept the Basin's spout buffer full, so the machine never became idle and the line never switched again. A player
+on 0.32.0-beta asked to put the selectors "in funnels and smart pipes to choose the output". The owner let the design
+be decided without him ("selbstständig"; spec `2026-12-30-selector-funnels-pipes-design`, decisions D1 to D10 and the
+binding review R1 to R12). Things that would make it a failure even if it worked: an output filter that changes before
+the machine is idle and empty or while the machine still reads the old line; a switch that leaves a stale output
+filter (or a stale machine filter) at the end of the server step; the selector item taken as a funnel's filter or given
+away by a plain click; any item or fluid lost, duplicated or credited twice; a new per-tick world search.
+
+The sentence a player should be able to say: "A Recipe Selector on a brass funnel or a Smart Fluid Pipe sets that
+filter to the station's current product, together with the machine."
+
+*Decision:*
+
+* **D1 One block, two roles.** A second Recipe Selector, linked to the same station, is sneak-placed on the funnel or
+  pipe and becomes an **output selector**. `RecipeSelectorBlockEntity` saves a `SelectorRole` (`MACHINE` when absent,
+  so older saves load unchanged; `OUTLET`) and for an outlet a `SelectorOutlet.Kind` (`FUNNEL`, `SMART_PIPE`). The
+  station keeps a bounded list of output selector positions next to its one machine selector. Block, model and item are
+  the same; the role is chosen at placement from the faced block. The set-back comes free: a filter write calls
+  `setChanged`, which notifies the selector beside it (`RecipeSelectorBlock#onNeighborChange`). Rejected: a sneak-click
+  binding with no block (no set-back, no goggles, an ambiguous sneak-place on a funnel) and an unregistered follower
+  reading the station's selection on its own (the station cannot fail closed or keep the switch in one step).
+* **D2 Which blocks, where, how many.** Brass funnel, brass belt funnel (`AllBlocks.BRASS_FUNNEL`/`BRASS_BELT_FUNNEL`;
+  `FunnelBlockEntity#supportsFiltering` is private) and Smart Fluid Pipe (`SmartFluidPipeBlockEntity`, filter
+  `forFluids()`, always active). Andesite funnels are refused with their own line ("An andesite funnel has no filter:
+  use a brass funnel"). Anywhere within `selector.localRange` of the station, either machine kind (saw or Basin), any
+  face of the block (the top face refusal stays for machine selectors), at most
+  `WarehouseProductionBlockEntity.MAX_SELECTOR_OUTLETS = 4` per station, one writer per filter block (the existing
+  `otherWriter` scan, I8). **R5:** an output selector whose plate cell is a horizontal neighbour of any Basin is
+  refused ("This would block the Basin's spout"): `BasinBlock#canOutputTo` refuses a spout side whose neighbour has a
+  collision shape and is no funnel, so a plate there turns the spout down and the Basin never empties; the arm
+  pre-check repeats the four reads as the fault `OUTLET_BLOCKS_SPOUT` (a Basin placed later). **R10:** a brass funnel
+  (not a belt funnel) that is not extracting and whose attached block is the station's machine is refused ("This
+  funnel feeds the machine"); belt funnels and pipes get no direction check. **R4:** the station prunes its list before
+  the cap test, so stale entries never use up the four places. Rejected: strict adjacency to the machine and a "within
+  3 blocks of the machine" bound; correctness does not depend on geometry under D3 and D4, the useful pipe sits
+  downstream, and the spout's side can change.
+* **D3 An output filter always gets the line key.** The same `ItemKey` the machine filter gets
+  (`SelectorStations.LINE_KEY`: the item result; for a fluid line its filled bucket, ADR-099 D1). A brass funnel on an
+  item line holds that item; a Smart Fluid Pipe on a fluid line holds the bucket, which Create's `FilterItemStack`
+  resolves to its fluid; a Smart Fluid Pipe on an item line holds an item that resolves to no fluid, so it passes
+  nothing; a brass funnel on a fluid line holds the filled bucket, which the machine never gives out. One rule, one
+  value, no item or fluid branch in the writer, and every output that has nothing to carry is closed. **R9:**
+  `FilteringBehaviour#setFilter` clamps `count` to the new stack's max stack size when `!upTo`, so a filled bucket would
+  leave an "exactly 16" funnel at 1 for good. The output selector saves `KeptCount` (the funnel's amount as last set by
+  anyone but itself) and right after each write, inside its own write guard, sets `count = min(KeptCount, max stack
+  size)`. Funnels only; pipes show no amount. Rejected: writing only the matching kind (a stale filter pulls an
+  ingredient or drains the input fluid) and clearing the other kind (an empty filter passes everything: the Basin's
+  capabilities expose its input inventory and tank).
+* **D4 Written in the machine's arm step, fail closed.** `WarehouseProductionBlockEntity#armLocalSelector` is the one
+  commit point for the machine and its outputs: step 0 prunes the list (**R4**: a loaded entry that holds no output
+  selector linking back is dropped without a fault; an unloaded one stays and is the fault `OUTLET_NOT_LOADED`);
+  step 1 pre-checks every output (loaded, faces a funnel or pipe that still resolves, plate beside no Basin, no Create
+  filter item, no other writer); any fault means no write at all, machine included, and the station waits with the
+  output fault; step 2 arms the machine as before (the idle and empty check on a switch, read-back); step 3, only after
+  the machine reads the target and still in the same server step, writes the line key into every output whose value
+  differs and reads it back. "Only when the machine is idle and empty" thus holds for free: at that point the Basin's
+  spout buffers and tanks are empty, so an output can neither strand old product nor block new product. **R1:** every
+  output write goes through that output's own block entity with the pending-selection rule of ADR-085 D6: the selector
+  records the selection first, sets its write guard, calls `setFilter` (and the R9 amount), clears the guard and reads
+  back; the notification `setFilter` causes inside the same call is a no-op, and any later set-back writes the
+  selector's own recorded selection, never `station.selection()`, which is still the old line during the switch write.
+  **R12:** for funnels and pipes `setFilter` has no predicate on our value, so the step 3 read-back cannot fail by
+  design; no retry path is written. A read-back that fails anyway (only through another mod) is logged as an error,
+  the selector becomes CONTESTED and the station gets `OUTLET_CONTESTED`, which the next pass fails closed at step 1;
+  the machine stays on the new line (it is idle and empty, nothing is stranded). **R3:** with a stored arm fault the
+  gate gives no `switchTo`, and with no selection yet the arm step is never reached again, so a stored output fault
+  would never clear. So at the start of a local station's pass in `SelectorStations.run`, before the gate decides, a
+  station whose stored fault is an `OUTLET_*` wait re-runs steps 0 and 1 (reads only) and clears the fault when they
+  pass. On a pass that does not switch, a stale output filter is written at once (step 3 alone): it is the current
+  product, and writing it can only unblock a stuck spout. A newly placed output writes the station's current line key
+  at once; with no line yet it leaves the filter alone until the first arm. Rejected: best effort after the switch (a
+  stale output deadlocks the spout or strands the product) and outputs first in an earlier pass (a window between two
+  passes).
+* **D5 Set-back, filter items and writers as for the machine.** A hand change of an output filter is set back to the
+  selector's own recorded selection, capped per tick (else CONTESTED), only while the station links back; a Create
+  filter item (List, Attribute, Package Filter) is never overwritten (status FILTER_ITEM, station fault
+  `OUTLET_FILTER_ITEM`). The write, read-back and filter item rule moved out of `SelectorMachine#apply` into the
+  package-private helper `content.selector.SelectorFilterWrite`, used by both roles; the outlet resolution is
+  `content.selector.SelectorOutlet` (no `idle()`: idleness is always the machine's).
+* **D6 Lifetime.** An output selector needs the station's local machine selector first (`linkedSelector` present in
+  mode LOCAL, loaded or not; else "Place the selector on the station's machine first"). Breaking the machine selector
+  keeps the outputs registered, waiting ("Waits for the selector on the station's machine"); a new machine selector
+  picks them up (`registerSelector` keeps the list). **R7:** switching the selector off drops the list and clears the
+  loaded outputs' selection (filters stay), and so does removing the station; a load with a mode that does not select
+  clears the list. `setSelectorMode` has no outlet code of its own: a local station reaches slip mode only through the
+  switch-off, which already drops the list. Breaking an output selector drops it from the list (filter kept); a funnel
+  or pipe broken under it leaves the selector and the station waits with `OUTLET_MISSING` until it is back or the
+  selector is removed. Open orders do not refuse an output's placement: writing the current line key is safe. Nothing
+  is restored when a selector or the station goes (ADR-085 D6, now for outputs too).
+* **D7 Sneak to place, a plain click caught.** `content.selector.SelectorOutletHooks` listens to
+  `PlayerInteractEvent.RightClickBlock` on the game bus at `EventPriority.HIGH`, ahead of Create's
+  `ValueSettingsInputHandler` (default priority), on both sides. A plain click with either tier on any Create funnel
+  or a Smart Fluid Pipe is cancelled with `InteractionResult.FAIL`, not NeoForge's default PASS: on PASS a client would
+  retry with the off hand, and Create would set the off-hand item as the filter. The action bar says what to do: "Sneak
+  to place it on the funnel or pipe", the andesite line on an andesite funnel, "An Ender Recipe Selector cannot drive a
+  funnel or pipe" for the Ender tier. Sneak-placement reaches `RecipeSelectorBlockItem#place` as before.
+* **D8 Faults and goggles.** `SelectorWait` gains `OUTLET_NOT_LOADED`, `OUTLET_MISSING`, `OUTLET_FILTER_ITEM`,
+  `OUTLET_CONTESTED` and `OUTLET_BLOCKS_SPOUT` (appended, synced by name), each stopping the lane like a machine fault,
+  each with a terminal order line (`SelectorOutletLangTest` requires a key for every `SelectorWait` in all three
+  languages). `RecipeSelectorStatus` gains `WAITS_FOR_MACHINE_SELECTOR`, `NO_OUTLET` and `BLOCKS_SPOUT`. An output
+  selector's goggles show its role ("Output selector: Brass Funnel" or "Smart Fluid Pipe"), the station, the value (a
+  bucket shown as its fluid) and on the other kind's line "Closed: nothing of this line passes here"; no machine line.
+  The machine selector's goggles add "Output selectors: n" when n > 0, from its own summary; the station's goggles show
+  no output line. English, German and Spanish.
+* **D9 Persistence.** Station: an optional long array `Outlets` inside its `RecipeSelector` compound (absent reads as
+  empty); world positions do not move on a rack renumber, so no remap and no controller persistence change. Selector:
+  `Role`, `OutletKind`, its recorded `Selection` and `KeptCount`, all optional; role and kind also in the client
+  summary. No packet changes: `WareworksNetwork.VERSION` stays 40 (`SelectorWait` travels by name, the selector's
+  goggle summary in its block entity tag).
+* **D10 Proof.** A new visual scenario `selectoroutlet` on `dev.ChocolateHallLayout`; `selectorfluid` stays as it was.
+  No Ponder scene.
+
+*Decided while building* (where the implementation fills a gap in the spec or differs from it):
+
+* **B1 The amount comparison is derived, not saved.** "What this selector's own last write left" is
+  `min(KeptCount, filter.getMaxStackSize())` while the funnel reads this selector's selection, so R9 needs no second
+  key; the restore runs only when `!upTo` (only then does `setFilter` clamp).
+* **B2 The tooltip.** The Recipe Selector's summary gets one sentence ("Sneak-place another one on a brass funnel or a
+  Smart Fluid Pipe: it sets that filter to what the station makes."); `ItemTooltipLengthTest`'s budget of 17 lines
+  holds and was not raised; the `tooltips` scenario passed with all 33 tooltips.
+* **B3 No ingredient check.** The optional D3 check (a fluid line whose pattern takes its own filled bucket as an item,
+  which an extracting output funnel on the Basin would pull back out) is not built: no bundled recipe does it. An
+  accepted limit.
+* **B4 R2 holds for the main hand only (amends spec R2).** A real client never sends the off-hand click after a
+  main-hand FAIL, and with an empty main hand Create's `ValueSettingsInputHandler` takes the main-hand click
+  (`canShortInteract(EMPTY)`) and clears the filter before the off hand is tried. So an empty main hand with the
+  selector in the off hand is an ordinary empty-hand click on the filter, which an armed output selector sets back like
+  any hand change (GameTest `selectorEmptyMainHandClickIsSetBack` and the second hand change of `selectoroutlet`). The
+  listener still reads the event's own hand stack.
+* **B5 Out-of-range entries dropped on load.** An `Outlets` entry farther than `selector.localRange` from the station
+  is dropped when the station loads; it would otherwise stay `OUTLET_NOT_LOADED` for good.
+* **B6 A prune once per load.** A local station prunes its loaded entries once in its first controller pass after a
+  load (`pruneOutletsAfterLoad`), not only at placement and in the arm step, so a selector broken while the station
+  was unloaded leaves the list before it can fault anything.
+* **B7 The pipe in GameTests is its filter predicate.** The GameTests pin `FilteringBehaviour#test(FluidStack)` of the
+  Smart Fluid Pipe, not a pumped flow: Create's `SmartPipeBehaviour#canPullFluidFrom` lets an empty `FluidStack` pass
+  during propagation, which is Create's behaviour and not ours. The real flow (the pipe closed on the alloy line and
+  open on the chocolate line in front of Intake C) is proven in `selectoroutlet`.
+* **B8 The drain in the real layout (R6).** A plain brass funnel east of the Item Drain takes no belt input
+  (`FunnelBlockEntity#supportsDirectBeltInput` needs a funnel facing up in insert mode), so the output funnel at the
+  spout is a pulling brass **belt** funnel on the drain, as in `selectorfluid`. The drain offers an item only to that
+  funnel (`DirectBeltInputBehaviour#tryExportingToBeltFunnel`, through the funnel's filter) and takes no other item
+  while it holds one (`ItemDrainBlockEntity#tryInsertingFromSide`). A held item does not block the drain's tank: the
+  Basin fills it by `forceFill`, which never looks at the item.
+
+*Alternatives rejected:* see D1 to D4. Further: a geometry rule "must touch the machine" (D2); output selectors at
+slip stations or with the Ender tier (packages carry no fluid and the Ender machine is far away; refused); andesite
+funnels (their filter is inactive) and other filtered blocks (Smart Chute, Threshold Switch, Packager, Mechanical Arm,
+Deployer): not in this issue.
+
+*Limitations accepted:* **R6:** items of the old line already downstream of the machine at a switch (on the spout's
+Item Drain, a depot, belt or chute before the output funnel), such as the surplus of a last run or what a cancelled or
+trimmed order left, are not part of the switch's idle and empty check, which reads the machine only; checking
+downstream blocks would need a world walk with no bound. An old-line item left on the drain under a funnel now set to
+the new line stays there; the switch still happens and the made fluid still reaches the drain's tank, but the drain
+takes no new item until the player takes the stray one off, so the next item run's spout buffer stays full until then
+(GameTest `selectorOutletStrayOldLineItemStays`). Fluid already in pipes or in the drain at a switch is outside the
+check too; Create re-plans the flow. **R10:** an output selector on a belt funnel or pipe that actually feeds the
+machine, or on one at another machine within range, gets the line key like any output: the player's layout. An item
+line whose result can be emptied (a filled bottle or bucket item) opens a Smart Fluid Pipe output for that fluid (D3).
+A fluid line whose pattern takes its own filled bucket as an item ingredient (B3). Schematic prints carry no
+`Outlets`: a printed plate comes up unlinked, as for the machine selector.
+
+*Amendments:* ADR-085 D1 (selector targets): a local Recipe Selector may also stand on a brass funnel, a brass belt
+funnel or a Smart Fluid Pipe, as an output selector of a station that has its machine selector; "one selector per
+machine" stays, plus one writer per output block and at most four outputs per station. ADR-085 D6: nothing is restored
+when a selector is removed, now for output filters too. ADR-085 *Limitations accepted*: output filters no longer have to
+be changed by hand at a switch, and the R6 and R10 limits above are added. ADR-099 D4: the rejected "pipe gate refusing
+other fluids" stays rejected as a gate, but a Smart Fluid Pipe output selector is no gate: its filter changes only with
+the machine's, on an idle, empty Basin, so it never backs fluid up into a Basin that must empty for the switch.
+
+*Consequences:* `content.selector` gains `SelectorRole`, `SelectorOutlet`, `SelectorFilterWrite` and
+`SelectorOutletHooks`; `WarehouseProductionBlockEntity#armLocalSelector` writes the machine and its outputs in one
+step; `SelectorStations.run` re-checks a stored output fault before the gate. Persistence: the station's `Outlets`, the
+selector's `Role`, `OutletKind` and `KeptCount`, all optional; no controller persistence change, no network change. The
+robustness run gets no phase (its world has no selector station, as in ADR-099 D7); it passed unchanged (180 PASS
+lines). Tests: JUnit `SelectorOutletLangTest` (a terminal line for every `SelectorWait` and the new goggle and status
+keys in English, German and Spanish); GameTests `SelectorOutletGameTests` (49: resolution of brass, belt and andesite
+funnels and the pipe, the feeding funnel and the plate beside a Basin; registration, save and an old save loading as
+`MACHINE`; switch-off, slips, station removal, a non-selecting load and a re-registered machine selector; the prune,
+also after a load; outputs following saw switches in the same tick; the switch write not set back; a hand change set
+back with the cap; the funnel amount across a hand change and across a fluid line; filter item and missing block
+failing closed and their faults clearing on a first switch; a stale filter rewritten without a switch; the write at
+placement; sneak-placement on all three blocks and every refusal; the selector and the machine selector broken; the
+plain-click cases; the goggle summaries; and on a real heated Basin with the `selectorfluid` spout route the funnel and
+the pipe following chocolate, alloy and chocolate, the pipe on an item line passing no milk, the spout funnel never
+deadlocking, a stray old-line item staying, a Basin placed beside a plate as an arm fault); the visual scenario
+`selectoroutlet` (`dev.SelectorOutletVisualScenario`, own world, the chocolate hall with a brass belt funnel on the
+drain and a Smart Fluid Pipe in front of Intake C, every step a real click: a plain click caught, an andesite funnel
+refused, both outputs sneak-placed, chocolate, alloy, chocolate at the terminal, two hand changes set back, a save,
+quit and rejoin while the crane carries collected chocolate, goggles in English, German and Spanish, the item and
+fluid ledger and the filter rule on every tick; 25 checks, 16 shots).
+
 ## Persistence & sync
 
 * All authoritative state lives in block entities (controller: aisle layout, index cache, job queue, reservations; crane: state, axis positions, current job, head inventory) and is saved via `saveAdditional`/`loadAdditional` with registry-aware `HolderLookup.Provider` (1.21.1 signature).
@@ -11233,6 +11447,11 @@ unchanged); the return window's save and chunk round trip are proven in `cranepa
   written only while present; a bound fluid order writes the existing `SelectorRuns` and `SelectorReturn`. An older
   save has none of them: its stations have no fluid return, their lines are item lines and its fluid orders load
   unbound. Network version 40.
+* **Output selectors** (ADR-101) add optional tags only: the station's `Outlets` long array under `RecipeSelector`
+  (entries out of `selector.localRange` dropped on load), and the selector's `Role` (absent reads as `MACHINE`),
+  `OutletKind` and `KeptCount`. World positions do not move on a rack renumber, so no remap; the controller's
+  persistence is unchanged. An older save loads every selector as a machine selector with no outputs. Network version
+  40, unchanged.
 
 * **The crane turn and return of issue #76** (ADR-100) add two optional keys on the dock, each written only while true
   and in saves only (never in a client packet): `RestingSenseKept` (the parked crane keeps its

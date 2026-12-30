@@ -156,7 +156,8 @@ teleported: every item you put in or take out is carried by the crane, where you
   turn. Linked to a production station and placed against the machine, it sets the machine's recipe filter before
   each order, so the saw cuts stairs, then slabs, then walls instead of cycling through every stonecutting recipe. The
   station switches to another product only once the line is empty and the last product is back, through a **return
-  input** of its own that stores nothing but what the station makes. See **One machine, several products** below.
+  input** of its own that stores nothing but what the station makes. A second one on a brass funnel or Smart Fluid Pipe
+  sets that output filter along with it. See **One machine, several products** below.
 * **Ender Recipe Selector**: the same for a **factory far away**. Every package the station sends carries a **recipe
   slip**; the selector sits on the factory's unpacking Packager and sets the saw's recipe before the package is
   opened, however the package came (Robo Bee, train, frogport or by hand).
@@ -1049,6 +1050,13 @@ Warehouse Input the products come back through. From then on:
   fluid from that intake counts for the station's orders. The station still needs its return input for items, also
   when it only makes fluids. Without a bound intake the pattern has a red line and nothing orders the fluid ("Its
   station has no fluid return"). The Ender Recipe Selector does not make fluids: packages carry none.
+* **Output filters follow too.** If the product leaves by a **brass funnel**, a **brass belt funnel** or a **Smart
+  Fluid Pipe**, link a second Recipe Selector to the station and **sneak-place** it on that funnel or pipe. At every
+  switch it sets the funnel to the new item, or the pipe to the new fluid, together with the machine and only once the
+  machine is empty, so you never change those filters by hand. A funnel on a fluid line and a pipe on an item line stay
+  closed. Up to four per station; the machine's own selector must be placed first. A plain click with a selector on a
+  funnel or pipe does nothing (sneak to place it), andesite funnels have no filter and are refused, and the Ender
+  Recipe Selector cannot drive one. An old item still lying on the drain at a switch stays there until you take it off.
 * Switch a selector or the slips off in the station's screen. A Basin's fluid recipe works when the pattern has the matching fluid cells (the
   Basin's heat is not checked); the Ender tier refuses fluid cells. Deployers, presses on belts and Crafter
   Feeder stations are not supported. Server config: `selector.localRange` (32), `selector.machineRange` (16) and
