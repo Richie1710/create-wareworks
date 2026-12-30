@@ -630,10 +630,11 @@ public final class CraneTurnGameTests {
         buildT(helper, false);
         Watch watch = new Watch(helper, "issue76lonecranecontrollerbrokenonbranch", List.of(T_DOCK));
         AtomicReference<Map<ItemKey, Long>> census = new AtomicReference<>();
-        int recoveriesBefore = StackerCraneBlockEntity.lostAisleRecoveries();
+        AtomicInteger recoveriesBefore = new AtomicInteger();
         helper.startSequence()
                 .thenWaitUntil(() -> assertTReady(helper))
                 .thenExecute(() -> {
+                    recoveriesBefore.set(tCrane(helper).lostAisleRecoveryCount());
                     census.set(ItemCensus.take(helper));
                     watch.start();
                     orderIronT(helper, watch);
@@ -661,7 +662,7 @@ public final class CraneTurnGameTests {
                 .thenExecuteAfter(settle(), () -> {
                     watch.mark("end");
                     ItemCensus.assertEquals(helper, census.get(), "after the order");
-                    helper.assertValueEqual(StackerCraneBlockEntity.lostAisleRecoveries(), recoveriesBefore,
+                    helper.assertValueEqual(tCrane(helper).lostAisleRecoveryCount(), recoveriesBefore.get(),
                             "no lost-aisle recovery");
                 })
                 .thenExecute(watch::assertClean)
