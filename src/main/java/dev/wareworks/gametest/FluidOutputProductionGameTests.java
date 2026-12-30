@@ -12,18 +12,23 @@ import static dev.wareworks.gametest.FluidResultOrderGameTests.SPARE_CHEST;
 import static dev.wareworks.gametest.FluidResultOrderGameTests.STATION;
 import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.FluidMakeRefusal;
 import dev.wareworks.content.controller.RequestResult;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.fluid.FluidContainers;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.FluidStationGoggleSummary;
@@ -31,23 +36,33 @@ import dev.wareworks.content.station.ProductionPatterns;
 import dev.wareworks.content.station.StockKeeperRules;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.content.station.WarehouseStockKeeperBlockEntity;
+import dev.wareworks.content.storage.FluidBayBlock;
+import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.job.RequestQueue;
+import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
+import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.stock.StockAccess;
+import dev.wareworks.core.stock.StockRulePause;
+import dev.wareworks.registry.WareworksBlocks;
+import dev.wareworks.registry.WareworksItems;
+import dev.wareworks.util.WareworksLang;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -66,6 +81,12 @@ public final class FluidOutputProductionGameTests {
     private static final int CHAIN_TIMEOUT_TICKS = 4800;
     /** Tests that lower the ingredient bound run in their own batch ({@link ConfigOverrides}). */
     static final String BOUND_BATCH = "wareworksfluidoutputbound";
+    /** The package mode refusal switches the world's package mode, in a batch of its own. */
+    static final String PACKAGE_BATCH = "wareworksfluidoutputpackagemode";
+    /** The queue refusal lowers the open production orders to one, in a batch of its own. */
+    static final String BUSY_BATCH = "wareworksfluidoutputbusy";
+    /** The order timeout in {@link FluidResultOrderGameTests#TIMEOUT_BATCH}, which restores it. */
+    private static final int SHORT_ORDER_TIMEOUT = 200;
 
     private static final RackPosition WATER_OUTPUT_LEFT = new RackPosition(0, 0, Side.LEFT);
     private static final RackPosition NUGGET_STATION = new RackPosition(0, 1, Side.RIGHT);
@@ -75,6 +96,10 @@ public final class FluidOutputProductionGameTests {
     private static final ItemKey IRON = ItemKey.of(Items.IRON_INGOT);
     private static final ItemKey NUGGET = ItemKey.of(Items.IRON_NUGGET);
     private static final ItemKey CHAIN = ItemKey.of(Items.CHAIN);
+    private static final ItemKey SWORD = ItemKey.of(Items.IRON_SWORD);
+    private static final ItemKey COBBLE = FluidResultOrderGameTests.COBBLE;
+    private static final ItemKey WATER_BUCKET = ItemKey.of(Items.WATER_BUCKET);
+    private static final FluidKey WATER = FluidKey.of(Fluids.WATER);
 
     private FluidOutputProductionGameTests() {
     }
@@ -654,11 +679,293 @@ public final class FluidOutputProductionGameTests {
                 .thenSucceed();
     }
 
+    // --- refusals and their healing (D5) ------------------------------------------------------------------------------
+
+    /** The lava pattern's result cleared: {@code NO_PATTERN} by the cheap check, no planner; written again, one order. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void noPatternRefusesAndHeals(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        WarehouseProductionBlockEntity station = aisle.productionAt(STATION);
+        new Healing(helper, aisle, RestockOutcome.NO_PATTERN, Optional.empty())
+                .cause(() -> helper.assertValueEqual(station.editFluidResult(0, Optional.empty()),
+                        WarehouseProductionBlockEntity.EditOutcome.CHANGED, "the lava result cleared"))
+                .refused(summary -> helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 0,
+                        "no planner run for a fluid nothing makes"))
+                .fix(() -> helper.assertValueEqual(station.editFluidResult(0, Optional.of(new FluidCell(LAVA_ID, 1000))),
+                        WarehouseProductionBlockEntity.EditOutcome.CHANGED, "the lava result written again"))
+                .run();
+    }
+
+    /** The magma gone: {@code WAITING_FOR_INGREDIENTS} about magma; four magma stored through the input, one order. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void missingIngredientRefusesAndHeals(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        emptyMagmaChest(helper, aisle);
+        Healing healing = new Healing(helper, aisle, RestockOutcome.WAITING_FOR_INGREDIENTS, Optional.of(MAGMA));
+        healing.fix(() -> {
+            aisle.insertAll(aisle.handlerAt(aisle.rackPos(INPUT)), MAGMA.toStack(4));
+            healing.census.item(MAGMA, 4);
+        }).fixSeen(() -> helper.assertValueEqual(aisle.controller().countOf(MAGMA), 4L, "the magma is stored"))
+                .run();
+    }
+
+    /**
+     * The lava pattern also needs 250 mB of water and no bay holds any: {@code WAITING_FOR_FLUID} about the water
+     * bucket, named "Water" in the goggles; a copper bay placed and filled with 1000 mB of water heals it.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void missingFluidIngredientRefusesAndHeals(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        WarehouseProductionBlockEntity station = aisle.productionAt(STATION);
+        Healing healing = new Healing(helper, aisle, RestockOutcome.WAITING_FOR_FLUID, Optional.of(WATER_BUCKET));
+        healing.cause(() -> helper.assertValueEqual(station.editFluidCell(0, 0, "minecraft:water", 250),
+                WarehouseProductionBlockEntity.EditOutcome.CHANGED, "250 mB of water too"))
+                .refused(summary -> {
+                    Component named = FluidContainers.missingName(true, summary.makeAbout().orElseThrow());
+                    helper.assertValueEqual(named, new FluidStack(Fluids.WATER, 1000).getHoverName(),
+                            "the goggles name the water itself");
+                    helper.assertFalse(named.equals(WATER_BUCKET.toStack().getHoverName()), "not the bucket");
+                })
+                .fix(() -> helper.setBlock(aisle.rackPos(ITEM_STATION), WareworksBlocks.FLUID_BAY_COPPER
+                        .getDefaultState().setValue(FluidBayBlock.FACING, aisle.sideDirection(ITEM_STATION))))
+                .fixSeen(() -> {
+                    FluidResultOrderGameTests.ready(helper, aisle);
+                    FluidBayBlockEntity bay = CraneTankPlanGameTests.bayAt(helper, aisle, ITEM_STATION);
+                    if (bay.millibuckets() == 0) {
+                        CraneTankPlanGameTests.fill(helper, bay, Fluids.WATER, 1000);
+                        healing.census.fluid(WATER, 1000);
+                    }
+                    helper.assertValueEqual(aisle.controller().availableFluid(WATER), 1000L, "the water is indexed");
+                })
+                .run();
+    }
+
+    /**
+     * Ten iron swords (ten stacks) and 250 mB of water per run do not fit the station's nine buffer slots:
+     * {@code STATION_TOO_SMALL}, the goggles' {@code .station_too_small} line; the pattern back to one magma block heals
+     * it. The planner weighs the buffer only for a pattern with a fluid cell ({@code ProductionPlanner#payFluids}, as
+     * {@code FluidRestockGameTests#refusedPlanHandsTheTurnOn} does), so the water cell is part of the cause.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void stationTooSmallRefusesAndHeals(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        IItemHandler spare = aisle.handlerAt(aisle.inventoryPos(SPARE_CHEST));
+        for (int i = 0; i < 10; i++)
+            aisle.insertAll(spare, SWORD.toStack(1));
+        WarehouseProductionBlockEntity station = aisle.productionAt(STATION);
+        new Healing(helper, aisle, RestockOutcome.STATION_TOO_SMALL, Optional.empty())
+                .cause(() -> {
+                    helper.assertTrue(station.setPatternEntry(0, 0, SWORD, 10), "ten swords per run");
+                    helper.assertValueEqual(station.editFluidCell(0, 0, "minecraft:water", 250),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "and 250 mB of water");
+                })
+                .causeSeen(() -> helper.assertValueEqual(aisle.controller().countOf(SWORD), 10L, "the swords stored"))
+                .refused(summary -> helper.assertTrue(WareworksLang.fluidMakeReasonKey(summary.makeRefused()
+                        .orElseThrow()).endsWith(".station_too_small"), "the goggles' station line"))
+                .fix(() -> {
+                    helper.assertTrue(station.setPatternEntry(0, 0, MAGMA, 1), "one magma block again");
+                    helper.assertValueEqual(station.editFluidCell(0, 0, null, 0),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "and no water");
+                })
+                .run();
+    }
+
+    /** No crane has a tank: {@code NO_TANK_CRANE}; the tank fitted, one order. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void noTankCraneRefusesAndHeals(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper, false);
+        Healing healing = new Healing(helper, aisle, RestockOutcome.NO_TANK_CRANE, Optional.empty());
+        healing.fix(() -> {
+            aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+            healing.census.item(ItemKey.of(aisle.dock().fluidTankItem()), 1);
+        }).run();
+    }
+
+    /** The Fluid Intake broken: {@code NO_FLUID_INTAKE}; placed again, one order. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void noIntakeRefusesAndHeals(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        new Healing(helper, aisle, RestockOutcome.NO_FLUID_INTAKE, Optional.empty())
+                .cause(() -> aisle.breakBlock(aisle.rackPos(FluidResultOrderGameTests.INTAKE)))
+                .causeSeen(() -> settled(helper, aisle, 0))
+                .fix(() -> aisle.fluidIntake(FluidResultOrderGameTests.INTAKE))
+                .fixSeen(() -> settled(helper, aisle, 1))
+                .run();
+    }
+
+    /** The only lava bay broken (a chest takes no lava): {@code NO_FLUID_BAY}; placed again, one order. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void noBayRefusesAndHeals(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        BlockPos bay = aisle.rackPos(FluidResultOrderGameTests.LAVA_BAY);
+        new Healing(helper, aisle, RestockOutcome.NO_FLUID_BAY, Optional.empty())
+                .cause(() -> aisle.breakBlock(bay))
+                .causeSeen(() -> {
+                    settled(helper, aisle, 1);
+                    helper.assertFalse(helper.getBlockState(bay).is(WareworksBlocks.FLUID_BAY_COPPER.get()),
+                            "the bay is gone");
+                })
+                .fix(() -> helper.setBlock(bay, WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
+                        .setValue(FluidBayBlock.FACING, aisle.sideDirection(FluidResultOrderGameTests.LAVA_BAY))))
+                .fixSeen(() -> {
+                    settled(helper, aisle, 1);
+                    FluidResultOrderGameTests.bay(helper, aisle);
+                })
+                .run();
+    }
+
+    /** A keeper's FLUID lava row with a maximum of 500 mB (one run makes 1000): {@code NO_ROOM}; row cleared, one order. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void keeperMaximumRefuses(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        aisle.stockKeeper(FluidResultOrderGameTests.KEEPER);
+        new Healing(helper, aisle, RestockOutcome.NO_ROOM, Optional.empty())
+                .cause(() -> {
+                    WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER);
+                    keeper.editRule(0, StockKeeperRules.FIELD_ITEM, FluidResultOrderGameTests.LAVA_BUCKET, 0L);
+                    keeper.editRule(0, StockKeeperRules.FIELD_MAXIMUM, null, 500L);
+                })
+                .fix(() -> aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER).editRule(0,
+                        StockKeeperRules.FIELD_CLEAR_ROW, null, 0L))
+                .run();
+    }
+
+    @AfterBatch(batch = PACKAGE_BATCH)
+    public static void restorePackageMode(ServerLevel level) {
+        ConfigOverrides.restoreAll();
+    }
+
+    /** Package mode on: {@code PACKAGE_MODE}; switched off inside the test, one order without a pulse. */
+    @GameTest(template = AISLE_16X10X7, batch = PACKAGE_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void packageModeRefusesAndHeals(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.packageModeEnabled, true);
+        AisleFixture aisle = fixture(helper);
+        new Healing(helper, aisle, RestockOutcome.PACKAGE_MODE, Optional.empty())
+                .fix(() -> {
+                    ConfigOverrides.set(helper, WareworksConfig.SERVER.packageModeEnabled, false);
+                    helper.assertFalse(WareworksConfig.packageModeEnabled(), "package mode is off again");
+                })
+                .run();
+    }
+
+    /**
+     * Lava stopped by a lost batch: {@code PAUSED} across five intervals, the goggles' {@code .paused} line (it points
+     * at the station); the station's own resume lifts it, and one order starts without a pulse (R6).
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void pausedPointsAtTheStationAndHealsAfterResume(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        new Healing(helper, aisle, RestockOutcome.PAUSED, Optional.empty())
+                .cause(() -> aisle.controller().pauseFluidProductionForTest(LAVA_ID,
+                        StockRulePause.Cause.ORDER_TIMED_OUT))
+                .blockedFor(5)
+                .refused(summary -> helper.assertTrue(WareworksLang.fluidMakeReasonKey(summary.makeRefused()
+                        .orElseThrow()).endsWith(".paused"), "the goggles' paused line"))
+                .fix(() -> {
+                    helper.assertFalse(aisle.productionAt(STATION).resumeStoppedProducts().isEmpty(),
+                            "the station's resume lifts the lava stop");
+                    helper.assertFalse(aisle.controller().isFluidProductionPaused(LAVA_ID), "lifted");
+                })
+                .run();
+    }
+
+    @AfterBatch(batch = BUSY_BATCH)
+    public static void restoreBusyConfig(ServerLevel level) {
+        ConfigOverrides.restoreAll();
+    }
+
+    /** One open order in a queue of one: {@code ORDERS_BUSY}; the hand order cancelled, one order. */
+    @GameTest(template = AISLE_16X10X7, batch = BUSY_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void ordersBusyRefusesAndHeals(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.maxProductionOrders, 1);
+        AisleFixture aisle = fixture(helper);
+        UUID hand = UUID.randomUUID();
+        new Healing(helper, aisle, RestockOutcome.ORDERS_BUSY, Optional.empty())
+                .cause(() -> helper.assertTrue(aisle.controller().addProductionOrderForTest(new ProductionOrder<>(hand,
+                        STATION, COBBLE, 1, List.of(new SupplyLine<>(UUID.randomUUID(), IRON, 1, 1)),
+                        ProductionOrderState.WAITING_FOR_RESULT, Long.MAX_VALUE / 2, 0L, 0L, Optional.empty(), 0L,
+                        false, Optional.empty())), "a cobblestone order by hand fills the queue"))
+                .fix(() -> helper.assertTrue(aisle.controller().cancelProductionOrder(hand).isPresent(),
+                        "the hand order cancelled"))
+                .run();
+    }
+
+    /**
+     * R9, D5: the motor stopped, so the magma never reaches the machine and the order times out with nothing lost. No
+     * pause; the first rule pass after the timeout starts exactly one new order backed by the output while the motor is
+     * still stopped (nothing in the evaluation looks at it). The motor on again, the new order completes and is
+     * delivered once. Never two open backed orders, and two in all.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = FluidResultOrderGameTests.TIMEOUT_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void timeoutWithoutLostIngredientsOrdersAgain(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.productionOrderTimeoutTicks, SHORT_ORDER_TIMEOUT);
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        atMostOneBackedRoot(helper, aisle);
+        Map<UUID, ProductionOrder<ItemKey, RackPosition>> seen = new LinkedHashMap<>();
+        AtomicLong endedAt = new AtomicLong(-1L);
+        AtomicLong orderedAgainAt = new AtomicLong(-1L);
+        helper.onEachTick(() -> {
+            Optional<WarehouseControllerBlockEntity> controller = aisle.controllerIfPresent();
+            if (controller.isEmpty())
+                return;
+            UUID id = output(aisle).demandId();
+            for (ProductionOrder<ItemKey, RackPosition> order : controller.get().productionOrders()) {
+                if (order.parentLine().isEmpty() && order.backingRequest().filter(id::equals).isPresent())
+                    seen.put(order.id(), order);
+            }
+            helper.assertTrue(seen.size() <= 2, "the timed-out order and one re-order at most: " + seen.keySet());
+            long time = helper.getLevel().getGameTime();
+            if (seen.size() >= 1 && endedAt.get() < 0L && !seen.values().iterator().next().isOpen())
+                endedAt.set(time);
+            if (seen.size() == 2 && orderedAgainAt.get() < 0L)
+                orderedAgainAt.set(time);
+        });
+        lavaMachine(helper, aisle, census);
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    aisle.motor().generatedSpeed.setValue(0);
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> onlyRoot(helper, aisle, output(aisle).demandId()))
+                .thenWaitUntil(() -> helper.assertTrue(endedAt.get() >= 0L, "the first order ended"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> first = seen.values().iterator().next();
+                    helper.assertValueEqual(first.state(), ProductionOrderState.TIMED_OUT, "it timed out");
+                    helper.assertFalse(first.endedWithLostIngredients(), "with nothing lost");
+                    helper.assertFalse(aisle.controller().isFluidProductionPaused(LAVA_ID), "so lava is not paused");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(orderedAgainAt.get() >= 0L, "a second order started"))
+                .thenExecute(() -> {
+                    long waited = orderedAgainAt.get() - endedAt.get();
+                    helper.assertTrue(waited <= 2L * ruleInterval(), "within two rule intervals: " + waited);
+                    helper.assertValueEqual(aisle.motor().generatedSpeed.getValue(), 0, "while the motor is stopped");
+                    helper.assertFalse(aisle.controller().isFluidProductionPaused(LAVA_ID), "still not paused");
+                    aisle.motor().generatedSpeed.setValue(CraneTankPlanGameTests.TEST_RPM);
+                })
+                .thenWaitUntil(() -> delivered(helper, aisle, 1000))
+                .thenExecuteAfter(2 * ruleInterval(), () -> {
+                    helper.assertValueEqual(seen.size(), 2, "two orders in all: " + seen.keySet());
+                    helper.assertValueEqual(delivers.count(), 1, "one delivery: " + delivers.all());
+                    helper.assertValueEqual(delivers.all().getFirst().plannedAmount(), 1000, "of 1000 mB");
+                })
+                .thenSucceed();
+    }
+
     // --- helpers ------------------------------------------------------------------------------------------------------
 
     /** The lava warehouse with a tank crane and a lava Fluid Output at {@link FluidResultOrderGameTests#FIFTH_RIGHT}. */
     static AisleFixture fixture(GameTestHelper helper) {
-        AisleFixture aisle = FluidResultOrderGameTests.warehouse(helper, true, 1000);
+        return fixture(helper, true);
+    }
+
+    /** {@link #fixture}, the crane with a tank or without one. */
+    private static AisleFixture fixture(GameTestHelper helper, boolean tank) {
+        AisleFixture aisle = FluidResultOrderGameTests.warehouse(helper, tank, 1000);
         aisle.fluidOutput(FIFTH_RIGHT);
         aisle.fluidOutputAt(FIFTH_RIGHT).filterBehaviour().setFilter(new ItemStack(Items.LAVA_BUCKET));
         return aisle;
@@ -699,6 +1006,12 @@ public final class FluidOutputProductionGameTests {
         WarehouseControllerBlockEntity controller = aisle.controller();
         helper.assertValueEqual(controller.fluidOutputStations().size(), outputs, "the outputs joined");
         helper.assertTrue(controller.isLiveFluidDemand(output(aisle).demandId()), "its demand is live");
+    }
+
+    /** The aisle's membership is processed and {@code intakes} Fluid Intakes are members. */
+    private static void settled(GameTestHelper helper, AisleFixture aisle, int intakes) {
+        CraneTankPlanGameTests.ready(helper, aisle);
+        helper.assertValueEqual(aisle.controller().fluidInputStations().size(), intakes, "the intakes");
     }
 
     static FluidOutputBlockEntity output(AisleFixture aisle) {
@@ -768,7 +1081,8 @@ public final class FluidOutputProductionGameTests {
             Optional<ItemKey> about) {
         Optional<FluidMakeRefusal> refusal = aisle.controller()
                 .fluidMakeRefusalFor(aisle.fluidOutputAt(rack).demandId());
-        helper.assertTrue(refusal.isPresent(), "a refusal at " + rack);
+        helper.assertTrue(refusal.isPresent(), "a refusal at " + rack + ", orders "
+                + aisle.controller().productionOrders() + ", plans " + aisle.controller().fluidMakePlanCountForTest());
         helper.assertValueEqual(refusal.get().outcome(), outcome, "the outcome at " + rack);
         helper.assertValueEqual(refusal.get().about(), about, "what it names at " + rack);
     }
@@ -786,6 +1100,12 @@ public final class FluidOutputProductionGameTests {
     private static void lavaMachines(GameTestHelper helper, AisleFixture aisle,
             FluidResultOrderGameTests.Census census) {
         machine(helper, aisle, ITEM_STATION, MAGMA_CREAM, 4, MAGMA, census);
+        lavaMachine(helper, aisle, census);
+    }
+
+    /** The lava machine: one magma block at the lava station becomes 1000 mB pumped into the intake, every tick. */
+    private static void lavaMachine(GameTestHelper helper, AisleFixture aisle,
+            FluidResultOrderGameTests.Census census) {
         helper.onEachTick(() -> {
             if (aisle.controllerIfPresent().isEmpty() || aisle.stationCount(STATION, MAGMA) < 1L
                     || aisle.dock().currentJob().filter(job -> job.target().equals(STATION)).isPresent())
@@ -819,5 +1139,127 @@ public final class FluidOutputProductionGameTests {
                 taken += handler.extractItem(slot, count - taken, false).getCount();
         }
         return taken;
+    }
+
+    /**
+     * One refusal test (D5): {@link #cause} and the wait for the controller to see it, then the option on and one pulse.
+     * Two ticks later the output reads the refusal (also in its goggle summary), and no order backed by it opens for
+     * {@link #blockedFor} rule intervals (watched on every tick). Then {@link #fix} <b>without a pulse</b>, and once the
+     * controller sees the fix ({@link #fixSeen}) one order must start within two rule intervals.
+     */
+    private static final class Healing {
+        private final GameTestHelper helper;
+        private final AisleFixture aisle;
+        private final RestockOutcome outcome;
+        private final Optional<ItemKey> about;
+        final FluidResultOrderGameTests.Census census;
+        private Runnable cause = () -> {
+        };
+        private Runnable causeSeen = () -> {
+        };
+        private Runnable fix = () -> {
+        };
+        private Runnable fixSeen = () -> {
+        };
+        private Consumer<FluidStationGoggleSummary> refused = summary -> {
+        };
+        private int blockedIntervals = 3;
+
+        Healing(GameTestHelper helper, AisleFixture aisle, RestockOutcome outcome, Optional<ItemKey> about) {
+            this.helper = helper;
+            this.aisle = aisle;
+            this.outcome = outcome;
+            this.about = about;
+            this.census = FluidResultOrderGameTests.Census.watch(helper);
+        }
+
+        Healing cause(Runnable cause) {
+            this.cause = cause;
+            return this;
+        }
+
+        Healing causeSeen(Runnable causeSeen) {
+            this.causeSeen = causeSeen;
+            return this;
+        }
+
+        Healing fix(Runnable fix) {
+            this.fix = fix;
+            return this;
+        }
+
+        Healing fixSeen(Runnable fixSeen) {
+            this.fixSeen = fixSeen;
+            return this;
+        }
+
+        Healing refused(Consumer<FluidStationGoggleSummary> refused) {
+            this.refused = refused;
+            return this;
+        }
+
+        Healing blockedFor(int intervals) {
+            this.blockedIntervals = intervals;
+            return this;
+        }
+
+        void run() {
+            AtomicBoolean blocked = new AtomicBoolean();
+            helper.onEachTick(() -> {
+                if (blocked.get() && !backedRoots(aisle, output(aisle).demandId()).isEmpty())
+                    helper.fail("an order started while " + outcome + ": " + aisle.controller().productionOrders());
+            });
+            AtomicLong seenAt = new AtomicLong();
+            helper.startSequence()
+                    .thenWaitUntil(() -> ready(helper, aisle))
+                    .thenExecute(() -> {
+                        census.start();
+                        cause.run();
+                    })
+                    .thenWaitUntil(causeSeen::run)
+                    .thenExecute(() -> {
+                        makeOn(helper, aisle);
+                        output(aisle).onRedstoneChanged(true);
+                    })
+                    .thenExecuteAfter(2, () -> {
+                        refusedNow();
+                        blocked.set(true);
+                    })
+                    .thenIdle(blockedIntervals * ruleInterval())
+                    .thenExecute(() -> {
+                        refusedNow();
+                        blocked.set(false);
+                        fix.run();
+                    })
+                    .thenWaitUntil(fixSeen::run)
+                    .thenExecute(() -> seenAt.set(helper.getLevel().getGameTime()))
+                    .thenWaitUntil(() -> helper.assertFalse(backedRoots(aisle, output(aisle).demandId()).isEmpty(),
+                            "an order started after the fix"))
+                    .thenExecute(() -> {
+                        long waited = helper.getLevel().getGameTime() - seenAt.get();
+                        helper.assertTrue(waited <= 2L * ruleInterval(), "within two rule intervals: " + waited);
+                        UUID id = output(aisle).demandId();
+                        ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, id);
+                        helper.assertValueEqual(root.made(), Made.<ItemKey>fluid(LAVA_ID), "a lava order");
+                        helper.assertTrue(aisle.controller().fluidMakeRefusalFor(id).isEmpty(), "the refusal is gone");
+                        output(aisle).onGoggleObserved();
+                        helper.assertTrue(output(aisle).fluidSummary().makeRefused().isEmpty(),
+                                "and gone from the goggles");
+                    })
+                    .thenSucceed();
+        }
+
+        /** The output reads the refusal, in the controller and in its goggle summary, and nothing is being made. */
+        private void refusedNow() {
+            refusal(helper, aisle, FIFTH_RIGHT, outcome, about);
+            FluidOutputBlockEntity output = output(aisle);
+            output.onGoggleObserved();
+            FluidStationGoggleSummary summary = output.fluidSummary();
+            helper.assertValueEqual(summary.makeRefused(), Optional.of(outcome), "the goggles' refusal");
+            helper.assertValueEqual(summary.makeAbout(), about, "what the goggles name");
+            helper.assertValueEqual(summary.makingMb(), 0L, "nothing being made");
+            helper.assertTrue(backedRoots(aisle, output.demandId()).isEmpty(), "no order");
+            refused.accept(summary);
+        }
     }
 }
