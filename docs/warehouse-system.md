@@ -5745,7 +5745,8 @@ in the same server step as the machine's filter, so nobody has to change the out
 * **Refusals.** An andesite funnel ("An andesite funnel has no filter: use a brass funnel"); a station without a machine
   selector ("Place the selector on the station's machine first"); a fifth output ("This station already has 4 output
   selectors"; entries of selectors that are gone do not count); the Ender Recipe Selector ("An Ender Recipe Selector
-  cannot drive a funnel or pipe"); a funnel or pipe another selector already writes; a brass funnel that is not
+  cannot drive a funnel or pipe"); a funnel or pipe another selector already writes ("This funnel or pipe already
+  has a Recipe Selector"); a brass funnel that is not
   extracting and is attached to the station's machine ("This funnel feeds the machine"); a selector whose plate would
   stand beside a Basin ("This would block the Basin's spout": the Basin turns its spout away from a side with a solid
   block next to it). Out of range, a missing station and a station in slip mode are refused as for the machine
@@ -5767,7 +5768,11 @@ in the same server step as the machine's filter, so nobody has to change the out
   item from it); a Smart Fluid Pipe on a straight run of the drain's line toward the bound Fluid Intake.
 * **Where it shows.** An output selector's goggles: its role ("Output selector: Brass Funnel" or "Smart Fluid Pipe"),
   the station, the value it holds (a bucket shown as its fluid) and the closed line. The machine selector's goggles
-  count them ("Output selectors: 2"). English, German and Spanish.
+  count them ("Output selectors: 2"). Where a machine selector's status names the machine, an output selector names
+  its funnel or pipe instead ("The funnel or pipe is not loaded", "A filter item in the funnel or pipe blocks the
+  Recipe Selector", "Something else sets this filter too"), and a plate beside a Basin reads "This Recipe Selector
+  blocks the Basin's spout". English, German and Spanish; the German and Spanish texts use Create's own block names
+  (*Messingschleuse*, *Embudo de latón*).
 * **Limits.** Items of the old line that are already past the machine at a switch (on the spout's Item Drain, a depot,
   a belt or a chute before the funnel), such as the surplus of a last run or what a cancelled order left behind, are not
   checked: a stray old item stays on the drain under a funnel now set to the new line, and the drain takes no new item
@@ -5780,8 +5785,11 @@ in the same server step as the machine's filter, so nobody has to change the out
   stations, at most four outputs per station, no other filtered blocks (Smart Chute, Threshold Switch, Packager,
   Mechanical Arm, Deployer). Schematic prints carry no outputs.
 * **Saved.** The station's `Outlets` and the selector's `Role`, `OutletKind` and `KeptCount`, all optional; an older
-  world loads every selector as a machine selector. Network version unchanged (40).
-* **Tests.** JUnit `SelectorOutletLangTest`; GameTests `SelectorOutletGameTests` (49: resolution and refusals, the
+  world loads every selector as a machine selector. `selector.localRange` is a rule of the placement only: an output
+  selector placed under a wider range stays registered after the range is lowered (only an entry farther than the
+  widest range the config allows, 64 blocks, is dropped at load as garbage). A saved `KeptCount` below 1 reads as not
+  known. Network version unchanged (40).
+* **Tests.** JUnit `SelectorOutletLangTest`; GameTests `SelectorOutletGameTests` (51: resolution and refusals, the
   sneak-placement on all three blocks, the plain-click cases, saw and real Basin switches with the outputs in the same
   tick, the switch write not set back, hand changes with the cap, the funnel amount, filter items and missing blocks
   failing closed and clearing on a first switch, the prune, every station path, save and load, goggles, the spout funnel

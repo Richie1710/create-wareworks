@@ -11185,7 +11185,12 @@ filter to the station's current product, together with the machine."
 * **D8 Faults and goggles.** `SelectorWait` gains `OUTLET_NOT_LOADED`, `OUTLET_MISSING`, `OUTLET_FILTER_ITEM`,
   `OUTLET_CONTESTED` and `OUTLET_BLOCKS_SPOUT` (appended, synced by name), each stopping the lane like a machine fault,
   each with a terminal order line (`SelectorOutletLangTest` requires a key for every `SelectorWait` in all three
-  languages). `RecipeSelectorStatus` gains `WAITS_FOR_MACHINE_SELECTOR`, `NO_OUTLET` and `BLOCKS_SPOUT`. An output
+  languages). `RecipeSelectorStatus` gains `WAITS_FOR_MACHINE_SELECTOR`, `NO_OUTLET` and `BLOCKS_SPOUT`
+  (the selector's own cell beside a Basin: "This Recipe Selector blocks the Basin's spout"). The statuses
+  `MACHINE_NOT_LOADED`, `FILTER_ITEM` and `CONTESTED` are reused by an output selector, but their goggle text is chosen
+  by role (`SelectorRole#statusKey`, keys `gui.recipe_selector.status.outlet_*`: "The funnel or pipe is not loaded",
+  ...), and a second writer on a funnel or pipe is refused with `selector.refused_outlet_taken`, since neither is a
+  machine. An output
   selector's goggles show its role ("Output selector: Brass Funnel" or "Smart Fluid Pipe"), the station, the value (a
   bucket shown as its fluid) and on the other kind's line "Closed: nothing of this line passes here"; no machine line.
   The machine selector's goggles add "Output selectors: n" when n > 0, from its own summary; the station's goggles show
@@ -11215,8 +11220,13 @@ filter to the station's current product, together with the machine."
   selector in the off hand is an ordinary empty-hand click on the filter, which an armed output selector sets back like
   any hand change (GameTest `selectorEmptyMainHandClickIsSetBack` and the second hand change of `selectoroutlet`). The
   listener still reads the event's own hand stack.
-* **B5 Out-of-range entries dropped on load.** An `Outlets` entry farther than `selector.localRange` from the station
-  is dropped when the station loads; it would otherwise stay `OUTLET_NOT_LOADED` for good.
+* **B5 Only garbage entries dropped on load.** `selector.localRange` is a rule of the placement only and is not
+  asked at load: an entry dropped because the range was lowered would leave its selector in the `OUTLET` role while the
+  station never wrote that filter again, a stale output filter with no fault (GameTest
+  `selectorOutletBeyondLoweredRangeIsKeptAtLoad`). Only an `Outlets` entry farther from the station than
+  `WareworksConfig.MAX_SELECTOR_LOCAL_RANGE` (64, the widest range the config allows, so no placement can have made
+  it) is dropped when the station loads; it would otherwise stay `OUTLET_NOT_LOADED` for good. A saved `KeptCount`
+  below 1 is ignored (0 means "any amount" in Create's `FilteringBehaviour`): it reads as not known.
 * **B6 A prune once per load.** A local station prunes its loaded entries once in its first controller pass after a
   load (`pruneOutletsAfterLoad`), not only at placement and in the arm step, so a selector broken while the station
   was unloaded leaves the list before it can fault anything.
@@ -11263,7 +11273,7 @@ step; `SelectorStations.run` re-checks a stored output fault before the gate. Pe
 selector's `Role`, `OutletKind` and `KeptCount`, all optional; no controller persistence change, no network change. The
 robustness run gets no phase (its world has no selector station, as in ADR-099 D7); it passed unchanged (180 PASS
 lines). Tests: JUnit `SelectorOutletLangTest` (a terminal line for every `SelectorWait` and the new goggle and status
-keys in English, German and Spanish); GameTests `SelectorOutletGameTests` (49: resolution of brass, belt and andesite
+keys in English, German and Spanish); GameTests `SelectorOutletGameTests` (51: resolution of brass, belt and andesite
 funnels and the pipe, the feeding funnel and the plate beside a Basin; registration, save and an old save loading as
 `MACHINE`; switch-off, slips, station removal, a non-selecting load and a re-registered machine selector; the prune,
 also after a load; outputs following saw switches in the same tick; the switch write not set back; a hand change set
@@ -11448,8 +11458,9 @@ fluid ledger and the filter rule on every tick; 25 checks, 16 shots).
   save has none of them: its stations have no fluid return, their lines are item lines and its fluid orders load
   unbound. Network version 40.
 * **Output selectors** (ADR-101) add optional tags only: the station's `Outlets` long array under `RecipeSelector`
-  (entries out of `selector.localRange` dropped on load), and the selector's `Role` (absent reads as `MACHINE`),
-  `OutletKind` and `KeptCount`. World positions do not move on a rack renumber, so no remap; the controller's
+  (kept whatever `selector.localRange` is now; only entries beyond the config's widest range of 64 blocks are
+  dropped on load), and the selector's `Role` (absent reads as `MACHINE`), `OutletKind` and `KeptCount` (below 1
+  reads as absent). World positions do not move on a rack renumber, so no remap; the controller's
   persistence is unchanged. An older save loads every selector as a machine selector with no outputs. Network version
   40, unchanged.
 
