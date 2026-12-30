@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Stock Keeper restocks through patterns that use fluids, and keeps fluid minimums
+  ([issue #83](https://github.com/Richie1710/create-wareworks/issues/83)).** An item minimum is now restocked through a
+  pattern with fluid cells too, such as mud from dirt and water: the crane brings the fluid by tank or in buckets, just
+  as for an order at the terminal. A minimum that counts a fluid (a keeper row in buckets) is restocked through a
+  pattern that makes that fluid, such as chocolate from milk, sugar and cocoa beans, and is no longer "only shown". The
+  keeper orders only what the warehouse can serve in one step. When something is missing the row says what and orders
+  nothing: "The fluid is not available" with "Missing: Milk" (the fluid's own name, not its bucket), "Missing: Bucket"
+  when a bucket route has no empty buckets, "Made fluid needs a crane with a Crane Fluid Tank", "No Fluid Bay can take
+  the made fluid", "No Fluid Intake a tank crane reaches" or "The station's buffer cannot hold one run". A fluid row
+  orders once and waits for its order; what one row is short on is not spent by another row's order; rows are served
+  from the top of the keeper down, items and fluids alike. A lost batch of a fluid restock pauses that fluid, shown on
+  the keeper row and resumed with its mark, also after a save and rejoin. English, German and Spanish texts.
 - **Fluid Filling Station: fill your own buckets and bottles from the warehouse's fluid stock
   ([issue #85](https://github.com/Richie1710/create-wareworks/issues/85)).** A new station for the rack wall, served by
   cranes with a Crane Fluid Tank. Right-click it to open its screen: search the fluids in stock, click one to choose
@@ -38,8 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for room in a bay or for a tank crane, the order does not time out. The station's goggles show each fluid order's
   progress and, while nothing arrives, say where the made fluid must go; a lost batch stops only that fluid, shown and
   resumed at the station like an item. A pattern with two results, a fluid without a bucket (such as tea) or more than
-  1000 mB per run is refused. Not yet: Stock Keeper restock of a fluid, a Fluid Output pulse starting production,
-  Recipe Selector stations and the Crafter Feeder. English, German and Spanish texts.
+  1000 mB per run is refused. Not yet: a Fluid Output pulse starting production, Recipe Selector stations and the
+  Crafter Feeder. English, German and Spanish texts.
 
 ## [0.32.0-beta] - 2026-12-29
 

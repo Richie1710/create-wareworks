@@ -4572,3 +4572,53 @@ you get tired of waiting, and put it back before judging check 160.
      Fluid Output's filter from chocolate to another fluid while it holds chocolate (a reclaim). **Does the bay rise
      while the order stays at 0 and, once the made fluid cannot reach an intake, show the goggles hint instead of
      completing?** Is it clear enough to a player why nothing happens?
+
+## CK. Stock Keeper restock through fluid patterns ([issue #83](https://github.com/Richie1710/create-wareworks/issues/83))
+
+> A keeper minimum is restocked through a pattern that uses fluids: an item row through a pattern with fluid cells, a
+> fluid row through a pattern that makes the fluid; a row that cannot be served says the one thing that is missing and
+> orders nothing (ADR-097, `docs/warehouse-system.md` §3.13.5). `RestockPlannerTest`, `RestockPassTest`,
+> `RestockRefusalsTest` and `CalledForFluidSupplyTest` check the rules, `FluidRestockGameTests` the server side, the
+> `fluidrestock` scenario a chocolate and a bar row in a real hall (save and rejoin, milk missing, no tank crane) with
+> both ledgers on every tick, `fluidpattern` a mud row waiting for water, and `runRobustnessTest` stays green. There is
+> no Ponder line for it. What only eyes and hands can judge is below.
+
+601. **A fluid row restocked by a real Basin chain.** Build the chocolate hall of check 593 (heated Basin under a
+     Mixer, spout into an Item Drain, pump into a Fluid Intake, a tank crane, a milk bay and a chocolate bay), give the
+     station the chocolate pattern and put a chocolate bucket into a Stock Keeper row (it counts fluid, "B"); set its
+     minimum to 2 buckets with the wheel. **Does the row show "Ordered from a production station", then "An order for
+     this is already running" while the chocolate is made, collected and carried, with only one order at the station,
+     and "Enough in stock" once the bay holds 2000 mB?** Is the pipeline number on the row easy to read?
+602. **A mud row by bucket.** A mud pattern (dirt + 250 mB water) at a station no tank crane serves, water in a bay,
+     empty buckets and dirt in stock, a mud minimum of 8. **Do filled water buckets go to the station, the empties come
+     back and 8 mud arrive, with nothing ordered a second time?** Take every empty bucket out of stock and raise the
+     minimum: **does the row read "The ingredients are not available" with "Missing: Bucket" and order nothing?**
+603. **A mud row by tank.** The same with a crane carrying a Crane Fluid Tank. **Does the crane pour the water into the
+     station's tank (no buckets moved) and the mud arrive?** Set a Bucket minimum above what is stocked: **does the
+     tank route still order while a bucket-route pattern waits naming Bucket?**
+604. **Missing fluid.** Empty the milk bay and raise the chocolate row's minimum. **Does the row read "The fluid is not
+     available" with "Missing: Milk" (the fluid, never "Milk Bucket"), does nothing get ordered for a minute, and do the
+     keeper's goggles count the row as waiting?** Fill the milk bay again: **does it order by itself?**
+605. **Each way home missing.** Take every Crane Fluid Tank out with a wrench (row: "Made fluid needs a crane with a
+     Crane Fluid Tank"), then fit one back and break the Fluid Intake ("No Fluid Intake a tank crane reaches"), then
+     fill every chocolate-capable bay with another fluid ("No Fluid Bay can take the made fluid"). **Is each line shown
+     and is nothing ordered in each case?** Put a pattern needing ten stacks at a station with nine buffer slots:
+     **"The station's buffer cannot hold one run"?**
+606. **Texts in three languages.** Read every line of checks 602 to 605 in the keeper screen's row tooltip and in the
+     keeper's goggles in English, German and Spanish at GUI scale 4. **Does each fit, read naturally and name the
+     fluid by its own name?**
+607. **A plumbing mistake.** Pipe the drain into a Fluid Intake that no tank crane reaches (a second aisle, or behind a
+     door the crane cannot pass), while another intake the crane reaches stands idle. **Does the row still order (the
+     keeper cannot see your pipes), the order wait at the station's goggles with "The made fluid must reach a Fluid
+     Intake", and is it clear enough to a player what to fix?** Reconnect the right intake: **does it complete?**
+608. **Paused fluid row: resume and delete.** Let a chocolate restock order lose its batch (break the Mixer and wait
+     for the timeout). **Does the chocolate row read "Paused" with what was lost, the keeper lamp show the paused
+     colour, and an aisle display count one stopped product?** Click the row's mark: **does it order again?** Pause it
+     again and delete the row: **is the pause gone from the station's stopped products too?** Pause it again and edit
+     the minimum: **does the edit lift it?**
+609. **Row order.** Put the chocolate row above a short item row whose pattern can be served. **Is the chocolate
+     ordered first and the item row "Will be ordered next", then ordered a second later?** Swap the rows: **does the
+     item row go first?**
+610. **Dedicated server save and restart.** On a dedicated server, let the chocolate row order and stop the server
+     while the crane carries collected chocolate. Start it again: **does the same order finish, counted once, with no
+     second chocolate order, and does the row end "Enough in stock"?**

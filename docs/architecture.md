@@ -284,7 +284,9 @@ dev.wareworks
 │                              (the one place a reserve enters the request path), StockRuleStatus,
 │                              StockRuleEvaluation; and for automatic restocking (part 2) RestockPlanner,
 │                              RestockInput, RestockDecision, RestockPlan, RestockOutcome, RestockLimits,
-│                              StockRulePause (the safety stop); RuleUnit (whether a row counts items or the fluid in
+│                              StockRulePause (the safety stop), RestockPass (item and fluid rows
+│                              served top to bottom, one order per pass, issue #83, ADR-097), RestockFluids,
+│                              RestockRefusals; RuleUnit (whether a row counts items or the fluid in
 │                              the bays, in millibuckets, M31, issue #21, ADR-073); PriorityBreakdown (what a
 │                              Warehouse Optimizer shows for one item: the count per priority, the unloaded bucket,
 │                              the free figure and the movable estimate, issue #46, ADR-079)
@@ -2114,6 +2116,12 @@ config keys, four of which (`maxRestockOrders`, `maxRestockOrdersPerRule`, `maxR
 `maxRestockIngredientItems`) bound how much the warehouse may ever have in a machine at once, with `0` in either order
 count as the off switch for automatic ordering while every rule keeps capping and reserving. A warehouse from before M15 has no keeper, so every new path is guarded by "does a rule govern
 this key", which answers no, and the behaviour is bit-for-bit what it was.
+
+*Forward note (ADR-097, [issue #83](https://github.com/Richie1710/create-wareworks/issues/83)):* restock stays one
+step and the called-for rule stands, now across units: a FLUID row below its minimum on the pipeline calls for its
+fluid, an item row's called-for item also binds a fluid-result pattern's item cells, and both are carried into the plan
+input, not only checked before it. `RestockPlanner.plan` was replaced in the controller by `RestockPass`, which serves
+item and fluid rows top to bottom and lets a refused start hand the turn to the next row; one order per pass stays.
 
 ### ADR-028 — A storage location's priority is a board row on its filter slot, and the fourth ranking key (M16, issue #11)
 *Context:* GitHub issue #11, from play-testing: "a large vault with a cobblestone filter should take the cobblestone
@@ -7558,9 +7566,10 @@ a new costume. A filled container must therefore **never be put down on the way*
   an item rule's reserve is told `RESERVED`, as an item port is, not "no empty containers in stock".
 * **Stock rules and ports.** `StockRule.MAX_AMOUNT` rises to 1 000 000 000 (one million buckets in mB). A stock keeper
   row whose ghost is a filled container gets a saved unit (fluid or items). For fluid, the maximum caps what the crane
-  stores into a bay (pipes ignore it), the reserve holds fluid back from redstone ports, and the minimum is only shown.
-  A requesting port whose filter **carries** fluid keeps asking for shelf stock while there is some for it, and asks
-  for a fill from the bays otherwise. An empty bucket in a filter keeps meaning the item.
+  stores into a bay (pipes ignore it), the reserve holds fluid back from redstone ports, and the minimum is only shown
+  (*forward note:* since ADR-097 it is restocked through a fluid-result pattern). A requesting port whose filter
+  **carries** fluid keeps asking for shelf stock while there is some for it, and asks for a fill from the bays
+  otherwise. An empty bucket in a filter keeps meaning the item.
 
 *Alternatives rejected:*
 * **M30 §5 step 11's stock-then-retrieve**: empties to the bay, the filled container rerouted into stock, then an
@@ -7608,7 +7617,8 @@ a new costume. A filled container must therefore **never be put down on the way*
 * **Ponder:** a second scene, `warehouse/fluid_request`, on both fluid bays and the terminal.
 * **Not built** (recorded so a later milestone starts from it): typed millibucket entry at the terminal; fluids on
   clipboard lists, in the crafting panel or through JEI's "+"; exact subset-sum container choice; a fluid rule's
-  minimum triggering production (no pattern makes fluid); bottles (M30's rule: the capability only);
+  minimum triggering production (no pattern makes fluid; *forward note:* possible since ADR-096 and done in
+  ADR-097, through a fluid-result pattern); bottles (M30's rule: the capability only);
   `NoJobReason.NO_MATCHING_FLUID` (M30 debt, unchanged).
 * **Tests:**
   * JUnit: `ContainerPlanTest`, `BucketFormatTest`, `FluidQuestionTest`, `FluidQuestionTextWidthTest`,
@@ -9373,6 +9383,12 @@ is not saved at all), so the value is appended and the network version is raised
 Tests: GameTests `restocksaysafluidpatternisskipped`, `restocksaysnopatternwithoutone`, JUnit `RestockPlannerTest`,
 `KeeperRestockTextWidthTest` (EN, DE, ES).
 
+*Forward note (ADR-097, [issue #83](https://github.com/Richie1710/create-wareworks/issues/83)):* D8's restock
+clause and this amendment are superseded. Restocking now plans a pattern with fluid cells (by tank or by bucket, as a
+terminal order), ordinal 12 is renamed `WAITING_FOR_FLUID` ("The fluid is not available", naming the fluid), and
+`restocksaysafluidpatternisskipped` was rewritten to pin that answer. The Crafter Feeder and package mode clauses of
+D8 stand.
+
 **Amendment ([issue #62](https://github.com/Richie1710/create-wareworks/issues/62)): the screen.** The first layout put
 the fluid cells above and below the result, and a player read the whole column as outputs. They now stand in a column of
 their own between the grid and the arrow, so the result is alone right of it. The window keeps its size: the arrow
@@ -9936,7 +9952,8 @@ head (confuses census and goggles: dropped); **a job type of its own, the crane'
 * **D11 Unchanged (amends ADR-089 D9 only by doing its station tank).** Terminal fill requests, the Ender Recipe
   Selector (`FLUID_FAR`) and the Stock Keeper's restock (`RestockOutcome.FLUID_PATTERN`, ADR-089 D8: restocking still
   skips fluid patterns) stay on buckets or are refused as before; patterns still make no fluid; a tank crane never
-  refills a bay.
+  refills a bay. *Forward note:* ADR-097 lets the Stock Keeper restock through fluid patterns by tank line as
+  well as by bucket; the rest of D11 stands.
 * **D12 The look (placement A, owner's choice).** A flat tank with a window at the front of the chassis base, in the
   drive cog's place (a tank crane draws no cog; under the window the body is only 1.2 px deep because of the front
   wheel, the "plate look" the owner accepted), the fill level rising over the `PICK` phase at the bay and falling over the `DROP`
@@ -10331,7 +10348,8 @@ meaning, and an order timed out while its made fluid waits at an intake for a fu
   involved.
 
 *Not in this version:* Stock Keeper restock of a fluid
-([issue #83](https://github.com/Richie1710/create-wareworks/issues/83); `RestockOutcome.FLUID_PATTERN` stays), a
+([issue #83](https://github.com/Richie1710/create-wareworks/issues/83); `RestockOutcome.FLUID_PATTERN` stays; *forward note:* done
+in ADR-097, which renamed that value `WAITING_FOR_FLUID`), a
 Fluid Output pulse that starts production ([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)),
 fluid results at Recipe Selector stations (the check stays `FLUID`/`FLUID_FAR`), the Crafter Feeder (refuses), fluids
 without a bucket (tea, potions: no intake takes them, ADR-094 D9) and mixed results.
@@ -10348,6 +10366,193 @@ item and fluid accounting stay exact across a save and rejoin. Tests: JUnit `Mad
 "fluid result in flight"; visual scenarios `fluidresult` (new) and `patternjei` (Create's chocolate laid as a fluid
 result, tea refused), and the reruns of `fluidrequest`, `fluidpattern`, `fluidio`, `cranetank`, `fluidworld`,
 `fillingstation`, `ponder` and `tooltips`.
+
+### ADR-097 — The Stock Keeper restocks through patterns that use fluids, and a fluid minimum through a pattern that makes the fluid ([issue #83](https://github.com/Richie1710/create-wareworks/issues/83), M46, amends ADR-027, ADR-089 D8 and ADR-096)
+
+*Context:* until now the keeper skipped every pattern with a fluid cell (`RestockOutcome.FLUID_PATTERN`, "Uses a
+fluid: not auto-restocked", ADR-089 D8 and its amendment) and a fluid minimum in mB was only shown. Since ADR-089,
+ADR-093 and ADR-096 the warehouse can supply a fluid to a station by bucket or by tank and can make a fluid, so both
+gaps can close. The owner let the design be decided without him ("selbstständig"; spec
+`2026-12-30-fluid-restock-design`). Five things would make the feature a failure even if it worked: a FLUID row read
+as items anywhere (a lava row in mB already reached the item planner keyed by its bucket), a second fluid order while
+the first runs (the fluid pipeline had no expected term), an order that can never complete (made fluid with no tank
+crane, no bay or no intake would wait untimed under ADR-096 P6 and hold the row's slot for ever), a plain item
+restock that behaves differently, and fluid spent that another row is short on.
+
+The sentence a player should be able to say: "A minimum is made by a pattern, item or fluid alike. The keeper only
+orders what the warehouse can serve in one step; if a fluid is missing it says so. If I want the fluid made too, I give
+the fluid its own minimum."
+
+*Decision:*
+
+* **D1 Rows are split by unit before the item planner.** A private `itemStockRuleEvaluations()` (the item evaluation
+  plus the restock overlay, before `withFluidEvaluations` and `withPackageEvaluations`) feeds the item rows; a fluid or
+  package placeholder reads "no limit" there, never governs and never enters called-for under its bucket key. FLUID
+  rows come from `fluidRules()`. `restockOutcomeOf(LAVA_BUCKET)` for a FLUID lava row is `NOT_GOVERNING`; its outcome
+  is `fluidRestockOutcomeOf(FluidKey)`. Rejected: filtering by index (repeats the index bookkeeping), a unit field on
+  `StockRuleEvaluation` (a wider change for the same effect).
+* **D2 Item rows through patterns with fluid cells.** `RestockInput` carries an optional fluid context
+  (`core.stock.RestockFluids`: a `FluidSupply` with the AUTOMATION reserve and each pattern's `FluidRoutes`), so
+  `bestPattern` and `runsPossible` use the same fluid-aware `ProduciblePlanner` overloads that back the terminal's
+  makeable counts. Without a fluid cell the planner behaves exactly as before. What is missing is named by the new pure
+  `ProduciblePlanner.firstMissing(...)`, a sealed `core.production.Missing`: `Item(key)` (item cells first, exactly
+  `firstMissingIngredient`'s answer), `Fluid(id)` or `EmptyContainer(empty)` (the delivery's empty, which may be a
+  Glass Bottle, never assumed to be a Bucket). Only a chosen pattern with `hasFluids()` takes the plan path: a
+  one-pattern `ProductionPlanner.plan` (`PlanLimits(1, ingredientItemsPerOrder)`, AUTOMATION) started as a restock
+  root through `startRestockPlan(plan)` (`withTankResidue` and `selectorBound` as for terminal plans), so the route is
+  chosen exactly as for a terminal order (`fluidRoutesAt`). Plain patterns keep `startRestockOrder`. A start is a
+  boolean: `startRestockPlan` is true exactly when the batch was accepted and `rootPromise() > 0`; a refused plain
+  start (`restockLines` short, station gone) now reads `WAITING_FOR_INGREDIENTS` naming `firstMissing` (or
+  `NO_PATTERN`) and lets the next row order, instead of reading `ORDERED` with nothing started. No GameTest pinned the
+  old answer. Rejected: the plan path only (pattern choice blind to fluid, refusals untestable in core), and all
+  restock through `ProductionPlanner`'s own pattern choice (M15 regression risk).
+* **D3 Fluid rows through fluid-result patterns.** `RestockPlanner.decide` is split into a pure `gate(...)` and the
+  pattern part. A FLUID row runs the gate, then: (1) its patterns are those whose `made()` is
+  `Made.fluid(PatternFluids.idOf(fluid))`, only for a component-free `FluidKey`, else `NO_PATTERN`; (2) the made fluid
+  must have a way home before anything is ordered, in this order: no loaded crane has a tank → `NO_TANK_CRANE`; the
+  bays that may take it (`tankReturnBays`) have less room than one run's output once open orders' debts are taken off
+  (`madeFluidBayRoom`, without the keeper's maximum) → `NO_FLUID_BAY`; no tank crane reaches both a Fluid Intake and
+  one of those bays (`CraneDispatch#tankCraneCollects`, built like `tankCraneReaches`; `madeFluidCollectable`) →
+  `NO_FLUID_INTAKE`. Which intake the player's machine really feeds is not checked (no world search; the plumbing is
+  the player's, the same limit the terminal's fluid make has). (3) `planFluidProduction` over only the row's own
+  fluid-result patterns, AUTOMATION, `maxSteps 1`; (4) a plan is started through `startRestockPlan`. Rejected: the
+  generic `RestockPlanner<FluidKey>` in full (it would reach `result()` on fluid patterns, ADR-096 P1), and
+  `makeFluid` from the pass (no restock flag, no per-row count, no pause, no outcome).
+* **D4 Amount bounds, no new config.** A fluid order is bounded by `maxRestockOrderAmount × 1000` mB (one item is one
+  bucket, as ADR-093 D10 counts a tank line); ingredients by the plan's `maxIngredientItems =
+  maxRestockIngredientItems` (tank lines count `ceil(mB / 1000)`, bucket lines their containers). "One run is always
+  allowed" stays: a `TOO_MANY_INGREDIENT_ITEMS` refusal is planned once more for one run with
+  `PlanLimits.MAX_INGREDIENT_ITEMS`. A shortfall above the bound is shortened to the most runs that fit, not cut to one.
+* **D5 One order per pass, rows top to bottom whatever their unit.** A new pure `core.stock.RestockPass.run(rows)`
+  replaces `RestockPlanner.plan` in the controller: each `Row` answers `decide()` (a final outcome with its missing key,
+  or "would order") and `tryStart()` (started, or refused with an outcome). The first "would order" row gets
+  `tryStart()`; a start turns every later ordering row into `DEFERRED` without calling it; a refusal records its
+  outcome and hands the turn to the next ordering row in the same pass. Rows are merged in aisle rule order
+  (`fluidIndexAt` for fluid rules, `configuredAt` for item rules, package placeholders skipped); the content adapters
+  are `content.controller.RestockRows` (`ItemRow`, `FluidRow`). The expensive plans run only for the row about to
+  order. `ordersPerRule` and `ordersPerAisle` count fluid restock orders too. `RestockPlanner.plan` stays for its unit
+  tests, reimplemented on `RestockPass`. Rejected: "item rows first" (short item rows could starve a fluid row for
+  ever, and top to bottom is what a player can read off the keeper).
+* **D6 Outcomes and wire.** `FLUID_PATTERN` (ordinal 12) is renamed `WAITING_FOR_FLUID`; `NO_TANK_CRANE` (13),
+  `STATION_TOO_SMALL` (14), `NO_FLUID_BAY` (15) and `NO_FLUID_INTAKE` (16) are appended; all five are blocked
+  outcomes. `WAITING_FOR_FLUID` carries the missing fluid as its filled bucket (`FluidSupply#bucketOf`), so
+  `StockKeeperScreenState.RowView` keeps its wire format, and every surface names the **fluid** ("Missing: Water"),
+  never "Water Bucket"; `refine(BELOW_MINIMUM)` maps it to `WAITING_FOR_INGREDIENTS` like the item wait, so lamp and
+  goggles follow. Network version 39, because the meaning of ordinal 12 changed. Plan refusals are mapped by one pure
+  function, `core.stock.RestockRefusals.map` (refusal, its `about`, the patterns, the row's key, the supply): `about`
+  is the row's own key, a fluid (the bucket of a fluid cell; when an item cell holds the same filled bucket the kind
+  decides: `FLUID_MISSING` and `NO_EMPTY_CONTAINER` are fluid) or an item. `FLUID_MISSING` → `WAITING_FOR_FLUID`;
+  `NO_EMPTY_CONTAINER` → `WAITING_FOR_INGREDIENTS` naming the delivery's empty; `MISSING_INGREDIENT`,
+  `NO_MATCHING_ITEM` → `WAITING_FOR_INGREDIENTS`; `PAUSED` → `PAUSED` only about the row's own key (a paused
+  ingredient is a wait naming it, so a paused milk line never offers the chocolate row a resume click that cannot fix
+  it); `BUFFER_TOO_SMALL` and a one-run `TOO_MANY_INGREDIENT_ITEMS` → `STATION_TOO_SMALL`; `NO_ROOM` on a fluid row →
+  `NO_ROOM` only when its maximum bites over the pipeline, else `NO_FLUID_BAY`; `TOO_MANY_STEPS` and `LOOP` (not
+  expected, the plan input holds only the row's own patterns) are mapped defensively. Fluid outcomes and missing keys
+  live in maps keyed by `FluidKey`, replaced (never mutated) on change, and the evaluation cache keys on both outcome
+  maps, so an outcome set in a tick is never answered from a stale list. Rejected: keeping `FLUID_PATTERN` as a dead
+  value; reusing `WAITING_FOR_INGREDIENTS` naming "Water Bucket" (reads as an item).
+* **D7 The fluid pipeline.** `fluidStockLevelsOf` gets `expected = productionOrders.outstandingFluid(id)`. A made fluid
+  is credited only on landing (ADR-096 D2), so fluid still at an intake is in the order's outstanding result and is not
+  added again; a crane on `TANK_COLLECT` counts once in inbound and once in outstanding until it lands, the transient
+  double count item rows already accept. `fluidKeeperHeadroom` keeps `0` expected (`MadeFluidRoom` already takes open
+  orders off). The keeper shows a fluid row's pipeline like an item row's.
+* **D8 Restock flag, pauses, resume.** The `restock = false` clamp in `ProductionOrder` is lifted for fluid-result
+  orders (backed and parent-line orders keep it; a fluid order still never binds a selector), and the existing
+  `Restock` tag is read back. A lost fluid restock batch pauses its fluid with `Cause.of(isRestock)`, so such pauses are
+  rule-born; `pruneStockPauses` forgets a rule-born fluid pause whose fluid no governing FLUID row names (player-born
+  ones stay, ADR-032). Every early exit sees fluid pauses: the pass runs while any fluid pause exists, and the prune's
+  fluid half runs even with no item pause. Resuming a FLUID row lifts any pause of that fluid; an edit of a paused FLUID
+  row's numbers lifts a rule-born pause, never a player-born one; the row's "unrecovered" number reads
+  `fluidProductionPause(id)`.
+* **D9 Called-for across units, judged on the pipeline.** Governing FLUID rows below their minimum (stocked + inbound
+  + expected, `StockRule#isBelowMinimum(StockLevels)`) call for their fluid by id; item called-for (ADR-027) also binds
+  a fluid-result pattern's item cells. It is carried into every decision and plan input, not only checked before:
+  a budget with called-for items at 0 (also the source of `ingredientChoices`, `excluding(calledForItems)`), and a
+  pure `core.production.CalledForFluidSupply` that offers 0 mB of a called-for fluid, so a plan that would spend it
+  refuses `FLUID_MISSING` and the row reads `WAITING_FOR_FLUID` naming it. A row's own key is never removed from its own
+  budget or supply. Containers are items: an ITEMS row for empty Buckets or Glass Bottles below its minimum gives the
+  bucket route 0 empties, so a bucket-route restock waits naming the empty while a tank-route one still orders. A
+  filled-bucket ITEMS row blocks only item cells of that bucket, never a fluid cell. Called-for binds restock only,
+  never a player's order. *Settled in review:* because called-for is judged on the pipeline, a FLUID row whose own
+  open order covers its minimum calls for nothing, and another row may spend the stocked fluid that order will make up
+  (the fluid row then orders its shortfall again, as an item row does); the spec's first example, a bar row waiting
+  while chocolate is being made, was withdrawn. Pinned by `calledForFluidBlocksTheItemRow` and
+  `openFluidOrderEndsTheCalledFor`.
+* **D10 The `fluidpattern` keeper chapter** stays a "waits with a reason" chapter: row 1 becomes a FLUID water row of
+  64 000 mB (nothing makes water: `NO_PATTERN`), row 0's mud minimum then reads `WAITING_FOR_FLUID` naming Water. Both
+  rows are written in one server step (water first, then mud; at the end mud is replaced first), and a watch over the
+  whole chapter fails on any restock order. The positive cases are the new `fluidrestock` scenario.
+
+*Decisions taken while building (the spec left them open):*
+
+* **P1 Gate shape.** `RestockPlanner.gate(rule, levels, governs, paused, openOrders, hasPattern, limits,
+  openRestockOrders, queueFull)` takes the rule's numbers, so `ItemKey` and `FluidKey` rows share it; the order inside is
+  today's (`NOT_GOVERNING`, `PAUSED`, shortfall, `DISABLED`, `ORDER_OPEN`, `ORDERS_BUSY`, `NO_PATTERN`).
+* **P2 Fluid context.** `RestockFluids<K>(FluidSupply<K>, Function<ProductionPattern<K>, FluidRoutes>)` with `none()`,
+  an appended component of `RestockInput`; the old constructors pass `none()`. The supply handed in is already the
+  called-for one.
+* **P3 Missing.** `RestockDecision#missingIngredient` is kept for `WAITING_FOR_INGREDIENTS` and `WAITING_FOR_FLUID`
+  (`RestockOutcome#namesMissing()`).
+* **P4 Pass types.** `RestockPass` is generic over the missing-key type; the content rows are one sealed
+  `RestockRows.KeeperRow` (`ItemRow`, `FluidRow`), so each result goes into the right map by pattern matching.
+* **P5 Test probes.** GameTests live in another package, so the probes are public `...ForTest` methods:
+  `restockFluidPlanCountForTest()` and `pauseFluidProductionForTest(fluidId, cause)`.
+* **P6 Keeper row access.** `StockKeeperRules#keeperRuleAt(row)` reads a row's unit and fluid.
+* **P7 The missing line** names a fluid by `FluidContainers.contents(bucket)` and its hover name, falling back to the
+  bucket's name only if the contents cannot be read.
+* **P8 The `keeper` scenario** (the spec's "stockkeeper") is a regression rerun only: its lava row has no minimum and
+  it never checked the removed gold "Only shown" line.
+* **P9 Shared layout.** `fluidresult`'s hall moved into `dev.ChocolateHallLayout`; `fluidresult` uses it unchanged and
+  `fluidrestock` adds its keeper.
+* **P10 No Ponder change.** The Stock Keeper's scenes get no fluid line; manual checks 601 onward cover fluid rows.
+* **P11 Bay room** is the sum of `tankReturnBays` room less `outstandingFluid`, at least 0, without the keeper's
+  maximum; "one run's output" is the smallest `resultPerRun()` among the row's own fluid-result patterns.
+* **P12 The maximum over the pipeline.** A FLUID row's maximum is measured as `maximum - (stocked + inbound +
+  expected)`, not with `StockRule#headroom(StockLevels)`, which adds expected as an allowance. The row reads `NO_ROOM`
+  itself when that is below one run, and the same number decides a `NO_ROOM` plan refusal.
+* **P13 Buffer fixtures from the pattern.** `productionBufferSlots` is a world-restart value, which NeoForge's
+  `ConfigValue#set` does not refresh, so the `STATION_TOO_SMALL` tests use the default 9 slots and a pattern whose one
+  run needs 10 (bucket route: 9 item cells and a water cell; tank route: 10 Iron Swords).
+* **P14 Minimums by wheel notches.** The keeper screen has no text input, so `fluidrestock` sets its minimums by real
+  wheel notches on the minimum field (a FLUID row steps 1000 mB per notch; Shift cannot be held by the harness), and
+  checks the server's value after; the spec said "typed".
+* **P15 A rule-born fluid pause is a stopped product.** `pausedStockRuleCount()` (Display Links' aisle summary and
+  "stopped products") counts `stockPauses` plus every rule-born `fluidPauses` entry; player-born fluid pauses stay out,
+  as player-born item stops do.
+
+*Settled in the review of the scenario:* (1) called-for on the pipeline, D9 above; (2) `fluidrestock` writes the two
+station patterns on the server in one step instead of by real input (the pattern screens are `fluidresult`'s and
+`fluidpattern`'s subject, and one step keeps a pass from seeing one pattern without the other); (3) its per-tick
+ledger runs through act (e)'s wrench take-out; (4) a fluid restock order asks for its row's exact shortfall and the plan
+promises that (`ProductionPlan#rootPromise`), while the machine makes whole runs, so a reorder below a run (500 mB of a
+1000 mB mixer run) lands its surplus in the bay with no order to credit, as an item restock's whole crafts do; the
+scenario settles "credited at most landed, the surplus below one run per order and in the bay"
+(`dev.FluidRestockSettlement`, JUnit `FluidRestockSettlementTest`) instead of "credited equals landed", which held for
+one crane timing only; (5) every keeper reopening in `fluidrestock` is a real empty-hand click.
+
+*Not in this version:* chains in restock (restock stays one step, ADR-027: a pattern whose fluid or item must itself be
+made waits and names it; a minimum for the in-between product makes it), restocking an ITEMS row of a filled bucket by
+filling buckets from a bay, restocking a FLUID row through an item pattern whose result is the filled bucket, fluids
+with components (`NO_PATTERN`), new config values, a Fluid Output pulse starting production
+([issue #84](https://github.com/Richie1710/create-wareworks/issues/84)), Recipe Selector stations for fluid results,
+restock in package mode, a fluid ghost in the keeper.
+
+*Consequences:* a keeper row is made by a pattern, item or fluid alike, and a row that cannot be served says which one
+thing is missing and orders nothing. No new NBT tag (the order's `Restock` flag and the controller's `FluidPauses`
+with their `Cause` existed), so old worlds load unchanged; network version 39. Tests: JUnit `RestockPlannerTest`
+(gate, fluid-aware cases, ordinals 12 to 16), `RestockPassTest`, `RestockRefusalsTest`, `CalledForFluidSupplyTest`,
+`ProduciblePlannerTest` (`firstMissing`), `ProductionOrderTest` and `ProductionOrdersTest` (fluid restock flag and
+count), `KeeperRestockTextWidthTest`, `LangConsistencyTest`, `FluidRestockSettlementTest`; GameTests
+`FluidRestockGameTests` (bucket and tank route, the B1 regression, no empty bucket, `STATION_TOO_SMALL`, one-run and
+shortened ingredient caps, called-for in both directions, a FLUID row restocked through a fluid-result pattern with one
+order on every tick, no tank crane, no intake, a full bay, `NO_ROOM` at the maximum, row order, a deferred row not
+planned, a refused plan handing the turn on, the aisle cap, a paused ingredient fluid, an open order and a pause across
+a reload, pause, resume, prune and edit) and the rewritten `restocksaysafluidpatternisskipped`,
+`CraneTankPlanGameTests.restockskipsfluidpatternswithatankcrane` and
+`FluidResultPatternGameTests.controllersurvivesafluidpatternintheaisle`; visual scenarios `fluidrestock` (new),
+`fluidpattern` (keeper chapter), and the reruns of `fluidresult`, `keeper` and `restock`; `runRobustnessTest` as a
+regression gate (no new phase: the GameTest reloads and `fluidrestock`'s real rejoin cover an open fluid restock
+order).
 
 ## Persistence & sync
 
@@ -10503,6 +10708,9 @@ result, tea refused), and the reruns of `fluidrequest`, `fluidpattern`, `fluidio
   fluid with `ResultFluid` and `ResultAmount`/`Produced` in mB and no `Result` tag, so an older build drops it; the
   controller saves its fluid safety stops under `FluidPauses`. All three are written only when present. Fluid on its
   way is saved by the crane's `TANK_COLLECT` and the intake's buffer as before; network version 38.
+* **Fluid restock** (ADR-097) adds no tag: a fluid-result order now keeps its existing `Restock` flag on load, and a
+  rule-born fluid pause is the existing `FluidPauses` entry with its `Cause`. The restock outcomes are derived and
+  never saved; the keeper's rows carry them by ordinal, network version 39.
 * After a restart, jobs resume from the persisted state (`CraneStateMachine.resume` makes a loaded state consistent). There is no `FAULT` phase: if a referenced block is missing, a job aborts with a reason before the pick, and after it the held items are rerouted (`REROUTE`), held and retried (`HOLDING`) or waited with at the requesting output (`WAITING_FOR_TARGET`). Items are dropped only when the dock itself breaks (`stacker-crane.md` §4.1, `warehouse-system.md` §8).
 
 ## Performance rules
