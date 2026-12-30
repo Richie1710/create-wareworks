@@ -1437,6 +1437,28 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * Server: the Fluid Output at {@code pos} renewed its demand id from {@code old} to {@code now} while keeping its
+     * pending fluid (its stock tank taken out or put back, or a data merge loading another id with pulses still pending;
+     * issue #84, ADR-098 D8). Like {@link #setFluidDemandAt}, and the production orders started for the output follow it,
+     * so they stay counted as made for it and no second order starts for the same pending fluid. The order of the steps
+     * matters: (1) a pulse queued under {@code old} is read first and (2) its refusal dropped (the next evaluation under
+     * {@code now} makes a fresh one), because (3) {@link #setFluidDemandAt} ends {@code old}; (4) the orders are rebound;
+     * (5) the queued pulse is put back under {@code now} only after step 3, so ending {@code old} cannot drop it.
+     */
+    public void rebindFluidDemandAt(UUID old, UUID now, BlockPos pos) {
+        Objects.requireNonNull(old, "old");
+        Objects.requireNonNull(now, "now");
+        Objects.requireNonNull(pos, "pos");
+        boolean queued = pulsedFluidDemands.remove(old);
+        fluidMakeRefusals.remove(old);
+        setFluidDemandAt(old, now, pos);
+        if (productionOrders.rebindBacking(old, now) > 0)
+            setChanged();
+        if (queued)
+            pulsedFluidDemands.add(now);
+    }
+
+    /**
      * Server: the fluid output demand {@code id} is over (the output was broken, or its id renewed): it is no longer
      * live, and a crane job working for it is cancelled ({@code CraneDispatch#onOwnersCancelled}).
      */

@@ -381,8 +381,8 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
 
     /**
      * Server: takes the fitted tank out as one item keeping the stock's fluid, or {@link ItemStack#EMPTY} without one.
-     * The output now wants less, so it orders under a fresh demand id ({@link #renewDemand()}): a crane carrying a
-     * refill pours it back into a bay. Pending pulses stay.
+     * The output now wants less, so it orders under a fresh demand id ({@link #renewDemandKeepingPending()}): a crane
+     * carrying a refill pours it back into a bay. Pending pulses stay, and so do the production orders made for them.
      */
     public ItemStack takeTank() {
         if (fittedTank.isEmpty() || level == null || level.isClientSide)
@@ -390,7 +390,7 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         ItemStack taken = CraneFluidTankItem.setContent(fittedTank.copy(), stock.fluid(), stock.millibuckets());
         fittedTank = ItemStack.EMPTY;
         stock.clear();
-        renewDemand();
+        renewDemandKeepingPending();
         stateChanged();
         return taken;
     }
@@ -406,8 +406,13 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         Optional<CraneTankContent> content = CraneFluidTankItem.content(tank);
         fittedTank = CraneFluidTankItem.setContent(tank.copyWithCount(1), Optional.empty(), 0);
         stock.set(content.flatMap(CraneTankContent::fluidKey), content.map(CraneTankContent::millibuckets).orElse(0));
-        renewDemand();
+        renewDemandKeepingPending();
         stateChanged();
+    }
+
+    /** GameTests only (issue #84): {@link #restoreTank}, which the block calls from its own package. */
+    public void restoreTankForTest(ItemStack tank) {
+        restoreTank(tank);
     }
 
     /** Whether old fluid must go back into storage before anything moves ({@link FluidOutputDemand#needsReclaim}). */
@@ -631,6 +636,21 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
         if (level instanceof ServerLevel && !isRemoved())
             WarehouseRegistry.findController(level, worldPosition)
                     .ifPresent(controller -> controller.setFluidDemandAt(old, demandId, worldPosition));
+    }
+
+    /**
+     * Server: like {@link #renewDemand()}, for a renewal that keeps the pending fluid (the stock tank taken out or put
+     * back; issue #84, ADR-098 D8): the production orders started for the pending fluid are rebound to the new id
+     * ({@link WarehouseControllerBlockEntity#rebindFluidDemandAt}), so they stay counted as made for this output and no
+     * second order starts for the same fluid.
+     */
+    private void renewDemandKeepingPending() {
+        UUID old = demandId;
+        demandId = UUID.randomUUID();
+        setChanged();
+        if (level instanceof ServerLevel && !isRemoved())
+            WarehouseRegistry.findController(level, worldPosition)
+                    .ifPresent(controller -> controller.rebindFluidDemandAt(old, demandId, worldPosition));
     }
 
     private Optional<WarehouseControllerBlockEntity> controller() {
@@ -888,10 +908,16 @@ public class FluidOutputBlockEntity extends WarehouseStationBlockEntity implemen
             UUID loaded = tag.getUUID(DEMAND_TAG);
             UUID old = demandId;
             demandId = loaded;
-            // A load onto a standing output (a data merge) replaces its demand: the warehouse hears about it.
+            // A load onto a standing output (a data merge) replaces its demand: the warehouse hears about it. With pulses
+            // still pending, the orders made for them follow the loaded id (issue #84, ADR-098 D8); without, they run on
+            // and their fluid lands as stock.
             if (!loaded.equals(old) && level instanceof ServerLevel && !isRemoved())
-                WarehouseRegistry.findController(level, worldPosition)
-                        .ifPresent(controller -> controller.setFluidDemandAt(old, loaded, worldPosition));
+                WarehouseRegistry.findController(level, worldPosition).ifPresent(controller -> {
+                    if (pendingMb > 0)
+                        controller.rebindFluidDemandAt(old, loaded, worldPosition);
+                    else
+                        controller.setFluidDemandAt(old, loaded, worldPosition);
+                });
         }
     }
 

@@ -27,6 +27,7 @@ import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.FluidMakeRefusal;
 import dev.wareworks.content.controller.RequestResult;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.crane.StackerCraneBlockEntity;
 import dev.wareworks.content.fluid.FluidContainers;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
@@ -41,6 +42,7 @@ import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.job.NoJobReason;
+import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.job.RequestQueue;
 import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.Made;
@@ -54,6 +56,8 @@ import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -958,6 +962,483 @@ public final class FluidOutputProductionGameTests {
 
     // --- helpers ------------------------------------------------------------------------------------------------------
 
+    // --- demand id renewals and persistence (D8, D10) -----------------------------------------------------------------
+
+    /**
+     * R4: the empty stock tank is taken out while the order runs. The output keeps its pending fluid under a fresh
+     * demand id, and the order follows it: still one order, backed by the new id, completed and served by one delivery
+     * for the new id.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void tankTakenOutMidOrderRebinds(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        atMostOneBackedRoot(helper, aisle);
+        AtomicReference<UUID> oldId = new AtomicReference<>();
+        AtomicReference<UUID> newId = new AtomicReference<>();
+        AtomicReference<UUID> order = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    fitEmptyTank(helper, aisle);
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    oldId.set(output(aisle).demandId());
+                    order.set(onlyRoot(helper, aisle, oldId.get()).id());
+                })
+                .thenExecute(() -> {
+                    takeEmptyTank(helper, aisle, census);
+                    newId.set(output(aisle).demandId());
+                    helper.assertFalse(newId.get().equals(oldId.get()), "a new demand id");
+                    helper.assertValueEqual(output(aisle).pendingMb(), 1000, "the pending fluid is kept");
+                    ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, newId.get());
+                    helper.assertValueEqual(root.id(), order.get(), "the same order");
+                    helper.assertTrue(backedRoots(aisle, oldId.get()).isEmpty(), "nothing backed by the old id");
+                    helper.assertValueEqual(aisle.controller().fluidMakingMbFor(newId.get()), 1000L,
+                            "1000 mB being made for the new id");
+                })
+                .thenExecuteAfter(5 * ruleInterval(), () -> {
+                    helper.assertValueEqual(onlyRoot(helper, aisle, newId.get()).id(), order.get(), "still the order");
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "one order in all");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, order.get()).state(),
+                        ProductionOrderState.WAITING_FOR_RESULT, "the order waits for its lava"))
+                .thenExecute(() -> FluidResultOrderGameTests.fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> {
+                    ProductionOrder<ItemKey, RackPosition> made = order(helper, aisle, order.get());
+                    helper.assertValueEqual(made.state(), ProductionOrderState.COMPLETE, "the order is complete");
+                    helper.assertValueEqual(made.produced(), 1000L, "credited 1000 mB once");
+                })
+                .thenWaitUntil(() -> delivered(helper, aisle, 1000))
+                .thenExecuteAfter(2 * ruleInterval(), () -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one delivery: " + delivers.all());
+                    helper.assertValueEqual(delivers.all().getFirst().requestIdOrNull(), newId.get(),
+                            "for the new demand id");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R4: the tank taken out and put back in one tick (a wrench break another mod cancelled) renews the id twice; the
+     * order ends on the third id, and no second order starts.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void takeOutAndRestoreInOneTickRebindsOnce(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        atMostOneBackedRoot(helper, aisle);
+        List<UUID> ids = new java.util.ArrayList<>();
+        AtomicReference<UUID> order = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    fitEmptyTank(helper, aisle);
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    ids.add(output(aisle).demandId());
+                    order.set(onlyRoot(helper, aisle, ids.getFirst()).id());
+                })
+                .thenExecute(() -> {
+                    FluidOutputBlockEntity output = output(aisle);
+                    ItemStack taken = output.takeTank();
+                    ids.add(output.demandId());
+                    output.restoreTankForTest(taken);
+                    ids.add(output.demandId());
+                    helper.assertValueEqual(java.util.Set.copyOf(ids).size(), 3, "three ids: " + ids);
+                    helper.assertTrue(output.stockFitted(), "the tank is back");
+                    ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, ids.get(2));
+                    helper.assertValueEqual(root.id(), order.get(), "the same order on the third id");
+                    helper.assertTrue(backedRoots(aisle, ids.get(0)).isEmpty() && backedRoots(aisle, ids.get(1))
+                            .isEmpty(), "nothing on the first two ids");
+                    helper.assertValueEqual(aisle.controller().fluidMakingMbFor(ids.get(2)), 1000L,
+                            "1000 mB being made for the third id");
+                })
+                .thenExecuteAfter(5 * ruleInterval(), () -> {
+                    helper.assertValueEqual(onlyRoot(helper, aisle, ids.get(2)).id(), order.get(), "still the order");
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "one order in all");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R4: a pulse queued and the tank taken out in the same tick. The queued evaluation moves to the new id and starts
+     * exactly one order, backed by it.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void pulseQueuedAndTankTakenOutInOneTick(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        atMostOneBackedRoot(helper, aisle);
+        AtomicReference<UUID> newId = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    fitEmptyTank(helper, aisle);
+                    census.start();
+                    makeOn(helper, aisle);
+                })
+                .thenExecute(() -> {
+                    UUID old = output(aisle).demandId();
+                    output(aisle).onRedstoneChanged(true);
+                    helper.assertValueEqual(aisle.controller().queuedFluidOutputPulsesForTest(), java.util.Set.of(old),
+                            "the pulse is queued under the old id");
+                    takeEmptyTank(helper, aisle, census);
+                    newId.set(output(aisle).demandId());
+                    helper.assertValueEqual(aisle.controller().queuedFluidOutputPulsesForTest(),
+                            java.util.Set.of(newId.get()), "the queued pulse moved to the new id");
+                })
+                .thenExecuteAfter(2, () -> {
+                    ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, newId.get());
+                    helper.assertValueEqual(root.backingRequest(), Optional.of(newId.get()), "backed by the new id");
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "one order in all");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R4: a data merge loads another {@code DemandId} with 1000 mB still pending: the order follows the loaded id and
+     * no second order starts. A second merge with nothing pending leaves the order backed by the id it had (it runs on,
+     * its lava will land as stock), and nothing new is ordered.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void dataMergeKeepingPendingRebinds(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        atMostOneBackedRoot(helper, aisle);
+        AtomicReference<UUID> oldId = new AtomicReference<>();
+        AtomicReference<UUID> merged = new AtomicReference<>();
+        AtomicReference<UUID> order = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    oldId.set(output(aisle).demandId());
+                    order.set(onlyRoot(helper, aisle, oldId.get()).id());
+                })
+                .thenExecute(() -> {
+                    merged.set(UUID.randomUUID());
+                    merge(helper, aisle, merged.get(), 1000);
+                    helper.assertValueEqual(output(aisle).demandId(), merged.get(), "the loaded id");
+                    helper.assertValueEqual(output(aisle).pendingMb(), 1000, "1000 mB pending");
+                    helper.assertValueEqual(onlyRoot(helper, aisle, merged.get()).id(), order.get(),
+                            "the order follows the loaded id");
+                    helper.assertTrue(backedRoots(aisle, oldId.get()).isEmpty(), "nothing on the old id");
+                    helper.assertValueEqual(aisle.controller().fluidMakingMbFor(merged.get()), 1000L,
+                            "1000 mB being made for the loaded id");
+                })
+                .thenExecuteAfter(3 * ruleInterval(), () -> {
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "one order in all");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenExecute(() -> {
+                    UUID second = UUID.randomUUID();
+                    merge(helper, aisle, second, 0);
+                    helper.assertValueEqual(output(aisle).demandId(), second, "the second loaded id");
+                    helper.assertValueEqual(output(aisle).pendingMb(), 0, "nothing pending");
+                    helper.assertValueEqual(onlyRoot(helper, aisle, merged.get()).id(), order.get(),
+                            "the order runs on, backed by the id it had");
+                    helper.assertTrue(backedRoots(aisle, second).isEmpty(), "nothing on the second id");
+                })
+                .thenExecuteAfter(3 * ruleInterval(), () -> {
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "still one order");
+                    helper.assertTrue(order(helper, aisle, order.get()).isOpen(), "and it is open");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D8: the filter changed to water while the lava order runs. The output's pending is dropped and its id renewed; the
+     * order is not cancelled (still backed by the dead id), completes, and its lava lands in the bay. No lava is ever
+     * delivered to the output.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void filterChangeMidOrderSendsTheProductToStock(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        AtomicReference<UUID> oldId = new AtomicReference<>();
+        AtomicReference<UUID> order = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    oldId.set(output(aisle).demandId());
+                    order.set(onlyRoot(helper, aisle, oldId.get()).id());
+                })
+                .thenExecute(() -> {
+                    output(aisle).filterBehaviour().setFilter(new ItemStack(Items.WATER_BUCKET));
+                    helper.assertFalse(output(aisle).demandId().equals(oldId.get()), "a new demand id");
+                    helper.assertValueEqual(output(aisle).pendingMb(), 0, "the pending lava is dropped");
+                    ProductionOrder<ItemKey, RackPosition> running = order(helper, aisle, order.get());
+                    helper.assertTrue(running.isOpen(), "the order is not cancelled");
+                    helper.assertValueEqual(running.backingRequest(), Optional.of(oldId.get()),
+                            "still backed by the dead id");
+                    helper.assertValueEqual(running.resultAmount(), 1000, "and not trimmed");
+                })
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, order.get()).state(),
+                        ProductionOrderState.WAITING_FOR_RESULT, "the order waits for its lava"))
+                .thenExecute(() -> FluidResultOrderGameTests.fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> {
+                    ProductionOrder<ItemKey, RackPosition> made = order(helper, aisle, order.get());
+                    helper.assertValueEqual(made.state(), ProductionOrderState.COMPLETE, "the order is complete");
+                    helper.assertValueEqual(made.produced(), 1000L, "credited 1000 mB once");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle)
+                        .millibuckets(), 1000, "the lava landed in the bay"))
+                .thenExecuteAfter(3 * ruleInterval(), () -> {
+                    helper.assertValueEqual(delivers.count(), 0, "nothing delivered: " + delivers.all());
+                    helper.assertTrue(output(aisle).released().isEmpty(), "the released tank is empty");
+                    helper.assertValueEqual(output(aisle).pendingMb(), 0, "nothing pending");
+                    helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle).millibuckets(), 1000,
+                            "the lava stays in the bay");
+                })
+                .thenSucceed();
+    }
+
+    /** D8: the output broken mid order. The order runs to completion and its lava lands in the bay. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void brokenOutputLeavesTheOrderRunning(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        AtomicReference<UUID> order = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> order.set(onlyRoot(helper, aisle, output(aisle).demandId()).id()))
+                .thenExecute(() -> {
+                    UUID id = output(aisle).demandId();
+                    helper.setBlock(aisle.rackPos(FIFTH_RIGHT), net.minecraft.world.level.block.Blocks.AIR);
+                    helper.assertFalse(aisle.controller().isLiveFluidDemand(id), "the demand is over");
+                    helper.assertTrue(order(helper, aisle, order.get()).isOpen(), "the order runs on");
+                })
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, order.get()).state(),
+                        ProductionOrderState.WAITING_FOR_RESULT, "the order waits for its lava"))
+                .thenExecute(() -> FluidResultOrderGameTests.fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> {
+                    ProductionOrder<ItemKey, RackPosition> made = order(helper, aisle, order.get());
+                    helper.assertValueEqual(made.state(), ProductionOrderState.COMPLETE, "the order is complete");
+                    helper.assertValueEqual(made.produced(), 1000L, "credited 1000 mB once");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle)
+                        .millibuckets(), 1000, "the lava landed in the bay"))
+                .thenExecuteAfter(2 * ruleInterval(), () -> helper.assertValueEqual(
+                        aisle.controller().productionOrders().stream().filter(ProductionOrder::isOpen).count(), 0L,
+                        "no order open"))
+                .thenSucceed();
+    }
+
+    /**
+     * Review focus 5 (D10): the crane carries the made lava when dock and controller are saved and replaced. The order
+     * reads back with the same id and backing id (no load-time check drops an order whose backing id is no request), the
+     * output still counts 1000 mB as being made, the landing credits once, one delivery follows, and the reloaded
+     * controller plans nothing.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void outputOrderSurvivesSaveMidCarry(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        atMostOneBackedRoot(helper, aisle);
+        AtomicReference<UUID> id = new AtomicReference<>();
+        AtomicReference<UUID> order = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    id.set(output(aisle).demandId());
+                    order.set(onlyRoot(helper, aisle, id.get()).id());
+                })
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, order.get()).state(),
+                        ProductionOrderState.WAITING_FOR_RESULT, "the order waits for its lava"))
+                .thenExecute(() -> FluidResultOrderGameTests.fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> FluidResultOrderGameTests.carrying(helper, aisle, 1000))
+                .thenExecute(() -> {
+                    ServerLevel level = helper.getLevel();
+                    HolderLookup.Provider registries = level.registryAccess();
+                    StackerCraneBlockEntity dock = aisle.dock();
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    TransportJob<ItemKey, RackPosition> job = dock.currentJob().orElseThrow();
+                    CompoundTag dockTag = dock.saveWithFullMetadata(registries);
+                    CompoundTag controllerTag = controller.saveWithFullMetadata(registries);
+                    level.setBlockEntity(FluidResultOrderGameTests.loadCopy(helper, dock, dockTag,
+                            StackerCraneBlockEntity.class));
+                    level.setBlockEntity(FluidResultOrderGameTests.loadCopy(helper, controller, controllerTag,
+                            WarehouseControllerBlockEntity.class));
+                    helper.assertTrue(aisle.dock() != dock && aisle.controller() != controller, "both replaced");
+                    helper.assertValueEqual(aisle.dock().currentJob().map(TransportJob::id), Optional.of(job.id()),
+                            "the same job id");
+                    ProductionOrder<ItemKey, RackPosition> read = order(helper, aisle, order.get());
+                    helper.assertTrue(read.isOpen(), "the order reads back open");
+                    helper.assertValueEqual(read.backingRequest(), Optional.of(id.get()), "backed by the output");
+                    helper.assertValueEqual(read.produced(), 0L, "nothing produced yet");
+                })
+                .thenExecuteAfter(1, () -> {
+                    if (order(helper, aisle, order.get()).produced() == 0L)
+                        helper.assertValueEqual(aisle.controller().fluidMakingMbFor(id.get()), 1000L,
+                                "still 1000 mB being made for the output");
+                })
+                .thenWaitUntil(() -> {
+                    ProductionOrder<ItemKey, RackPosition> made = order(helper, aisle, order.get());
+                    helper.assertValueEqual(made.state(), ProductionOrderState.COMPLETE, "the order is complete");
+                    helper.assertValueEqual(made.produced(), 1000L, "credited 1000 mB once");
+                })
+                .thenWaitUntil(() -> delivered(helper, aisle, 1000))
+                .thenExecuteAfter(2 * ruleInterval(), () -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one delivery: " + delivers.all());
+                    helper.assertValueEqual(delivers.all().getFirst().requestIdOrNull(), id.get(), "for the output");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 0,
+                            "the reloaded controller planned nothing");
+                    helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle).millibuckets(), 0,
+                            "nothing left in the bay");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R10: a refusal stored under the old id is dropped by the rebind (right in the call, before any tick) and made
+     * afresh under the new id by the next evaluation, which the goggles then show.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void rebindDropsTheRefusal(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        emptyMagmaChest(helper, aisle);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        AtomicReference<UUID> oldId = new AtomicReference<>();
+        AtomicLong takenAt = new AtomicLong();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().countOf(MAGMA), 0L, "no magma"))
+                .thenExecute(() -> {
+                    fitEmptyTank(helper, aisle);
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    oldId.set(output(aisle).demandId());
+                    refusal(helper, aisle, FIFTH_RIGHT, RestockOutcome.WAITING_FOR_INGREDIENTS, Optional.of(MAGMA));
+                })
+                .thenExecute(() -> {
+                    takeEmptyTank(helper, aisle, census);
+                    UUID now = output(aisle).demandId();
+                    helper.assertTrue(aisle.controller().fluidMakeRefusalFor(oldId.get()).isEmpty(),
+                            "the old id's refusal is dropped");
+                    helper.assertTrue(aisle.controller().fluidMakeRefusalFor(now).isEmpty(),
+                            "and not carried over to the new id");
+                    takenAt.set(helper.getLevel().getGameTime());
+                })
+                .thenWaitUntil(() -> refusal(helper, aisle, FIFTH_RIGHT, RestockOutcome.WAITING_FOR_INGREDIENTS,
+                        Optional.of(MAGMA)))
+                .thenExecute(() -> {
+                    long waited = helper.getLevel().getGameTime() - takenAt.get();
+                    helper.assertTrue(waited <= 2L * ruleInterval(), "made again within two rule intervals: " + waited);
+                    FluidOutputBlockEntity output = output(aisle);
+                    output.onGoggleObserved();
+                    helper.assertValueEqual(output.fluidSummary().makeRefused(),
+                            Optional.of(RestockOutcome.WAITING_FOR_INGREDIENTS), "the goggles show it");
+                    helper.assertValueEqual(output.fluidSummary().makeAbout(), Optional.of(MAGMA), "naming magma");
+                    helper.assertTrue(backedRoots(aisle, output.demandId()).isEmpty(), "no order");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D8, P9: the option turned off while the order runs. Nothing is cancelled or trimmed (its result amount is watched
+     * on every tick; its state moves on as the crane feeds the station, as for any order), the id stays, no new order
+     * starts and no planner runs; the goggles still show "being made" and no refusal. The order completes, is credited
+     * once and served once from stock as before.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void optionTurnedOffMidOrderRunsOn(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        atMostOneBackedRoot(helper, aisle);
+        AtomicReference<UUID> id = new AtomicReference<>();
+        AtomicReference<ProductionOrder<ItemKey, RackPosition>> frozen = new AtomicReference<>();
+        helper.onEachTick(() -> {
+            if (frozen.get() == null || aisle.controllerIfPresent().isEmpty())
+                return;
+            ProductionOrder<ItemKey, RackPosition> now = order(helper, aisle, frozen.get().id());
+            if (now.state() == ProductionOrderState.CANCELLED || now.state() == ProductionOrderState.TIMED_OUT
+                    || now.resultAmount() != frozen.get().resultAmount())
+                helper.fail("the order was cancelled or trimmed: " + now);
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    id.set(output(aisle).demandId());
+                    frozen.set(onlyRoot(helper, aisle, id.get()));
+                })
+                .thenExecute(() -> {
+                    helper.assertTrue(output(aisle).setMakesFluid(false), "the option switched off");
+                    helper.assertValueEqual(output(aisle).demandId(), id.get(), "the same demand id");
+                    helper.assertValueEqual(output(aisle).pendingMb(), 1000, "the pending is kept");
+                    helper.assertValueEqual(order(helper, aisle, frozen.get().id()).backingRequest(),
+                            Optional.of(id.get()), "still backed by the output");
+                })
+                .thenExecuteAfter(5 * ruleInterval(), () -> {
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "no new order");
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "no new planner run");
+                    FluidOutputBlockEntity output = output(aisle);
+                    output.onGoggleObserved();
+                    helper.assertValueEqual(output.fluidSummary().makingMb(), 1000L, "still being made");
+                    helper.assertTrue(output.fluidSummary().makeRefused().isEmpty(), "no refusal shown");
+                })
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, STATION, 1, census))
+                .thenWaitUntil(() -> helper.assertValueEqual(order(helper, aisle, frozen.get().id()).state(),
+                        ProductionOrderState.WAITING_FOR_RESULT, "the order waits for its lava"))
+                .thenExecute(() -> FluidResultOrderGameTests.fillIntake(helper, aisle, 1000, census))
+                .thenWaitUntil(() -> {
+                    ProductionOrder<ItemKey, RackPosition> made = order(helper, aisle, frozen.get().id());
+                    helper.assertValueEqual(made.state(), ProductionOrderState.COMPLETE, "the order is complete");
+                    helper.assertValueEqual(made.produced(), 1000L, "credited 1000 mB once");
+                })
+                .thenWaitUntil(() -> delivered(helper, aisle, 1000))
+                .thenExecuteAfter(2 * ruleInterval(), () -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one delivery: " + delivers.all());
+                    helper.assertValueEqual(aisle.controller().fluidMakePlanCountForTest(), 1, "one planner run");
+                })
+                .thenSucceed();
+    }
+
     /** The lava warehouse with a tank crane and a lava Fluid Output at {@link FluidResultOrderGameTests#FIFTH_RIGHT}. */
     static AisleFixture fixture(GameTestHelper helper) {
         return fixture(helper, true);
@@ -1012,6 +1493,32 @@ public final class FluidOutputProductionGameTests {
     private static void settled(GameTestHelper helper, AisleFixture aisle, int intakes) {
         CraneTankPlanGameTests.ready(helper, aisle);
         helper.assertValueEqual(aisle.controller().fluidInputStations().size(), intakes, "the intakes");
+    }
+
+    /** Fits an empty Crane Fluid Tank as the output's stock tank (no fluid: the filter and the demand id stay). */
+    private static void fitEmptyTank(GameTestHelper helper, AisleFixture aisle) {
+        UUID before = output(aisle).demandId();
+        helper.assertValueEqual(output(aisle).fitTank(WareworksItems.CRANE_FLUID_TANK.asStack(), null),
+                net.minecraft.world.InteractionResult.SUCCESS, "the stock tank is fitted");
+        helper.assertValueEqual(output(aisle).demandId(), before, "fitting an empty tank keeps the demand id");
+    }
+
+    /** Takes the empty stock tank out; the item leaves the census box. */
+    private static void takeEmptyTank(GameTestHelper helper, AisleFixture aisle,
+            FluidResultOrderGameTests.Census census) {
+        FluidOutputBlockEntity output = output(aisle);
+        census.item(ItemKey.of(output.fittedTankItem()), -1);
+        helper.assertFalse(output.takeTank().isEmpty(), "the tank is taken out");
+    }
+
+    /** A data merge onto the standing output: its own full save with {@code demandId} and {@code pendingMb}. */
+    private static void merge(GameTestHelper helper, AisleFixture aisle, UUID demandId, int pendingMb) {
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        FluidOutputBlockEntity output = output(aisle);
+        CompoundTag tag = output.saveWithFullMetadata(registries);
+        tag.putUUID(FluidOutputBlockEntity.DEMAND_TAG, demandId);
+        tag.putInt(FluidOutputBlockEntity.PENDING_TAG, pendingMb);
+        output.loadWithComponents(tag, registries);
     }
 
     static FluidOutputBlockEntity output(AisleFixture aisle) {

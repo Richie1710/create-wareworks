@@ -1339,7 +1339,7 @@ public final class FluidResultOrderGameTests {
         return player;
     }
 
-    private static <T extends BlockEntity> T loadCopy(GameTestHelper helper, T live, CompoundTag tag, Class<T> type) {
+    static <T extends BlockEntity> T loadCopy(GameTestHelper helper, T live, CompoundTag tag, Class<T> type) {
         BlockEntity loaded = BlockEntity.loadStatic(live.getBlockPos(), live.getBlockState(), tag,
                 helper.getLevel().registryAccess());
         if (!type.isInstance(loaded)) {
