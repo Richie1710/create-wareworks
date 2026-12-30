@@ -309,6 +309,9 @@ public final class WareworksNetwork {
      * <p>
      * <b>{@code "40"} is Recipe Selector stations that make a fluid</b> (issue #91, ADR-099): {@code SelectorWait}
      * ordinals 24..26 are appended ({@code NO_FLUID_RETURN}, {@code FLUID_RETURN_MISSING}, {@code FLUID_NO_BUCKET}).
+     * {@code RestockOutcome} ordinal 17 ({@code NO_FLUID_RETURN}) and {@code RequestRejection.NO_FLUID_RETURN} (by
+     * ordinal in {@link TerminalResultPayload}) are appended; {@code FluidRowState.NO_FLUID_RETURN} travels by name, so
+     * an older build would read it as {@code OK}.
      */
     public static final String VERSION = "40";
 

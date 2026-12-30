@@ -9,15 +9,24 @@ import java.util.Optional;
 import java.util.UUID;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.config.WareworksConfig;
+import dev.wareworks.content.controller.FluidMakeRefusal;
+import dev.wareworks.content.controller.RequestRejection;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity.ReturnInputBinding;
 import dev.wareworks.content.fluid.FluidKey;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.SelectorMachine;
+import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.SelectorHold;
+import dev.wareworks.content.station.StockKeeperRules;
+import dev.wareworks.content.station.TerminalFluidOutcome;
+import dev.wareworks.content.station.TerminalFluids;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
+import dev.wareworks.content.station.WarehouseStockKeeperBlockEntity;
 import dev.wareworks.content.storage.FluidBayBlock;
 import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.RackPosition;
@@ -29,7 +38,11 @@ import dev.wareworks.core.production.SelectorGate;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.production.SelectorWait;
 import dev.wareworks.core.production.SupplyLine;
+import dev.wareworks.core.stock.RestockOutcome;
 import dev.wareworks.core.stock.StockAccess;
+import dev.wareworks.core.terminal.FluidAcknowledgement;
+import dev.wareworks.core.terminal.FluidQuestion;
+import dev.wareworks.core.terminal.FluidRowState;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
@@ -82,6 +95,10 @@ public final class SelectorFluidGameTests {
     private static final RackPosition SUPPLY_CHEST = new RackPosition(2, 0, Side.LEFT);
     private static final RackPosition MILK_BAY = new RackPosition(3, 0, Side.LEFT);
     private static final RackPosition MADE_BAY = new RackPosition(4, 0, Side.LEFT);
+    /** {@link Hall#withoutFluidReturnExtras}: a terminal, a Stock Keeper and a Fluid Output for the R4 tests. */
+    private static final RackPosition TERMINAL = new RackPosition(0, 0, Side.LEFT);
+    private static final RackPosition KEEPER = new RackPosition(0, 1, Side.LEFT);
+    private static final RackPosition FLUID_OUTPUT = new RackPosition(1, 1, Side.LEFT);
 
     /** The station's machine tag (what a pre-#91 save lacks) and the controller's memory of its selector stations. */
     private static final String RECIPE_SELECTOR_TAG = WarehouseProductionBlockEntity.RECIPE_SELECTOR_TAG;
@@ -575,6 +592,173 @@ public final class SelectorFluidGameTests {
     // --- fixtures --------------------------------------------------------------------------------------------------
 
     /** A bound lava order at {@code station} returning through {@code intake}, its one ingredient handed over. */
+    // --- no fluid order without a fluid return (R4) ----------------------------------------------------------------
+
+    /**
+     * R4 at the terminal: station A makes chocolate in one run but has no fluid return; with none of it stocked, a
+     * player's click is refused NO_FLUID_RETURN (not "not in stock") and nothing is ordered.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorStationWithoutFluidReturnRefusesTerminalFluid(GameTestHelper helper) {
+        Hall hall = new Hall(helper, false, true);
+        hall.withoutFluidReturnExtras();
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(hall::prepareWithoutFluidReturn)
+                .thenWaitUntil(hall::assertReadyWithoutFluidReturn)
+                .thenExecute(() -> {
+                    TerminalFluidOutcome outcome = hall.controller().requestFill(hall.abs(TERMINAL), hall.chocolate(),
+                            250, 64_000, StockAccess.PLAYER, FluidAcknowledgement.NONE);
+                    helper.assertTrue(outcome.result().isPresent(), "the click is answered, not asked: " + outcome);
+                    helper.assertValueEqual(outcome.result().get().rejection(),
+                            Optional.of(RequestRejection.NO_FLUID_RETURN), "refused for the missing fluid return");
+                    helper.assertTrue(hall.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R4: the terminal keeps a chocolate cell at 0 mB that names the missing fluid return and is not makeable; once
+     * the intake is bound the cell reads MAKEABLE.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorStationWithoutFluidReturnShowsATerminalCell(GameTestHelper helper) {
+        Hall hall = new Hall(helper, false, true);
+        hall.withoutFluidReturnExtras();
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(hall::prepareWithoutFluidReturn)
+                .thenWaitUntil(hall::assertReadyWithoutFluidReturn)
+                .thenExecute(() -> {
+                    TerminalFluids.Row row = hall.chocolateRow();
+                    helper.assertValueEqual(row.storedMb(), 0L, "none stored");
+                    helper.assertValueEqual(row.state(), FluidRowState.NO_FLUID_RETURN, "the cell names the reason");
+                    helper.assertFalse(row.makeableFluid(), "and is not makeable");
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    TerminalFluids.Row bound = hall.chocolateRow();
+                    helper.assertValueEqual(bound.state(), FluidRowState.MAKEABLE, "now it can be made");
+                    helper.assertTrue(bound.makeableFluid(), "and says so");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R4 with chocolate in stock: 1000 mB in a bay and two empty buckets, 2000 mB asked by a player. The question serves
+     * the stocked 1000 mB and offers no make; accepting it creates no production order.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorStationWithoutFluidReturnServesStockOnly(GameTestHelper helper) {
+        Hall hall = new Hall(helper, false, true);
+        hall.withoutFluidReturnExtras();
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(hall::prepareWithoutFluidReturn)
+                .thenWaitUntil(hall::assertReadyWithoutFluidReturn)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(hall.bay(MADE_BAY).fill(new FluidStack(
+                            PatternFluids.resolve(CHOCOLATE_ID).orElseThrow(), 1000), false), 1000,
+                            "chocolate in its bay");
+                    hall.aisle.insertAll(hall.aisle.handlerAt(hall.aisle.inventoryPos(SUPPLY_CHEST)),
+                            new ItemStack(Items.BUCKET, 2));
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(hall.controller().availableFluid(hall.chocolate()), 1000L,
+                            "the chocolate is indexed");
+                    helper.assertValueEqual(hall.controller().countOf(ItemKey.of(Items.BUCKET)), 2L,
+                            "two empty buckets");
+                })
+                .thenExecute(() -> {
+                    TerminalFluidOutcome asked = hall.controller().requestFill(hall.abs(TERMINAL), hall.chocolate(),
+                            2000, 64_000, StockAccess.PLAYER, FluidAcknowledgement.NONE);
+                    helper.assertTrue(asked.question().isPresent(), "the click asks: " + asked);
+                    FluidQuestion<ItemKey, FluidKey> question = asked.question().get();
+                    helper.assertTrue(question.canFetch(), "what is stocked can be fetched");
+                    helper.assertValueEqual(question.servedMb(), 1000L, "the stocked 1000 mB");
+                    helper.assertTrue(question.makeFluid().isEmpty(), "no make is offered");
+                    TerminalFluidOutcome accepted = hall.controller().requestFill(hall.abs(TERMINAL),
+                            hall.chocolate(), 2000, 64_000, StockAccess.PLAYER, question.acknowledgement());
+                    helper.assertTrue(accepted.result().isPresent() && accepted.result().get().request().isPresent(),
+                            "the answer is a request: " + accepted);
+                    helper.assertTrue(hall.controller().productionOrders().isEmpty(), "and no production order");
+                })
+                .thenSucceed();
+    }
+
+    /** R4 at a keeper: a FLUID row of 1000 mB chocolate reads NO_FLUID_RETURN, blocked, and orders nothing. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorStationWithoutFluidReturnRefusesKeeperFluidRow(GameTestHelper helper) {
+        Hall hall = new Hall(helper, false, true);
+        hall.withoutFluidReturnExtras();
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(hall::prepareWithoutFluidReturn)
+                .thenWaitUntil(hall::assertReadyWithoutFluidReturn)
+                .thenExecute(hall::keepChocolate)
+                .thenWaitUntil(() -> helper.assertValueEqual(hall.controller().fluidRestockOutcomeOf(
+                        hall.chocolate()), RestockOutcome.NO_FLUID_RETURN, "the chocolate row"))
+                .thenIdle(WareworksConfig.stockRuleIntervalTicks() * 2)
+                .thenExecute(() -> {
+                    RestockOutcome outcome = hall.controller().fluidRestockOutcomeOf(hall.chocolate());
+                    helper.assertValueEqual(outcome, RestockOutcome.NO_FLUID_RETURN, "and stays so");
+                    helper.assertTrue(outcome.isBlocked(), "blocked");
+                    helper.assertTrue(hall.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    /** R4 at a Fluid Output: "make it" for chocolate, one pulse, the make is refused NO_FLUID_RETURN, no order. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorStationWithoutFluidReturnRefusesFluidOutputMake(GameTestHelper helper) {
+        Hall hall = new Hall(helper, false, true);
+        hall.withoutFluidReturnExtras();
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(hall::prepareWithoutFluidReturn)
+                .thenWaitUntil(hall::assertReadyWithoutFluidReturn)
+                .thenExecute(() -> {
+                    FluidOutputBlockEntity output = hall.aisle.fluidOutputAt(FLUID_OUTPUT);
+                    output.filterBehaviour().setFilter(hall.chocolateBucket().toStack());
+                    helper.assertTrue(output.setMakesFluid(true), "the output makes what is not stored");
+                    output.onRedstoneChanged(true);
+                })
+                .thenWaitUntil(() -> {
+                    Optional<FluidMakeRefusal> refusal = hall.controller()
+                            .fluidMakeRefusalFor(hall.aisle.fluidOutputAt(FLUID_OUTPUT).demandId());
+                    helper.assertTrue(refusal.isPresent(), "the make is refused");
+                    helper.assertValueEqual(refusal.get().outcome(), RestockOutcome.NO_FLUID_RETURN,
+                            "for the missing fluid return");
+                })
+                .thenExecute(() -> helper.assertTrue(hall.controller().productionOrders().isEmpty(),
+                        "nothing is ordered"))
+                .thenSucceed();
+    }
+
+    /** R4 healed: the keeper row reads NO_FLUID_RETURN; once the intake is bound, one bound restock order follows. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorFluidReturnBoundHealsKeeperRow(GameTestHelper helper) {
+        Hall hall = new Hall(helper, false, true);
+        hall.withoutFluidReturnExtras();
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(hall::prepareWithoutFluidReturn)
+                .thenWaitUntil(hall::assertReadyWithoutFluidReturn)
+                .thenExecute(hall::keepChocolate)
+                .thenWaitUntil(() -> helper.assertValueEqual(hall.controller().fluidRestockOutcomeOf(
+                        hall.chocolate()), RestockOutcome.NO_FLUID_RETURN, "the chocolate row"))
+                .thenExecute(() -> helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(),
+                        hall.abs(INTAKE)), ReturnInputBinding.BOUND, "the fluid return"))
+                .thenWaitUntil(() -> helper.assertFalse(hall.controller().productionOrders().isEmpty(),
+                        "the row orders"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = hall.onlyFluidOrder();
+                    helper.assertTrue(order.isRestock(), "a restock order");
+                    helper.assertTrue(order.selectorBound(), "bound to the line");
+                    helper.assertValueEqual(order.selectorReturn(), Optional.of(INTAKE), "returning through the intake");
+                })
+                .thenSucceed();
+    }
+
     private static ProductionOrder<ItemKey, RackPosition> fluidOrderInLine(RackPosition station, RackPosition intake) {
         List<SupplyLine<ItemKey>> lines = List.of(new SupplyLine<>(UUID.randomUUID(), MAGMA, 1, 1));
         return new ProductionOrder<ItemKey, RackPosition>(UUID.randomUUID(), station, null, 1000, lines,
@@ -703,6 +887,59 @@ public final class SelectorFluidGameTests {
                     WarehouseProductionBlockEntity.SelectorModeChange.ACCEPTED, "local mode over a mixer");
             helper.assertValueEqual(controller().bindSelectorReturnInput(station, abs(RETURN_A)),
                     ReturnInputBinding.BOUND, "the return input");
+        }
+
+        /** A terminal, a Stock Keeper and a Fluid Output beside the hall (placed before the controller scans). */
+        void withoutFluidReturnExtras() {
+            aisle.terminal(TERMINAL);
+            aisle.stockKeeper(KEEPER);
+            aisle.fluidOutput(FLUID_OUTPUT);
+        }
+
+        /** Once recorded: station A makes chocolate over a mixer with no fluid return, and the milk bay is filled. */
+        void prepareWithoutFluidReturn() {
+            chocolatePattern(a());
+            selectMixer(a());
+            helper.assertValueEqual(bay(MILK_BAY).fill(new FluidStack(PatternFluids.resolve(MILK_ID).orElseThrow(),
+                    1000), false), 1000, "milk in its bay");
+        }
+
+        /** {@link #prepareWithoutFluidReturn} indexed: milk, sugar and cocoa in stock, station A without a fluid return. */
+        void assertReadyWithoutFluidReturn() {
+            helper.assertValueEqual(controller().outputStations().size(), 1, "the terminal is recorded");
+            helper.assertValueEqual(controller().countOf(SUGAR), 4L, "sugar in stock");
+            helper.assertValueEqual(controller().countOf(COCOA), 4L, "cocoa in stock");
+            helper.assertValueEqual(controller().availableFluid(FluidKey.of(PatternFluids.resolve(MILK_ID)
+                    .orElseThrow())), 1000L, "milk in stock");
+            helper.assertTrue(a().selectorFluidReturn().isEmpty(), "station A has no fluid return");
+            helper.assertTrue(controller().fluidsWithoutReturn().contains(chocolate()),
+                    "chocolate is made only without a fluid return");
+            helper.assertFalse(controller().producibleFluids().contains(chocolate()), "so it is not producible");
+        }
+
+        FluidKey chocolate() {
+            return FluidKey.of(PatternFluids.resolve(CHOCOLATE_ID).orElseThrow());
+        }
+
+        ItemKey chocolateBucket() {
+            return FluidResults.bucketOf(CHOCOLATE_ID).orElseThrow();
+        }
+
+        /** The terminal's chocolate cell. */
+        TerminalFluids.Row chocolateRow() {
+            for (TerminalFluids.Row row : controller().terminalFluidRows()) {
+                if (row.fluid().equals(chocolate()))
+                    return row;
+            }
+            helper.fail("no chocolate cell in " + controller().terminalFluidRows());
+            throw new IllegalStateException("unreachable");
+        }
+
+        /** Row 0 of the keeper keeps 1000 mB of chocolate (a FLUID row by its filled bucket). */
+        void keepChocolate() {
+            WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(KEEPER);
+            keeper.editRule(0, StockKeeperRules.FIELD_ITEM, chocolateBucket(), 0L);
+            keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 1000L);
         }
 
         void assertReady() {

@@ -620,7 +620,8 @@ public final class WareworksLang {
                     dev.wareworks.core.stock.RestockOutcome.WAITING_FOR_INGREDIENTS,
                     dev.wareworks.core.stock.RestockOutcome.WAITING_FOR_FLUID,
                     dev.wareworks.core.stock.RestockOutcome.STATION_TOO_SMALL,
-                    dev.wareworks.core.stock.RestockOutcome.NO_ROOM));
+                    dev.wareworks.core.stock.RestockOutcome.NO_ROOM,
+                    dev.wareworks.core.stock.RestockOutcome.NO_FLUID_RETURN));
     /** Action bar text when a Crane Fluid Tank is used on a fluid output that already has one (issue #77). */
     public static final String FLUID_OUTPUT_TANK_ALREADY_FITTED = "message.fluid_output_tank_already_fitted";
     /** {@code "The tank holds %1$s; the filter asks for %2$s"}: a filled tank refused by a fluid output's filter. */
@@ -1671,6 +1672,11 @@ public final class WareworksLang {
     public static final String TERMINAL_FLUID_MAKEABLE = "gui.terminal.fluid.makeable";
     /** A fluid cell with nothing left to promise whose fluid a pattern makes: a click orders it (issue #82). */
     public static final String TERMINAL_FLUID_NO_FLUID_MAKEABLE = "gui.terminal.fluid.no_fluid_makeable";
+    /**
+     * A fluid cell with none in stock whose fluid only selector stations without a fluid return make (issue #91, R4):
+     * the same text as the keeper row's {@code NO_FLUID_RETURN}.
+     */
+    public static final String TERMINAL_FLUID_NO_FLUID_RETURN = "gui.terminal.fluid.no_fluid_return";
     /** {@code "Make %1$s of %2$s first?"}: the fluid question's offer to make the fluid (issue #82). */
     public static final String TERMINAL_FLUID_MAKE_FLUID = "gui.terminal.fluid.make_fluid";
     /** {@code "Only %1$s can be made."}: the fluid chain promises less than the bays lack (issue #82). */

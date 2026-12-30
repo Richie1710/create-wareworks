@@ -113,7 +113,12 @@ public enum RequestRejection {
      * it on its line. Answered, never remembered, and never given to a computer (computers ask for exact boxes).
      * Appended at the end: the constant travels by ordinal.
      */
-    PACKAGE_ORDER_ELSEWHERE;
+    PACKAGE_ORDER_ELSEWHERE,
+    /**
+     * A fluid none of the bays hold is made only by LOCAL Recipe Selector stations without a fluid return (issue #91,
+     * ADR-099 R4): nothing is ordered until a Fluid Intake is bound with the Recipe Selector.
+     */
+    NO_FLUID_RETURN;
 
     private static final String LANG_PREFIX = "gui.goggles.request_rejection.";
 

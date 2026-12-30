@@ -688,9 +688,9 @@ public final class FluidResultPatternGameTests {
     }
 
     /**
-     * Issue #91: a selecting station offers a VALID fluid pattern once its machine kind is known (to itself and to the
-     * aisle, which then can make chocolate); while the kind is unknown the check cannot judge it, so it stays out. The
-     * four-run pattern is never offered.
+     * Issue #91: a selecting station offers a VALID fluid pattern once its machine kind is known (to itself; the aisle,
+     * with no fluid return bound, names it as made only without one, R4); while the kind is unknown the check cannot
+     * judge it, so it stays out. The four-run pattern is never offered.
      */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
     public static void selectorstationoffersavalidfluidpattern(GameTestHelper helper) {
@@ -714,8 +714,11 @@ public final class FluidResultPatternGameTests {
                             WarehouseProductionBlockEntity.SelectorModeChange.UNCHANGED, "the kind becomes known");
                     helper.assertValueEqual(station.activeSlots().stream().map(slot -> slot.slot()).toList(),
                             List.of(0), "the one-run pattern is offered, the four-run one is not");
-                    helper.assertTrue(aisle.controller().producibleFluids().contains(chocolate),
-                            "and the aisle can make chocolate");
+                    // R4: without a fluid return bound the aisle does not plan it, but knows the station makes it.
+                    helper.assertTrue(aisle.controller().fluidsWithoutReturn().contains(chocolate),
+                            "and the aisle knows the station makes chocolate");
+                    helper.assertFalse(aisle.controller().producibleFluids().contains(chocolate),
+                            "but plans none of it while the station has no fluid return");
                 })
                 .thenSucceed();
     }

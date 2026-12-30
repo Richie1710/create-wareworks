@@ -365,6 +365,7 @@ public final class WareworksLangGen {
         makeReasons.put(RestockOutcome.WAITING_FOR_FLUID, "a fluid is missing");
         makeReasons.put(RestockOutcome.STATION_TOO_SMALL, "the station's buffer cannot hold one run");
         makeReasons.put(RestockOutcome.NO_ROOM, "a Stock Keeper maximum leaves no room");
+        makeReasons.put(RestockOutcome.NO_FLUID_RETURN, "no fluid return at its station");
         if (!makeReasons.keySet().equals(WareworksLang.FLUID_MAKE_REASONS))
             throw new IllegalStateException("fluid make reasons without a text: " + WareworksLang.FLUID_MAKE_REASONS);
         makeReasons.forEach((outcome, text) -> lang.accept(WareworksLang.key(WareworksLang.fluidMakeReasonKey(outcome)),
@@ -1062,6 +1063,8 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKEABLE), "Can be made here");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_NO_FLUID_MAKEABLE),
                 "None in stock, but it can be made: click to order it");
+        // Issue #91, R4: the keeper row's text; the fix (bind a Fluid Intake) is in the station's goggles and screen.
+        lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_NO_FLUID_RETURN), "Its station has no fluid return");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKE_FLUID), "Make %1$s of %2$s first?");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_MAKE_FLUID_ONLY), "Only %1$s can be made.");
         lang.accept(WareworksLang.key(WareworksLang.TERMINAL_FLUID_AMOUNT_HINT),
@@ -1454,6 +1457,7 @@ public final class WareworksLangGen {
                 case STATION_TOO_SMALL -> "The station's buffer cannot hold one run";
                 case NO_FLUID_BAY -> "No Fluid Bay can take the made fluid";
                 case NO_FLUID_INTAKE -> "No Fluid Intake a tank crane reaches";
+                case NO_FLUID_RETURN -> "Its station has no fluid return";
             });
         }
         for (StockRulePause.Cause cause : StockRulePause.Cause.values()) {
@@ -1626,6 +1630,7 @@ public final class WareworksLangGen {
                 case PACKAGE_MODE -> "package mode: nothing is made";
                 case DOOR_STRIPS_ADDRESS -> "no sign: the address would go";
                 case PACKAGE_ORDER_ELSEWHERE -> "a package order elsewhere is running";
+                case NO_FLUID_RETURN -> "its station has no fluid return";
             });
         }
 

@@ -785,8 +785,11 @@ public final class WarehouseTerminalMenuGameTests {
         helper.assertValueEqual(RequestRejection.DOOR_STRIPS_ADDRESS.ordinal(),
                 RequestRejection.PACKAGE_MODE.ordinal() + 1, "and its door reason after it");
         // The address order's reason (issue #40, slice S4) was appended after those two.
+        helper.assertValueEqual(RequestRejection.PACKAGE_ORDER_ELSEWHERE.ordinal(),
+                RequestRejection.DOOR_STRIPS_ADDRESS.ordinal() + 1, "the address order's reason after them");
+        // The missing fluid return (issue #91, ADR-099) was appended after it.
         helper.assertValueEqual(RequestRejection.values()[RequestRejection.values().length - 1],
-                RequestRejection.PACKAGE_ORDER_ELSEWHERE, "and the address order's reason last");
+                RequestRejection.NO_FLUID_RETURN, "and the missing fluid return last");
         helper.assertValueEqual(roundTrip(helper, TerminalResultPayload.of(3, DIAMOND,
                 RequestResult.rejected(RequestRejection.QUEUE_FULL)), TerminalResultPayload.STREAM_CODEC).door(),
                 Optional.empty(), "an answer about here names no door");

@@ -1168,6 +1168,12 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
                     WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_NO_FLUID_MAKEABLE), ROW_WIDTH,
                     Style.EMPTY))
                 tooltip.add(Component.literal(part.getString()).withStyle(ChatFormatting.AQUA));
+        } else if (row.state() == FluidRowState.NO_FLUID_RETURN) {
+            // Issue #91, R4: only selector stations without a fluid return make it; a click is refused with this text.
+            for (FormattedText part : font.getSplitter().splitLines(
+                    WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_NO_FLUID_RETURN), ROW_WIDTH,
+                    Style.EMPTY))
+                tooltip.add(Component.literal(part.getString()).withStyle(ChatFormatting.RED));
         } else if (row.state() == FluidRowState.ALL_PROMISED) {
             tooltip.add(WareworksLang.translateDirect(WareworksLang.TERMINAL_FLUID_ALL_PROMISED).copy()
                     .withStyle(ChatFormatting.GRAY));
@@ -1229,8 +1235,8 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
             graphics.fill(right - 1, top, right, bottom, COLOR_ERROR);
         }
         renderCount(graphics, BucketFormat.compact(row.storedMb()), x, y,
-                row.state() == FluidRowState.ALL_PROMISED || row.state() == FluidRowState.MAKEABLE ? COLOR_DIM
-                        : COLOR_TEXT);
+                row.state() == FluidRowState.ALL_PROMISED || row.state() == FluidRowState.MAKEABLE
+                        || row.state() == FluidRowState.NO_FLUID_RETURN ? COLOR_DIM : COLOR_TEXT);
     }
 
     /** All entries the search and filter keep, not only the ones on screen. */

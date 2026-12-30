@@ -63,7 +63,8 @@ class FluidQuestionTextWidthTest {
             "all_promised", "", "no_empties", "", "make_hint", "n", "amount", "#b", "buckets", "#", "amount_hint", "",
             "makeable", "");
     /** Tooltip lines the screen wraps to the row: each word has to fit. */
-    private static final Set<String> WRAPPED_TOOLTIP_LINES = Set.of("pipe_hint", "no_fluid_makeable");
+    private static final Set<String> WRAPPED_TOOLTIP_LINES = Set.of("pipe_hint", "no_fluid_makeable",
+            "no_fluid_return");
     /** Question lines that carry no name: each has to fit the panel without wrapping. */
     private static final Map<String, String> DIALOG_LINES = new LinkedHashMap<>();
     /** Every question line, in the order of a worst-case question, with its argument kinds. */
