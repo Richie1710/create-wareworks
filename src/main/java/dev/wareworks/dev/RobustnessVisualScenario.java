@@ -495,6 +495,8 @@ public final class RobustnessVisualScenario implements VisualScenario {
         fluidIoInFlight(script);
         // Right after it, on the same rack positions: a fluid made by a pattern (issue #82, ADR-096).
         fluidResultInFlight(script);
+        // Right after it, on the same rack positions: a Fluid Output pulse that makes its fluid (issue #84, ADR-098).
+        fluidOutputMakeInFlight(script);
         brokenBlocks(script);
 
         script.client("robustness: every step passed",
@@ -2185,6 +2187,460 @@ public final class RobustnessVisualScenario implements VisualScenario {
         ServerTickWatch running = frWatch;
         if (running == null)
             throw new VisualTestException("the fluid result phase's per-tick watch is not running");
+        return running;
+    }
+
+    // --- fluid output make in flight (issue #84, ADR-098) ------------------------------------------------------------
+
+    /** Ticks after the pulse within which the output's water order must exist (the pulse queue runs on the next tick). */
+    private static final int FOM_PULSE_TICKS = 2;
+
+    /** The output's demand id, which no interruption may change. */
+    private volatile UUID fomDemand;
+    /** The production order the pulse started. */
+    private volatile UUID fomOrder;
+    /** The collect job the crane carried when the motor stopped; the interruptions must give back exactly this one. */
+    private volatile UUID fomCollectJob;
+    /** The game time of the pulse. */
+    private volatile long fomPulseTick;
+    /** Pulses at the phase's output so far; the deliveries to it never outnumber them. */
+    private volatile int fomPulses;
+    /** Every delivery job for the output's demand the per-tick watch has seen. */
+    private final Set<UUID> fomDeliveries = Collections.synchronizedSet(new HashSet<>());
+    private volatile ServerTickWatch fomWatch;
+    /** Where the per-tick watch finds the aisle (it gets only the server). */
+    private volatile BlockPos fomDockPos;
+
+    /**
+     * <b>A Fluid Output pulse that finds no stock makes its fluid once and is served once, across a chunk round trip and
+     * a save, quit and rejoin</b> (issue #84, ADR-098). Crane 1 gets its tank again; a Fluid Intake, the fluid result
+     * phase's station with the same pattern "1 cobblestone -> 1000 mB water" and a Fluid Output (filter water bucket,
+     * 1000 mB per pulse, "From stock, else make it", a lever on top) join the aisle. The water bay is drained so the
+     * warehouse holds no water at all, and one cobblestone is stored. One lever pulse then starts exactly one water
+     * order backed by the output's demand id. The harness (the player's machine) takes the cobblestone out of the station
+     * and pumps 1000 mB into the intake; once the crane holds the picked {@code TANK_COLLECT} the motor stops, the aisle
+     * unloads and loads again, and the world is saved, left and joined again, each time with the same collect, the same
+     * order backed by the same demand id, 1000 mB still being made and both censuses exact. With the motor on the
+     * collect lands, the order completes with 1000 mB and exactly one {@code TANK_DELIVER} brings the water into the
+     * output. A check on every server tick fails on a second open root order for the output, on more deliveries than
+     * pulses and on any {@code FILL} job. The output, the station and the intake are broken empty and the tank comes out
+     * of the crane empty.
+     */
+    private void fluidOutputMakeInFlight(VisualScript script) {
+        script.server("robustness: fit the tank, place a fluid intake, a fluid result station and a making fluid output",
+                        (server, context) -> {
+                            census(server, "before the fluid output make phase");
+                            StackerCraneBlockEntity crane = crane(server, context);
+                            if (crane.hasTank())
+                                throw new VisualTestException("the crane already has a tank before the fluid output "
+                                        + "make phase");
+                            crane.setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+                            expected = SceneItemCensus.plus(expected, tankItemKey(), 1);
+                            ServerLevel level = server.overworld();
+                            BranchLayout layout = layout(context.origin());
+                            level.setBlockAndUpdate(layout.rackPos(IO_INTAKE), WareworksBlocks.FLUID_INTAKE
+                                    .getDefaultState().setValue(FluidIntakeBlock.FACING,
+                                            layout.sideDirection(IO_INTAKE.side()).getOpposite()));
+                            extraStations = 1;
+                            level.setBlockAndUpdate(layout.rackPos(FLUID_STATION),
+                                    WareworksBlocks.WAREHOUSE_PRODUCTION.getDefaultState().setValue(
+                                            WarehouseProductionBlock.FACING,
+                                            layout.sideDirection(FLUID_STATION.side()).getOpposite()));
+                            level.setBlockAndUpdate(layout.rackPos(IO_OUTPUT), WareworksBlocks.FLUID_OUTPUT
+                                    .getDefaultState().setValue(FluidOutputBlock.FACING,
+                                            layout.sideDirection(IO_OUTPUT.side()).getOpposite()));
+                            level.setBlockAndUpdate(ioLeverPos(context), Blocks.LEVER.defaultBlockState()
+                                    .setValue(LeverBlock.FACE, AttachFace.FLOOR)
+                                    .setValue(LeverBlock.FACING, layout.sideDirection(IO_OUTPUT.side()))
+                                    .setValue(LeverBlock.POWERED, false));
+                            FluidOutputBlockEntity output = ioOutput(server, context);
+                            if (!output.filterBehaviour().setFilter(IO_BUCKET.toStack(1))
+                                    || !output.filterFluid().equals(Optional.of(IO_FLUID))
+                                    || output.amountMb() != IO_PULSE_MB || output.pendingMb() != 0
+                                    || !output.setMakesFluid(true) || !output.makesFluid())
+                                throw new VisualTestException("the fluid output did not take the water filter and the "
+                                        + "make option: filter " + output.filterFluid() + ", amount "
+                                        + output.amountMb() + ", pending " + output.pendingMb() + ", makes "
+                                        + output.makesFluid());
+                        })
+                .serverUntil("robustness: wait until the controller knows the intake, the station and the output",
+                        (server, context) -> {
+                            WarehouseControllerBlockEntity controller = controller(server, context);
+                            return controller.fluidInputStations().size() == 1
+                                    && controller.fluidOutputStations().size() == 1 && sceneReady(server, context)
+                                    && controller.isLiveFluidDemand(ioOutput(server, context).demandId());
+                        }, JOB_TIMEOUT_TICKS)
+                .server("robustness: write the fluid result pattern and drain every bay that holds water",
+                        (server, context) -> {
+                            fomDemand = ioOutput(server, context).demandId();
+                            census(server, "the tank is fitted, the intake, the station and the making output are in "
+                                    + "place");
+                            WarehouseProductionBlockEntity station = fluidStation(server, context);
+                            if (!station.setPatternEntry(FLUID_PATTERN_SLOT, 0, FR_INGREDIENT, 1)
+                                    || station.editFluidResult(FLUID_PATTERN_SLOT, Optional.of(new FluidCell(
+                                    FR_FLUID_ID, FR_MB))) != WarehouseProductionBlockEntity.EditOutcome.CHANGED)
+                                throw new VisualTestException("the fluid result pattern could not be written into the "
+                                        + "station");
+                            drainAllWater(server, context);
+                        })
+                .serverUntil("robustness: wait until the warehouse counts no water",
+                        (server, context) -> controller(server, context).fluidStockIndex().count(IO_FLUID) == 0L,
+                        JOB_TIMEOUT_TICKS)
+                .server("robustness: the warehouse holds no water at all; store one cobblestone", (server, context) -> {
+                    census(server, "every bay was drained of water");
+                    long water = expectedFluid.getOrDefault(IO_FLUID, 0L);
+                    StackerCraneBlockEntity crane = crane(server, context);
+                    FluidOutputBlockEntity output = ioOutput(server, context);
+                    if (water != 0L || !crane.tank().isEmpty() || !output.stock().isEmpty()
+                            || !output.released().isEmpty())
+                        throw new VisualTestException("the warehouse still holds water: census " + water + " mB, crane "
+                                + crane.tank().millibuckets() + " mB, output stock " + output.stock().millibuckets()
+                                + " mB, released " + output.released().millibuckets() + " mB");
+                    LOGGER.info(PREFIX + "robustness: PASS the warehouse holds 0 mB of water before the pulse");
+                    refill(server, context, List.of(FR_INGREDIENT.toStack(1)));
+                })
+                .serverUntil("robustness: wait until the cobblestone is stored", this::craneIdleAndInputEmpty,
+                        JOB_TIMEOUT_TICKS)
+                .server("robustness: watch every tick and pulse the making output once", this::startOutputMake)
+                .serverUntil("robustness: wait until the pulse started one water order backed by the output",
+                        this::outputMakeStarted, JOB_TIMEOUT_TICKS)
+                .serverUntil("robustness: wait until the cobblestone lies in the station's buffer",
+                        (server, context) -> {
+                            requireFomWatch().check();
+                            return fluidStation(server, context).bufferedItems().count(FR_INGREDIENT) == 1
+                                    && craneIdleAndEmpty(server, context);
+                        }, JOB_TIMEOUT_TICKS)
+                .server("robustness: the player's machine takes the cobblestone out of the station",
+                        (server, context) -> {
+                            requireFomWatch().check();
+                            takeTheCobblestone(server, context);
+                        })
+                .serverUntil("robustness: wait until the output's order waits for its result",
+                        (server, context) -> {
+                            requireFomWatch().check();
+                            return outputMakeOrder(server, context).state() == ProductionOrderState.WAITING_FOR_RESULT;
+                        }, JOB_TIMEOUT_TICKS)
+                .server("robustness: the machine pumps the made water into the intake through its back face",
+                        (server, context) -> {
+                            requireFomWatch().check();
+                            pumpMadeWaterIntoTheIntake(server, context);
+                        })
+                .serverUntil("robustness: wait until the crane's tank holds the output's made water, then stop the "
+                        + "motor", this::stopWhenOutputWaterCarries, JOB_TIMEOUT_TICKS)
+                .server("robustness: the crane pumped the output's made water; move the camera far away",
+                        (server, context) -> {
+                            census(server, "the crane pumped the output's made water into its tank");
+                            dockBeforeUnload = crane(server, context);
+                            moveAway(server, context);
+                        })
+                .serverUntil("robustness: wait until the aisle chunks with the output's made water really unload",
+                        this::dockUnloaded, UNLOAD_TIMEOUT_TICKS)
+                .waitTicks(UNLOADED_TICKS)
+                .server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle and the output's demand are back",
+                        (server, context) -> sceneLoaded(server, context)
+                                && controller(server, context).isLiveFluidDemand(fomDemand), CHUNK_TIMEOUT_TICKS)
+                .server("robustness: check that the output's collect was read from the save again",
+                        (server, context) -> {
+                            assertDockWasReloaded(server, context);
+                            requireOutputMakeTrip(server, context, "after the chunk round trip");
+                            census(server, "chunk unload and reload while the output's made water was in the tank");
+                        })
+                .server("robustness: save the world while the output's made water is in the crane's tank",
+                        (server, context) -> {
+                            requireOutputMakeTrip(server, context, "before the save");
+                            requireFomWatch().pause(true);
+                            server.saveEverything(true, true, true);
+                        });
+        VisualWorld.reload(script, worldProfile());
+        script.server("robustness: move the camera back to the aisle", RobustnessVisualScenario::moveToBuildSite)
+                .serverUntil("robustness: wait until the aisle and the output's demand are back after the reload",
+                        (server, context) -> sceneLoaded(server, context)
+                                && controller(server, context).isLiveFluidDemand(fomDemand), CHUNK_TIMEOUT_TICKS)
+                .server("robustness: check that the output's collect came back after the rejoin",
+                        (server, context) -> {
+                            requireFomWatch().pause(false);
+                            requireOutputMakeTrip(server, context, "after save, quit and rejoin");
+                            census(server, "save, quit and rejoin while the output's made water was in the tank");
+                        })
+                .server("robustness: start the motor again", this::powerOn)
+                .serverUntil("robustness: wait until the made water landed and the output's order is complete",
+                        (server, context) -> {
+                            requireFomWatch().check();
+                            return outputMakeOrder(server, context).state() == ProductionOrderState.COMPLETE;
+                        }, JOB_TIMEOUT_TICKS)
+                .server("robustness: the output's order was credited once with the made water", (server, context) -> {
+                    requireFomWatch().check();
+                    ProductionOrder<ItemKey, RackPosition> order = outputMakeOrder(server, context);
+                    if (order.produced() != FR_MB)
+                        throw new VisualTestException("the output's order counts " + order.produced() + " mB, not "
+                                + FR_MB);
+                    LOGGER.info(PREFIX + "robustness: PASS the output's water order {} completed with {} mB produced",
+                            fomOrder, order.produced());
+                })
+                .serverUntil("robustness: wait until one delivery brought the made water into the output",
+                        (server, context) -> {
+                            requireFomWatch().check();
+                            FluidOutputBlockEntity output = ioOutput(server, context);
+                            return output.released().millibuckets() == IO_PULSE_MB && output.pendingMb() == 0
+                                    && crane(server, context).tank().isEmpty() && craneIdleAndEmpty(server, context);
+                        }, JOB_TIMEOUT_TICKS)
+                .server("robustness: the made water was delivered once", (server, context) -> {
+                    requireFomWatch().check();
+                    FluidOutputBlockEntity output = ioOutput(server, context);
+                    WarehouseControllerBlockEntity controller = controller(server, context);
+                    if (fomDeliveries.size() != 1 || !output.demandId().equals(fomDemand)
+                            || controller.fluidMakingMbFor(fomDemand) != 0L
+                            || controller.fluidStockIndex().count(IO_FLUID) != 0L)
+                        throw new VisualTestException("the made water was not delivered exactly once: deliveries "
+                                + fomDeliveries + ", demand " + output.demandId() + " (was " + fomDemand
+                                + "), still making " + controller.fluidMakingMbFor(fomDemand) + " mB, water in the bays "
+                                + controller.fluidStockIndex().count(IO_FLUID) + " mB");
+                    census(server, "the output's made water was delivered into its released tank");
+                })
+                .server("robustness: the player's pump drains the output's released tank", (server, context) -> {
+                    requireFomWatch().check();
+                    FluidOutputBlockEntity output = ioOutput(server, context);
+                    Direction back = output.facing().getOpposite();
+                    IFluidHandler face = server.overworld().getCapability(Capabilities.FluidHandler.BLOCK,
+                            output.getBlockPos(), back);
+                    if (face == null)
+                        throw new VisualTestException("the fluid output offers no fluid handler at its back (" + back
+                                + ")");
+                    FluidStack drained = face.drain(IO_PULSE_MB, IFluidHandler.FluidAction.EXECUTE);
+                    if (drained.getAmount() != IO_PULSE_MB || !IO_FLUID.matches(drained)
+                            || !output.released().isEmpty())
+                        throw new VisualTestException("the output's back gave " + drained.getAmount() + " mB of "
+                                + drained.getFluid() + ", released empty " + output.released().isEmpty());
+                    expectedFluid = SceneFluidCensus.plus(expectedFluid, IO_FLUID, -IO_PULSE_MB);
+                    census(server, "the player's pump drained the making output's released tank");
+                    LOGGER.info(PREFIX + "robustness: PASS fluid output pulse made {} mB of water once and delivered it "
+                            + "once after a chunk round trip and a rejoin, census {}, fluid {} mB", FR_MB,
+                            SceneItemCensus.describe(expected), SceneFluidCensus.describe(expectedFluid));
+                })
+                .server("robustness: break the fluid output, the station and the fluid intake empty",
+                        (server, context) -> {
+                            requireFomWatch().check();
+                            if (!fluidStation(server, context).bufferedItems().isEmpty())
+                                throw new VisualTestException("the fluid result station is not empty before it is "
+                                        + "broken");
+                            if (ioIntake(server, context).hasFluid())
+                                throw new VisualTestException("the fluid intake is not empty before it is broken");
+                            FluidOutputBlockEntity output = ioOutput(server, context);
+                            if (output.pendingMb() != 0 || !output.released().isEmpty() || !output.stock().isEmpty())
+                                throw new VisualTestException("the fluid output is not empty before it is broken");
+                            ServerLevel level = server.overworld();
+                            BranchLayout layout = layout(context.origin());
+                            // The lever first, so it never pops off as an item when the output under it goes.
+                            level.setBlockAndUpdate(ioLeverPos(context), Blocks.AIR.defaultBlockState());
+                            level.destroyBlock(layout.rackPos(IO_OUTPUT), false);
+                            extraStations = 0;
+                            level.setBlockAndUpdate(layout.rackPos(FLUID_STATION), Blocks.AIR.defaultBlockState());
+                            level.destroyBlock(layout.rackPos(IO_INTAKE), false);
+                        })
+                .serverUntil("robustness: wait until the controller forgot the output, the station and the intake",
+                        (server, context) -> controller(server, context).fluidInputStations().isEmpty()
+                                && controller(server, context).fluidOutputStations().isEmpty()
+                                && !controller(server, context).isLiveFluidDemand(fomDemand)
+                                && sceneReady(server, context), JOB_TIMEOUT_TICKS)
+                .server("robustness: take the tank out of the crane empty", (server, context) -> {
+                    ServerTickWatch watch = requireFomWatch();
+                    watch.check();
+                    watch.stop();
+                    fomWatch = null;
+                    StackerCraneBlockEntity crane = crane(server, context);
+                    ItemStack taken = crane.fluidTankItemWithContent();
+                    if (taken.isEmpty() || !crane.tank().isEmpty() || CraneFluidTankItem.content(taken).isPresent())
+                        throw new VisualTestException("the crane's tank is not empty at the end of the fluid output "
+                                + "make phase: " + crane.tank().millibuckets() + " mB of " + crane.tank().fluid());
+                    crane.setFluidTankItem(ItemStack.EMPTY);
+                    expected = SceneItemCensus.plus(expected, tankItemKey(), -1);
+                    census(server, "the fluid output make phase ended, its blocks and the empty tank are gone");
+                });
+    }
+
+    /**
+     * Empties every bay that holds water through its own ungated drain, declared in the fluid census: leftover water from
+     * an earlier phase would serve the pulse from stock, and the phase would prove nothing about production.
+     */
+    private void drainAllWater(MinecraftServer server, VisualContext context) {
+        WarehouseControllerBlockEntity controller = controller(server, context);
+        BranchLayout layout = layout(context.origin());
+        List<RackPosition> holding = controller.fluidStockIndex().locationsOf(IO_FLUID).stream()
+                .map(entry -> entry.location()).toList();
+        for (RackPosition rack : holding) {
+            BlockPos pos = layout.rackPos(rack);
+            FluidBayBlockEntity bay = WareworksBlockEntityTypes.FLUID_BAY.getNullable(server.overworld(), pos);
+            if (bay == null)
+                throw new VisualTestException("the stock index lists water at " + rack + ", which is no fluid bay");
+            int held = bay.millibuckets();
+            FluidStack drained = bay.drain(held, false);
+            if (drained.getAmount() != held || !IO_FLUID.matches(drained) || bay.millibuckets() != 0)
+                throw new VisualTestException("the bay at " + rack + " gave " + drained.getAmount() + " of " + held
+                        + " mB of water");
+            expectedFluid = SceneFluidCensus.plus(expectedFluid, IO_FLUID, -held);
+            LOGGER.info(PREFIX + "robustness: drained {} mB of water from the bay at {}", held, rack);
+        }
+        if (!holding.contains(IO_BAY))
+            LOGGER.info(PREFIX + "robustness: the water bay at {} held no water", IO_BAY);
+    }
+
+    private void startOutputMake(MinecraftServer server, VisualContext context) {
+        census(server, "one cobblestone stored for the making output");
+        WarehouseControllerBlockEntity controller = controller(server, context);
+        if (controller.productionOrders().stream().anyMatch(order -> order.isOpen() && order.makesFluid()))
+            throw new VisualTestException("a fluid order is open before the making output was pulsed");
+        FluidOutputBlockEntity output = ioOutput(server, context);
+        if (!output.demandId().equals(fomDemand))
+            throw new VisualTestException("the output's demand id changed before the pulse: " + output.demandId()
+                    + " (was " + fomDemand + ")");
+        fomDeliveries.clear();
+        fomPulses = 0;
+        fomDockPos = context.origin();
+        fomWatch = ServerTickWatch.start("robustness", this::watchOutputMake);
+        fomPulseTick = server.overworld().getGameTime();
+        fomPulses = 1;
+        pulseTheOutput(server, context, IO_PULSE_MB);
+    }
+
+    /** Exactly one open water root order backed by the output, started within {@link #FOM_PULSE_TICKS} of the pulse. */
+    private boolean outputMakeStarted(MinecraftServer server, VisualContext context) {
+        requireFomWatch().check();
+        long waited = server.overworld().getGameTime() - fomPulseTick;
+        List<ProductionOrder<ItemKey, RackPosition>> roots = outputRoots(controller(server, context));
+        if (roots.isEmpty()) {
+            if (waited > FOM_PULSE_TICKS)
+                throw new VisualTestException("no order for the output " + waited + " ticks after the pulse, refusal "
+                        + controller(server, context).fluidMakeRefusalFor(fomDemand));
+            return false;
+        }
+        ProductionOrder<ItemKey, RackPosition> root = roots.getFirst();
+        long making = controller(server, context).fluidMakingMbFor(fomDemand);
+        if (roots.size() != 1 || !root.resultFluid().equals(Optional.of(FR_FLUID_ID)) || root.resultAmount() != FR_MB
+                || making != FR_MB)
+            throw new VisualTestException("the pulse did not start one water order of " + FR_MB + " mB backed by the "
+                    + "output: " + roots + ", making " + making + " mB");
+        fomOrder = root.id();
+        LOGGER.info(PREFIX + "robustness: PASS {} ticks after the pulse one water order {} of {} mB is backed by the "
+                + "output's demand {}", waited, fomOrder, FR_MB, fomDemand);
+        return true;
+    }
+
+    /** The open root orders backed by the output's demand id. */
+    private List<ProductionOrder<ItemKey, RackPosition>> outputRoots(WarehouseControllerBlockEntity controller) {
+        UUID demand = fomDemand;
+        return controller.productionOrders().stream().filter(order -> order.isOpen() && !order.isStep()
+                && order.backingRequest().equals(Optional.of(demand))).toList();
+    }
+
+    /** The player's machine: the cobblestone leaves the station through its extract-only handler, out of the census. */
+    private void takeTheCobblestone(MinecraftServer server, VisualContext context) {
+        IItemHandler buffer = fluidStation(server, context).externalHandler();
+        int taken = 0;
+        for (int slot = 0; slot < buffer.getSlots(); slot++) {
+            if (FR_INGREDIENT.matches(buffer.getStackInSlot(slot)))
+                taken += buffer.extractItem(slot, 1, false).getCount();
+        }
+        if (taken != 1)
+            throw new VisualTestException("the station held " + taken + " cobblestone, not one");
+        expected = SceneItemCensus.plus(expected, FR_INGREDIENT, -1);
+        census(server, "the player's machine took the cobblestone out of the station");
+    }
+
+    /** The machine's pipe at the intake's back face: the made water enters the census there. */
+    private void pumpMadeWaterIntoTheIntake(MinecraftServer server, VisualContext context) {
+        FluidIntakeBlockEntity intake = ioIntake(server, context);
+        Direction back = intake.facing().getOpposite();
+        IFluidHandler face = server.overworld().getCapability(Capabilities.FluidHandler.BLOCK, intake.getBlockPos(),
+                back);
+        if (face == null)
+            throw new VisualTestException("the fluid intake offers no fluid handler at its back (" + back + ")");
+        int filled = face.fill(IO_FLUID.toStack(FR_MB), IFluidHandler.FluidAction.EXECUTE);
+        if (filled != FR_MB || intake.buffer().millibuckets() != FR_MB)
+            throw new VisualTestException("the intake's back took " + filled + " of " + FR_MB + " mB");
+        expectedFluid = SceneFluidCensus.plus(expectedFluid, IO_FLUID, FR_MB);
+        census(server, "the machine pumped the made water into the fluid intake");
+    }
+
+    private boolean stopWhenOutputWaterCarries(MinecraftServer server, VisualContext context) {
+        requireFomWatch().check();
+        if (!madeWaterCarries(server, context))
+            return false;
+        motor(server.overworld(), context.origin()).generatedSpeed.setValue(0);
+        StackerCraneBlockEntity crane = crane(server, context);
+        fomCollectJob = crane.currentJob().orElseThrow().id();
+        if (ioIntake(server, context).hasFluid())
+            throw new VisualTestException("the collect left made water in the intake");
+        LOGGER.info(PREFIX + "robustness: the crane's tank holds {} mB of the output's made water on collect job {} "
+                + "({}); the motor stops", crane.tank().millibuckets(), fomCollectJob, crane.craneState().phase());
+        return true;
+    }
+
+    /**
+     * The same collect with the same millibuckets, the same order open with nothing produced and still backed by the
+     * output's unchanged demand id, which still has 1000 mB being made and waits with 1000 mB pending.
+     */
+    private void requireOutputMakeTrip(MinecraftServer server, VisualContext context, String when) {
+        requireFomWatch().check();
+        StackerCraneBlockEntity crane = crane(server, context);
+        if (!madeWaterCarries(server, context)
+                || !crane.currentJob().map(job -> job.id().equals(fomCollectJob)).orElse(false))
+            throw new VisualTestException(when + " the crane does not carry " + FR_MB + " mB of made water on collect "
+                    + "job " + fomCollectJob + ": " + crane.tank().millibuckets() + " mB of " + crane.tank().fluid()
+                    + ", job " + crane.currentJob());
+        FluidOutputBlockEntity output = ioOutput(server, context);
+        UUID demand = output.demandId();
+        ProductionOrder<ItemKey, RackPosition> order = outputMakeOrder(server, context);
+        long making = controller(server, context).fluidMakingMbFor(demand);
+        if (!demand.equals(fomDemand) || !order.isOpen() || order.produced() != 0L
+                || !order.backingRequest().equals(Optional.of(demand)) || making != FR_MB
+                || output.pendingMb() != IO_PULSE_MB || outputRoots(controller(server, context)).size() != 1)
+            throw new VisualTestException(when + " the output's order is not as it was: demand " + demand + " (was "
+                    + fomDemand + "), order " + order + ", making " + making + " mB, pending " + output.pendingMb());
+        LOGGER.info(PREFIX + "robustness: PASS {} the crane carries {} mB of made water on collect job {}, the order {} "
+                + "is open with 0 mB produced, backed by the output's demand {} with {} mB being made", when, FR_MB,
+                fomCollectJob, fomOrder, fomDemand, making);
+    }
+
+    private ProductionOrder<ItemKey, RackPosition> outputMakeOrder(MinecraftServer server, VisualContext context) {
+        return controller(server, context).productionOrders().stream().filter(order -> order.id().equals(fomOrder))
+                .findFirst().orElseThrow(() -> new VisualTestException("the output's order " + fomOrder + " is gone: "
+                        + controller(server, context).productionOrders()));
+    }
+
+    /**
+     * On every server tick: at most one open root order backed by the output, no more deliveries for its demand than
+     * pulses, and no {@code FILL} job. Reads only chunks that are already loaded (see {@link #watchFluidResult}).
+     */
+    private void watchOutputMake(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        BlockPos dock = fomDockPos;
+        if (dock == null)
+            return;
+        if (loadedBlockEntity(level, dock.relative(AISLE.getOpposite()))
+                instanceof WarehouseControllerBlockEntity controller) {
+            List<ProductionOrder<ItemKey, RackPosition>> roots = outputRoots(controller);
+            if (roots.size() > 1)
+                throw new VisualTestException(roots.size() + " open root orders are backed by the output: " + roots);
+        }
+        if (loadedBlockEntity(level, dock) instanceof StackerCraneBlockEntity crane) {
+            crane.currentJob().ifPresent(job -> {
+                if (job.type() == JobType.FILL)
+                    throw new VisualTestException("a FILL job ran during the fluid output make phase: " + job);
+                if (job.type() == JobType.TANK_DELIVER && job.requestId().equals(Optional.of(fomDemand))) {
+                    fomDeliveries.add(job.id());
+                    if (fomDeliveries.size() > fomPulses)
+                        throw new VisualTestException(fomDeliveries.size() + " deliveries for " + fomPulses
+                                + " pulse(s) at the making output: " + fomDeliveries);
+                }
+            });
+        }
+    }
+
+    private ServerTickWatch requireFomWatch() {
+        ServerTickWatch running = fomWatch;
+        if (running == null)
+            throw new VisualTestException("the fluid output make phase's per-tick watch is not running");
         return running;
     }
 
