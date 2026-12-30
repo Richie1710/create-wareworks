@@ -12,10 +12,12 @@ import static dev.wareworks.gametest.FluidResultOrderGameTests.SPARE_CHEST;
 import static dev.wareworks.gametest.FluidResultOrderGameTests.STATION;
 import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -41,6 +43,7 @@ import dev.wareworks.content.storage.FluidBayBlock;
 import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.job.JobType;
 import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.job.TransportJob;
 import dev.wareworks.core.job.RequestQueue;
@@ -56,6 +59,7 @@ import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.gametest.framework.AfterBatch;
@@ -66,7 +70,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -89,6 +95,8 @@ public final class FluidOutputProductionGameTests {
     static final String PACKAGE_BATCH = "wareworksfluidoutputpackagemode";
     /** The queue refusal lowers the open production orders to one, in a batch of its own. */
     static final String BUSY_BATCH = "wareworksfluidoutputbusy";
+    /** The keeper reserve test switches automatic restocking off, in a batch of its own. */
+    static final String NO_RESTOCK_BATCH = "wareworksfluidoutputnorestock";
     /** The order timeout in {@link FluidResultOrderGameTests#TIMEOUT_BATCH}, which restores it. */
     private static final int SHORT_ORDER_TIMEOUT = 200;
 
@@ -1439,6 +1447,302 @@ public final class FluidOutputProductionGameTests {
                 .thenSucceed();
     }
 
+    // --- the keeper reserve and other users of made fluid (R3, R9) ---------------------------------------------------
+
+    @AfterBatch(batch = NO_RESTOCK_BATCH)
+    public static void restoreRestock(ServerLevel level) {
+        ConfigOverrides.restoreAll();
+    }
+
+    /**
+     * Review focus 4 (R3, D3 case e): a lava keeper row (minimum and reserve 2000 mB) with automatic restocking off, no
+     * lava in stock, a pulse of 1000. The output's order is the need plus the reserve gap, 3000 mB (three runs), one
+     * order only; no restock order ever. Once all three landed one delivery of 1000 (the reserve holds the rest back),
+     * 2000 mB stay in the bay and nothing more is ordered.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = NO_RESTOCK_BATCH, timeoutTicks = CHAIN_TIMEOUT_TICKS)
+    public static void reserveWithoutRestockOrderMakesNeedAndGap(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.maxRestockOrders, 0);
+        AisleFixture aisle = fixture(helper);
+        aisle.stockKeeper(FluidResultOrderGameTests.KEEPER);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        atMostOneBackedRoot(helper, aisle);
+        Set<UUID> lavaOrders = lavaOrdersSeen(helper, aisle);
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> controller.productionOrders()
+                .stream().filter(order -> order.isOpen() && order.isRestock()).findFirst()
+                .ifPresent(order -> helper.fail("a restock order with restocking off: " + order))));
+        lavaMachine(helper, aisle, census);
+        AtomicReference<UUID> order = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    helper.assertValueEqual(WareworksConfig.maxRestockOrders(), 0, "automatic restocking is off");
+                    keepLava(aisle, 2000L);
+                    helper.assertValueEqual(aisle.controller().fluidStockRules().reserved(LAVA), 2000L,
+                            "a lava reserve of 2000 mB");
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    UUID id = output(aisle).demandId();
+                    ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, id);
+                    helper.assertValueEqual(root.made(), Made.<ItemKey>fluid(LAVA_ID), "a lava order");
+                    helper.assertValueEqual(root.resultAmount(), 3000, "the need and the reserve gap: " + root);
+                    helper.assertFalse(root.isRestock(), "backed by the output, no restock order");
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "one order in all");
+                    order.set(root.id());
+                })
+                .thenWaitUntil(() -> {
+                    ProductionOrder<ItemKey, RackPosition> made = order(helper, aisle, order.get());
+                    helper.assertValueEqual(made.state(), ProductionOrderState.COMPLETE, "the order is complete");
+                    helper.assertValueEqual(made.produced(), 3000L, "credited 3000 mB once");
+                })
+                .thenWaitUntil(() -> delivered(helper, aisle, 1000))
+                .thenExecuteAfter(3 * ruleInterval(), () -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one delivery: " + delivers.all());
+                    helper.assertValueEqual(delivers.all().getFirst().plannedAmount(), 1000, "of 1000 mB");
+                    helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle).millibuckets(), 2000,
+                            "the reserve stays in the bay");
+                    helper.assertValueEqual(lavaOrders.size(), 1, "no further order: " + lavaOrders);
+                    helper.assertValueEqual(output(aisle).pendingMb(), 0, "nothing pending");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Review focus 4 (R3, D3 case c): the same row with restocking on. The keeper's own restock order of 2000 mB is open
+     * before the pulse, so the output orders only its need, 1000 mB. Whichever order the landed lava is credited to,
+     * one delivery of 1000 follows, 2000 mB stay in the bay and no third order starts (watched on every tick).
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = CHAIN_TIMEOUT_TICKS)
+    public static void openRestockOrderCoversTheReserve(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        aisle.stockKeeper(FluidResultOrderGameTests.KEEPER);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        atMostOneBackedRoot(helper, aisle);
+        Set<UUID> lavaOrders = lavaOrdersSeen(helper, aisle);
+        helper.onEachTick(() -> {
+            if (lavaOrders.size() > 2)
+                helper.fail("a third lava order: " + aisle.controller().productionOrders());
+        });
+        lavaMachine(helper, aisle, census);
+        AtomicReference<UUID> restock = new AtomicReference<>();
+        AtomicReference<UUID> backed = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    keepLava(aisle, 2000L);
+                    helper.assertValueEqual(aisle.controller().fluidStockRules().reserved(LAVA), 2000L,
+                            "a lava reserve of 2000 mB");
+                })
+                .thenWaitUntil(() -> {
+                    List<ProductionOrder<ItemKey, RackPosition>> open = aisle.controller().productionOrders().stream()
+                            .filter(order -> order.isOpen() && order.isRestock()).toList();
+                    helper.assertValueEqual(open.size(), 1, "the keeper's restock order");
+                    helper.assertValueEqual(open.getFirst().made(), Made.<ItemKey>fluid(LAVA_ID), "of lava");
+                    helper.assertValueEqual(open.getFirst().resultAmount(), 2000, "of 2000 mB");
+                    restock.set(open.getFirst().id());
+                })
+                .thenExecute(() -> {
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, output(aisle).demandId());
+                    helper.assertValueEqual(root.made(), Made.<ItemKey>fluid(LAVA_ID), "a lava order");
+                    helper.assertValueEqual(root.resultAmount(), 1000, "the need only: " + root);
+                    helper.assertFalse(root.isRestock(), "backed by the output");
+                    backed.set(root.id());
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(order(helper, aisle, restock.get()).state(), ProductionOrderState.COMPLETE,
+                            "the restock order is complete");
+                    helper.assertValueEqual(order(helper, aisle, backed.get()).state(), ProductionOrderState.COMPLETE,
+                            "the output's order is complete");
+                })
+                .thenWaitUntil(() -> delivered(helper, aisle, 1000))
+                .thenExecuteAfter(3 * ruleInterval(), () -> {
+                    helper.assertValueEqual(delivers.count(), 1, "one delivery: " + delivers.all());
+                    helper.assertValueEqual(delivers.all().getFirst().plannedAmount(), 1000, "of 1000 mB");
+                    helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle).millibuckets(), 2000,
+                            "the reserve stays in the bay");
+                    helper.assertValueEqual(lavaOrders.size(), 2, "two lava orders in all: " + lavaOrders);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D9 (R9): two lava outputs, the one earlier in member order with the option off, the later one with it on; both
+     * pulse 1000 with no lava in stock. Only the later one orders (1000 mB); its lava goes to the earlier output first,
+     * so the later one orders again. In the end both released tanks hold 1000, every delivery once, and no more is made
+     * than the two pulses plus one run per order started.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = CHAIN_TIMEOUT_TICKS)
+    public static void twoOutputsWithMixedOptions(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        aisle.fluidOutput(WATER_OUTPUT_LEFT);
+        aisle.fluidOutputAt(WATER_OUTPUT_LEFT).filterBehaviour().setFilter(new ItemStack(Items.LAVA_BUCKET));
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        Set<UUID> lavaOrders = lavaOrdersSeen(helper, aisle);
+        AtomicLong made = new AtomicLong();
+        lavaMachine(helper, aisle, census, made);
+        AtomicReference<RackPosition> first = new AtomicReference<>();
+        AtomicReference<RackPosition> later = new AtomicReference<>();
+        helper.onEachTick(() -> {
+            if (first.get() == null || aisle.controllerIfPresent().isEmpty())
+                return;
+            if (!backedRoots(aisle, aisle.fluidOutputAt(first.get()).demandId()).isEmpty())
+                helper.fail("the output with the option off has an order");
+            if (backedRoots(aisle, aisle.fluidOutputAt(later.get()).demandId()).size() > 1)
+                helper.fail("two open roots for the output: " + aisle.controller().productionOrders());
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle, 2))
+                .thenExecute(() -> {
+                    census.start();
+                    first.set(aisle.controller().fluidOutputStations().getFirst().position());
+                    later.set(first.get().equals(FIFTH_RIGHT) ? WATER_OUTPUT_LEFT : FIFTH_RIGHT);
+                    helper.assertTrue(aisle.fluidOutputAt(later.get()).setMakesFluid(true), "the later one makes");
+                    aisle.fluidOutputAt(first.get()).onRedstoneChanged(true);
+                    aisle.fluidOutputAt(later.get()).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    List<ProductionOrder<ItemKey, RackPosition>> roots = backedRoots(aisle,
+                            aisle.fluidOutputAt(later.get()).demandId());
+                    helper.assertValueEqual(roots.size(), 1, "one order for the later output");
+                    helper.assertValueEqual(roots.getFirst().resultAmount(), 1000, "of 1000 mB");
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "one order in all");
+                })
+                .thenWaitUntil(() -> {
+                    for (RackPosition rack : List.of(first.get(), later.get())) {
+                        FluidOutputBlockEntity output = aisle.fluidOutputAt(rack);
+                        helper.assertValueEqual(output.released().millibuckets(), 1000, "served at " + rack);
+                        helper.assertValueEqual(output.pendingMb(), 0, "nothing pending at " + rack);
+                    }
+                    helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is idle");
+                })
+                .thenExecuteAfter(2 * ruleInterval(), () -> {
+                    helper.assertValueEqual(delivers.all().getFirst().target(), first.get(),
+                            "the earlier output took the made lava first: " + delivers.all());
+                    for (RackPosition rack : List.of(first.get(), later.get()))
+                        helper.assertValueEqual(deliveredTo(delivers, rack), 1000, "delivered once to " + rack);
+                    helper.assertTrue(lavaOrders.size() >= 2, "the later output ordered again: " + lavaOrders);
+                    helper.assertTrue(made.get() <= 2000L + 1000L * lavaOrders.size(),
+                            "made " + made.get() + " for " + lavaOrders.size() + " orders");
+                    helper.assertValueEqual(aisle.fluidOutputAt(later.get()).pendingMb(), 0, "nothing more pending");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D9 (R9): an open production order whose tank line owes 1000 mB of lava (four obsidian at the press, made from
+     * lava nobody has, so a chain) beside the output with the option on and a pulse of 1000. The tank line ranks before
+     * the output and takes made lava first; the output orders again when it lost its lava. Every pour and every
+     * delivery once, the press order and the output are served, and no more is made than the output's pending plus
+     * the line's owed lava plus one run per order started.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = CHAIN_TIMEOUT_TICKS)
+    public static void productionTankLineTakesMadeFluidFirst(GameTestHelper helper) {
+        AisleFixture aisle = fixture(helper);
+        aisle.production(ITEM_STATION);
+        FluidResultOrderGameTests.pressPattern(helper, aisle.productionAt(ITEM_STATION));
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        FluidOutputDeliveryGameTests.Delivers delivers = FluidOutputDeliveryGameTests.Delivers.on(helper, aisle::dock);
+        Map<UUID, TransportJob<ItemKey, RackPosition>> pours = new LinkedHashMap<>();
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> aisle.dock().currentJob()
+                .filter(job -> job.type() == JobType.POUR).ifPresent(job -> pours.put(job.id(), job))));
+        atMostOneBackedRoot(helper, aisle);
+        Set<UUID> lavaOrders = lavaOrdersSeen(helper, aisle);
+        AtomicLong made = new AtomicLong();
+        lavaMachine(helper, aisle, census, made);
+        AtomicReference<UUID> press = new AtomicReference<>();
+        AtomicBoolean pressed = new AtomicBoolean();
+        helper.onEachTick(() -> {
+            if (press.get() == null || pressed.get() || aisle.controllerIfPresent().isEmpty()
+                    || aisle.controller().productionOrders().stream().noneMatch(order -> order.id().equals(press.get())
+                            && order.state() == ProductionOrderState.WAITING_FOR_RESULT)
+                    || aisle.dock().currentJob().filter(job -> job.target().equals(ITEM_STATION)).isPresent())
+                return;
+            IFluidHandler tank = helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK,
+                    aisle.absoluteRackPos(ITEM_STATION), Direction.UP);
+            if (tank == null)
+                return;
+            FluidStack used = tank.drain(2000, IFluidHandler.FluidAction.EXECUTE);
+            helper.assertTrue(LAVA.matches(used) && used.getAmount() == 1000, "the press used 1000 mB: " + used);
+            pressed.set(true);
+            census.fluid(LAVA, -1000);
+            aisle.insertAll(aisle.handlerAt(aisle.rackPos(INPUT)), FluidResultOrderGameTests.OBSIDIAN.toStack(4));
+            census.item(FluidResultOrderGameTests.OBSIDIAN, 4);
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    RequestResult request = controller.request(aisle.absoluteRackPos(OUTPUT),
+                            FluidResultOrderGameTests.OBSIDIAN, 4);
+                    helper.assertTrue(request.isAccepted(), "four obsidian: " + request);
+                    helper.assertValueEqual(request.producing(), 4, "all of them made");
+                    ProductionOrder<ItemKey, RackPosition> root = controller.productionOrders().stream()
+                            .filter(order -> !order.makesFluid()).findFirst().orElseThrow();
+                    helper.assertValueEqual(CraneTankPlanGameTests.fluidLine(helper, root).required(), 1000,
+                            "the press's tank line owes 1000 mB");
+                    press.set(root.id());
+                    makeOn(helper, aisle);
+                    output(aisle).onRedstoneChanged(true);
+                })
+                .thenExecuteAfter(2, () -> {
+                    ProductionOrder<ItemKey, RackPosition> root = onlyRoot(helper, aisle, output(aisle).demandId());
+                    helper.assertValueEqual(root.made(), Made.<ItemKey>fluid(LAVA_ID), "a lava order");
+                    helper.assertValueEqual(root.resultAmount(), 1000, "for the pulse's 1000 mB: " + root);
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(order(helper, aisle, press.get()).state(), ProductionOrderState.COMPLETE,
+                            "the press order is complete");
+                    helper.assertValueEqual(aisle.stationCount(OUTPUT, FluidResultOrderGameTests.OBSIDIAN), 4L,
+                            "the obsidian was delivered");
+                    delivered(helper, aisle, 1000);
+                })
+                .thenExecuteAfter(2 * ruleInterval(), () -> {
+                    helper.assertValueEqual(pours.values().stream().filter(job -> job.target().equals(ITEM_STATION))
+                            .mapToInt(TransportJob::plannedAmount).sum(), 1000, "poured once: " + pours.values());
+                    helper.assertValueEqual(deliveredTo(delivers, FIFTH_RIGHT), 1000, "delivered once: "
+                            + delivers.all());
+                    helper.assertTrue(made.get() <= 2000L + 1000L * lavaOrders.size(),
+                            "made " + made.get() + " for " + lavaOrders.size() + " lava orders");
+                    helper.assertValueEqual(output(aisle).pendingMb(), 0, "nothing pending");
+                })
+                .thenSucceed();
+    }
+
+    /** A FLUID lava row at the keeper: minimum and reserve {@code mb}. */
+    private static void keepLava(AisleFixture aisle, long mb) {
+        WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER);
+        keeper.editRule(0, StockKeeperRules.FIELD_ITEM, FluidResultOrderGameTests.LAVA_BUCKET, 0L);
+        keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, mb);
+        keeper.editRule(0, StockKeeperRules.FIELD_RESERVE, null, mb);
+    }
+
+    /** Every lava order the aisle had, collected on every tick. */
+    private static Set<UUID> lavaOrdersSeen(GameTestHelper helper, AisleFixture aisle) {
+        Set<UUID> seen = new HashSet<>();
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> controller.productionOrders()
+                .stream().filter(order -> order.made().equals(Made.<ItemKey>fluid(LAVA_ID)))
+                .forEach(order -> seen.add(order.id()))));
+        return seen;
+    }
+
+    /** Millibuckets the crane's deliveries planned for the output at {@code rack}. */
+    private static int deliveredTo(FluidOutputDeliveryGameTests.Delivers delivers, RackPosition rack) {
+        return delivers.all().stream().filter(job -> job.target().equals(rack))
+                .mapToInt(TransportJob::plannedAmount).sum();
+    }
+
     /** The lava warehouse with a tank crane and a lava Fluid Output at {@link FluidResultOrderGameTests#FIFTH_RIGHT}. */
     static AisleFixture fixture(GameTestHelper helper) {
         return fixture(helper, true);
@@ -1613,6 +1917,12 @@ public final class FluidOutputProductionGameTests {
     /** The lava machine: one magma block at the lava station becomes 1000 mB pumped into the intake, every tick. */
     private static void lavaMachine(GameTestHelper helper, AisleFixture aisle,
             FluidResultOrderGameTests.Census census) {
+        lavaMachine(helper, aisle, census, new AtomicLong());
+    }
+
+    /** {@link #lavaMachine}, adding every mB it makes to {@code made}. */
+    private static void lavaMachine(GameTestHelper helper, AisleFixture aisle,
+            FluidResultOrderGameTests.Census census, AtomicLong made) {
         helper.onEachTick(() -> {
             if (aisle.controllerIfPresent().isEmpty() || aisle.stationCount(STATION, MAGMA) < 1L
                     || aisle.dock().currentJob().filter(job -> job.target().equals(STATION)).isPresent())
@@ -1621,6 +1931,7 @@ public final class FluidOutputProductionGameTests {
                     "the machine took the magma");
             census.item(MAGMA, -1);
             FluidResultOrderGameTests.fillIntake(helper, aisle, 1000, census);
+            made.addAndGet(1000L);
         });
     }
 
