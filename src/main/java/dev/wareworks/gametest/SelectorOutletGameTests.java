@@ -7,6 +7,7 @@ import static dev.wareworks.gametest.WareworksGameTests.EMPTY_7X5X7;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 
 import com.simibubi.create.AllBlocks;
@@ -727,6 +728,50 @@ public final class SelectorOutletGameTests {
                     helper.assertValueEqual(rig.pass(SLAB, false), Optional.empty(), "the pass after it arms");
                     helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_SLAB, "the funnel again");
                     helper.assertValueEqual(outlet[0].status(), RecipeSelectorStatus.SET, "set");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R9: the funnel's "exactly N" amount is the player's, across a line whose item stacks to 1 and across a hand change
+     * of the item. Create's {@code setFilter} keeps the clamped count of the item before, so a hand change to another
+     * item must never be taken for a new amount; a hand change of the amount on the selection is.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletKeepsFunnelAmountAcrossAHandChange(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        ItemKey bucket = ItemKey.of(Items.WATER_BUCKET);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    RecipeSelectorBlockEntity outlet = rig.linkOutlet(0, rig.line.station());
+                    FilteringBehaviour filter = rig.funnelFilter(0);
+                    filter.setFilter(new ItemStack(Items.STONE));
+                    filter.upTo = false;
+                    filter.count = 16;
+
+                    helper.assertValueEqual(outlet.writeOutlet(SLAB), Optional.empty(), "slab written");
+                    helper.assertValueEqual(outlet.keptCount(), OptionalInt.of(16), "the player's 16 taken over");
+                    helper.assertValueEqual(filter.count, 16, "exactly 16 on the slab");
+
+                    helper.assertValueEqual(outlet.writeOutlet(bucket), Optional.empty(), "bucket written");
+                    helper.assertValueEqual(filter.count, 1, "a bucket stacks to 1");
+                    helper.assertValueEqual(outlet.keptCount(), OptionalInt.of(16), "16 kept");
+
+                    rig.handChange(0, Items.COBBLESTONE);
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.WATER_BUCKET, "the hand change is set back");
+                    helper.assertValueEqual(outlet.setBackCount(), 1, "set back once");
+                    helper.assertValueEqual(outlet.keptCount(), OptionalInt.of(16),
+                            "a hand change of the item is no new amount");
+
+                    helper.assertValueEqual(outlet.writeOutlet(SLAB), Optional.empty(), "slab again");
+                    helper.assertValueEqual(filter.count, 16, "exactly 16 again");
+
+                    filter.count = 8;
+                    helper.assertValueEqual(outlet.writeOutlet(WALL), Optional.empty(), "wall written");
+                    helper.assertValueEqual(outlet.keptCount(), OptionalInt.of(8), "the player's 8 taken over");
+                    helper.assertValueEqual(filter.count, 8, "exactly 8 on the wall");
                 })
                 .thenSucceed();
     }

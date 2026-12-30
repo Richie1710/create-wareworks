@@ -361,7 +361,7 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         FilteringBehaviour filter = outlet.get().filter();
         boolean funnel = outlet.get().kind() == SelectorOutlet.Kind.FUNNEL;
         if (funnel)
-            takeOverAmount(filter);
+            takeOverAmount(outlet.get(), filter);
         SelectorMachine.ApplyResult result;
         try {
             result = outlet.get().apply(target.getItem(), () -> {
@@ -405,16 +405,22 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
     }
 
     /**
-     * Spec R9, before a write: the funnel's amount as the player set it. Taken over whenever it differs from what this
-     * selector's own last write left ({@code min(KeptCount, max stack size of the filter now)}), or when none is known.
+     * Spec R9, before a write: the funnel's amount as the player set it. Taken over when none is known yet, or when the
+     * filter still reads this selector's own selection and its amount differs from what the last write left
+     * ({@code min(KeptCount, max stack size of the selection)}). A filter that reads another item (a hand change of the
+     * item, or a stale filter) says nothing about the player's amount: Create's {@code setFilter} keeps the clamped
+     * count of the item before, so it is never taken over.
      */
-    private void takeOverAmount(FilteringBehaviour filter) {
-        int ownLast = keptCount.isPresent()
-                ? Math.min(keptCount.getAsInt(), filter.getFilter().getMaxStackSize()) : -1;
-        if (keptCount.isEmpty() || filter.count != ownLast) {
-            keptCount = OptionalInt.of(filter.count);
-            setChanged();
+    private void takeOverAmount(SelectorOutlet outlet, FilteringBehaviour filter) {
+        if (keptCount.isPresent()) {
+            if (selection.isEmpty() || !outlet.filterReads(selection.get().getItem()))
+                return;
+            int ownLast = Math.min(keptCount.getAsInt(), new ItemStack(selection.get().getItem()).getMaxStackSize());
+            if (filter.count == ownLast)
+                return;
         }
+        keptCount = OptionalInt.of(filter.count);
+        setChanged();
     }
 
     /**
@@ -653,7 +659,7 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         FilteringBehaviour filter = outlet.get().filter();
         boolean funnel = outlet.get().kind() == SelectorOutlet.Kind.FUNNEL;
         if (funnel)
-            takeOverAmount(filter);
+            takeOverAmount(outlet.get(), filter);
         applying = true;
         try {
             filter.setFilter(new ItemStack(wanted.getItem()));
