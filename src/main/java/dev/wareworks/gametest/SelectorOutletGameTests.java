@@ -29,6 +29,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehavio
 import com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringBehaviour;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.RequestResult;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.fluid.FluidKey;
@@ -406,7 +407,7 @@ public final class SelectorOutletGameTests {
 
     /**
      * D9: an older save loads unchanged: a selector without a role is a machine selector, a station without outlets
-     * has none; a garbage or far-away entry is dropped at load and never blocks the line.
+     * has none; a garbage entry farther away than any placement allows is dropped at load and never blocks the line.
      */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
     public static void selectorOutletOldSaveLoadsAsMachine(GameTestHelper helper) {
@@ -438,7 +439,49 @@ public final class SelectorOutletGameTests {
                     selector.putLongArray(OUTLETS, new long[] { rig.absPlate(0).asLong(), Long.MAX_VALUE });
                     helper.assertValueEqual(loadCopy(helper, station, stationTag,
                             WarehouseProductionBlockEntity.class).selectorOutlets(), listOf(rig, 0),
-                            "an entry out of range is dropped at load");
+                            "an entry no placement can have made is dropped at load");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D9 (review fix): the selector range is a rule of the placement only. A station saved with an output selector
+     * that lies beyond a range lowered since then keeps it at load, links back to it and writes it at the next switch;
+     * a dropped entry would leave the old filter in the funnel with no fault.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletBeyondLoweredRangeIsKeptAtLoad(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        int far = 6;
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    RecipeSelectorBlockEntity outlet = rig.linkOutlet(far, station);
+                    int lowered = WareworksConfig.MIN_SELECTOR_LOCAL_RANGE;
+                    double distance = station.getBlockPos().getCenter()
+                            .distanceTo(outlet.getBlockPos().getCenter());
+                    helper.assertTrue(distance > lowered, "the output selector stands beyond the lowered range of "
+                            + lowered + ", distance " + distance);
+                    CompoundTag tag = station.saveWithFullMetadata(helper.getLevel().registryAccess());
+                    // In memory only (ConfigValue#set writes no file) and put back before this step ends, so no
+                    // other test ever reads the lowered range.
+                    int configured = WareworksConfig.SERVER.selectorLocalRange.get();
+                    WareworksConfig.SERVER.selectorLocalRange.set(lowered);
+                    try {
+                        helper.assertValueEqual(WareworksConfig.selectorLocalRange(), lowered, "the range is lowered");
+                        station.loadWithComponents(tag, helper.getLevel().registryAccess());
+                    } finally {
+                        WareworksConfig.SERVER.selectorLocalRange.set(configured);
+                    }
+                    helper.assertValueEqual(station.selectorOutlets(), listOf(rig, far),
+                            "the load keeps an entry beyond the lowered range");
+                    helper.assertTrue(outlet.linksBackAsOutlet(), "and the station still links back");
+                    helper.assertValueEqual(rig.pass(STAIRS, true), Optional.empty(), "stairs armed");
+                    helper.assertTrue(rig.funnelFilterItem(far) == Items.DEEPSLATE_TILE_STAIRS,
+                            "the kept output selector is still written");
+                    helper.assertValueEqual(outlet.status(), RecipeSelectorStatus.SET, "the output is set");
                 })
                 .thenSucceed();
     }

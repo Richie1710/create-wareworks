@@ -1874,20 +1874,24 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     }
 
     /**
-     * Reads the output selectors (spec D9); absent reads as none. An entry farther from the station than the local
-     * selector range is dropped at once: a garbage or moved entry could never be loaded by the line and would stop it
-     * for good as not loaded. In-range entries stay, loaded or not; the prune of a station's first pass checks them.
+     * Reads the output selectors (spec D9); absent reads as none. The configured selector range is a rule of the
+     * placement only and is not asked here: an entry placed under a wider range stays after the range was lowered, or
+     * its selector would keep its role while the station never wrote that filter again (a stale output filter after a
+     * switch, with no fault). Only an entry farther away than the widest range the config allows
+     * ({@value WareworksConfig#MAX_SELECTOR_LOCAL_RANGE} blocks), which no placement can have made, is dropped: such a
+     * garbage entry could never be loaded by the line and would stop it for good as not loaded. Loaded or not, the kept
+     * entries are checked by the prune of the station's first pass.
      */
     private void loadOutlets(CompoundTag tag) {
         selectorOutlets.clear();
         if (!tag.contains(SELECTOR_OUTLETS, Tag.TAG_LONG_ARRAY))
             return;
-        int range = WareworksConfig.selectorLocalRange();
         for (long packed : tag.getLongArray(SELECTOR_OUTLETS)) {
             if (selectorOutlets.size() >= MAX_SELECTOR_OUTLETS)
                 break;
             BlockPos pos = BlockPos.of(packed);
-            if (worldPosition.getCenter().distanceTo(pos.getCenter()) <= range && !selectorOutlets.contains(pos))
+            if (worldPosition.getCenter().distanceTo(pos.getCenter()) <= WareworksConfig.MAX_SELECTOR_LOCAL_RANGE
+                    && !selectorOutlets.contains(pos))
                 selectorOutlets.add(pos);
         }
     }
