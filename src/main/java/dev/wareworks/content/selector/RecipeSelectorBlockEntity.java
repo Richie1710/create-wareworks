@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -96,6 +97,10 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
     private static final String SLIPS_READ = "SlipsRead";
     private static final String WITHOUT_SLIP = "WithoutSlip";
     private static final String REFUSED = "Refused";
+    /** Issue #88: the role (written only for an output selector), its output kind and the kept funnel amount. */
+    private static final String ROLE = "Role";
+    private static final String OUTLET_KIND = "OutletKind";
+    private static final String KEPT_COUNT = "KeptCount";
     /** NBT key of the goggle data (client packets only). */
     public static final String SUMMARY_TAG = "SelectorSummary";
     /** Refusal reasons the Ender goggles list, the most frequent first. */
@@ -106,6 +111,12 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
     private RecipeSelectorStatus status = RecipeSelectorStatus.NO_LINK;
     private int setBackCount;
     private Optional<SelectorMachine.Kind> machineKind = Optional.empty();
+    /** Machine or output selector (issue #88); saved only for an output selector. */
+    private SelectorRole role = SelectorRole.MACHINE;
+    /** An output selector's kind of output (issue #88). */
+    private Optional<SelectorOutlet.Kind> outletKind = Optional.empty();
+    /** An output selector's view of the funnel amount the player set (spec R9); empty until known. */
+    private OptionalInt keptCount = OptionalInt.empty();
 
     /** True while this selector itself writes the filter: the notification that write causes is its own. */
     private boolean applying;
@@ -215,6 +226,9 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         if (level == null || level.isClientSide || isEnder())
             return false;
         station = Optional.of(stationPos.immutable());
+        role = SelectorRole.MACHINE;
+        outletKind = Optional.empty();
+        keptCount = OptionalInt.empty();
         selection = Optional.empty();
         status = RecipeSelectorStatus.IDLE;
         WarehouseProductionBlockEntity found = stationAt(stationPos);
@@ -234,6 +248,86 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         return change == WarehouseProductionBlockEntity.SelectorModeChange.ACCEPTED;
     }
 
+    // --- output role (issue #88, ADR-101) ---------------------------------------------------------------------------
+
+    /** Whether this selector sets its station's machine or one of its outputs; a machine selector unless linked so. */
+    @Override
+    public SelectorRole role() {
+        return role;
+    }
+
+    /** The kind of output an output selector serves, as of its link; empty for a machine selector. */
+    public Optional<SelectorOutlet.Kind> outletKind() {
+        return outletKind;
+    }
+
+    /**
+     * The funnel amount the player set (spec R9), as last seen by this output selector; empty until its first write
+     * and for a machine selector.
+     */
+    public OptionalInt keptCount() {
+        return keptCount;
+    }
+
+    /**
+     * Server, on a sneak-placement on a funnel or Smart Fluid Pipe (local tier): links this selector to the station at
+     * {@code stationPos} as an output selector and registers it there (spec D6). The item checked every rule first.
+     * Nothing is written to the output's filter here.
+     *
+     * @return whether the station took the registration; if not, the selector stays unlinked ({@code NO_LINK})
+     */
+    public boolean linkAsOutlet(BlockPos stationPos) {
+        Objects.requireNonNull(stationPos, "stationPos");
+        if (level == null || level.isClientSide || isEnder())
+            return false;
+        BlockPos outletPos = machinePos();
+        Optional<SelectorOutlet.Kind> kind = level.isLoaded(outletPos)
+                ? SelectorOutlet.resolve(level, outletPos).map(SelectorOutlet::kind) : Optional.empty();
+        WarehouseProductionBlockEntity found = stationAt(stationPos);
+        if (kind.isEmpty() || found == null) {
+            unlinkOutlet();
+            Wareworks.LOGGER.warn("Recipe Selector at {}: no output to serve at {} or no station at {}", worldPosition,
+                    outletPos, stationPos);
+            return false;
+        }
+        // Linked before the station is asked, so the station's prune sees this position as a live output selector.
+        station = Optional.of(stationPos.immutable());
+        role = SelectorRole.OUTLET;
+        outletKind = kind;
+        selection = Optional.empty();
+        status = RecipeSelectorStatus.IDLE;
+        WarehouseProductionBlockEntity.OutletRegistration registration = found.registerOutlet(worldPosition);
+        if (registration != WarehouseProductionBlockEntity.OutletRegistration.ACCEPTED) {
+            Wareworks.LOGGER.warn("Recipe Selector at {}: station {} refused the output selector: {}", worldPosition,
+                    stationPos, registration);
+            unlinkOutlet();
+            return false;
+        }
+        notifyUpdate();
+        return true;
+    }
+
+    /** Back to an unlinked machine selector. */
+    private void unlinkOutlet() {
+        station = Optional.empty();
+        role = SelectorRole.MACHINE;
+        outletKind = Optional.empty();
+        keptCount = OptionalInt.empty();
+        selection = Optional.empty();
+        status = RecipeSelectorStatus.NO_LINK;
+        notifyUpdate();
+    }
+
+    /** Whether this output selector's station is loaded, in local mode and lists it; never loads a chunk. */
+    public boolean linksBackAsOutlet() {
+        if (role != SelectorRole.OUTLET || station.isEmpty())
+            return false;
+        WarehouseProductionBlockEntity found = stationAt(station.get());
+        return found != null && found.selectorMode() == SelectorMode.LOCAL
+                && found.selectorOutlets().contains(worldPosition);
+    }
+
+
     /**
      * Real removal (server, not a chunk unload): a loaded station forgets this selector but stays in local mode, so its
      * orders wait for a new one (design §3.3). The machine's filter stays as it is (I6).
@@ -248,7 +342,11 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         if (!(level instanceof ServerLevel) || station.isEmpty())
             return;
         WarehouseProductionBlockEntity found = stationAt(station.get());
-        if (found != null)
+        if (found == null)
+            return;
+        if (role == SelectorRole.OUTLET)
+            found.outletRemoved(worldPosition);
+        else
             found.selectorRemoved(worldPosition);
     }
 
@@ -768,6 +866,9 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         CompoundTag state = new CompoundTag();
         selection.ifPresent(key -> state.put(SELECTION, key.save(registries)));
         state.putString(STATUS, status.name());
+        if (role == SelectorRole.OUTLET)
+            state.putString(ROLE, role.name());
+        outletKind.ifPresent(kind -> state.putString(OUTLET_KIND, kind.name()));
         if (!clientPacket) {
             station.ifPresent(pos -> state.putLong(STATION, pos.asLong()));
             state.putInt(SET_BACK, setBackCount);
@@ -777,6 +878,7 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
                     .ifPresent(origin -> state.put(LATCH, origin));
             if (lastSeq != Long.MIN_VALUE)
                 state.putLong(LAST_SEQ, lastSeq);
+            keptCount.ifPresent(count -> state.putInt(KEPT_COUNT, count));
         }
         if (isEnder()) {
             lastSlip.ifPresent(slip -> state.put(LAST_SLIP, slip.toTag()));
@@ -807,6 +909,9 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         CompoundTag state = tag.getCompound(STATE_TAG);
         selection = state.contains(SELECTION) ? ItemKey.load(registries, state.get(SELECTION)) : Optional.empty();
         status = RecipeSelectorStatus.byName(state.getString(STATUS));
+        role = SelectorRole.byName(state.getString(ROLE));
+        outletKind = role == SelectorRole.OUTLET ? SelectorOutlet.Kind.byName(state.getString(OUTLET_KIND))
+                : Optional.empty();
         lastSlip = state.contains(LAST_SLIP, Tag.TAG_COMPOUND) ? RecipeSlip.fromTag(state.getCompound(LAST_SLIP))
                 : Optional.empty();
         lastSlipTick = state.getLong(LAST_SLIP_TICK);
@@ -830,6 +935,8 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
                 : Optional.empty();
         setBackCount = Math.max(0, state.getInt(SET_BACK));
         machineKind = SelectorMachine.Kind.byName(state.getString(KIND));
+        keptCount = role == SelectorRole.OUTLET && state.contains(KEPT_COUNT, Tag.TAG_INT)
+                ? OptionalInt.of(Math.max(0, state.getInt(KEPT_COUNT))) : OptionalInt.empty();
         if (!isEnder() && station.isEmpty() && status != RecipeSelectorStatus.NO_LINK)
             status = RecipeSelectorStatus.NO_LINK;
     }

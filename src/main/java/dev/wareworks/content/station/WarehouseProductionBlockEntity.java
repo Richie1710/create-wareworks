@@ -37,6 +37,7 @@ import dev.wareworks.content.selector.LocalSelectorLink;
 import dev.wareworks.content.selector.RecipeSlip;
 import dev.wareworks.content.selector.SelectorMachine;
 import dev.wareworks.content.selector.SelectorRecipeCheck;
+import dev.wareworks.content.selector.SelectorRole;
 import dev.wareworks.content.selector.SelectorTexts;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.StorageAddress;
@@ -73,6 +74,7 @@ import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.capabilities.Capabilities;
@@ -131,6 +133,21 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     private static final String SELECTOR_EPOCH = "Epoch";
     private static final String SELECTOR_HOLD = "Hold";
     private static final String SELECTOR_PROBE = "Probe";
+    /** The output selectors (issue #88), a long array; absent reads as none. */
+    private static final String SELECTOR_OUTLETS = "Outlets";
+    /** At most this many output selectors per station (issue #88, ADR-101). */
+    public static final int MAX_SELECTOR_OUTLETS = 4;
+
+    /** The answer to an output selector that registers at a station (issue #88, ADR-101, spec D6). */
+    public enum OutletRegistration {
+        ACCEPTED,
+        /** The station has no machine selector of the local tier yet: place that one first. */
+        REFUSED_NO_MACHINE_SELECTOR,
+        /** The station runs on slips: a far factory's outputs are no business of the warehouse. */
+        REFUSED_SLIPS,
+        /** {@value WarehouseProductionBlockEntity#MAX_SELECTOR_OUTLETS} live output selectors already. */
+        REFUSED_LIMIT
+    }
     /** NBT key of {@link #tank}, written only while the tank holds something (issue #70, ADR-093). */
     public static final String STATION_TANK_TAG = "StationTank";
 
@@ -189,6 +206,12 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
      */
     private SelectorMode selectorMode = SelectorMode.NONE;
     private Optional<BlockPos> linkedSelector = Optional.empty();
+    /**
+     * The station's output selectors (issue #88, ADR-101, spec D9): world positions of local Recipe Selectors in the
+     * {@code OUTLET} role, at most {@value #MAX_SELECTOR_OUTLETS}, in registration order. Saved as the long array
+     * {@value #SELECTOR_OUTLETS} inside the selector compound; world positions never move on a rack renumber.
+     */
+    private final List<BlockPos> selectorOutlets = new ArrayList<>();
     private Optional<SelectorMachine.Kind> machineKind = Optional.empty();
     private Optional<BlockPos> returnInput = Optional.empty();
     private Optional<BlockPos> fluidReturn = Optional.empty();
@@ -1296,6 +1319,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         selectorMode = mode;
         machineKind = kind;
         linkedSelector = Optional.empty();
+        // Spec R7.2: only reached from a station that does not select, whose list is already empty; kept for safety.
+        releaseOutlets();
+        selectorOutlets.clear();
         // A far factory sends no fluid back (issue #91, spec D2): a fluid return bound before slips came on is let go.
         if (mode == SelectorMode.SLIPS)
             fluidReturn = Optional.empty();
@@ -1381,6 +1407,82 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         selectorChanged();
     }
 
+    /** The output selectors this station lists (issue #88, ADR-101), in registration order; a copy. */
+    public List<BlockPos> selectorOutlets() {
+        return List.copyOf(selectorOutlets);
+    }
+
+    /**
+     * Server: why an output selector at {@code selectorPos} could not register here right now, or empty if it could
+     * (spec D6, R4, R7.6); prunes the list first, so a stale entry never takes a place, and changes nothing else. A
+     * station "has a machine selector" when one is registered in mode LOCAL, loaded or not.
+     */
+    public Optional<OutletRegistration> outletRegistrationRefusal(BlockPos selectorPos) {
+        Objects.requireNonNull(selectorPos, "selectorPos");
+        pruneOutlets();
+        if (selectorMode == SelectorMode.SLIPS)
+            return Optional.of(OutletRegistration.REFUSED_SLIPS);
+        if (selectorMode != SelectorMode.LOCAL || linkedSelector.isEmpty())
+            return Optional.of(OutletRegistration.REFUSED_NO_MACHINE_SELECTOR);
+        if (!selectorOutlets.contains(selectorPos) && selectorOutlets.size() >= MAX_SELECTOR_OUTLETS)
+            return Optional.of(OutletRegistration.REFUSED_LIMIT);
+        return Optional.empty();
+    }
+
+    /**
+     * Server: an output selector at {@code selectorPos} registers itself (spec D6). A position already listed is a new
+     * block where the old one stood: accepted, never listed twice.
+     */
+    public OutletRegistration registerOutlet(BlockPos selectorPos) {
+        Objects.requireNonNull(selectorPos, "selectorPos");
+        Optional<OutletRegistration> refused = outletRegistrationRefusal(selectorPos);
+        if (refused.isPresent())
+            return refused.get();
+        if (!selectorOutlets.contains(selectorPos)) {
+            selectorOutlets.add(selectorPos.immutable());
+            selectorChanged();
+        }
+        return OutletRegistration.ACCEPTED;
+    }
+
+    /** Server: the output selector at {@code selectorPos} was broken; its filter stays as it is (ADR-085 D6). */
+    public void outletRemoved(BlockPos selectorPos) {
+        if (selectorOutlets.remove(selectorPos))
+            selectorChanged();
+    }
+
+    /**
+     * Server (spec R4): drops every listed position that is loaded but holds no output selector linked back to this
+     * station, such as one broken while the station's chunk was unloaded. An unloaded entry stays (a real fault for the
+     * arm step). Reads only the listed positions, never loads a chunk.
+     *
+     * @return whether an entry was dropped
+     */
+    public boolean pruneOutlets() {
+        if (level == null || selectorOutlets.isEmpty())
+            return false;
+        boolean dropped = selectorOutlets.removeIf(pos -> level.isLoaded(pos) && linkedOutletAt(pos).isEmpty());
+        if (dropped)
+            selectorChanged();
+        return dropped;
+    }
+
+    /** The output selector at {@code pos} if it is loaded, in the OUTLET role and linked back to this station. */
+    private Optional<LocalSelectorLink> linkedOutletAt(BlockPos pos) {
+        if (level == null || !level.isLoaded(pos))
+            return Optional.empty();
+        return level.getBlockEntity(pos) instanceof LocalSelectorLink link && !((BlockEntity) link).isRemoved()
+                && link.role() == SelectorRole.OUTLET && link.linkedStation().filter(worldPosition::equals).isPresent()
+                        ? Optional.of(link) : Optional.empty();
+    }
+
+    /** Every loaded output selector linked back forgets its selection (filters stay, I6); the list is kept. */
+    private void releaseOutlets() {
+        for (BlockPos pos : List.copyOf(selectorOutlets))
+            linkedOutletAt(pos).ifPresent(LocalSelectorLink::clearSelection);
+    }
+
+
     /**
      * Server: switches the station's selector off (design §3.3, {@code SWITCH_OFF}). Refused while an order of the
      * station is engaged, because its ingredients are in the line, and while the station holds and has a controller
@@ -1399,6 +1501,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         if (selectorHold.isPresent() && controller.isPresent())
             return SelectorSwitchOff.REFUSED_HOLD;
         localSelector().ifPresent(LocalSelectorLink::clearSelection);
+        // The output selectors follow the machine's (spec R7.1): let go and no longer listed.
+        releaseOutlets();
+        selectorOutlets.clear();
         selectorMode = SelectorMode.NONE;
         linkedSelector = Optional.empty();
         machineKind = Optional.empty();
@@ -1573,6 +1678,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         if (linkedSelector.isEmpty() || level == null || !level.isLoaded(linkedSelector.get()))
             return Optional.empty();
         return level.getBlockEntity(linkedSelector.get()) instanceof LocalSelectorLink link
+                && link.role() == SelectorRole.MACHINE
                 && link.linkedStation().filter(worldPosition::equals).isPresent() ? Optional.of(link)
                 : Optional.empty();
     }
@@ -1622,6 +1728,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         tag.putInt(SELECTOR_EPOCH, selectorEpoch);
         selectorHold.ifPresent(hold -> tag.put(SELECTOR_HOLD, hold.save(registries)));
         probeOrder.ifPresent(id -> tag.putUUID(SELECTOR_PROBE, id));
+        if (!selectorOutlets.isEmpty())
+            tag.putLongArray(SELECTOR_OUTLETS, selectorOutlets.stream().mapToLong(BlockPos::asLong).toArray());
         return tag;
     }
 
@@ -1651,7 +1759,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         selectorHold = tag.contains(SELECTOR_HOLD, Tag.TAG_COMPOUND)
                 ? SelectorHold.load(tag.getCompound(SELECTOR_HOLD), registries) : Optional.empty();
         probeOrder = tag.hasUUID(SELECTOR_PROBE) ? Optional.of(tag.getUUID(SELECTOR_PROBE)) : Optional.empty();
+        loadOutlets(tag);
         if (!selectorMode.selects()) {
+            selectorOutlets.clear();
             linkedSelector = Optional.empty();
             machineKind = Optional.empty();
             resetSelectorLine();
@@ -1660,6 +1770,25 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         selectorArmed = false;
         armFault = Optional.empty();
         slipsTrusted = false;
+    }
+
+    /**
+     * Reads the output selectors (spec D9); absent reads as none. An entry farther from the station than the local
+     * selector range is dropped at once: a garbage or moved entry could never be loaded by the line and would stop it
+     * for good as not loaded. In-range entries stay, loaded or not; the prune of a station's first pass checks them.
+     */
+    private void loadOutlets(CompoundTag tag) {
+        selectorOutlets.clear();
+        if (!tag.contains(SELECTOR_OUTLETS, Tag.TAG_LONG_ARRAY))
+            return;
+        int range = WareworksConfig.selectorLocalRange();
+        for (long packed : tag.getLongArray(SELECTOR_OUTLETS)) {
+            if (selectorOutlets.size() >= MAX_SELECTOR_OUTLETS)
+                break;
+            BlockPos pos = BlockPos.of(packed);
+            if (worldPosition.getCenter().distanceTo(pos.getCenter()) <= range && !selectorOutlets.contains(pos))
+                selectorOutlets.add(pos);
+        }
     }
 
     // --- screen ------------------------------------------------------------------------------------------------------
@@ -2109,8 +2238,11 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     public void remove() {
         // The selector lets go of its selection before the station's orders are cancelled (design §3.3); the
         // machine's filter stays as it is (I6).
-        if (level instanceof ServerLevel)
+        if (level instanceof ServerLevel) {
             localSelector().ifPresent(LocalSelectorLink::clearSelection);
+            // The output selectors too (spec R7.3); their filters stay as well.
+            releaseOutlets();
+        }
         super.remove();
         if (level instanceof ServerLevel)
             WarehouseRegistry.findController(level, worldPosition)

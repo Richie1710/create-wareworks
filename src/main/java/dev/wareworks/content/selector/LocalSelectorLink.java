@@ -19,6 +19,14 @@ public interface LocalSelectorLink {
     Optional<BlockPos> linkedStation();
 
     /**
+     * Whether this selector sets the station's machine or one of its outputs (issue #88, ADR-101). The station keeps
+     * the two apart: its machine selector is one position, its output selectors a list.
+     */
+    default SelectorRole role() {
+        return SelectorRole.MACHINE;
+    }
+
+    /**
      * Sets the machine's filter to {@code target}.
      *
      * @param target    the result the line is to make
