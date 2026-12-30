@@ -19,6 +19,14 @@ public interface LocalSelectorLink {
     Optional<BlockPos> linkedStation();
 
     /**
+     * Whether this selector sets the station's machine or one of its outputs (issue #88, ADR-101). The station keeps
+     * the two apart: its machine selector is one position, its output selectors a list.
+     */
+    default SelectorRole role() {
+        return SelectorRole.MACHINE;
+    }
+
+    /**
      * Sets the machine's filter to {@code target}.
      *
      * @param target    the result the line is to make
@@ -38,4 +46,24 @@ public interface LocalSelectorLink {
      * check (design §10) and reads it again on every arm pass.
      */
     Optional<SelectorMachine.Kind> machineKind();
+
+    /**
+     * Output selectors (issue #88, ADR-101, spec D4 step 1): why this output could not be written now, read only and
+     * before anything is written; empty when it could. Empty for a machine selector.
+     */
+    default Optional<SelectorWait> outletCheck() {
+        return Optional.empty();
+    }
+
+    /**
+     * Output selectors (spec D4 step 3, R1, R9): sets the output's filter to {@code target} after the machine reads it.
+     * Empty when the filter reads {@code target} back. Empty for a machine selector, which writes nothing here.
+     */
+    default Optional<SelectorWait> writeOutlet(ItemKey target) {
+        return Optional.empty();
+    }
+
+    /** Output selectors: the station has no loaded machine selector; say so and write nothing. */
+    default void waitForMachineSelector() {
+    }
 }

@@ -759,6 +759,30 @@ public final class WareworksLang {
     public static final String SELECTOR_NEEDS_PACKAGER = "selector.needs_packager";
     /** {@code "Sneak to place it on the Packager"}: a plain click with the Ender selector on a Packager (ADR-085). */
     public static final String SELECTOR_SNEAK_TO_PLACE = "selector.sneak_to_place";
+    /** {@code "Sneak to place it on the funnel or pipe"}: a plain click with a Recipe Selector on a brass funnel or Smart Fluid Pipe (issue #88, ADR-101). */
+    public static final String SELECTOR_SNEAK_TO_PLACE_OUTLET = "selector.sneak_to_place_outlet";
+    /** {@code "An andesite funnel has no filter: use a brass funnel"}: a Recipe Selector used on an andesite funnel (issue #88, ADR-101). */
+    public static final String SELECTOR_REFUSED_OUTLET_NOT_FILTERING = "selector.refused_outlet_not_filtering";
+    /** {@code "Place the selector on the station's machine first"}: an output selector for a station without its machine selector (issue #88, ADR-101). */
+    public static final String SELECTOR_REFUSED_OUTLET_NO_MACHINE = "selector.refused_outlet_no_machine";
+    /** {@code "This station already has %1$s output selectors"}: the station has its limit %1$s of output selectors (issue #88, ADR-101). */
+    public static final String SELECTOR_REFUSED_OUTLET_LIMIT = "selector.refused_outlet_limit";
+    /** {@code "An Ender Recipe Selector cannot drive a funnel or pipe"}: the Ender selector used on a funnel or Smart Fluid Pipe (issue #88, ADR-101). */
+    public static final String SELECTOR_REFUSED_ENDER_OUTLET = "selector.refused_ender_outlet";
+    /** {@code "This would block the Basin's spout"}: an output selector placed there would stand beside a Basin and turn its spout away (issue #88, R5). */
+    public static final String SELECTOR_REFUSED_OUTLET_BLOCKS_SPOUT = "selector.refused_outlet_blocks_spout";
+    /** {@code "This funnel feeds the machine"}: an output selector on a funnel that inserts into the station's machine (issue #88, R10). */
+    public static final String SELECTOR_REFUSED_OUTLET_FEEDS_MACHINE = "selector.refused_outlet_feeds_machine";
+    /** {@code "This funnel or pipe already has a Recipe Selector"}: another selector already writes the filter of this brass funnel or Smart Fluid Pipe (issue #88, I8). */
+    public static final String SELECTOR_REFUSED_OUTLET_TAKEN = "selector.refused_outlet_taken";
+    /** {@code "Output selector placed for the station at %1$s"}: an output selector registered with the station at %1$s (issue #88, ADR-101). */
+    public static final String SELECTOR_PLACED_OUTLET = "selector.placed_outlet";
+    /** {@code "Output selector: %1$s"}: goggles of an output selector on the block %1$s (issue #88, ADR-101). */
+    public static final String SELECTOR_GOGGLES_OUTLET_ROLE = "selector.goggles.outlet_role";
+    /** {@code "Closed: nothing of this line passes here"}: goggles of an output selector whose block cannot pass the line's product (issue #88, ADR-101). */
+    public static final String SELECTOR_GOGGLES_OUTLET_CLOSED = "selector.goggles.outlet_closed";
+    /** {@code "Output selectors: %1$s"}: goggles of a machine selector with %1$s output selectors (issue #88, ADR-101). */
+    public static final String SELECTOR_GOGGLES_OUTLET_COUNT = "selector.goggles.outlet_count";
     /** {@code "Place it so that it is in the same chunk as the Packager"}: the Ender selector would stand in another chunk than its Packager (ADR-085). */
     public static final String SELECTOR_REFUSED_OTHER_CHUNK = "selector.refused_other_chunk";
     /** {@code "This Packager already has an Ender Recipe Selector"}: another Ender selector already sits on the Packager (ADR-085). */

@@ -4741,3 +4741,46 @@ you get tired of waiting, and put it back before judging check 160.
      server while the crane carries the collected chocolate from the bound intake. Start it again: **does the same order
      finish, counted once, does the line switch to the next item order afterwards, and do the goggles read right after
      the restart?**
+
+## CO. Recipe Selector on funnels and Smart Fluid Pipes ([issue #88](https://github.com/Richie1710/create-wareworks/issues/88))
+
+> A second Recipe Selector, linked to a station that has its machine selector, is sneak-placed on a brass funnel, a
+> brass belt funnel or a Smart Fluid Pipe and sets that filter to the station's product in the same server step as the
+> machine, only once the machine is empty (ADR-101, `docs/warehouse-system.md` §3.5.9 "Output selectors").
+> `SelectorOutletGameTests` checks the rules on the server (placement and refusals, plain clicks, switches in the same
+> tick on a saw and a real Basin, set-backs, filter items, the funnel amount, every station path, save and load), and
+> the `selectoroutlet` scenario the chocolate hall with a brass belt funnel on the drain and a Smart Fluid Pipe in
+> front of Intake C, with real clicks and the item and fluid ledger on every tick. What only eyes and hands can judge
+> is below.
+
+632. **A brass funnel follows three switches.** At a station with a Recipe Selector on a Basin under a Mechanical Mixer
+     (for example chocolate and Andesite Alloy, §3.13.7), link a second Recipe Selector to the station and sneak-place
+     it on the brass funnel the product leaves by. **Does the action bar read "Output selector placed for the station at
+     ..."?** Order chocolate, alloy and chocolate back to back. **Does the funnel's filter change only together with the
+     Basin's, to the alloy while alloy is made and to the chocolate bucket on the chocolate line, and does the alloy
+     leave through the funnel every time without anything getting stuck in the Basin or its spout?**
+633. **A Smart Fluid Pipe on a pumped Basin line.** Put a Smart Fluid Pipe on a straight run of the pumped line from the
+     drain under the spout to the bound Fluid Intake and sneak-place an output selector on it. **On the chocolate line,
+     does chocolate flow through the pipe into the intake, and on the alloy line is the pipe closed (nothing flows)?**
+     Does the pipe's filter show the chocolate bucket and then the alloy?
+634. **A plain click is refused.** With a Recipe Selector in the main hand and another item in the off hand, click a
+     brass funnel's filter box without sneaking. **Does the filter stay as it was, do both hands keep their items, and
+     does the action bar say "Sneak to place it on the funnel or pipe"?** With an empty main hand and the selector in
+     the off hand, click the box of a funnel that has an output selector: **is the cleared filter set back at once?** Try
+     the same on a Smart Fluid Pipe and on an andesite funnel that collects items: **is nothing swallowed?**
+635. **The andesite funnel.** Sneak-click an andesite funnel with a linked Recipe Selector. **Is it refused with "An
+     andesite funnel has no filter: use a brass funnel" and is no block placed?**
+636. **Goggles in three languages.** Read the goggles of a funnel and a pipe output selector on both lines, and of the
+     machine selector, in English, German and Spanish at GUI scale 4. **Do the role line ("Output selector: Brass
+     Funnel" / "Smart Fluid Pipe"), the value (a bucket shown as its fluid), "Closed: nothing of this line passes here"
+     where it applies and "Output selectors: 2" on the machine selector fit and read naturally?**
+637. **A modpack Basin with two outputs.** In a modpack with a Basin recipe of its own that leaves by a funnel while
+     another recipe of the same Basin makes a fluid, set up one funnel and one pipe output selector. **Does each output
+     open only on its own line, and is it clear from the goggles why the other is closed?**
+638. **A stray old item on the drain (a known limit).** On the alloy line, cancel an alloy order after its last run so
+     one alloy is left on the Item Drain, or put one there by hand, then order chocolate. **Does the line still switch,
+     does the alloy stay on the drain, and is it clear from `docs/warehouse-system.md` §3.5.9 ("Limits") that the drain
+     takes no new item until you take it off?**
+639. **Dedicated server save and restart.** On a dedicated server with a funnel and a pipe output selector at a station,
+     stop the server mid line and start it again. **Are both still output selectors of the station (goggles, the
+     machine selector's count), and does the next switch set both filters again?**

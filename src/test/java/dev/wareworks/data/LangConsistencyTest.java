@@ -612,7 +612,7 @@ class LangConsistencyTest {
         }
     }
 
-    private static List<String> placeholders(String value) {
+    static List<String> placeholders(String value) {
         List<String> found = new ArrayList<>();
         Matcher matcher = PLACEHOLDER.matcher(value);
         while (matcher.find())
@@ -622,7 +622,7 @@ class LangConsistencyTest {
     }
 
     /** Minimal reader for a flat {@code {"key": "value", ...}} object; rejects duplicate keys. */
-    private static Map<String, String> readFlatJson(Path path) throws IOException {
+    static Map<String, String> readFlatJson(Path path) throws IOException {
         String json = Files.readString(path, StandardCharsets.UTF_8);
         Matcher matcher = STRING.matcher(json);
         Map<String, String> entries = new LinkedHashMap<>();

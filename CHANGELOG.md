@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Recipe Selector sneak-placed on a brass funnel or a Smart Fluid Pipe sets that filter to what its station makes,
+  together with the machine ([issue #88](https://github.com/Richie1710/create-wareworks/issues/88)).** Link a second
+  Recipe Selector to a station that already has one on its saw or Basin and sneak-place it on the brass funnel, brass
+  belt funnel or Smart Fluid Pipe the product leaves by. At every switch of the line it sets the funnel to the new item, or
+  the pipe to the new fluid, in the same moment as the machine and only once the machine is empty, so no output filter
+  has to be changed by hand any more. A funnel on a fluid line and a pipe on an item line are closed. A filter changed
+  by hand is set back, a filter item (List, Attribute, Package Filter) in the funnel is never overwritten (the line
+  waits until it is taken out), and a funnel's "exactly" amount is kept. Up to four per station. A plain click with a
+  selector on a funnel or pipe no longer puts the selector in as its filter: the action bar says to sneak. Refused with
+  a reason: andesite funnels, a station without its machine selector, the Ender Recipe Selector, a funnel that feeds the
+  machine, and a place where the selector would block the Basin's spout. The goggles show the output selector's role,
+  station and value, and the machine selector's goggles count its outputs. English, German and Spanish texts.
 - **Recipe Selector stations can make a fluid
   ([issue #91](https://github.com/Richie1710/create-wareworks/issues/91)).** A Basin with a Recipe Selector now takes
   patterns that make a fluid, in turn with its item patterns: for example chocolate from milk, sugar and cocoa beans,
@@ -80,6 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The Recipe Selector's tooltip** now also says that another one sneak-placed on a brass funnel or a Smart Fluid Pipe
+  sets that filter to what the station makes.
 - **Recipe Selector pattern check texts.** A pattern whose amounts differ from the recipe now reads "write the pattern
   as one recipe run: the amounts differ", and the fluid refusal now names what is still refused: "This recipe makes an
   item and a fluid, or more fluids than a pattern can hold".

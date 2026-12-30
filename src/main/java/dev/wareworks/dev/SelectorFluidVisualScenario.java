@@ -287,7 +287,7 @@ public final class SelectorFluidVisualScenario implements VisualScenario {
                 .server(TAG + "clear the area and place the motors", this::placeMotors)
                 .server(TAG + "build the chocolate hall", ChocolateHallLayout::build)
                 .server(TAG + "add the item return input, its belt funnel on the drain and the alloy stock",
-                        SelectorFluidVisualScenario::buildItemReturn)
+                        (server, context) -> buildItemReturn(server, context, false))
                 .serverUntil(TAG + "wait until the warehouse knows every member and its stock",
                         SelectorFluidVisualScenario::ready, SCENE_READY_TIMEOUT_TICKS)
                 .server(TAG + "fit the crane's tank", SelectorFluidVisualScenario::configure)
@@ -1285,10 +1285,11 @@ public final class SelectorFluidVisualScenario implements VisualScenario {
     }
 
     /**
-     * The item return: a Warehouse Input above Intake C, a pulling andesite belt funnel on the Item Drain facing north
-     * (it inserts into the block south of it, the input), and a chest of andesite and iron nuggets on the left wall.
+     * The item return: a Warehouse Input above Intake C, a pulling belt funnel on the Item Drain facing north (it inserts
+     * into the block south of it, the input), and a chest of andesite and iron nuggets on the left wall. The funnel is
+     * andesite here and brass in {@code selectoroutlet} ({@code brass}), where an output selector sets its filter.
      */
-    private static void buildItemReturn(MinecraftServer server, VisualContext context) {
+    static void buildItemReturn(MinecraftServer server, VisualContext context, boolean brass) {
         ServerLevel level = server.overworld();
         BlockPos dock = context.origin();
         var layout = layout(dock);
@@ -1300,7 +1301,8 @@ public final class SelectorFluidVisualScenario implements VisualScenario {
                 throw new VisualTestException("the hall already uses " + free + ": " + level.getBlockState(free));
         level.setBlockAndUpdate(layout.rackPos(INPUT_R), WareworksBlocks.WAREHOUSE_INPUT.getDefaultState()
                 .setValue(WarehouseInputBlock.FACING, inward(layout, INPUT_R)));
-        level.setBlockAndUpdate(dock.offset(RETURN_FUNNEL), AllBlocks.ANDESITE_BELT_FUNNEL.getDefaultState()
+        level.setBlockAndUpdate(dock.offset(RETURN_FUNNEL), (brass ? AllBlocks.BRASS_BELT_FUNNEL
+                : AllBlocks.ANDESITE_BELT_FUNNEL).getDefaultState()
                 .setValue(BeltFunnelBlock.HORIZONTAL_FACING, Direction.NORTH)
                 .setValue(BeltFunnelBlock.SHAPE, BeltFunnelBlock.Shape.PULLING));
         if (!(level.getBlockState(dock.offset(RETURN_FUNNEL)).getBlock() instanceof BeltFunnelBlock)

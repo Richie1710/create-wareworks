@@ -5655,11 +5655,11 @@ factory far away: the recipe travels as a slip in the package.
   (within `selector.machineRange` of the machine). A plain click on the Packager places nothing. The selector must lie
   in the Packager's chunk, and one Ender selector serves one station at a time: a sneak-click on it with an empty hand
   lets it accept slips from any station again.
-* **Refusals.** A station with a Crafter Feeder, a station with open orders (except one whose local selector is gone
-  and gets a new one), a station that already has the other tier, a machine that already has a selector, and the
-  machine's top face. A Mixer or Press click points at the Basin below it. The fluid return is refused on anything but
-  a Fluid Intake of the station's warehouse, on an intake that already returns for another station, while a fluid
-  order of the station is in the line, and for the Ender Recipe Selector (§3.13.7).
+* **Refusals.** A station with a Crafter Feeder, a station with open orders (except one whose local selector is gone and
+  gets a new one), a station that already has the other tier, a machine that already has a selector, and the machine's
+  top face (an output selector may use any face, see below). A Mixer or Press click points at the Basin below it. The
+  fluid return is refused on anything but a Fluid Intake of the station's warehouse, on an intake that already returns
+  for another station, while a fluid order of the station is in the line, and for the Ender Recipe Selector (§3.13.7).
 * **The pattern check.** At a selector station every pattern is checked against the machine's real recipes: one
   output, no chance outputs, a fluid result only as one recipe run of a fluid-only recipe at a local station (§3.13.7;
   an item and a fluid result, two fluids or the Ender tier are refused; a fluid ingredient needs matching fluid cells,
@@ -5669,7 +5669,8 @@ factory far away: the recipe travels as a slip in the package.
 * **Switching off and breaking.** The selector row of the station's screen switches the selector (or the slips) off
   with its red mark; it is refused while an order is in the machine or while the station holds. Breaking the selector
   keeps the station in selector mode and fetches nothing (`NO_SELECTOR`) until a new selector is linked or the mode is
-  switched off. The machine's filter is never restored.
+  switched off. The machine's filter is never restored. Output filters on funnels and Smart Fluid Pipes follow the
+  line through output selectors (below).
 * **One recipe at a time.** Orders for the same product run together. An order for another product waits (`BEHIND`,
   shown in the terminal, the station screen and the goggles) until the line is empty: nothing of the old product's
   ingredients in the buffer, on the way, in a Packager or in the machine, and the old product back through the return
@@ -5716,8 +5717,86 @@ factory far away: the recipe travels as a slip in the package.
   the main hand is empty (the empty-hand click takes the quarantine out). Decisions and the full list: ADR-085.
 * **Tests.** JUnit `SelectorGateTest`, `ProductionOrdersTest`, `OrderRowWidthsTest`, `PackageOrderBoundaryTest`;
   GameTests `RecipeSelectorGameTests`, `RecipeSelectorBlockGameTests`, `RecipeSlipGameTests`,
-  `SelectorReturnContainerGameTests`, `SelectorFluidGameTests`; visual scenarios
-  `selector`, `selector-remote` (Robo Bees, `-Pwareworks.cmp`) and `selectorfluid`.
+  `SelectorReturnContainerGameTests`, `SelectorFluidGameTests`, `SelectorOutletGameTests`; visual scenarios
+  `selector`, `selector-remote` (Robo Bees, `-Pwareworks.cmp`), `selectorfluid` and `selectoroutlet`.
+
+##### Output selectors on funnels and Smart Fluid Pipes ([issue #88](https://github.com/Richie1710/create-wareworks/issues/88), M49, ADR-101)
+
+The product often leaves the machine through a filtered block: a brass funnel pulls the item out of the Basin or off
+the spout's Item Drain, a Smart Fluid Pipe lets only the made fluid pass. A second Recipe Selector, linked to the same
+station, sneak-placed on such a block becomes an **output selector**: it sets that filter to what the station makes,
+in the same server step as the machine's filter, so nobody has to change the output filters by hand at a switch.
+
+* **The rule.** An output filter always gets the station's line key, the value the machine's filter gets: the item, or
+  for a fluid line (§3.13.7) its filled bucket. It is written only after the machine has been armed, which on a switch
+  means only after the machine is idle and empty, and in the same server step. A line that is already running and
+  finds a stale output filter writes it at once. A newly placed output selector writes the current line key right away;
+  a station with no line yet leaves the filter alone until its first switch.
+* **The four cases.** A brass funnel on an item line holds that item. A Smart Fluid Pipe on a fluid line holds the
+  bucket, which Create reads as its fluid. A Smart Fluid Pipe on an item line holds an item with no fluid, so it passes
+  nothing: closed. A brass funnel on a fluid line holds the filled bucket, which the machine never gives out: closed.
+  The output selector's goggles say "Closed: nothing of this line passes here" in the two closed cases.
+* **Setting it up.** The station needs its machine selector first (local tier). Link a second Recipe Selector to the
+  station with a sneak-click, then sneak-place it on the brass funnel, brass belt funnel or Smart Fluid Pipe, on any
+  face, within `selector.localRange` of the station: "Output selector placed for the station at ...". A plain click
+  with a selector (either tier) on any funnel or Smart Fluid Pipe places nothing and gives nothing away: "Sneak to place
+  it on the funnel or pipe". The funnel keeps its amount ("exactly 16" stays 16 after a fluid line, where the bucket
+  allows only 1).
+* **Refusals.** An andesite funnel ("An andesite funnel has no filter: use a brass funnel"); a station without a machine
+  selector ("Place the selector on the station's machine first"); a fifth output ("This station already has 4 output
+  selectors"; entries of selectors that are gone do not count); the Ender Recipe Selector ("An Ender Recipe Selector
+  cannot drive a funnel or pipe"); a funnel or pipe another selector already writes ("This funnel or pipe already
+  has a Recipe Selector"); a brass funnel that is not
+  extracting and is attached to the station's machine ("This funnel feeds the machine"); a selector whose plate would
+  stand beside a Basin ("This would block the Basin's spout": the Basin turns its spout away from a side with a solid
+  block next to it). Out of range, a missing station and a station in slip mode are refused as for the machine
+  selector.
+* **Hand changes and filter items.** A filter set by hand (a click with an item or an empty hand on the filter box) is
+  set back at once, as at the machine. A Create filter item (List, Attribute, Package Filter) in the funnel or pipe is
+  never overwritten: the line waits "A filter item is in an output funnel or pipe" until it is taken out, and then
+  switches by itself.
+* **Fail closed.** If any output selector of the station is unloaded, faces no funnel or pipe any more, holds a filter
+  item, has another writer, or a Basin now stands beside its plate, nothing is written, the machine included, and the
+  station's orders wait with that reason (terminal, station screen and goggles). The line resumes by itself once the
+  cause is gone.
+* **Breaking and switching off.** Breaking an output selector unregisters it; its filter stays as it is. Breaking the
+  machine selector leaves the outputs registered, waiting "Waits for the selector on the station's machine"; a new
+  machine selector picks them up. Switching the selector off or removing the station drops the outputs; place them
+  again afterwards. Nothing is ever restored.
+* **Layouts that work.** A brass funnel on the Basin pulling the product out; a pulling brass belt funnel on the
+  Item Drain under the Basin's spout, as in the `selectorfluid` hall (a plain brass funnel beside the drain takes no
+  item from it); a Smart Fluid Pipe on a straight run of the drain's line toward the bound Fluid Intake.
+* **Where it shows.** An output selector's goggles: its role ("Output selector: Brass Funnel" or "Smart Fluid Pipe"),
+  the station, the value it holds (a bucket shown as its fluid) and the closed line. The machine selector's goggles
+  count them ("Output selectors: 2"). Where a machine selector's status names the machine, an output selector names
+  its funnel or pipe instead ("The funnel or pipe is not loaded", "A filter item in the funnel or pipe blocks the
+  Recipe Selector", "Something else sets this filter too"), and a plate beside a Basin reads "This Recipe Selector
+  blocks the Basin's spout". English, German and Spanish; the German and Spanish texts use Create's own block names
+  (*Messingschleuse*, *Embudo de latón*).
+* **Limits.** Items of the old line that are already past the machine at a switch (on the spout's Item Drain, a depot,
+  a belt or a chute before the funnel), such as the surplus of a last run or what a cancelled order left behind, are not
+  checked: a stray old item stays on the drain under a funnel now set to the new line, and the drain takes no new item
+  until the player takes it off (made fluid still reaches the drain's tank). Fluid already in pipes or in the drain at
+  a switch is not checked either; Create re-plans the flow. No direction check beyond the feeding brass funnel: an
+  output selector on a belt funnel or pipe that feeds the machine, or that belongs to another machine in range, gets the
+  line key like any output. An item line whose product is a filled bottle or bucket opens a Smart Fluid Pipe output for
+  that fluid. A fluid pattern that takes its own product's filled bucket as an ingredient would have it pulled back out
+  by an extracting output funnel on the Basin (no Create recipe does that). No andesite funnels, no Ender tier, no slip
+  stations, at most four outputs per station, no other filtered blocks (Smart Chute, Threshold Switch, Packager,
+  Mechanical Arm, Deployer). Schematic prints carry no outputs.
+* **Saved.** The station's `Outlets` and the selector's `Role`, `OutletKind` and `KeptCount`, all optional; an older
+  world loads every selector as a machine selector. `selector.localRange` is a rule of the placement only: an output
+  selector placed under a wider range stays registered after the range is lowered (only an entry farther than the
+  widest range the config allows, 64 blocks, is dropped at load as garbage). A saved `KeptCount` below 1 reads as not
+  known. Network version unchanged (40).
+* **Tests.** JUnit `SelectorOutletLangTest`; GameTests `SelectorOutletGameTests` (51: resolution and refusals, the
+  sneak-placement on all three blocks, the plain-click cases, saw and real Basin switches with the outputs in the same
+  tick, the switch write not set back, hand changes with the cap, the funnel amount, filter items and missing blocks
+  failing closed and clearing on a first switch, the prune, every station path, save and load, goggles, the spout funnel
+  never deadlocking, the pipe on an item line passing no milk, a stray old-line item staying); the visual scenario
+  `selectoroutlet` (the chocolate hall with a brass belt funnel on the drain and a Smart Fluid Pipe in front of Intake
+  C, real clicks, chocolate, alloy and chocolate at the terminal, two hand changes set back, a save, quit and rejoin,
+  item and fluid ledger and the filter rule on every tick).
 
 ### 3.6 Warehouse Stock Keeper (`content.station`, M15)
 
@@ -8727,6 +8806,10 @@ recipe. The Ender Recipe Selector stays out: a far factory is served by packages
   robustness run has no phase for it (ADR-099 D7).
 * **Out of scope.** The Ender Recipe Selector, recipes with an item and a fluid result or two fluids, several runs in
   one pattern, a fluid quarantine, finding the intake by following pipes.
+* **Output selectors** (issue #88, ADR-101, §3.5.9): a Recipe Selector on a Smart Fluid Pipe of the drain's line holds
+  the fluid line's filled bucket, so the pipe passes the made fluid and closes on item lines; one on the brass belt
+  funnel on the drain holds the item line's product and is closed on fluid lines. Both change only with the Basin's
+  filter.
 
 
 ### 3.14 List Desk ([issue #59](https://github.com/Richie1710/create-wareworks/issues/59), M40, ADR-091)

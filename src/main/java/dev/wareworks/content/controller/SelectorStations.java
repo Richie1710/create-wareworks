@@ -300,6 +300,12 @@ final class SelectorStations {
             // A bound fluid order returns through the station's Fluid Intake (issue #91); an unbound one never gets one.
             if (view.fluidReturnRack().isPresent())
                 changed |= !orders.bindSelectorFluidReturn(view.rack(), view.fluidReturnRack().get()).isEmpty();
+            // Issue #88 (spec D4 step 0, R3): the outlet list is pruned once after a load, and a stored output fault is
+            // checked again before the gate decides, so a first switch never stalls on a fault that is gone.
+            if (station.selectorMode() == SelectorMode.LOCAL) {
+                changed |= station.pruneOutletsAfterLoad();
+                changed |= station.recheckOutletFault();
+            }
             if (station.selectorHold().isEmpty()) {
                 Optional<ItemKey> unexpected = unexpectedIn(view);
                 if (unexpected.isPresent()) {
