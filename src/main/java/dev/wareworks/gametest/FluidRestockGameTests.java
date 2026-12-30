@@ -329,6 +329,48 @@ public final class FluidRestockGameTests {
     }
 
     /**
+     * The fluid lines count against the ingredient bound too, so a decision bounded by item cells alone is cut to the
+     * most runs the plan accepts, not to one run: the mud pattern with 100 mB of water by tank and a minimum of 64 mud.
+     * The decision orders 64 runs (64 dirt, the bound of 64 by item cells); 64 runs cost 64 + 7 (6400 mB as tank
+     * buckets), while 58 runs cost 58 + 6 = 64. The planner shortens the plan to those 58 instead of refusing it, so
+     * the order is not cut to the one run of D4: one restock order of 58 mud, its dirt line 58, its water line 5800 mB
+     * by tank.
+     * <p>
+     * <b>Teeth:</b> let the planner refuse a whole order above the bound instead of shortening it
+     * ({@code ProductionPlanner#largestThatFits}) and the order is of one run.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void itemRowAboveTheIngredientCapOrdersTheMostRunsThatFit(GameTestHelper helper) {
+        AisleFixture aisle = mudWarehouse(helper, true);
+        helper.startSequence()
+                .thenWaitUntil(() -> CraneTankPlanGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    waterIn(helper, aisle);
+                    helper.assertValueEqual(aisle.productionAt(MUD_STATION).editFluidCell(0, 0, "minecraft:water", 100),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "100 mB of water per mud");
+                })
+                .thenWaitUntil(() -> {
+                    waterIndexed(helper, aisle);
+                    helper.assertValueEqual(aisle.controller().countOf(DIRT), 64L, "64 dirt in stock");
+                })
+                .thenExecute(() -> keep(aisle, 0, MUD, 64L))
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "the rule orders"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertTrue(order.isRestock() && order.makes(Made.item(MUD)), "a mud restock order");
+                    helper.assertValueEqual(order.resultAmount(), 58, "of the 58 runs that fit the bound");
+                    SupplyLine<ItemKey> dirt = order.lines().stream().filter(line -> !line.isFluid()).findFirst()
+                            .orElseThrow();
+                    helper.assertValueEqual(dirt.required(), 58, "58 dirt");
+                    SupplyLine<ItemKey> water = CraneTankPlanGameTests.fluidLine(helper, order);
+                    helper.assertValueEqual(water.route(), FluidRoute.TANK, "the water by tank");
+                    helper.assertValueEqual(water.required(), 5800, "5800 mB");
+                })
+                .thenSucceed();
+    }
+
+    /**
      * D9 for containers (builder check 13): an empty Bucket row short of its minimum holds the empties back, so the mud
      * row waits naming Bucket while the water would go by bucket; once a tank crane is fitted it orders by tank, which
      * needs no empties.

@@ -167,7 +167,10 @@ final class RestockRows {
         /**
          * Starts a pattern with a fluid cell (D2): planned alone for the decided amount, under the restock bounds; a plan
          * whose first run is above the ingredient bound is planned once more for one run without it (D4, "one run is
-         * always allowed"). The plan's word wins over the decision's.
+         * always allowed"). The plan's word wins over the decision's: the decision bounds runs by item cells only, the
+         * plan also counts every fluid line against the bound, and a decided amount above it comes back shortened to
+         * the most runs that fit ({@link ProductionPlanResult#limit()}, issue #42), so
+         * {@link PlanRefusal#TOO_MANY_INGREDIENT_ITEMS} means that not even one run fits.
          */
         private RestockPass.Attempt<ItemKey> startThroughPlan(ProductionPattern<ItemKey> chosen) {
             Optional<AislePattern> station = pass.patterns().stream().filter(candidate -> candidate.pattern() == chosen)
