@@ -1754,7 +1754,7 @@
   "wareworks.ponder.crane_door.text_7": "Für das Spiel ist es immer ein geschlossener voller Block: Mobs und Gegenstände bleiben draußen",
   "wareworks.ponder.crane_door.text_8": "Spieler brauchen daneben eine eigene Tür",
   "wareworks.gui.goggles.request_rejection.package_order_elsewhere": "eine Paketbestellung läuft woandershin",
-  "wareworks.gui.goggles.request_rejection.no_fluid_return": "seiner Station fehlt ein Flüssigkeitsrücklauf",
+  "wareworks.gui.goggles.request_rejection.no_fluid_return": "Station ohne Flüssigkeitsrücklauf",
   "wareworks.gui.terminal.package_group": "Pakete → %1$s",
   "wareworks.gui.goggles.input_package_at_maximum": "Pakete für %1$s warten draußen: Maximum erreicht",
   "wareworks.gui.keeper.packages_row": "Pakete → %1$s",
