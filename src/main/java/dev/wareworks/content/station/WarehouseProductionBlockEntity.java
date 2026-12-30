@@ -416,12 +416,13 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     }
 
     /**
-     * Server: the pattern slots that make a fluid and pass the selector check while the station has no fluid return
-     * (issue #91, spec D3): the warehouse orders none of them (R4) until a Fluid Intake is bound. Empty in slip mode,
-     * where the check keeps fluid results out ({@code FLUID_FAR}), and with a fluid return.
+     * Server: the pattern slots that make a fluid and pass the selector check while the station has no ready fluid
+     * return (issue #91, spec D3): the warehouse orders none of them (R4) until a Fluid Intake is bound and ready
+     * ({@link #selectorFluidReturnReady()}). Empty in slip mode, where the check keeps fluid results out
+     * ({@code FLUID_FAR}), and with a ready fluid return.
      */
     public Set<Integer> fluidPatternsWithoutReturn() {
-        if (selectorMode != SelectorMode.LOCAL || fluidReturn.isPresent())
+        if (selectorMode != SelectorMode.LOCAL || selectorFluidReturnReady())
             return Set.of();
         Set<Integer> slots = new java.util.TreeSet<>();
         for (int slot = 0; slot < patterns.size(); slot++) {
@@ -1198,6 +1199,15 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         return fluidReturn;
     }
 
+    /**
+     * Server: whether the bound fluid return is ready as the aisle's controller sees it (issue #91, ADR-099): bound,
+     * loaded and a Fluid Intake member of the same warehouse. A broken, unloaded or relabelled intake is not, so the
+     * goggles and the pattern screen say so exactly when the planner leaves the station's fluid patterns out.
+     */
+    public boolean selectorFluidReturnReady() {
+        return fluidReturn.isPresent() && controller().map(found -> found.selectorFluidReturnReady(this)).orElse(false);
+    }
+
     /** The result the station's line is set to. */
     public Optional<ItemKey> selection() {
         return selection;
@@ -1788,7 +1798,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 ? new ProductionGoggleSummary.SelectorSummary(selectorMode,
                         selection.map(key -> BuiltInRegistries.ITEM.getKey(key.getItem())), selectorEpoch,
                         selectorHold.isPresent(), found.get().selectorFault(worldPosition), headWait, headItem, queued,
-                        selectionFluid, headFluid, fluidReturn, !fluidPatternsWithoutReturn().isEmpty())
+                        selectionFluid, headFluid, fluidReturn, fluidReturn.isPresent()
+                                ? !found.get().selectorFluidReturnReady(this) : !fluidPatternsWithoutReturn().isEmpty())
                 : ProductionGoggleSummary.SelectorSummary.NONE;
         return new ProductionGoggleSummary(patterns.patternCount(), open, oldest, missing, awaited, stopped.size(),
                 unrecovered, oldestWaitingForStep, feeder, refused, selector, fluidPatternCount(),
@@ -1986,7 +1997,10 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                         .map(item -> new ItemStack(item).getHoverName()));
         making.ifPresent(name -> rows.add(Map.entry(WareworksLang.translate(
                 WareworksLang.GOGGLES_PRODUCTION_SELECTOR_MAKING, name).style(ChatFormatting.WHITE), 2)));
-        if (shown.fluidReturn().isPresent())
+        if (shown.fluidReturn().isPresent() && shown.fluidReturnMissing())
+            rows.add(Map.entry(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NOT_READY,
+                    SelectorTexts.position(shown.fluidReturn().get())).style(ChatFormatting.GOLD), 2));
+        else if (shown.fluidReturn().isPresent())
             rows.add(Map.entry(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN,
                     SelectorTexts.position(shown.fluidReturn().get())).style(ChatFormatting.GRAY), 2));
         else if (shown.fluidReturnMissing())

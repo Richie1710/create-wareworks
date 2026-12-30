@@ -83,6 +83,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.level.material.Fluid;
@@ -962,6 +963,53 @@ public final class SelectorFluidGameTests {
                     helper.assertFalse(keys.contains(
                             WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NONE)),
                             "and no longer missing");
+                    BlockPos intake = hall.abs(INTAKE);
+                    helper.assertValueEqual(selectorGoggleArgs(hall.a(), row), List.of(intake.getX() + ", "
+                            + intake.getY() + ", " + intake.getZ()), "by its position");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Spec D3 with R4: once the bound Fluid Intake is broken, the station's screen flags its fluid pattern again and its
+     * goggles say the fluid return is not ready, exactly as the controller leaves the pattern out.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorStationShowsABrokenFluidReturnAsNotReady(GameTestHelper helper) {
+        Hall hall = new Hall(helper);
+        ProductionMenu[] menu = new ProductionMenu[1];
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    hall.chocolatePattern(hall.a(), 2);
+                    hall.selectMixer(hall.a());
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+                    Vec3 center = Vec3.atCenterOf(hall.abs(STATION_A));
+                    player.moveTo(center.x, center.y, center.z);
+                    menu[0] = ProductionMenu.create(player.containerMenu.containerId + 1, player.getInventory(),
+                            hall.a());
+                    helper.assertTrue(menu[0].screenState().selector().fluidPatternsWithoutReturn().isEmpty(),
+                            "a ready fluid return flags nothing");
+                    helper.assertTrue(hall.a().selectorFluidReturnReady(), "and is ready");
+                    helper.setBlock(hall.aisle.rackPos(INTAKE), Blocks.AIR.defaultBlockState());
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(hall.controller().fluidInputStations().size(), 1,
+                        "the broken intake left the warehouse"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(hall.a().selectorFluidReturn(), Optional.of(hall.abs(INTAKE)),
+                            "the station still names its intake");
+                    helper.assertFalse(hall.a().selectorFluidReturnReady(), "but it is not ready");
+                    ProductionScreenState state = menu[0].screenState();
+                    helper.assertValueEqual(state.selector().fluidPatternsWithoutReturn(), Set.of(2),
+                            "the chocolate pattern is flagged again");
+                    List<String> keys = selectorGoggleKeys(hall.a());
+                    int row = keys.indexOf(WareworksLang.key(
+                            WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NOT_READY));
+                    helper.assertTrue(row >= 0, "the goggles say it is not ready: " + keys);
+                    helper.assertFalse(keys.contains(WareworksLang.key(
+                            WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN)), "and never call it bound");
                     BlockPos intake = hall.abs(INTAKE);
                     helper.assertValueEqual(selectorGoggleArgs(hall.a(), row), List.of(intake.getX() + ", "
                             + intake.getY() + ", " + intake.getZ()), "by its position");

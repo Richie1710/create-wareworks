@@ -3119,6 +3119,15 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
+     * Whether {@code station}'s fluid return is ready (issue #91, ADR-099): bound, loaded and a Fluid Intake member of
+     * this aisle, the same rule the planner and the order binding use. The station's goggles and pattern screen ask it,
+     * so they never call a return ready that the controller would not use. Reads the membership map, no world search.
+     */
+    public boolean selectorFluidReturnReady(WarehouseProductionBlockEntity station) {
+        return level != null && !level.isClientSide && readyFluidReturn(station).isPresent();
+    }
+
+    /**
      * Whether {@code station} is a LOCAL Recipe Selector station without a ready fluid return (issue #91, R4): its
      * patterns that make a fluid are then left out of everything the planner sees, so no fluid order is created there.
      */

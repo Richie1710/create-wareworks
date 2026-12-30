@@ -1291,6 +1291,7 @@
   "wareworks.gui.goggles.production_selector_making": "Macht gerade: %1$s",
   "wareworks.gui.goggles.production_selector_fluid_return": "Flüssigkeitsrückgabe: %1$s",
   "wareworks.gui.goggles.production_selector_fluid_return_none": "Flüssigkeitsrückgabe: keine, mit dem Rezeptwähler einen Flüssigkeitseinlass festlegen",
+  "wareworks.gui.goggles.production_selector_fluid_return_not_ready": "Flüssigkeitsrückgabe %1$s: ihr Flüssigkeitseinlass ist nicht geladen oder fehlt",
   "wareworks.gui.goggles.production_selector_waiting": "Aufträge, die warten, bis sie dran sind: %1$s",
   "wareworks.gui.goggles.production_selector_hold": "Angehalten: Linie prüfen, dann schleichend auf die Station klicken",
   "wareworks.gui.goggles.recipe_selector": "Rezeptwähler:",

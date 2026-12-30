@@ -607,6 +607,7 @@
   "wareworks.gui.goggles.production_refused": "Patterns the feeder skips: %1$s",
   "wareworks.gui.goggles.production_selector_fluid_return": "Fluid return: %1$s",
   "wareworks.gui.goggles.production_selector_fluid_return_none": "Fluid return: none, bind a Fluid Intake with the Recipe Selector",
+  "wareworks.gui.goggles.production_selector_fluid_return_not_ready": "Fluid return %1$s: its Fluid Intake is unloaded or gone",
   "wareworks.gui.goggles.production_selector_hold": "Held: check the line, then sneak-click the station",
   "wareworks.gui.goggles.production_selector_local": "Recipe Selector: one recipe at a time",
   "wareworks.gui.goggles.production_selector_making": "Now making: %1$s",

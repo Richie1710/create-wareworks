@@ -746,7 +746,7 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
      *                     the result the line is set to
      * @param fluidReturn  the station's fluid return, a Fluid Intake (issue #91)
      * @param fluidPatternsWithoutReturn pattern slots that make a fluid and pass the check while no fluid return is
-     *                     bound (spec D3): never ordered until one is
+     *                     ready (spec D3): never ordered until one is bound and ready
      */
     public record SelectorView(SelectorMode mode, Optional<ItemKey> selection, int epoch,
                                Optional<SelectorHold.Cause> hold, Optional<ItemKey> holdItem,
@@ -795,7 +795,8 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
                 if (slot != null && slot >= 0 && slot < MAX_PATTERN_SLOTS_FLAGGED)
                     slots.add(slot);
             }
-            fluidPatternsWithoutReturn = fluidReturn.isPresent() ? Set.of() : Collections.unmodifiableSet(slots);
+            // A bound fluid return that is not ready (broken, unloaded) still flags them: the station decides.
+            fluidPatternsWithoutReturn = Collections.unmodifiableSet(slots);
         }
 
         /** Whether the station selects at all; the view of a station that does not is {@link #NONE}. */

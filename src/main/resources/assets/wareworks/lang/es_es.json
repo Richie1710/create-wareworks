@@ -544,6 +544,7 @@
   "wareworks.gui.goggles.production_selector_making": "Fabricando ahora: %1$s",
   "wareworks.gui.goggles.production_selector_fluid_return": "Retorno de fluidos: %1$s",
   "wareworks.gui.goggles.production_selector_fluid_return_none": "Retorno de fluidos: ninguno, vincula una Entrada de fluidos con el Selector de recetas",
+  "wareworks.gui.goggles.production_selector_fluid_return_not_ready": "Retorno de fluidos %1$s: su Entrada de fluidos no está cargada o falta",
   "wareworks.gui.goggles.production_selector_slips": "Hojas de receta: una receta a la vez",
   "wareworks.gui.goggles.production_selector_waiting": "Pedidos esperando su turno: %1$s",
   "wareworks.gui.goggles.production_state": "Pedido: %1$s",

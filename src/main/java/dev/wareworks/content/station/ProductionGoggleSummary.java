@@ -303,7 +303,8 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
      * @param selectionFluid the fluid id the line makes when the selection is its filled bucket (issue #91, R8)
      * @param headFluid the fluid id the head wait names instead of {@code headItem} (R8)
      * @param fluidReturn the station's fluid return, a Fluid Intake (issue #91)
-     * @param fluidReturnMissing whether a pattern makes a fluid while the station has no fluid return (spec D3)
+     * @param fluidReturnMissing with a {@code fluidReturn}: whether it is not ready (broken, unloaded or no Fluid Intake
+     *                           of the warehouse); without one: whether a pattern makes a fluid (spec D3)
      */
     public record SelectorSummary(SelectorMode mode, Optional<ResourceLocation> selection, int epoch, boolean hold,
                                   Optional<SelectorWait> fault, SelectorWait headWait,
@@ -349,8 +350,6 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
                 headFluid = Optional.empty();
             if (fluidReturn == null)
                 fluidReturn = Optional.empty();
-            if (fluidReturn.isPresent())
-                fluidReturnMissing = false;
         }
 
         private static Optional<String> fluidId(Optional<String> id) {

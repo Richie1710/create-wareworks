@@ -607,6 +607,7 @@
   "wareworks.gui.goggles.production_refused": "%1$s :sdıʞs ɹǝpǝǝɟ ǝɥʇ suɹǝʇʇɐԀ",
   "wareworks.gui.goggles.production_selector_fluid_return": "%1$s :uɹnʇǝɹ pınןℲ",
   "wareworks.gui.goggles.production_selector_fluid_return_none": "ɹoʇɔǝןǝS ǝdıɔǝᴚ ǝɥʇ ɥʇıʍ ǝʞɐʇuI pınןℲ ɐ puıq 'ǝuou :uɹnʇǝɹ pınןℲ",
+  "wareworks.gui.goggles.production_selector_fluid_return_not_ready": "ǝuob ɹo pǝpɐoןun sı ǝʞɐʇuI pınןℲ sʇı :%1$s uɹnʇǝɹ pınןℲ",
   "wareworks.gui.goggles.production_selector_hold": "uoıʇɐʇs ǝɥʇ ʞɔıןɔ-ʞɐǝus uǝɥʇ 'ǝuıן ǝɥʇ ʞɔǝɥɔ :pןǝH",
   "wareworks.gui.goggles.production_selector_local": "ǝɯıʇ ɐ ʇɐ ǝdıɔǝɹ ǝuo :ɹoʇɔǝןǝS ǝdıɔǝᴚ",
   "wareworks.gui.goggles.production_selector_making": "%1$s :buıʞɐɯ ʍoN",

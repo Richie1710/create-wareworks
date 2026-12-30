@@ -683,6 +683,8 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN), "Fluid return: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NONE),
                 "Fluid return: none, bind a Fluid Intake with the Recipe Selector");
+        lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NOT_READY),
+                "Fluid return %1$s: its Fluid Intake is unloaded or gone");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_RECIPE_SELECTOR), "Recipe Selector:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_ENDER_RECIPE_SELECTOR), "Ender Recipe Selector:");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_SELECTOR_STATION), "Station: %1$s");

@@ -861,6 +861,12 @@ public final class WareworksLang {
      */
     public static final String GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NONE =
             "gui.goggles.production_selector_fluid_return_none";
+    /**
+     * {@code "Fluid return %1$s: its Fluid Intake is unloaded or gone"}: station goggles: the bound fluid return is not
+     * ready, so the warehouse orders none of the station's fluid patterns (issue #91, spec D3).
+     */
+    public static final String GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NOT_READY =
+            "gui.goggles.production_selector_fluid_return_not_ready";
     /** {@code "Recipe Selector:"}: goggle header of the local selector. */
     public static final String GOGGLES_RECIPE_SELECTOR = "gui.goggles.recipe_selector";
     /** {@code "Ender Recipe Selector:"}: goggle header of the Ender selector. */
