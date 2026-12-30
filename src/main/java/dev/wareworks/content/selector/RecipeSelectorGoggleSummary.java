@@ -46,6 +46,12 @@ import net.minecraft.resources.ResourceLocation;
  * @param setBacks      local: how often a hand change of the filter was set back
  * @param filterFluid   local: the fluid id the filter stands for when it is the filled bucket of the station's fluid line
  *                      (issue #91, R8), so the goggles name the fluid, not the bucket
+ * @param role          local: whether it sets the machine or one of the station's outputs (issue #88, ADR-101)
+ * @param outletKind    output selector: the kind of output it faces, while that output is loaded
+ * @param outletName    output selector: that output block's name (Brass Funnel, Smart Fluid Pipe, ...)
+ * @param closed        output selector: the station's line is of the other kind, so nothing of it passes here (a fluid
+ *                      line at a funnel, an item line at a Smart Fluid Pipe)
+ * @param outlets       machine selector: how many output selectors its station lists
  */
 public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus status, List<Component> detail,
                                           Optional<RecipeSelectorStatus> warning, Optional<String> station,
@@ -53,7 +59,9 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
                                           Optional<ResourceLocation> filter, boolean filterKnown,
                                           Optional<ResourceLocation> lastSlip, String lastSlipFrom, long lastSlipTick,
                                           int slipsRead, int withoutSlip, Map<RecipeSelectorStatus, Integer> refused,
-                                          int setBacks, Optional<String> filterFluid) {
+                                          int setBacks, Optional<String> filterFluid, SelectorRole role,
+                                          Optional<SelectorOutlet.Kind> outletKind, Optional<Component> outletName,
+                                          boolean closed, int outlets) {
     public static final RecipeSelectorGoggleSummary NONE = new RecipeSelectorGoggleSummary(false,
             RecipeSelectorStatus.NO_LINK, List.of(), Optional.empty(), Optional.empty(), Optional.empty(),
             Optional.empty(), Optional.empty(), false, Optional.empty(), "", 0L, 0, 0, Map.of(), 0, Optional.empty());
@@ -80,6 +88,11 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
     private static final String REFUSED = "Refused";
     private static final String SET_BACKS = "SetBacks";
     private static final String FILTER_FLUID = "FilterFluid";
+    private static final String ROLE = "Role";
+    private static final String OUTLET_KIND = "OutletKind";
+    private static final String OUTLET_NAME = "OutletName";
+    private static final String CLOSED = "Closed";
+    private static final String OUTLETS = "Outlets";
 
     public RecipeSelectorGoggleSummary {
         Objects.requireNonNull(status, "status");
@@ -106,6 +119,26 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
         setBacks = Math.max(0, setBacks);
         filterFluid = filterFluid == null || filter.isEmpty() ? Optional.empty()
                 : filterFluid.filter(id -> !id.isBlank() && id.length() <= MAX_TEXT);
+        role = role == null ? SelectorRole.MACHINE : role;
+        Objects.requireNonNull(outletKind, "outletKind");
+        Objects.requireNonNull(outletName, "outletName");
+        if (role != SelectorRole.OUTLET) {
+            outletKind = Optional.empty();
+            outletName = Optional.empty();
+            closed = false;
+        }
+        outlets = role == SelectorRole.MACHINE ? Math.max(0, outlets) : 0;
+    }
+
+    /** A machine selector's summary without output selectors: every summary was one before issue #88. */
+    public RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus status, List<Component> detail,
+            Optional<RecipeSelectorStatus> warning, Optional<String> station, Optional<BlockPos> machine,
+            Optional<SelectorMachine.Kind> kind, Optional<ResourceLocation> filter, boolean filterKnown,
+            Optional<ResourceLocation> lastSlip, String lastSlipFrom, long lastSlipTick, int slipsRead,
+            int withoutSlip, Map<RecipeSelectorStatus, Integer> refused, int setBacks, Optional<String> filterFluid) {
+        this(ender, status, detail, warning, station, machine, kind, filter, filterKnown, lastSlip, lastSlipFrom,
+                lastSlipTick, slipsRead, withoutSlip, refused, setBacks, filterFluid, SelectorRole.MACHINE,
+                Optional.empty(), Optional.empty(), false, 0);
     }
 
     /** A summary whose filter stands for no fluid line: every summary was one before issue #91. */
@@ -132,6 +165,33 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
         entries.sort(Map.Entry.<RecipeSelectorStatus, Integer>comparingByValue().reversed()
                 .thenComparing(Map.Entry.comparingByKey()));
         return entries.size() <= limit ? entries : entries.subList(0, limit);
+    }
+
+    /**
+     * The output selector's role line ("Output selector: Brass Funnel"), or empty for a machine selector, which shows its
+     * machine line instead (issue #88, D8).
+     */
+    public Optional<Component> roleLine() {
+        if (role != SelectorRole.OUTLET)
+            return Optional.empty();
+        return Optional.of(dev.wareworks.util.WareworksLang.translateDirect(
+                dev.wareworks.util.WareworksLang.SELECTOR_GOGGLES_OUTLET_ROLE,
+                outletName.orElse(Component.literal("?"))));
+    }
+
+    /** Whether the goggles show the machine line: never for an output selector, which has no machine. */
+    public boolean showsMachineLine() {
+        return role != SelectorRole.OUTLET && machine.isPresent();
+    }
+
+    /** Whether the goggles show the line "closed: nothing of this line passes here". */
+    public boolean showsClosedLine() {
+        return closed;
+    }
+
+    /** Whether the goggles show "Output selectors: n" (a machine selector with at least one). */
+    public boolean showsOutletCount() {
+        return outlets > 0;
     }
 
     /** The status line as the goggles show it, with its names. */
@@ -175,6 +235,14 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
         if (setBacks > 0)
             tag.putInt(SET_BACKS, setBacks);
         filterFluid.ifPresent(id -> tag.putString(FILTER_FLUID, id));
+        if (role != SelectorRole.MACHINE)
+            tag.putString(ROLE, role.name());
+        outletKind.ifPresent(found -> tag.putString(OUTLET_KIND, found.name()));
+        outletName.ifPresent(name -> tag.putString(OUTLET_NAME, Component.Serializer.toJson(name, registries)));
+        if (closed)
+            tag.putBoolean(CLOSED, true);
+        if (outlets > 0)
+            tag.putInt(OUTLETS, outlets);
     }
 
     /** Reads a summary written by {@link #write}; never throws, missing or invalid data reads as empty values. */
@@ -206,7 +274,21 @@ public record RecipeSelectorGoggleSummary(boolean ender, RecipeSelectorStatus st
                 id(tag, LAST_SLIP), tag.getString(LAST_SLIP_FROM), tag.getLong(LAST_SLIP_TICK),
                 tag.getInt(SLIPS_READ), tag.getInt(WITHOUT_SLIP), refused, tag.getInt(SET_BACKS),
                 tag.contains(FILTER_FLUID, Tag.TAG_STRING) ? Optional.of(tag.getString(FILTER_FLUID))
-                        : Optional.empty());
+                        : Optional.empty(),
+                SelectorRole.byName(tag.contains(ROLE, Tag.TAG_STRING) ? tag.getString(ROLE) : null),
+                SelectorOutlet.Kind.byName(tag.contains(OUTLET_KIND, Tag.TAG_STRING) ? tag.getString(OUTLET_KIND)
+                        : null),
+                component(tag, OUTLET_NAME, registries), tag.getBoolean(CLOSED), tag.getInt(OUTLETS));
+    }
+
+    private static Optional<Component> component(CompoundTag tag, String key, HolderLookup.Provider registries) {
+        if (!tag.contains(key, Tag.TAG_STRING))
+            return Optional.empty();
+        try {
+            return Optional.ofNullable(Component.Serializer.fromJson(tag.getString(key), registries));
+        } catch (JsonParseException | IllegalArgumentException | IllegalStateException e) {
+            return Optional.empty();
+        }
     }
 
     private static Optional<ResourceLocation> id(CompoundTag tag, String key) {

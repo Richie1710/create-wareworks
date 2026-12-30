@@ -21,9 +21,11 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 import com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringBehaviour;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.RecipeSelectorBlock;
 import dev.wareworks.content.selector.RecipeSelectorBlockEntity;
+import dev.wareworks.content.selector.RecipeSelectorGoggleSummary;
 import dev.wareworks.content.selector.RecipeSelectorStatus;
 import dev.wareworks.content.selector.SelectorOutlet;
 import dev.wareworks.content.selector.SelectorRole;
@@ -39,10 +41,12 @@ import dev.wareworks.util.WareworksLang;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
@@ -1593,6 +1597,148 @@ public final class SelectorOutletGameTests {
         helper.assertValueEqual(clicker.hand().getCount(), 2, "the Ender selector stays in the hand");
         clicker.assertTold(WareworksLang.SELECTOR_REFUSED_ENDER_OUTLET);
         helper.succeed();
+    }
+
+    // --- goggles of output and machine selectors (Task 8: D8) -------------------------------------------------------
+
+    /**
+     * The summary a client would get for {@code selector} once a player looks at it (server side here). The goggle lines
+     * themselves need the client font ({@code LangBuilder#forGoggles}), so these tests pin the summary's line decisions,
+     * which {@code addToGoggleTooltip} reads; the drawn lines are shot in the {@code selectoroutlet} scenario.
+     */
+    private static RecipeSelectorGoggleSummary observed(RecipeSelectorBlockEntity selector) {
+        selector.onGoggleObserved();
+        return selector.summary();
+    }
+
+    private static RecipeSelectorGoggleSummary roundTrip(GameTestHelper helper, RecipeSelectorGoggleSummary summary) {
+        CompoundTag tag = new CompoundTag();
+        summary.write(tag, helper.getLevel().registryAccess());
+        return RecipeSelectorGoggleSummary.read(tag, helper.getLevel().registryAccess());
+    }
+
+    /** A Smart Fluid Pipe at the rig's slot {@code i} with a selector plate on it facing down, linked to the station. */
+    private static RecipeSelectorBlockEntity linkPipeOutlet(OutletRig rig, int i) {
+        rig.helper.setBlock(rig.funnelPos(i), AllBlocks.SMART_FLUID_PIPE.getDefaultState());
+        rig.helper.setBlock(rig.platePos(i), WareworksBlocks.RECIPE_SELECTOR.getDefaultState()
+                .setValue(RecipeSelectorBlock.FACING, Direction.DOWN));
+        RecipeSelectorBlockEntity outlet = rig.outlet(i);
+        rig.helper.assertTrue(outlet.linkAsOutlet(rig.line.station().getBlockPos()), "pipe selector " + i + " linked");
+        return outlet;
+    }
+
+    /**
+     * D8: an output selector's goggles name its role and block, the station and the value it holds, and no machine
+     * line; the summary reaches the client unchanged.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletGogglesNameRoleStationAndValue(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "the station on the slab line");
+                    RecipeSelectorBlockEntity outlet = rig.linkOutlet(0, rig.line.station());
+                    RecipeSelectorGoggleSummary summary = outlet.createSummary();
+                    helper.assertValueEqual(summary.role(), SelectorRole.OUTLET, "the output role");
+                    helper.assertValueEqual(summary.outletKind(), Optional.of(SelectorOutlet.Kind.FUNNEL), "a funnel");
+                    helper.assertValueEqual(summary.filter(),
+                            Optional.of(BuiltInRegistries.ITEM.getKey(Items.DEEPSLATE_TILE_SLAB)), "the slab held");
+                    helper.assertTrue(summary.filterKnown(), "the funnel was read");
+                    helper.assertTrue(summary.machine().isEmpty(), "no machine for an output");
+                    helper.assertTrue(summary.kind().isEmpty(), "no machine kind for an output");
+                    helper.assertTrue(!summary.closed(), "an item line passes a funnel");
+                    helper.assertValueEqual(summary.outlets(), 0, "an output counts no outputs");
+                    Component name = AllBlocks.BRASS_FUNNEL.get().getName();
+                    helper.assertValueEqual(summary.outletName(), Optional.of(name), "the block's name");
+                    helper.assertTrue(summary.station().isPresent(), "the station named");
+
+                    RecipeSelectorGoggleSummary shown = observed(outlet);
+                    helper.assertValueEqual(shown, summary, "the observed summary is the one built");
+                    String role = WareworksLang.translateDirect(WareworksLang.SELECTOR_GOGGLES_OUTLET_ROLE, name)
+                            .getString();
+                    helper.assertValueEqual(shown.roleLine().map(Component::getString), Optional.of(role),
+                            "the role line");
+                    helper.assertTrue(!shown.showsMachineLine(), "no machine line for an output");
+                    helper.assertTrue(!shown.showsClosedLine(), "not closed");
+                    helper.assertTrue(!shown.showsOutletCount(), "no count line at an output");
+                    helper.assertValueEqual(roundTrip(helper, summary), summary, "the client reads the same summary");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D8: an output of the other kind says it is closed: a Smart Fluid Pipe on an item line, a funnel on a fluid line
+     * (whose bucket it shows as the fluid).
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletGogglesSayClosedOnTheOtherKind(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    helper.assertValueEqual(rig.pass(SLAB, true), Optional.empty(), "the station on the slab line");
+                    RecipeSelectorBlockEntity pipe = linkPipeOutlet(rig, 1);
+                    RecipeSelectorGoggleSummary pipeSummary = pipe.createSummary();
+                    helper.assertValueEqual(pipeSummary.outletKind(), Optional.of(SelectorOutlet.Kind.SMART_PIPE),
+                            "a pipe");
+                    helper.assertTrue(pipeSummary.closed(), "an item line never passes a pipe");
+                    helper.assertTrue(observed(pipe).showsClosedLine(), "the closed line at the pipe");
+
+                    RecipeSelectorBlockEntity funnel = rig.linkOutlet(0, station);
+                    helper.assertTrue(!funnel.createSummary().closed(), "the funnel passes the slab line");
+                    ItemKey chocolate = FluidResults.bucketOf("create:chocolate").orElseThrow();
+                    station.selectorSwitched(chocolate, Optional.of("create:chocolate"),
+                            helper.getLevel().getGameTime());
+                    helper.assertValueEqual(funnel.writeOutlet(chocolate), Optional.empty(), "the bucket written");
+                    RecipeSelectorGoggleSummary funnelSummary = funnel.createSummary();
+                    helper.assertTrue(funnelSummary.closed(), "a fluid line never passes a funnel");
+                    helper.assertValueEqual(funnelSummary.filterFluid(), Optional.of("create:chocolate"),
+                            "the bucket shown as its fluid");
+                    helper.assertTrue(!pipe.createSummary().closed(), "the pipe passes the fluid line");
+                    helper.assertTrue(observed(funnel).showsClosedLine(), "the closed line at the funnel");
+                })
+                .thenSucceed();
+    }
+
+    /** D8: the machine selector's goggles count its outputs, and an old summary reads as a machine with none. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorMachineGogglesCountOutlets(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    RecipeSelectorBlockEntity machine = rig.line.selector();
+                    RecipeSelectorGoggleSummary none = machine.createSummary();
+                    helper.assertValueEqual(none.role(), SelectorRole.MACHINE, "the machine role");
+                    helper.assertValueEqual(none.outlets(), 0, "no outputs yet");
+                    helper.assertTrue(!observed(machine).showsOutletCount(), "no count line without outputs");
+                    helper.assertTrue(none.showsMachineLine() && none.roleLine().isEmpty(),
+                            "the machine line, no role line");
+
+                    rig.linkOutlet(0, rig.line.station());
+                    rig.linkOutlet(1, rig.line.station());
+                    RecipeSelectorGoggleSummary two = machine.createSummary();
+                    helper.assertValueEqual(two.outlets(), 2, "two outputs");
+                    helper.assertTrue(observed(machine).showsOutletCount(), "the count line");
+                    helper.assertValueEqual(roundTrip(helper, two), two, "the client reads the same summary");
+
+                    CompoundTag old = new CompoundTag();
+                    two.write(old, helper.getLevel().registryAccess());
+                    for (String key : List.of("Role", "OutletKind", "OutletName", "Closed", "Outlets"))
+                        old.remove(key);
+                    RecipeSelectorGoggleSummary read = RecipeSelectorGoggleSummary.read(old,
+                            helper.getLevel().registryAccess());
+                    helper.assertValueEqual(read.role(), SelectorRole.MACHINE, "an old summary is a machine's");
+                    helper.assertValueEqual(read.outlets(), 0, "with no outputs");
+                    helper.assertTrue(read.outletKind().isEmpty() && read.outletName().isEmpty() && !read.closed(),
+                            "and nothing of an output");
+                })
+                .thenSucceed();
     }
 
     private static SelectorOutlet resolve(GameTestHelper helper, BlockPos pos) {

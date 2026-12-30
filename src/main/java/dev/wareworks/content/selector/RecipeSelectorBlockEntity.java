@@ -883,6 +883,8 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
 
     /** Builds what the goggles show now (server). Bounded reads: the station, the machine, the Packager's neighbours. */
     public RecipeSelectorGoggleSummary createSummary() {
+        if (role == SelectorRole.OUTLET && !isEnder())
+            return createOutletSummary();
         boolean ender = isEnder();
         Optional<BlockPos> machine = ender ? machineLink : Optional.of(machinePos());
         Optional<SelectorMachine> resolved = machine.filter(level::isLoaded)
@@ -902,9 +904,37 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
             stationLabel = station.map(this::stationLabel);
             filterFluid = filter.flatMap(this::fluidOfFilter);
         }
+        int outlets = ender ? 0 : station.map(this::stationAt)
+                .filter(found -> found.linkedSelector().filter(worldPosition::equals).isPresent())
+                .map(found -> found.selectorOutlets().size()).orElse(0);
         return new RecipeSelectorGoggleSummary(ender, status, statusDetail, warning, stationLabel, machine, kind,
                 filter, filterKnown, lastSlip.map(RecipeSlip::result), lastSlip.map(RecipeSlip::from).orElse(""),
-                lastSlipTick, slipsRead, withoutSlip, refused, setBackCount, filterFluid);
+                lastSlipTick, slipsRead, withoutSlip, refused, setBackCount, filterFluid, SelectorRole.MACHINE,
+                Optional.empty(), Optional.empty(), false, outlets);
+    }
+
+    /**
+     * An output selector's goggles (issue #88, D8): the output it faces and its filter, never a machine (so
+     * {@link SelectorMachine#resolve} is not asked, which would show "Machine: ?"); closed when the station's line is of
+     * the other kind. Bounded reads: the output and the station.
+     */
+    private RecipeSelectorGoggleSummary createOutletSummary() {
+        BlockPos outletPos = machinePos();
+        Optional<SelectorOutlet> outlet = level.isLoaded(outletPos) ? SelectorOutlet.resolve(level, outletPos)
+                : Optional.empty();
+        Optional<ResourceLocation> filter = outlet.map(SelectorOutlet::currentFilter).filter(stack -> !stack.isEmpty())
+                .map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        Optional<SelectorOutlet.Kind> kind = outlet.map(SelectorOutlet::kind).or(() -> outletKind);
+        WarehouseProductionBlockEntity found = station.map(this::stationAt).orElse(null);
+        boolean closed = false;
+        if (found != null && found.selection().isPresent() && kind.isPresent()) {
+            boolean fluidLine = found.selectionFluid().isPresent();
+            closed = kind.get() == SelectorOutlet.Kind.FUNNEL ? fluidLine : !fluidLine;
+        }
+        return new RecipeSelectorGoggleSummary(false, status, statusDetail, Optional.empty(),
+                station.map(this::stationLabel), Optional.empty(), Optional.empty(), filter, outlet.isPresent(),
+                Optional.empty(), "", 0L, 0, 0, Map.of(), setBackCount, filter.flatMap(this::fluidOfFilter),
+                SelectorRole.OUTLET, kind, outlet.map(SelectorOutlet::name), closed, 0);
     }
 
     /**
@@ -970,8 +1000,9 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
 
     /**
      * The selector's goggle lines (client): the header, the status (gold while it stops something), a warning about its
-     * Packager, the station, the machine and its filter, and for the Ender tier the last slip, the packages let through
-     * and the most frequent refusals.
+     * Packager, an output selector's role, the station, the machine and its filter (an output's instead, and whether it
+     * is closed to the line), a machine selector's output count, and for the Ender tier the last slip, the packages let
+     * through and the most frequent refusals.
      */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
@@ -991,9 +1022,12 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
         if (PackageModeGate.enabledOnClient())
             WareworksLang.translate(WareworksLang.GOGGLES_PACKAGE_MODE_NO_PRODUCTION).style(ChatFormatting.GOLD)
                     .forGoggles(tooltip, 1);
+        shown.roleLine().ifPresent(line -> WareworksLang.builder().add(line).style(ChatFormatting.GRAY)
+                .forGoggles(tooltip, 1));
         shown.station().ifPresent(label -> WareworksLang.translate(shown.ender() ? WareworksLang.GOGGLES_SELECTOR_LATCH
                 : WareworksLang.GOGGLES_SELECTOR_STATION, label).style(ChatFormatting.GRAY).forGoggles(tooltip, 1));
-        shown.machine().ifPresent(pos -> WareworksLang.translate(WareworksLang.GOGGLES_SELECTOR_MACHINE,
+        shown.machine().filter(pos -> shown.showsMachineLine()).ifPresent(pos -> WareworksLang.translate(
+                WareworksLang.GOGGLES_SELECTOR_MACHINE,
                         shown.kind().map(SelectorTexts::machineName).orElse(Component.literal("?")), label(pos))
                 .style(ChatFormatting.GRAY).forGoggles(tooltip, 1));
         if (shown.filterKnown()) {
@@ -1009,6 +1043,12 @@ public class RecipeSelectorBlockEntity extends SmartBlockEntity
                 WareworksLang.translate(WareworksLang.GOGGLES_SELECTOR_FILTER_NONE).style(ChatFormatting.GRAY)
                         .forGoggles(tooltip, 1);
         }
+        if (shown.showsClosedLine())
+            WareworksLang.translate(WareworksLang.SELECTOR_GOGGLES_OUTLET_CLOSED).style(ChatFormatting.GOLD)
+                    .forGoggles(tooltip, 1);
+        if (shown.showsOutletCount())
+            WareworksLang.countLine(WareworksLang.SELECTOR_GOGGLES_OUTLET_COUNT, shown.outlets())
+                    .forGoggles(tooltip, 1);
         if (!shown.ender()) {
             // Heat is the player's Blaze Burner and is never checked (issue #55, ADR-089): only said, for a basin.
             if (shown.kind().filter(kind -> kind != SelectorMachine.Kind.SAW).isPresent())
