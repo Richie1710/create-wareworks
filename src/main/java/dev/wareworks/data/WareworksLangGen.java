@@ -599,14 +599,14 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key("gui.production.selector.check.no_recipe"),
                 "%1$s: no recipe makes this from these ingredients");
         lang.accept(WareworksLang.key("gui.production.selector.check.wrong_count"),
-                "%1$s: the recipe makes or uses another amount");
+                "%1$s: write the pattern as one recipe run: the amounts differ");
         lang.accept(WareworksLang.key("gui.production.selector.check.chance"), "%1$s: makes this only by chance");
         lang.accept(WareworksLang.key("gui.production.selector.check.ambiguous"),
                 "%1$s: several recipes make this in different amounts");
         lang.accept(WareworksLang.key("gui.production.selector.check.stonecutting_off"),
                 "Stonecutting on saws is switched off on this server");
         lang.accept(WareworksLang.key("gui.production.selector.check.fluid"),
-                "Recipes that make a fluid cannot use a Recipe Selector");
+                "This recipe makes an item and a fluid, or more fluids than a pattern can hold");
         lang.accept(WareworksLang.key("gui.production.selector.check.fluid_mismatch"),
                 "%1$s: the recipe takes other fluids or amounts than the pattern's fluid cells");
         lang.accept(WareworksLang.key("gui.production.selector.check.fluid_far"),

@@ -355,8 +355,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     /**
      * {@link #activePatterns()} with each pattern's slot, in slot order. At a Recipe Selector station whose machine
      * kind is known, a pattern the machine would not make exactly is dropped as well ({@link #selectorCheck}, ADR-085
-     * design §10, the feeder's precedent). A pattern that makes a fluid (issue #82) is dropped at every selecting
-     * station, whether its machine kind is known yet or not: a Recipe Selector never serves a fluid result.
+     * design §10, the feeder's precedent). A pattern that makes a fluid (issue #82) is offered at a selecting station
+     * only once its machine kind is known and the check says VALID (issue #91): while the kind is unknown no check runs,
+     * so it stays out.
      */
     public List<SlotPattern> activeSlots() {
         boolean server = level != null && !level.isClientSide;
@@ -368,7 +369,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             Optional<ProductionPattern<ItemKey>> pattern = patterns.patternAt(slot);
             if (pattern.isEmpty() || (feeder && checkOf(slot).check() != CrafterPatternCheck.VALID))
                 continue;
-            if (selects && pattern.get().makesFluid())
+            if (selects && machineKind.isEmpty() && pattern.get().makesFluid())
                 continue;
             if (selector && selectorCheckOf(slot) != SelectorRecipeCheck.Verdict.VALID)
                 continue;
@@ -429,11 +430,10 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             Optional<ProductionPattern<ItemKey>> pattern = patterns.patternAt(slot);
             // An Ender Recipe Selector's factory is served by packages, which carry items only: a fluid cell can never
             // be paid there (issue #55, ADR-089).
+            // The same holds for a fluid result (issue #91): only a local selector's machine hands a fluid back.
             if (pattern.isEmpty())
                 cached = SelectorRecipeCheck.Verdict.NO_RECIPE;
-            else if (pattern.get().makesFluid())
-                cached = SelectorRecipeCheck.Verdict.FLUID; // a selector never serves a fluid result (issue #82)
-            else if (selectorMode == SelectorMode.SLIPS && pattern.get().hasFluids())
+            else if (selectorMode == SelectorMode.SLIPS && (pattern.get().hasFluids() || pattern.get().makesFluid()))
                 cached = SelectorRecipeCheck.Verdict.FLUID_FAR;
             else
                 cached = SelectorRecipeCheck.check(level, kind, pattern.get(), options);

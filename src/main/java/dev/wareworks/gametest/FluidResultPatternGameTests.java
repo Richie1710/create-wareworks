@@ -17,6 +17,7 @@ import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.SelectorMachine;
 import dev.wareworks.content.selector.SelectorRecipeCheck;
 import dev.wareworks.content.station.CrafterRecipeCheck;
+import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.content.station.ProductionMenu;
 import dev.wareworks.content.station.ProductionPatterns;
 import dev.wareworks.content.station.ProductionScreenState;
@@ -27,6 +28,7 @@ import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
 import dev.wareworks.core.production.CrafterPatternCheck;
 import dev.wareworks.core.production.FluidCell;
+import dev.wareworks.core.production.FluidNeeds;
 import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionPattern;
@@ -48,6 +50,7 @@ import net.minecraft.nbt.TagParser;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -116,12 +119,35 @@ public final class FluidResultPatternGameTests {
 
     /** Slot 0: 4 sugar, 4 cocoa beans and 1000 mB of milk make 1000 mB of chocolate. */
     private static void chocolatePattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
-        helper.assertTrue(station.setPatternEntry(0, 0, SUGAR, 4), "sugar");
-        helper.assertTrue(station.setPatternEntry(0, 1, COCOA, 4), "cocoa");
-        helper.assertValueEqual(station.editFluidCell(0, 0, MILK, 1000),
+        chocolateRuns(helper, station, 0, 4);
+    }
+
+    /**
+     * Slot {@code slot}: Create's {@code mixing/chocolate} written as {@code runs} runs: {@code runs} sugar and cocoa
+     * beans and {@code runs} x 250 mB of milk make {@code runs} x 250 mB of chocolate.
+     */
+    private static void chocolateRuns(GameTestHelper helper, WarehouseProductionBlockEntity station, int slot, int runs) {
+        helper.assertTrue(station.setPatternEntry(slot, 0, SUGAR, runs), "sugar");
+        helper.assertTrue(station.setPatternEntry(slot, 1, COCOA, runs), "cocoa");
+        helper.assertValueEqual(station.editFluidCell(slot, 0, MILK, 250 * runs),
                 WarehouseProductionBlockEntity.EditOutcome.CHANGED, "milk");
-        helper.assertValueEqual(station.editFluidResult(0, Optional.of(new FluidCell(CHOCOLATE, 1000))),
+        helper.assertValueEqual(station.editFluidResult(slot, Optional.of(new FluidCell(CHOCOLATE, 250 * runs))),
                 WarehouseProductionBlockEntity.EditOutcome.CHANGED, "makes chocolate");
+    }
+
+    /** The item ingredients of Create's chocolate recipe, as a made-up candidate takes them. */
+    private static List<Ingredient> chocolateIngredients() {
+        return List.of(Ingredient.of(Items.SUGAR), Ingredient.of(Items.COCOA_BEANS));
+    }
+
+    private static FluidNeeds.Need milkNeed(int millibuckets) {
+        return new FluidNeeds.Need(MILK::equals, millibuckets);
+    }
+
+    /** A made-up mixing recipe: 1 sugar, 1 cocoa and 250 mB of milk make {@code millibuckets} of chocolate. */
+    private static SelectorRecipeCheck.Candidate chocolateRecipe(int millibuckets) {
+        return new SelectorRecipeCheck.Candidate(chocolateIngredients(), List.of(), List.of(milkNeed(250)),
+                List.of(new SelectorRecipeCheck.FluidOutput(CHOCOLATE, millibuckets)), false);
     }
 
     private static ProductionPatterns itemOnlyStation() {
@@ -619,56 +645,168 @@ public final class FluidResultPatternGameTests {
                 .thenSucceed();
     }
 
-    /** A Recipe Selector never serves a fluid result: its check says FLUID before reading any item result. */
+    /**
+     * Issue #91: a Recipe Selector judges a fluid result like an item result, by one recipe run. Create's
+     * {@code mixing/chocolate} makes 250 mB from 1 sugar, 1 cocoa and 250 mB of milk: that pattern is VALID, the same
+     * recipe written as four runs is WRONG_COUNT, and at an Ender station (SLIPS) it is FLUID_FAR, since packages carry
+     * no fluid.
+     */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
-    public static void selectorjudgesafluidresultasfluid(GameTestHelper helper) {
+    public static void selectorjudgesafluidresultasonerun(GameTestHelper helper) {
         AisleFixture aisle = aisle(helper);
         helper.startSequence()
                 .thenExecute(() -> {
                     WarehouseProductionBlockEntity station = aisle.productionAt(STATION_RACK);
-                    chocolatePattern(helper, station);
-                    ProductionPattern<ItemKey> pattern = station.patterns().patternAt(0).orElseThrow();
+                    chocolateRuns(helper, station, 0, 1);
+                    chocolateRuns(helper, station, 1, 4);
+                    ProductionPattern<ItemKey> oneRun = station.patterns().patternAt(0).orElseThrow();
+                    ProductionPattern<ItemKey> fourRuns = station.patterns().patternAt(1).orElseThrow();
                     helper.assertValueEqual(SelectorRecipeCheck.check(helper.getLevel(),
-                            SelectorMachine.Kind.MIXER_BASIN, pattern), SelectorRecipeCheck.Verdict.FLUID,
-                            "the check says FLUID");
-                    helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN, List.of(),
-                            pattern, SelectorRecipeCheck.Options.fromServer()), SelectorRecipeCheck.Verdict.FLUID,
-                            "and so does the judge, before it reads a result");
+                            SelectorMachine.Kind.MIXER_BASIN, oneRun), SelectorRecipeCheck.Verdict.VALID,
+                            "one run of the chocolate recipe");
+                    helper.assertValueEqual(SelectorRecipeCheck.check(helper.getLevel(),
+                            SelectorMachine.Kind.MIXER_BASIN, fourRuns), SelectorRecipeCheck.Verdict.WRONG_COUNT,
+                            "four runs in one pattern");
                     helper.assertValueEqual(station.setSelectorMode(SelectorMode.LOCAL,
                             Optional.of(SelectorMachine.Kind.MIXER_BASIN)),
                             WarehouseProductionBlockEntity.SelectorModeChange.ACCEPTED, "a local selector");
-                    helper.assertValueEqual(station.selectorCheck(0), Optional.of(SelectorRecipeCheck.Verdict.FLUID),
-                            "the station's check says it too");
-                    helper.assertValueEqual(station.activePatterns(), List.of(), "and the pattern is never offered");
+                    helper.assertValueEqual(station.selectorCheck(0), Optional.of(SelectorRecipeCheck.Verdict.VALID),
+                            "the station's check of one run");
+                    helper.assertValueEqual(station.selectorCheck(1),
+                            Optional.of(SelectorRecipeCheck.Verdict.WRONG_COUNT), "and of four runs");
+
+                    WarehouseProductionBlockEntity far = aisle.productionAt(ITEM_STATION_RACK);
+                    chocolateRuns(helper, far, 0, 1);
+                    helper.assertValueEqual(far.setSelectorMode(SelectorMode.SLIPS,
+                            Optional.of(SelectorMachine.Kind.MIXER_BASIN)),
+                            WarehouseProductionBlockEntity.SelectorModeChange.ACCEPTED, "an Ender selector");
+                    helper.assertValueEqual(far.selectorCheck(0), Optional.of(SelectorRecipeCheck.Verdict.FLUID_FAR),
+                            "a far factory gets no fluid");
+                    helper.assertValueEqual(far.activePatterns(), List.of(), "so it is not offered there");
                 })
                 .thenSucceed();
     }
 
     /**
-     * P1a: a station in selector mode whose machine kind is not known yet offers no fluid pattern either, neither to
-     * itself nor to the aisle, while its item pattern stays offered.
+     * Issue #91: a selecting station offers a VALID fluid pattern once its machine kind is known (to itself and to the
+     * aisle, which then can make chocolate); while the kind is unknown the check cannot judge it, so it stays out. The
+     * four-run pattern is never offered.
      */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
-    public static void selectorstationoffersnofluidpattern(GameTestHelper helper) {
+    public static void selectorstationoffersavalidfluidpattern(GameTestHelper helper) {
         AisleFixture aisle = aisle(helper);
+        FluidKey chocolate = FluidKey.of(PatternFluids.resolve(CHOCOLATE).orElseThrow());
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().productionStations().size(), 2,
                         "both stations are members"))
                 .thenExecute(() -> {
                     WarehouseProductionBlockEntity station = aisle.productionAt(STATION_RACK);
-                    chocolatePattern(helper, station);
-                    helper.assertTrue(station.setPatternEntry(1, 0, OAK_LOG, 1), "a log");
-                    helper.assertTrue(station.setPatternEntry(1, ProductionPatterns.RESULT_ENTRY, OAK_PLANKS, 4),
-                            "to planks");
-                    helper.assertValueEqual(station.activePatterns().size(), 2, "both are offered at first");
+                    chocolateRuns(helper, station, 0, 1);
+                    chocolateRuns(helper, station, 1, 4);
                     helper.assertValueEqual(station.setSelectorMode(SelectorMode.LOCAL, Optional.empty()),
                             WarehouseProductionBlockEntity.SelectorModeChange.ACCEPTED, "a selector, kind unknown");
                     helper.assertValueEqual(station.activeSlots().stream().map(slot -> slot.slot()).toList(),
-                            List.of(1), "only the item pattern stays");
-                    WarehouseControllerBlockEntity controller = aisle.controller();
-                    helper.assertTrue(controller.aislePatterns().stream()
-                            .noneMatch(candidate -> candidate.pattern().makesFluid()), "the aisle sees no fluid one");
-                    helper.assertTrue(controller.producibleKeys().contains(OAK_PLANKS), "and planks are producible");
+                            List.of(), "no fluid pattern while the kind is unknown");
+                    helper.assertFalse(aisle.controller().producibleFluids().contains(chocolate),
+                            "and the aisle cannot make chocolate yet");
+                    helper.assertValueEqual(station.setSelectorMode(SelectorMode.LOCAL,
+                            Optional.of(SelectorMachine.Kind.MIXER_BASIN)),
+                            WarehouseProductionBlockEntity.SelectorModeChange.UNCHANGED, "the kind becomes known");
+                    helper.assertValueEqual(station.activeSlots().stream().map(slot -> slot.slot()).toList(),
+                            List.of(0), "the one-run pattern is offered, the four-run one is not");
+                    helper.assertTrue(aisle.controller().producibleFluids().contains(chocolate),
+                            "and the aisle can make chocolate");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Issue #91, R9: a fluid recipe and a recipe making the fluid's filled bucket both pass a bucket filter, so the
+     * check cannot tell which one the machine runs: AMBIGUOUS, for the fluid pattern and for a bucket item pattern.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorfluidresultambiguouswithabucketrecipe(GameTestHelper helper) {
+        AisleFixture aisle = aisle(helper);
+        helper.startSequence()
+                .thenExecute(() -> {
+                    WarehouseProductionBlockEntity station = aisle.productionAt(STATION_RACK);
+                    chocolateRuns(helper, station, 0, 1);
+                    ItemKey bucket = FluidResults.bucketOf(CHOCOLATE).orElseThrow();
+                    helper.assertTrue(station.setPatternEntry(1, 0, SUGAR, 1), "sugar");
+                    helper.assertTrue(station.setPatternEntry(1, 1, COCOA, 1), "cocoa");
+                    helper.assertValueEqual(station.editFluidCell(1, 0, MILK, 250),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "milk");
+                    helper.assertTrue(station.setPatternEntry(1, ProductionPatterns.RESULT_ENTRY, bucket, 1),
+                            "makes a chocolate bucket");
+                    SelectorRecipeCheck.Options options = SelectorRecipeCheck.Options.fromServer();
+                    SelectorRecipeCheck.Candidate bucketRecipe = new SelectorRecipeCheck.Candidate(chocolateIngredients(),
+                            List.of(new SelectorRecipeCheck.Output(bucket.toStack(), 1.0F)), List.of(milkNeed(250)),
+                            List.of(), false);
+                    List<SelectorRecipeCheck.Candidate> both = List.of(chocolateRecipe(250), bucketRecipe);
+                    helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN, both,
+                            station.patterns().patternAt(0).orElseThrow(), options),
+                            SelectorRecipeCheck.Verdict.AMBIGUOUS, "the fluid pattern");
+                    helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN, both,
+                            station.patterns().patternAt(1).orElseThrow(), options),
+                            SelectorRecipeCheck.Verdict.AMBIGUOUS, "the bucket item pattern");
+                    helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN,
+                            List.of(bucketRecipe), station.patterns().patternAt(1).orElseThrow(), options),
+                            SelectorRecipeCheck.Verdict.VALID, "the bucket recipe alone makes the bucket pattern");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Issue #91: a recipe that makes an item and a fluid, or two fluids, fits no pattern and stays FLUID.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectoritemandfluidrecipestaysfluid(GameTestHelper helper) {
+        AisleFixture aisle = aisle(helper);
+        helper.startSequence()
+                .thenExecute(() -> {
+                    WarehouseProductionBlockEntity station = aisle.productionAt(STATION_RACK);
+                    chocolateRuns(helper, station, 0, 1);
+                    helper.assertTrue(station.setPatternEntry(1, 0, SUGAR, 1), "sugar");
+                    helper.assertTrue(station.setPatternEntry(1, 1, COCOA, 1), "cocoa");
+                    helper.assertValueEqual(station.editFluidCell(1, 0, MILK, 250),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "milk");
+                    helper.assertTrue(station.setPatternEntry(1, ProductionPatterns.RESULT_ENTRY, MUD, 1), "makes mud");
+                    SelectorRecipeCheck.Options options = SelectorRecipeCheck.Options.fromServer();
+                    SelectorRecipeCheck.Candidate itemAndFluid = new SelectorRecipeCheck.Candidate(
+                            chocolateIngredients(), List.of(new SelectorRecipeCheck.Output(MUD.toStack(), 1.0F)),
+                            List.of(milkNeed(250)), List.of(new SelectorRecipeCheck.FluidOutput(CHOCOLATE, 250)), false);
+                    helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN,
+                            List.of(itemAndFluid), station.patterns().patternAt(1).orElseThrow(), options),
+                            SelectorRecipeCheck.Verdict.FLUID, "an item and a fluid");
+                    SelectorRecipeCheck.Candidate twoFluids = new SelectorRecipeCheck.Candidate(chocolateIngredients(),
+                            List.of(), List.of(milkNeed(250)), List.of(new SelectorRecipeCheck.FluidOutput(CHOCOLATE,
+                                    250), new SelectorRecipeCheck.FluidOutput(WATER, 250)), false);
+                    helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN,
+                            List.of(twoFluids), station.patterns().patternAt(0).orElseThrow(), options),
+                            SelectorRecipeCheck.Verdict.FLUID, "two fluids");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Issue #91, spec D6: two recipes of the same shape make the same fluid from the same ingredients: the machine may
+     * take either, and both make one run as written, so VALID. One making 500 mB instead disagrees: AMBIGUOUS.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectortwoidenticalfluidrecipesarevalid(GameTestHelper helper) {
+        AisleFixture aisle = aisle(helper);
+        helper.startSequence()
+                .thenExecute(() -> {
+                    WarehouseProductionBlockEntity station = aisle.productionAt(STATION_RACK);
+                    chocolateRuns(helper, station, 0, 1);
+                    ProductionPattern<ItemKey> oneRun = station.patterns().patternAt(0).orElseThrow();
+                    SelectorRecipeCheck.Options options = SelectorRecipeCheck.Options.fromServer();
+                    helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN,
+                            List.of(chocolateRecipe(250), chocolateRecipe(250)), oneRun, options),
+                            SelectorRecipeCheck.Verdict.VALID, "two recipes of one shape");
+                    helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN,
+                            List.of(chocolateRecipe(250), chocolateRecipe(500)), oneRun, options),
+                            SelectorRecipeCheck.Verdict.AMBIGUOUS, "and one that makes 500 mB");
                 })
                 .thenSucceed();
     }

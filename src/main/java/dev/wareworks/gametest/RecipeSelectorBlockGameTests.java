@@ -602,7 +602,8 @@ public final class RecipeSelectorBlockGameTests {
                 all, SelectorRecipeCheck.Verdict.VALID);
         assertCheck(helper, level, SelectorMachine.Kind.MIXER_BASIN, pattern(IRON, 4, TRAPDOOR, 1), all,
                 SelectorRecipeCheck.Verdict.NO_RECIPE);
-        // Made-up fluid recipes: one that makes a fluid and one with three fluid ingredients fit no pattern (FLUID);
+        // Made-up fluid recipes: one that makes an item and a fluid and one with three fluid ingredients fit no pattern
+        // (FLUID);
         // two fluid ingredients are paired with the two cells in either order.
         FluidNeeds.Need water100 = new FluidNeeds.Need("minecraft:water"::equals, 100);
         FluidNeeds.Need lava200 = new FluidNeeds.Need("minecraft:lava"::equals, 200);
@@ -611,16 +612,17 @@ public final class RecipeSelectorBlockGameTests {
         ProductionPattern<ItemKey> mudPattern = pattern(ItemKey.of(Items.DIRT), 1, ItemKey.of(Items.MUD), 1);
         List<SelectorRecipeCheck.Output> mud = List.of(new SelectorRecipeCheck.Output(new ItemStack(Items.MUD), 1.0F));
         helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN, List.of(
-                new SelectorRecipeCheck.Candidate(List.of(dirt), mud, List.of(water100), true, false)),
+                new SelectorRecipeCheck.Candidate(List.of(dirt), mud, List.of(water100),
+                        List.of(new SelectorRecipeCheck.FluidOutput("minecraft:water", 250)), false)),
                 withFluids(mudPattern, new FluidCell("minecraft:water", 100)), all),
-                SelectorRecipeCheck.Verdict.FLUID, "a recipe that makes a fluid");
+                SelectorRecipeCheck.Verdict.FLUID, "a recipe that makes an item and a fluid");
         helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN, List.of(
-                new SelectorRecipeCheck.Candidate(List.of(dirt), mud, List.of(water100, lava200, milk1), false,
+                new SelectorRecipeCheck.Candidate(List.of(dirt), mud, List.of(water100, lava200, milk1), List.of(),
                         false)), withFluids(mudPattern, new FluidCell("minecraft:water", 100),
                         new FluidCell("minecraft:lava", 200)), all),
                 SelectorRecipeCheck.Verdict.FLUID, "three fluid ingredients");
         SelectorRecipeCheck.Candidate two = new SelectorRecipeCheck.Candidate(List.of(dirt), mud,
-                List.of(water100, lava200), false, false);
+                List.of(water100, lava200), List.of(), false);
         helper.assertValueEqual(SelectorRecipeCheck.judge(SelectorMachine.Kind.MIXER_BASIN, List.of(two),
                 withFluids(mudPattern, new FluidCell("minecraft:lava", 200), new FluidCell("minecraft:water", 100)),
                 all), SelectorRecipeCheck.Verdict.VALID, "two fluids, cells in the other order");
@@ -657,7 +659,7 @@ public final class RecipeSelectorBlockGameTests {
         helper.assertTrue(first == SelectorRecipeCheck.candidatesFor(level, SelectorMachine.Kind.SAW,
                 Items.DEEPSLATE_TILE_STAIRS, all), "a second lookup takes the cached list");
         helper.assertValueEqual(first, SelectorRecipeCheck.index(SelectorMachine.Kind.SAW,
-                level.getRecipeManager().getRecipes(), all, level.registryAccess())
+                level.getRecipeManager().getRecipes(), all, level.registryAccess()).byItem()
                 .getOrDefault(Items.DEEPSLATE_TILE_STAIRS, List.of()), "the cache holds what a scan finds");
         helper.succeed();
     }
@@ -751,7 +753,7 @@ public final class RecipeSelectorBlockGameTests {
     private static void assertIndexed(GameTestHelper helper, ServerLevel level, SelectorMachine.Kind kind,
             RecipeHolder<?> holder, SelectorRecipeCheck.Options options, Item result, boolean expected) {
         helper.assertValueEqual(SelectorRecipeCheck.index(kind, List.of(holder), options, level.registryAccess())
-                .containsKey(result), expected, kind + " takes " + holder.id());
+                .byItem().containsKey(result), expected, kind + " takes " + holder.id());
     }
 
     // --- basins with their operators -------------------------------------------------------------------------------
