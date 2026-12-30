@@ -197,7 +197,7 @@ public class RecipeSelectorBlockItem extends BlockItem {
             case REFUSED_OTHER_CONTROLLER -> WareworksLang.SELECTOR_REFUSED_OTHER_CONTROLLER;
             case REFUSED_INPUT_TAKEN -> WareworksLang.SELECTOR_REFUSED_INPUT_TAKEN;
             case REFUSED_ENGAGED -> WareworksLang.SELECTOR_REFUSED_ENGAGED;
-            case REFUSED_NOT_HERE, REFUSED_NOT_AN_INPUT, REFUSED_NOT_AN_INTAKE ->
+            case REFUSED_NOT_HERE, REFUSED_NOT_AN_INPUT, REFUSED_NOT_AN_INTAKE, REFUSED_SLIPS ->
                     WareworksLang.SELECTOR_INPUT_NOT_IN_WAREHOUSE;
         }).orElse(WareworksLang.SELECTOR_INPUT_NOT_IN_WAREHOUSE);
         tell(player, message, label(stationPos));
@@ -222,6 +222,7 @@ public class RecipeSelectorBlockItem extends BlockItem {
                     WareworksLang.SELECTOR_REFUSED_NOT_AN_INTAKE;
             case REFUSED_INPUT_TAKEN -> WareworksLang.SELECTOR_REFUSED_INTAKE_TAKEN;
             case REFUSED_ENGAGED -> WareworksLang.SELECTOR_REFUSED_ENGAGED;
+            case REFUSED_SLIPS -> WareworksLang.SELECTOR_REFUSED_ENDER_INTAKE;
         }).orElse(WareworksLang.SELECTOR_REFUSED_NOT_AN_INTAKE);
         tell(player, message, label(stationPos));
     }

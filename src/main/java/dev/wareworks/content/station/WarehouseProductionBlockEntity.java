@@ -1286,6 +1286,9 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         selectorMode = mode;
         machineKind = kind;
         linkedSelector = Optional.empty();
+        // A far factory sends no fluid back (issue #91, spec D2): a fluid return bound before slips came on is let go.
+        if (mode == SelectorMode.SLIPS)
+            fluidReturn = Optional.empty();
         resetSelectorLine();
         selectorChanged();
         return SelectorModeChange.ACCEPTED;

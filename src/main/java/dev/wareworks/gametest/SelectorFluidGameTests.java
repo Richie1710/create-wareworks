@@ -317,6 +317,36 @@ public final class SelectorFluidGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Spec D2, R7: a plain Recipe Selector item linked to a station that runs recipe slips cannot bind a Fluid Intake
+     * either (the intake is not reserved), and a fluid return bound before slips came on is let go.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void slipsStationGetsNoFluidReturn(GameTestHelper helper) {
+        Hall hall = new Hall(helper);
+        Clicker clicker = new Clicker(helper, WareworksBlocks.RECIPE_SELECTOR.asItem().getDefaultInstance());
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "a station without a selector yet may bind one");
+                    helper.assertValueEqual(hall.a().setSelectorMode(SelectorMode.SLIPS,
+                            Optional.of(SelectorMachine.Kind.MIXER_BASIN)),
+                            WarehouseProductionBlockEntity.SelectorModeChange.ACCEPTED, "recipe slips");
+                    helper.assertTrue(hall.a().selectorFluidReturn().isEmpty(), "slips let the fluid return go");
+                    clicker.click(hall.aisle.rackPos(STATION_A));
+                    clicker.click(hall.aisle.rackPos(INTAKE));
+                    clicker.assertTold(WareworksLang.SELECTOR_REFUSED_ENDER_INTAKE);
+                    helper.assertTrue(hall.a().selectorFluidReturn().isEmpty(), "nothing is bound");
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.REFUSED_SLIPS, "the controller refuses it too");
+                    hall.select(hall.b(), false);
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.b(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the intake is free for a local station");
+                })
+                .thenSucceed();
+    }
+
     // --- bound fluid orders (Task 5) -------------------------------------------------------------------------------
 
     /**

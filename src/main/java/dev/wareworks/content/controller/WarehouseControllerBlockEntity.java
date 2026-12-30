@@ -3712,7 +3712,12 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         /** An order of the station has ingredients in its line: its products may be on their way back already. */
         REFUSED_ENGAGED,
         /** The block is no Fluid Intake of this aisle (a fluid return, issue #91, ADR-099). */
-        REFUSED_NOT_AN_INTAKE
+        REFUSED_NOT_AN_INTAKE,
+        /**
+         * The station runs recipe slips (an Ender Recipe Selector): its far factory sends no fluid back, so it gets no
+         * fluid return (issue #91, spec D2 and R7).
+         */
+        REFUSED_SLIPS
     }
 
     /**
@@ -3753,9 +3758,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * Server: binds the Fluid Intake at {@code intake} as the fluid return of {@code station} (issue #91, ADR-099): the
      * station's fluid orders are credited only from there. Refused, in this order: the station is no production station
-     * of this aisle; the block is no Fluid Intake of this aisle (or of another warehouse); the intake already returns
-     * for another station; a fluid order of the station is in the line. An item order in the line never refuses it
-     * (R10). A rebinding replaces the old intake. Reads one block entity and the membership map, no world search.
+     * of this aisle; the station runs recipe slips (Ender tier, spec D2); the block is no Fluid Intake of this aisle
+     * (or of another warehouse); the intake already returns for another station; a fluid order of the station is in
+     * the line. An item order in the line never refuses it (R10). A rebinding replaces the old intake. Reads one block entity and the membership map, no world search.
      */
     public ReturnInputBinding bindSelectorFluidReturn(WarehouseProductionBlockEntity station, BlockPos intake) {
         Objects.requireNonNull(station, "station");
@@ -3766,6 +3771,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                 .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.PRODUCTION);
         if (stationRack.isEmpty())
             return ReturnInputBinding.REFUSED_NOT_HERE;
+        // A station without a selector yet may bind one (like its item return input) before the selector is placed.
+        if (station.selectorMode() == SelectorMode.SLIPS)
+            return ReturnInputBinding.REFUSED_SLIPS;
         Optional<RackPosition> intakeRack = rackAt(intake)
                 .filter(rack -> membership.kindAt(rack).orElse(null) == LocationKind.FLUID_INPUT);
         if (intakeRack.isEmpty()) {
