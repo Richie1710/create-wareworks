@@ -3413,7 +3413,7 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
         // Why an order waits at its Recipe Selector station (ADR-085) says more than its state: "waiting for
         // ingredients" about an order the station deliberately feeds nothing yet would read as a forgotten crane.
         if (order.selectorWait() != SelectorWait.NONE)
-            return SelectorTexts.waitText(order.selectorWait(), order.selectorItem());
+            return SelectorTexts.waitText(order.selectorWait(), order.selectorItem(), order.selectorWaitFluid());
         return orderStateText(order.state(), order.lostIngredients());
     }
 
@@ -4781,7 +4781,7 @@ public class WarehouseTerminalScreen extends AbstractSimiContainerScreen<Warehou
             return WareworksLang.translateDirect(WareworksLang.PRODUCTION_WAITING_FOR_STEP);
         // A step waiting at its Recipe Selector station says why (ADR-085), as its own row does.
         if (view.selectorWait() != SelectorWait.NONE)
-            return SelectorTexts.waitText(view.selectorWait(), view.selectorItem());
+            return SelectorTexts.waitText(view.selectorWait(), view.selectorItem(), view.selectorWaitFluid());
         return WareworksLang.translateDirect(view.state().langKey());
     }
 

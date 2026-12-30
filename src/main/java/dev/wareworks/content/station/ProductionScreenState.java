@@ -2,9 +2,12 @@ package dev.wareworks.content.station;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 import dev.wareworks.content.item.ItemKey;
@@ -102,6 +105,8 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
 
     /** Longest enum name a payload may claim (ADR-085: selector waits, modes, causes and kinds travel by name). */
     public static final int MAX_ENUM_NAME_LENGTH = 32;
+    /** Pattern slots a {@link SelectorView} flags at most: every slot a station has (issue #91). */
+    public static final int MAX_PATTERN_SLOTS_FLAGGED = ProductionPatterns.MAX_SLOTS;
 
     public static final ProductionScreenState NONE =
             new ProductionScreenState(List.of(), List.of(), List.of());
@@ -348,11 +353,14 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
      * @param resultFluid the fluid the order makes, by registry id (issue #82, ADR-096): then {@code result} is only the
      *                  fluid's filled bucket that names it, and {@code amount} and {@code produced} are millibuckets.
      *                  Empty for an item order
+     * @param selectorWaitFluid the fluid the wait text names instead of {@code selectorItem} (issue #91, R8): the fluid
+     *                  of a fluid line that goes first, whose bucket {@code selectorItem} is. Empty otherwise
      */
     public record OrderView(UUID id, ProductionOrderState state, ItemKey result, int amount, long produced,
                             long missing, long delivered, Optional<UUID> plan, int depth, Optional<String> address,
                             boolean waitingForStep, List<EntryView> uses, int usesMore, SelectorWait selectorWait,
-                            Optional<ItemKey> selectorItem, Optional<String> resultFluid) {
+                            Optional<ItemKey> selectorItem, Optional<String> resultFluid,
+                            Optional<String> selectorWaitFluid) {
         public OrderView {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(state, "state");
@@ -375,6 +383,20 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
                 selectorItem = Optional.empty();
             Objects.requireNonNull(resultFluid, "resultFluid");
             resultFluid = resultFluid.filter(fluid -> !fluid.isBlank() && fluid.length() <= FluidCell.MAX_ID_LENGTH);
+            Objects.requireNonNull(selectorWaitFluid, "selectorWaitFluid");
+            selectorWaitFluid = selectorWaitFluid.filter(fluid -> !fluid.isBlank()
+                    && fluid.length() <= FluidCell.MAX_ID_LENGTH);
+            if (selectorWait == SelectorWait.NONE)
+                selectorWaitFluid = Optional.empty();
+        }
+
+        /** An order whose wait names no fluid line: every order was one before issue #91. */
+        public OrderView(UUID id, ProductionOrderState state, ItemKey result, int amount, long produced, long missing,
+                long delivered, Optional<UUID> plan, int depth, Optional<String> address, boolean waitingForStep,
+                List<EntryView> uses, int usesMore, SelectorWait selectorWait, Optional<ItemKey> selectorItem,
+                Optional<String> resultFluid) {
+            this(id, state, result, amount, produced, missing, delivered, plan, depth, address, waitingForStep, uses,
+                    usesMore, selectorWait, selectorItem, resultFluid, Optional.empty());
         }
 
         /** An order that makes an item: every order was one before issue #82. */
@@ -464,6 +486,8 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
             }
             // Appended (issue #82): an item order pays one zero byte.
             buffer.writeOptional(resultFluid, (out, value) -> out.writeUtf(value, FluidCell.MAX_ID_LENGTH));
+            // Appended (issue #91): an order whose wait names no fluid line pays one zero byte.
+            buffer.writeOptional(selectorWaitFluid, (out, value) -> out.writeUtf(value, FluidCell.MAX_ID_LENGTH));
         }
 
         /** Reads a line written by {@link #write}; an unknown state ordinal falls back to the first state. */
@@ -495,8 +519,9 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
                 selectorItem = readKey(buffer);
             }
             Optional<String> resultFluid = buffer.readOptional(in -> in.readUtf(FluidCell.MAX_ID_LENGTH));
+            Optional<String> selectorWaitFluid = buffer.readOptional(in -> in.readUtf(FluidCell.MAX_ID_LENGTH));
             return new OrderView(id, state, result, amount, produced, missing, delivered, plan, depth, address,
-                    waitingForStep, uses, usesMore, selectorWait, selectorItem, resultFluid);
+                    waitingForStep, uses, usesMore, selectorWait, selectorItem, resultFluid, selectorWaitFluid);
         }
 
         /**
@@ -716,15 +741,32 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
      * @param returnInput  the station's return input
      * @param slipsTrusted slip mode: whether a probe has shown the far factory to work since the last switch
      * @param engaged      whether an order of the station has handed ingredients over: switching off is refused then
+     * @param selectionFluid the fluid the line makes when {@code selection} is its filled bucket (issue #91, R8)
+     * @param holdFluid    the fluid a hold names instead of {@code holdItem}: the line's fluid when the hold is about
+     *                     the result the line is set to
+     * @param fluidReturn  the station's fluid return, a Fluid Intake (issue #91)
+     * @param fluidPatternsWithoutReturn pattern slots that make a fluid and pass the check while no fluid return is
+     *                     bound (spec D3): never ordered until one is
      */
     public record SelectorView(SelectorMode mode, Optional<ItemKey> selection, int epoch,
                                Optional<SelectorHold.Cause> hold, Optional<ItemKey> holdItem,
                                Optional<SelectorWait> fault, Optional<BlockPos> linked,
                                Optional<SelectorMachine.Kind> kind, Optional<BlockPos> returnInput,
-                               boolean slipsTrusted, boolean engaged) {
+                               boolean slipsTrusted, boolean engaged, Optional<String> selectionFluid,
+                               Optional<String> holdFluid, Optional<BlockPos> fluidReturn,
+                               Set<Integer> fluidPatternsWithoutReturn) {
         public static final SelectorView NONE = new SelectorView(SelectorMode.NONE, Optional.empty(), 0,
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
                 Optional.empty(), false, false);
+
+        /** A view of a station without a fluid return or a fluid line: every view was one before issue #91. */
+        public SelectorView(SelectorMode mode, Optional<ItemKey> selection, int epoch,
+                Optional<SelectorHold.Cause> hold, Optional<ItemKey> holdItem, Optional<SelectorWait> fault,
+                Optional<BlockPos> linked, Optional<SelectorMachine.Kind> kind, Optional<BlockPos> returnInput,
+                boolean slipsTrusted, boolean engaged) {
+            this(mode, selection, epoch, hold, holdItem, fault, linked, kind, returnInput, slipsTrusted, engaged,
+                    Optional.empty(), Optional.empty(), Optional.empty(), Set.of());
+        }
 
         public SelectorView {
             Objects.requireNonNull(mode, "mode");
@@ -739,6 +781,21 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
             Objects.requireNonNull(returnInput, "returnInput");
             if (hold.isEmpty())
                 holdItem = Optional.empty();
+            Objects.requireNonNull(selectionFluid, "selectionFluid");
+            selectionFluid = selectionFluid.filter(id -> !id.isBlank() && id.length() <= FluidCell.MAX_ID_LENGTH);
+            if (selection.isEmpty())
+                selectionFluid = Optional.empty();
+            Objects.requireNonNull(holdFluid, "holdFluid");
+            holdFluid = holdFluid.filter(id -> !id.isBlank() && id.length() <= FluidCell.MAX_ID_LENGTH);
+            if (hold.isEmpty())
+                holdFluid = Optional.empty();
+            Objects.requireNonNull(fluidReturn, "fluidReturn");
+            Set<Integer> slots = new TreeSet<>();
+            for (Integer slot : Objects.requireNonNull(fluidPatternsWithoutReturn, "fluidPatternsWithoutReturn")) {
+                if (slot != null && slot >= 0 && slot < MAX_PATTERN_SLOTS_FLAGGED)
+                    slots.add(slot);
+            }
+            fluidPatternsWithoutReturn = fluidReturn.isPresent() ? Set.of() : Collections.unmodifiableSet(slots);
         }
 
         /** Whether the station selects at all; the view of a station that does not is {@link #NONE}. */
@@ -766,6 +823,13 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
             buffer.writeOptional(returnInput, (out, pos) -> out.writeLong(pos.asLong()));
             buffer.writeBoolean(slipsTrusted);
             buffer.writeBoolean(engaged);
+            // Appended (issue #91): a station without a fluid line or a fluid return pays four zero bytes.
+            buffer.writeOptional(selectionFluid, (out, value) -> out.writeUtf(value, FluidCell.MAX_ID_LENGTH));
+            buffer.writeOptional(holdFluid, (out, value) -> out.writeUtf(value, FluidCell.MAX_ID_LENGTH));
+            buffer.writeOptional(fluidReturn, (out, pos) -> out.writeLong(pos.asLong()));
+            buffer.writeVarInt(fluidPatternsWithoutReturn.size());
+            for (int slot : fluidPatternsWithoutReturn)
+                buffer.writeVarInt(slot);
         }
 
         static SelectorView read(RegistryFriendlyByteBuf buffer) {
@@ -789,13 +853,20 @@ public record ProductionScreenState(List<PatternView> patterns, List<OrderView> 
             Optional<BlockPos> returnInput = buffer.readOptional(in -> BlockPos.of(in.readLong()));
             boolean slipsTrusted = buffer.readBoolean();
             boolean engaged = buffer.readBoolean();
+            Optional<String> selectionFluid = buffer.readOptional(in -> in.readUtf(FluidCell.MAX_ID_LENGTH));
+            Optional<String> holdFluid = buffer.readOptional(in -> in.readUtf(FluidCell.MAX_ID_LENGTH));
+            Optional<BlockPos> fluidReturn = buffer.readOptional(in -> BlockPos.of(in.readLong()));
+            int flagged = Math.min(Math.max(0, buffer.readVarInt()), MAX_PATTERN_SLOTS_FLAGGED);
+            Set<Integer> fluidPatternsWithoutReturn = new TreeSet<>();
+            for (int i = 0; i < flagged; i++)
+                fluidPatternsWithoutReturn.add(buffer.readVarInt());
             Optional<SelectorHold.Cause> hold = Optional.empty();
             for (SelectorHold.Cause cause : SelectorHold.Cause.values()) {
                 if (holdName.filter(cause.name()::equals).isPresent())
                     hold = Optional.of(cause);
             }
             return new SelectorView(mode, selection, epoch, hold, holdItem, fault, linked, kind, returnInput,
-                    slipsTrusted, engaged);
+                    slipsTrusted, engaged, selectionFluid, holdFluid, fluidReturn, fluidPatternsWithoutReturn);
         }
     }
 

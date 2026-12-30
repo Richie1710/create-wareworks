@@ -5,7 +5,9 @@ import java.util.Optional;
 
 import com.simibubi.create.AllBlocks;
 
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.core.production.SelectorWait;
 import dev.wareworks.util.WareworksLang;
 import net.minecraft.core.BlockPos;
@@ -46,6 +48,25 @@ public final class SelectorTexts {
             return Component.empty();
         Component name = item.map(found -> found.toStack().getHoverName()).orElse(Component.empty());
         return WareworksLang.translateDirect(key, name);
+    }
+
+    /**
+     * {@link #waitText(SelectorWait, Optional)} naming {@code fluid} when present (issue #91, R8): a fluid line is
+     * named by its fluid ("Waits for its turn: Chocolate first"), not by the bucket the machine's filter is set to.
+     */
+    public static Component waitText(SelectorWait wait, Optional<ItemKey> item, Optional<String> fluid) {
+        if (fluid.isEmpty())
+            return waitText(wait, item);
+        String key = waitKey(wait, item.isPresent());
+        if (key == null)
+            return Component.empty();
+        return WareworksLang.translateDirect(key, fluidName(fluid.get()));
+    }
+
+    /** The name of the fluid {@code id}, or the id itself for a fluid this game does not know. */
+    public static Component fluidName(String id) {
+        return PatternFluids.resolve(id).map(fluid -> FluidKey.of(fluid).hoverName())
+                .orElseGet(() -> Component.literal(String.valueOf(id)));
     }
 
     /** The machine a selector of {@code kind} serves, by its block's own name: saw, mixer, press or basin. */

@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.production.SelectorWait;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -298,12 +300,19 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
      * @param headWait  why the oldest waiting order waits ({@link SelectorWait#NONE} when nothing waits)
      * @param headItem  the item id that wait names
      * @param waiting   orders queued behind another result ({@link SelectorWait#queues()}, a hold excluded)
+     * @param selectionFluid the fluid id the line makes when the selection is its filled bucket (issue #91, R8)
+     * @param headFluid the fluid id the head wait names instead of {@code headItem} (R8)
+     * @param fluidReturn the station's fluid return, a Fluid Intake (issue #91)
+     * @param fluidReturnMissing whether a pattern makes a fluid while the station has no fluid return (spec D3)
      */
     public record SelectorSummary(SelectorMode mode, Optional<ResourceLocation> selection, int epoch, boolean hold,
                                   Optional<SelectorWait> fault, SelectorWait headWait,
-                                  Optional<ResourceLocation> headItem, int waiting) {
+                                  Optional<ResourceLocation> headItem, int waiting, Optional<String> selectionFluid,
+                                  Optional<String> headFluid, Optional<BlockPos> fluidReturn,
+                                  boolean fluidReturnMissing) {
         public static final SelectorSummary NONE = new SelectorSummary(SelectorMode.NONE, Optional.empty(), 0, false,
-                Optional.empty(), SelectorWait.NONE, Optional.empty(), 0);
+                Optional.empty(), SelectorWait.NONE, Optional.empty(), 0, Optional.empty(), Optional.empty(),
+                Optional.empty(), false);
 
         private static final String MODE = "Mode";
         private static final String SELECTION = "Selection";
@@ -313,6 +322,10 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
         private static final String HEAD_WAIT = "HeadWait";
         private static final String HEAD_ITEM = "HeadItem";
         private static final String WAITING = "Waiting";
+        private static final String SELECTION_FLUID = "SelectionFluid";
+        private static final String HEAD_FLUID = "HeadFluid";
+        private static final String FLUID_RETURN = "FluidReturn";
+        private static final String FLUID_RETURN_MISSING = "FluidReturnMissing";
 
         public SelectorSummary {
             if (mode == null)
@@ -328,6 +341,21 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
             if (headItem == null || headWait == SelectorWait.NONE)
                 headItem = Optional.empty();
             waiting = Math.max(0, waiting);
+            selectionFluid = fluidId(selectionFluid);
+            if (selection.isEmpty())
+                selectionFluid = Optional.empty();
+            headFluid = fluidId(headFluid);
+            if (headWait == SelectorWait.NONE)
+                headFluid = Optional.empty();
+            if (fluidReturn == null)
+                fluidReturn = Optional.empty();
+            if (fluidReturn.isPresent())
+                fluidReturnMissing = false;
+        }
+
+        private static Optional<String> fluidId(Optional<String> id) {
+            return id == null ? Optional.empty()
+                    : id.filter(found -> !found.isBlank() && found.length() <= FluidCell.MAX_ID_LENGTH);
         }
 
         /** Whether the station selects at all. */
@@ -347,6 +375,11 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
             headItem.ifPresent(id -> tag.putString(HEAD_ITEM, id.toString()));
             if (waiting > 0)
                 tag.putInt(WAITING, waiting);
+            selectionFluid.ifPresent(id -> tag.putString(SELECTION_FLUID, id));
+            headFluid.ifPresent(id -> tag.putString(HEAD_FLUID, id));
+            fluidReturn.ifPresent(pos -> tag.putLong(FLUID_RETURN, pos.asLong()));
+            if (fluidReturnMissing)
+                tag.putBoolean(FLUID_RETURN_MISSING, true);
         }
 
         static SelectorSummary read(CompoundTag tag) {
@@ -357,7 +390,14 @@ public record ProductionGoggleSummary(int patterns, int openOrders, Optional<Pro
             }
             return new SelectorSummary(mode, id(tag, SELECTION), tag.getInt(EPOCH), tag.getBoolean(HOLD),
                     wait(tag.getString(FAULT)), wait(tag.getString(HEAD_WAIT)).orElse(SelectorWait.NONE),
-                    id(tag, HEAD_ITEM), tag.getInt(WAITING));
+                    id(tag, HEAD_ITEM), tag.getInt(WAITING), string(tag, SELECTION_FLUID), string(tag, HEAD_FLUID),
+                    tag.contains(FLUID_RETURN, Tag.TAG_LONG) ? Optional.of(BlockPos.of(tag.getLong(FLUID_RETURN)))
+                            : Optional.empty(),
+                    tag.getBoolean(FLUID_RETURN_MISSING));
+        }
+
+        private static Optional<String> string(CompoundTag tag, String key) {
+            return tag.contains(key, Tag.TAG_STRING) ? Optional.of(tag.getString(key)) : Optional.empty();
         }
 
         private static Optional<ResourceLocation> id(CompoundTag tag, String key) {

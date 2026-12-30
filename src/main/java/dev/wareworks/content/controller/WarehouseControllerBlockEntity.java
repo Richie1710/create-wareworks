@@ -3367,7 +3367,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             views.add(new ProductionScreenState.OrderView(order.id(), order.state(), shown,
                     order.resultAmount(), order.produced(), order.outstandingIngredients(),
                     order.ingredientsAtMachine(), plan, depth, stationAddress(order.station()), waiting, uses,
-                    usesMore, selectorWait, selectorWaitItem(order, selectorWait), order.resultFluid()));
+                    usesMore, selectorWait, selectorWaitItem(order, selectorWait), order.resultFluid(),
+                    selectorWaitFluid(order, selectorWait)));
         }
         return List.copyOf(views);
     }
@@ -3491,6 +3492,34 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return view.station() == null ? Optional.empty()
                     : view.station().selectorHold().flatMap(SelectorHold::unexpected);
         return view.decision() == null ? Optional.empty() : view.decision().firstResult();
+    }
+
+    /**
+     * The fluid the wait text of {@code order} names instead of {@link #selectorWaitItem} (issue #91, R8): for a queue
+     * behind a fluid line, that line's fluid (the station's {@code selectionFluid} when the first result is the line it
+     * is set to, else the fluid of the open bound fluid order whose bucket goes first); empty for every other wait and
+     * for an item line.
+     */
+    public Optional<String> selectorWaitFluid(ProductionOrder<ItemKey, RackPosition> order, SelectorWait wait) {
+        if (level == null || level.isClientSide || order == null || wait == null)
+            return Optional.empty();
+        if (wait != SelectorWait.BEHIND && wait != SelectorWait.LINE_BUSY && wait != SelectorWait.PROBE_BEHIND)
+            return Optional.empty();
+        SelectorStations.View view = selectors.views().get(order.station());
+        if (view == null || view.decision() == null)
+            return Optional.empty();
+        Optional<ItemKey> first = view.decision().firstResult();
+        if (first.isEmpty())
+            return Optional.empty();
+        if (view.station() != null && view.station().selectionFluid().isPresent()
+                && view.station().selection().equals(first))
+            return view.station().selectionFluid();
+        for (ProductionOrder<ItemKey, RackPosition> other : productionOrders.ordersFor(order.station())) {
+            if (other.isOpen() && other.selectorBound() && other.makesFluid()
+                    && SelectorStations.LINE_KEY.keyOf(other).equals(first))
+                return other.resultFluid();
+        }
+        return Optional.empty();
     }
 
     /**
@@ -3762,6 +3791,24 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     public Optional<RackPosition> selectorFluidReturnSeenForTest(RackPosition station) {
         return Optional.ofNullable(selectors.lastSeen().get(station))
                 .flatMap(SelectorStations.LastSeen::fluidReturnRack);
+    }
+
+    /**
+     * GameTests only (issue #91, R8): the fluid line remembered for the selector station at {@code station}, empty for
+     * an item line or none remembered.
+     */
+    public Optional<String> selectorSelectionFluidSeenForTest(RackPosition station) {
+        return Optional.ofNullable(selectors.lastSeen().get(station))
+                .flatMap(SelectorStations.LastSeen::selectionFluid);
+    }
+
+    /**
+     * GameTests only (issue #91, R3): the items the return input of the selector station at {@code station} may store in
+     * this tick (its view's expected set), empty without a view.
+     */
+    public Set<ItemKey> selectorExpectedForTest(RackPosition station) {
+        return Optional.ofNullable(selectors.views().get(station)).map(SelectorStations.View::expected)
+                .orElse(Set.of());
     }
 
     /**
@@ -10237,7 +10284,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             RackPosition to = moved.get(rack);
             if (to != null)
                 remappedSeen.put(to, new SelectorStations.LastSeen(seen.returnRack().map(moved::get),
-                        seen.selection(), seen.fluidReturnRack().map(moved::get)));
+                        seen.selection(), seen.fluidReturnRack().map(moved::get), seen.selectionFluid()));
         });
         selectors.restoreLastSeen(remappedSeen);
         int cancelled = 0;

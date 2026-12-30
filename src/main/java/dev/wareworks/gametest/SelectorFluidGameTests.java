@@ -6,7 +6,10 @@ import static dev.wareworks.gametest.WareworksGameTests.BASE_Y;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+
+import com.simibubi.create.AllBlocks;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
@@ -17,10 +20,14 @@ import dev.wareworks.content.controller.WarehouseControllerBlockEntity.ReturnInp
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
+import dev.wareworks.content.selector.RecipeSelectorBlock;
+import dev.wareworks.content.selector.RecipeSelectorBlockEntity;
 import dev.wareworks.content.selector.SelectorMachine;
+import dev.wareworks.content.selector.SelectorRecipeCheck;
 import dev.wareworks.content.station.FluidOutputBlockEntity;
 import dev.wareworks.content.station.PatternFluids;
 import dev.wareworks.content.station.ProductionMenu;
+import dev.wareworks.content.station.ProductionScreenState;
 import dev.wareworks.content.station.SelectorHold;
 import dev.wareworks.content.station.StockKeeperRules;
 import dev.wareworks.content.station.TerminalFluidOutcome;
@@ -46,6 +53,7 @@ import dev.wareworks.core.terminal.FluidRowState;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
 import dev.wareworks.util.WareworksLang;
+import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
@@ -53,6 +61,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
@@ -105,6 +115,8 @@ public final class SelectorFluidGameTests {
     private static final String STATION_FLUID_RETURN = "FluidReturnInput";
     private static final String SELECTOR_LAST_SEEN_TAG = "SelectorLastSeen";
     private static final String SEEN_FLUID_RETURN = "FluidReturn";
+    /** The fluid of a fluid line (R8), under the station's selector tag and under each last-seen entry. */
+    private static final String SELECTION_FLUID = "SelectionFluid";
 
     private static final ItemKey MAGMA = ItemKey.of(Items.MAGMA_BLOCK);
     private static final ItemKey PLANK = ItemKey.of(Items.OAK_PLANKS);
@@ -759,6 +771,304 @@ public final class SelectorFluidGameTests {
                 .thenSucceed();
     }
 
+    // --- showing a fluid line by its fluid (R8) --------------------------------------------------------------------
+
+    /**
+     * R8: a switch to a bound lava order's bucket records the line's fluid; the station saves it and an older station
+     * tag without it loads as an item line; what the controller last saw of the station follows it across a save (an
+     * older controller tag loads none); a switch to an item line removes it.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorFluidLineSavesSelectionFluid(GameTestHelper helper) {
+        Hall hall = new Hall(helper);
+        Arm arm = new Arm();
+        UUID[] id = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    hall.select(hall.a(), true);
+                    hall.a().installTestSelectorArm(arm);
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    ProductionOrder<ItemKey, RackPosition> order = queuedOrder(STATION_A, null, 1000,
+                            Optional.of(INTAKE), Optional.of(LAVA_ID), Long.MAX_VALUE / 2);
+                    id[0] = order.id();
+                    helper.assertTrue(hall.controller().addProductionOrderForTest(order), "a queued lava order");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(hall.a().selection(), Optional.of(LAVA_BUCKET),
+                        "the line is set to the lava bucket"))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    helper.assertValueEqual(hall.a().selectionFluid(), Optional.of(LAVA_ID), "for lava");
+                    ServerLevel level = helper.getLevel();
+                    CompoundTag stationTag = hall.a().saveWithFullMetadata(level.registryAccess());
+                    WarehouseProductionBlockEntity loaded = loadCopy(helper, hall.a(), stationTag,
+                            WarehouseProductionBlockEntity.class);
+                    helper.assertValueEqual(loaded.selectionFluid(), Optional.of(LAVA_ID), "a saved station keeps it");
+                    stationTag.getCompound(RECIPE_SELECTOR_TAG).remove(SELECTION_FLUID);
+                    WarehouseProductionBlockEntity old = loadCopy(helper, hall.a(), stationTag,
+                            WarehouseProductionBlockEntity.class);
+                    helper.assertValueEqual(old.selection(), Optional.of(LAVA_BUCKET), "an older save keeps its line");
+                    helper.assertTrue(old.selectionFluid().isEmpty(), "as an item line");
+                    helper.assertValueEqual(hall.controller().selectorSelectionFluidSeenForTest(STATION_A),
+                            Optional.of(LAVA_ID), "the controller saw the fluid line");
+                    WarehouseControllerBlockEntity controller = hall.controller();
+                    CompoundTag tag = controller.saveWithFullMetadata(level.registryAccess());
+                    CompoundTag oldTag = tag.copy();
+                    ListTag seen = oldTag.getList(SELECTOR_LAST_SEEN_TAG, Tag.TAG_COMPOUND);
+                    for (int i = 0; i < seen.size(); i++)
+                        seen.getCompound(i).remove(SELECTION_FLUID);
+                    level.setBlockEntity(loadCopy(helper, controller, oldTag, WarehouseControllerBlockEntity.class));
+                    hall.controller().hideSelectorStationForTest(hall.abs(STATION_A), true);
+                    helper.assertTrue(hall.controller().selectorSelectionFluidSeenForTest(STATION_A).isEmpty(),
+                            "an older controller save remembers no fluid");
+                    level.setBlockEntity(loadCopy(helper, hall.controller(), tag,
+                            WarehouseControllerBlockEntity.class));
+                    hall.controller().hideSelectorStationForTest(hall.abs(STATION_A), true);
+                    helper.assertValueEqual(hall.controller().selectorSelectionFluidSeenForTest(STATION_A),
+                            Optional.of(LAVA_ID), "a saved controller remembers the fluid line");
+                    hall.controller().hideSelectorStationForTest(hall.abs(STATION_A), false);
+                    helper.assertTrue(hall.controller().cancelProductionOrder(id[0]).isPresent(),
+                            "the lava order is cancelled");
+                    helper.assertTrue(hall.controller().addProductionOrderForTest(queuedOrder(STATION_A, PLANK, 4,
+                            Optional.of(RETURN_A), Optional.empty(), Long.MAX_VALUE / 2)), "a plank order");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(hall.a().selection(), Optional.of(PLANK),
+                        "the line switched to planks"))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    helper.assertTrue(hall.a().selectionFluid().isEmpty(), "an item line has no fluid");
+                    helper.assertTrue(hall.controller().selectorSelectionFluidSeenForTest(STATION_A).isEmpty(),
+                            "and the controller sees none");
+                })
+                .thenSucceed();
+    }
+
+    /** R8: an order waiting behind a lava line names lava, not its bucket. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorWaitNamesTheFluid(GameTestHelper helper) {
+        Hall hall = new Hall(helper);
+        Arm arm = new Arm();
+        UUID[] id = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    hall.select(hall.a(), true);
+                    hall.a().installTestSelectorArm(arm);
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    helper.assertTrue(hall.controller().addProductionOrderForTest(fluidOrderInLine(STATION_A, INTAKE)),
+                            "a lava order in the line");
+                    ProductionOrder<ItemKey, RackPosition> planks = queuedOrder(STATION_A, PLANK, 4,
+                            Optional.of(RETURN_A), Optional.empty(), Long.MAX_VALUE / 2);
+                    id[0] = planks.id();
+                    helper.assertTrue(hall.controller().addProductionOrderForTest(planks), "a plank order behind it");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(hall.a().selection(), Optional.of(LAVA_BUCKET),
+                        "the line is set to the lava bucket"))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    ProductionScreenState.OrderView view = null;
+                    for (ProductionScreenState.OrderView found : hall.controller().productionOrderViews(
+                            hall.controller().productionOrdersAt(hall.abs(STATION_A)))) {
+                        if (found.id().equals(id[0]))
+                            view = found;
+                    }
+                    helper.assertTrue(view != null, "the plank order has a line");
+                    helper.assertValueEqual(view.selectorWait(), SelectorWait.BEHIND, "it waits behind the lava");
+                    helper.assertValueEqual(view.selectorWaitFluid(), Optional.of(LAVA_ID), "named by its fluid");
+                    WarehouseProductionBlockEntity station = hall.a();
+                    station.onGoggleObserved();
+                    helper.assertValueEqual(station.productionSummary().selector().headFluid(), Optional.of(LAVA_ID),
+                            "the goggles name it too");
+                })
+                .thenSucceed();
+    }
+
+    /** Spec D3: the station goggles say where the fluid return is, or that a fluid pattern has none. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorStationGogglesShowFluidReturn(GameTestHelper helper) {
+        Hall hall = new Hall(helper);
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    hall.chocolatePattern(hall.a());
+                    hall.selectMixer(hall.a());
+                    helper.assertTrue(selectorGoggleKeys(hall.a()).contains(
+                            WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NONE)),
+                            "a fluid pattern without a fluid return is named: " + selectorGoggleKeys(hall.a()));
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    List<String> keys = selectorGoggleKeys(hall.a());
+                    int row = keys.indexOf(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN));
+                    helper.assertTrue(row >= 0, "the fluid return is named: " + keys);
+                    helper.assertFalse(keys.contains(
+                            WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NONE)),
+                            "and no longer missing");
+                    BlockPos intake = hall.abs(INTAKE);
+                    helper.assertValueEqual(selectorGoggleArgs(hall.a(), row), List.of(intake.getX() + ", "
+                            + intake.getY() + ", " + intake.getZ()), "by its position");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R8: a lava order cancelled with its magma half handed over holds the lava line; the screen's hold names lava,
+     * the station goggles say "Now making: Lava", not its bucket, and a Recipe Selector whose Basin filter is the lava
+     * bucket names lava as its filter.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorHoldAndGogglesNameTheFluid(GameTestHelper helper) {
+        Hall hall = new Hall(helper);
+        Arm arm = new Arm();
+        BlockPos basin = new BlockPos(13, BASE_Y, 3);
+        BlockPos selector = basin.west();
+        helper.setBlock(basin, AllBlocks.BASIN.getDefaultState());
+        helper.setBlock(selector, WareworksBlocks.RECIPE_SELECTOR.getDefaultState()
+                .setValue(RecipeSelectorBlock.FACING, Direction.EAST));
+        UUID[] id = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    hall.select(hall.a(), true);
+                    hall.a().installTestSelectorArm(arm);
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    List<SupplyLine<ItemKey>> lines = List.of(new SupplyLine<>(UUID.randomUUID(), MAGMA, 2, 1));
+                    ProductionOrder<ItemKey, RackPosition> order = new ProductionOrder<ItemKey, RackPosition>(
+                            UUID.randomUUID(), STATION_A, null, 1000, lines,
+                            ProductionOrderState.WAITING_FOR_INGREDIENTS, Long.MAX_VALUE / 2, 0L, 0L,
+                            Optional.empty(), 0L, false, Optional.empty(), Optional.of(INTAKE), 1,
+                            Optional.of(LAVA_ID));
+                    id[0] = order.id();
+                    helper.assertTrue(hall.controller().addProductionOrderForTest(order), "half a lava run handed over");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(hall.a().selection(), Optional.of(LAVA_BUCKET),
+                        "the line is set to the lava bucket"))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    helper.assertTrue(hall.controller().cancelProductionOrder(id[0]).isPresent(), "the order ends");
+                    helper.assertTrue(hall.a().selectorHold().isPresent(), "the lost magma holds the station");
+                    Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+                    Vec3 center = Vec3.atCenterOf(hall.abs(STATION_A));
+                    player.moveTo(center.x, center.y, center.z);
+                    ProductionScreenState.SelectorView view = ProductionMenu.create(
+                            player.containerMenu.containerId + 1, player.getInventory(), hall.a()).screenState()
+                            .selector();
+                    helper.assertValueEqual(view.holdFluid(), Optional.of(LAVA_ID), "the screen's hold names lava");
+                    helper.assertValueEqual(view.selectionFluid(), Optional.of(LAVA_ID), "and so does its line");
+                    List<String> keys = selectorGoggleKeys(hall.a());
+                    int row = keys.indexOf(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_MAKING));
+                    helper.assertTrue(row >= 0, "the goggles say what the line makes: " + keys);
+                    helper.assertTrue(keys.contains(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_HOLD)),
+                            "and that it holds");
+                    helper.assertValueEqual(selectorGoggleArgs(hall.a(), row), List.of(LAVA.hoverName().getString()),
+                            "lava, not " + LAVA_BUCKET.toStack().getHoverName().getString());
+                    RecipeSelectorBlockEntity plate = selectorAt(helper, selector);
+                    plate.forceStationForTest(hall.abs(STATION_A));
+                    helper.assertValueEqual(plate.armFor(LAVA_BUCKET, true), Optional.empty(),
+                            "the Basin filter is the lava bucket");
+                    helper.assertValueEqual(plate.createSummary().filterFluid(), Optional.of(LAVA_ID),
+                            "the selector names its filter by the fluid");
+                })
+                .thenSucceed();
+    }
+
+    /** Spec D3: a VALID fluid-result pattern is flagged in the screen while the station has no fluid return. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorScreenFlagsAFluidPatternWithoutReturn(GameTestHelper helper) {
+        Hall hall = new Hall(helper);
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    hall.chocolatePattern(hall.a(), 2);
+                    hall.selectMixer(hall.a());
+                    Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+                    Vec3 center = Vec3.atCenterOf(hall.abs(STATION_A));
+                    player.moveTo(center.x, center.y, center.z);
+                    ProductionMenu menu = ProductionMenu.create(player.containerMenu.containerId + 1,
+                            player.getInventory(), hall.a());
+                    ProductionScreenState state = menu.screenState();
+                    helper.assertValueEqual(state.selectorCheck(2), Optional.of(SelectorRecipeCheck.Verdict.VALID),
+                            "the chocolate pattern passes the check");
+                    helper.assertValueEqual(state.selector().fluidPatternsWithoutReturn(), Set.of(2),
+                            "but is flagged without a fluid return");
+                    helper.assertTrue(state.selector().fluidReturn().isEmpty(), "none is bound");
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    state = menu.screenState();
+                    helper.assertTrue(state.selector().fluidPatternsWithoutReturn().isEmpty(), "nothing is flagged");
+                    helper.assertValueEqual(state.selector().fluidReturn(), Optional.of(hall.abs(INTAKE)),
+                            "the intake is shown");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R3, review focus 3 unloaded: while the station of a lava line is not loaded, a lava bucket at its item return
+     * input is not expected; it is quarantined there and credits nothing.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorUnloadedFluidLineQuarantinesItsBucket(GameTestHelper helper) {
+        Hall hall = new Hall(helper);
+        Arm arm = new Arm();
+        UUID[] id = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(hall::assertReady)
+                .thenExecute(() -> {
+                    hall.select(hall.a(), true);
+                    hall.a().installTestSelectorArm(arm);
+                    helper.assertValueEqual(hall.controller().bindSelectorFluidReturn(hall.a(), hall.abs(INTAKE)),
+                            ReturnInputBinding.BOUND, "the fluid return");
+                    ProductionOrder<ItemKey, RackPosition> order = fluidOrderInLine(STATION_A, INTAKE);
+                    id[0] = order.id();
+                    helper.assertTrue(hall.controller().addProductionOrderForTest(order), "a bound lava order");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(hall.a().selection(), Optional.of(LAVA_BUCKET),
+                        "the line is set to the lava bucket"))
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    hall.controller().hideSelectorStationForTest(hall.abs(STATION_A), true);
+                    helper.assertFalse(hall.controller().selectorExpectedForTest(STATION_A).contains(LAVA_BUCKET),
+                            "the bucket is not expected at the item return input");
+                    helper.assertTrue(hall.controller().selectorQuarantines(hall.abs(RETURN_A), LAVA_BUCKET),
+                            "it is quarantined there");
+                    hall.aisle.insertAll(hall.aisle.handlerAt(hall.aisle.rackPos(RETURN_A)), LAVA_BUCKET.toStack(1));
+                })
+                .thenExecuteAfter(SETTLE_TICKS, () -> {
+                    helper.assertValueEqual(hall.aisle.stationCount(RETURN_A, LAVA_BUCKET), 1L,
+                            "it stays in the return input");
+                    helper.assertValueEqual(hall.order(id[0]).produced(), 0L, "and credits nothing");
+                    hall.controller().hideSelectorStationForTest(hall.abs(STATION_A), false);
+                })
+                .thenSucceed();
+    }
+
+    /** The lang keys of {@code station}'s selector goggle rows, observed now. */
+    private static List<String> selectorGoggleKeys(WarehouseProductionBlockEntity station) {
+        station.onGoggleObserved();
+        List<String> keys = new ArrayList<>();
+        for (LangBuilder row : station.selectorGoggleRows()) {
+            Component component = row.component();
+            keys.add(component.getContents() instanceof TranslatableContents translatable ? translatable.getKey()
+                    : "<literal> " + component.getString());
+        }
+        return keys;
+    }
+
+    /** The arguments of {@code station}'s selector goggle row at {@code index}, as plain strings. */
+    private static List<String> selectorGoggleArgs(WarehouseProductionBlockEntity station, int index) {
+        List<String> args = new ArrayList<>();
+        List<LangBuilder> rows = station.selectorGoggleRows();
+        if (index < rows.size() && rows.get(index).component().getContents() instanceof TranslatableContents row) {
+            for (Object arg : row.getArgs())
+                args.add(arg instanceof Component component ? component.getString() : String.valueOf(arg));
+        }
+        return args;
+    }
+
+    private static RecipeSelectorBlockEntity selectorAt(GameTestHelper helper, BlockPos pos) {
+        if (helper.getBlockEntity(pos) instanceof RecipeSelectorBlockEntity found)
+            return found;
+        helper.fail("no Recipe Selector", pos);
+        throw new IllegalStateException("unreachable");
+    }
+
     private static ProductionOrder<ItemKey, RackPosition> fluidOrderInLine(RackPosition station, RackPosition intake) {
         List<SupplyLine<ItemKey>> lines = List.of(new SupplyLine<>(UUID.randomUUID(), MAGMA, 1, 1));
         return new ProductionOrder<ItemKey, RackPosition>(UUID.randomUUID(), station, null, 1000, lines,
@@ -872,11 +1182,16 @@ public final class SelectorFluidGameTests {
 
         /** Slot 0 of {@code station}: Create's {@code mixing/chocolate}, one run. */
         void chocolatePattern(WarehouseProductionBlockEntity station) {
-            helper.assertTrue(station.setPatternEntry(0, 0, SUGAR, 1), "sugar");
-            helper.assertTrue(station.setPatternEntry(0, 1, COCOA, 1), "cocoa");
-            helper.assertValueEqual(station.editFluidCell(0, 0, MILK_ID, 250),
+            chocolatePattern(station, 0);
+        }
+
+        /** Pattern slot {@code slot} of {@code station}: Create's {@code mixing/chocolate}, one run. */
+        void chocolatePattern(WarehouseProductionBlockEntity station, int slot) {
+            helper.assertTrue(station.setPatternEntry(slot, 0, SUGAR, 1), "sugar");
+            helper.assertTrue(station.setPatternEntry(slot, 1, COCOA, 1), "cocoa");
+            helper.assertValueEqual(station.editFluidCell(slot, 0, MILK_ID, 250),
                     WarehouseProductionBlockEntity.EditOutcome.CHANGED, "milk");
-            helper.assertValueEqual(station.editFluidResult(0, Optional.of(new FluidCell(CHOCOLATE_ID, 250))),
+            helper.assertValueEqual(station.editFluidResult(slot, Optional.of(new FluidCell(CHOCOLATE_ID, 250))),
                     WarehouseProductionBlockEntity.EditOutcome.CHANGED, "makes chocolate");
         }
 

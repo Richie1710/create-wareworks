@@ -838,6 +838,11 @@ public final class WareworksLang {
      * {@code "The warehouse never orders this pattern at this station"}: station screen tooltip: a pattern the selector check refused.
      */
     public static final String PRODUCTION_SELECTOR_CHECK_SKIPPED = "gui.production.selector.check.skipped";
+    /**
+     * {@code "Bind a Fluid Intake with the Recipe Selector: this pattern makes a fluid"}: station screen tooltip: a valid
+     * fluid-result pattern of a station without a fluid return (issue #91, spec D3).
+     */
+    public static final String PRODUCTION_SELECTOR_FLUID_NO_RETURN = "gui.production.selector.fluid_no_return";
     /** {@code "Recipe Selector: one recipe at a time"}: station goggles: the station has a local selector. */
     public static final String GOGGLES_PRODUCTION_SELECTOR_LOCAL = "gui.goggles.production_selector_local";
     /** {@code "Recipe slips: one recipe at a time"}: station goggles: the station sends recipe slips. */
@@ -848,6 +853,14 @@ public final class WareworksLang {
     public static final String GOGGLES_PRODUCTION_SELECTOR_WAITING = "gui.goggles.production_selector_waiting";
     /** {@code "Held: check the line, then sneak-click the station"}: station goggles: the station holds. */
     public static final String GOGGLES_PRODUCTION_SELECTOR_HOLD = "gui.goggles.production_selector_hold";
+    /** {@code "Fluid return: %1$s"}: station goggles: the station's Fluid Intake (issue #91). */
+    public static final String GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN = "gui.goggles.production_selector_fluid_return";
+    /**
+     * {@code "Fluid return: none, bind a Fluid Intake with the Recipe Selector"}: station goggles: a pattern makes a fluid
+     * but the station has no fluid return (issue #91, spec D3).
+     */
+    public static final String GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NONE =
+            "gui.goggles.production_selector_fluid_return_none";
     /** {@code "Recipe Selector:"}: goggle header of the local selector. */
     public static final String GOGGLES_RECIPE_SELECTOR = "gui.goggles.recipe_selector";
     /** {@code "Ender Recipe Selector:"}: goggle header of the Ender selector. */

@@ -664,9 +664,15 @@ public class ProductionMenu extends MenuBase<WarehouseProductionBlockEntity> {
             return ProductionScreenState.SelectorView.NONE;
         Optional<SelectorHold> hold = station.selectorHold();
         Optional<ItemKey> holdItem = hold.flatMap(found -> found.unexpected().or(() -> Optional.of(found.result())));
+        // A hold about the result of a fluid line names its fluid, not the bucket the line is set to (issue #91, R8).
+        Optional<String> holdFluid = hold.filter(found -> found.unexpected().isEmpty())
+                .filter(found -> station.selection().filter(found.result()::equals).isPresent())
+                .flatMap(found -> station.selectionFluid());
         return new ProductionScreenState.SelectorView(station.selectorMode(), station.selection(),
                 station.selectorEpoch(), hold.map(SelectorHold::cause), holdItem, fault, station.linkedSelector(),
-                station.selectorMachineKind(), station.selectorReturnInput(), station.selectorSlipsTrusted(), engaged);
+                station.selectorMachineKind(), station.selectorReturnInput(), station.selectorSlipsTrusted(), engaged,
+                station.selectionFluid(), holdFluid, station.selectorFluidReturn(),
+                station.fluidPatternsWithoutReturn());
     }
 
     /**

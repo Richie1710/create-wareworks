@@ -141,6 +141,8 @@ final class ControllerPersistence {
     private static final String SELECTION = "Selection";
     /** The fluid return (a Fluid Intake's rack) of a {@code SelectorLastSeen} entry (issue #91); absent in old saves. */
     private static final String FLUID_RETURN = "FluidReturn";
+    /** The fluid of a fluid line (issue #91, R8) of a {@code SelectorLastSeen} entry; absent for an item line and in old saves. */
+    private static final String SELECTION_FLUID = "SelectionFluid";
     /** Bound on the pending holds one save may contain: one per production station at most. */
     private static final int MAX_SAVED_HOLDS = 256;
     private static final String OPTIMIZER_RACK = "Rack";
@@ -932,7 +934,8 @@ final class ControllerPersistence {
 
     /**
      * Writes what was last seen of each Recipe Selector station (ADR-085, I7):
-     * {@code SelectorLastSeen: [ { Station: <rack>, Return: <rack>?, Selection: <ItemKey>?, FluidReturn: <rack>? } ]},
+     * {@code SelectorLastSeen: [ { Station: <rack>, Return: <rack>?, Selection: <ItemKey>?, FluidReturn: <rack>?,
+     * SelectionFluid: <fluid id>? } ]},
      * and nothing at all while there is none. Never throws; an entry that cannot be written is skipped, and an
      * unencodable selection is left out (the return input then stores nothing until the station is seen again, the safe direction).
      */
@@ -951,8 +954,10 @@ final class ControllerPersistence {
                 entry.getValue().fluidReturnRack().ifPresent(rack -> seenTag.put(FLUID_RETURN, writeRack(rack)));
                 entry.getValue().selection().ifPresent(key -> {
                     Tag keyTag = key.save(registries);
-                    if (!(keyTag instanceof CompoundTag compound && compound.isEmpty()))
+                    if (!(keyTag instanceof CompoundTag compound && compound.isEmpty())) {
                         seenTag.put(SELECTION, keyTag);
+                        entry.getValue().selectionFluid().ifPresent(fluid -> seenTag.putString(SELECTION_FLUID, fluid));
+                    }
                 });
                 list.add(seenTag);
             } catch (RuntimeException e) {
@@ -983,7 +988,12 @@ final class ControllerPersistence {
                         ? ItemKey.load(registries, seenTag.get(SELECTION)) : Optional.empty();
                 Optional<RackPosition> fluidReturn = seenTag.contains(FLUID_RETURN, Tag.TAG_COMPOUND)
                         ? readRack(seenTag.getCompound(FLUID_RETURN)) : Optional.empty();
-                seen.putIfAbsent(station.get(), new SelectorStations.LastSeen(returnRack, selection, fluidReturn));
+                Optional<String> selectionFluid = seenTag.contains(SELECTION_FLUID, Tag.TAG_STRING)
+                        ? Optional.of(seenTag.getString(SELECTION_FLUID))
+                                .filter(id -> !id.isBlank() && id.length() <= FluidCell.MAX_ID_LENGTH)
+                        : Optional.empty();
+                seen.putIfAbsent(station.get(), new SelectorStations.LastSeen(returnRack, selection, fluidReturn,
+                        selectionFluid));
             } catch (RuntimeException e) {
                 Wareworks.LOGGER.warn("Skipping unreadable Recipe Selector station memory {}", seenTag, e);
             }

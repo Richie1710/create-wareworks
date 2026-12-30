@@ -125,6 +125,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     /** The station's fluid return, a Fluid Intake (issue #91, ADR-099); absent in older saves. */
     private static final String SELECTOR_FLUID_RETURN = "FluidReturnInput";
     private static final String SELECTOR_SELECTION = "Selection";
+    /** The fluid of a fluid line (issue #91, R8): the fluid id whose filled bucket the selection is; absent = item line. */
+    private static final String SELECTOR_SELECTION_FLUID = "SelectionFluid";
     private static final String SELECTOR_SWITCH_TIME = "SwitchTime";
     private static final String SELECTOR_EPOCH = "Epoch";
     private static final String SELECTOR_HOLD = "Hold";
@@ -191,6 +193,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     private Optional<BlockPos> returnInput = Optional.empty();
     private Optional<BlockPos> fluidReturn = Optional.empty();
     private Optional<ItemKey> selection = Optional.empty();
+    private Optional<String> selectionFluid = Optional.empty();
     private long switchTime;
     private int selectorEpoch;
     private Optional<SelectorHold> selectorHold = Optional.empty();
@@ -410,6 +413,23 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 || slot >= patterns.size() || patterns.patternAt(slot).isEmpty())
             return Optional.empty();
         return Optional.of(selectorCheckOf(slot));
+    }
+
+    /**
+     * Server: the pattern slots that make a fluid and pass the selector check while the station has no fluid return
+     * (issue #91, spec D3): the warehouse orders none of them (R4) until a Fluid Intake is bound. Empty in slip mode,
+     * where the check keeps fluid results out ({@code FLUID_FAR}), and with a fluid return.
+     */
+    public Set<Integer> fluidPatternsWithoutReturn() {
+        if (selectorMode != SelectorMode.LOCAL || fluidReturn.isPresent())
+            return Set.of();
+        Set<Integer> slots = new java.util.TreeSet<>();
+        for (int slot = 0; slot < patterns.size(); slot++) {
+            if (patterns.fluidResultAt(slot).isPresent()
+                    && selectorCheck(slot).filter(SelectorRecipeCheck.Verdict.VALID::equals).isPresent())
+                slots.add(slot);
+        }
+        return Set.copyOf(slots);
     }
 
     /** The cached selector check of {@code slot}; the caller has checked mode, kind and pattern. */
@@ -1183,6 +1203,14 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         return selection;
     }
 
+    /**
+     * The fluid the line makes (issue #91, R8), by registry id: set while the selection is the filled bucket of a bound
+     * fluid order's fluid, so the screens and goggles name the fluid, not its bucket. Empty for an item line.
+     */
+    public Optional<String> selectionFluid() {
+        return selectionFluid;
+    }
+
     /** Game time of the last switch of the line (the slip's sequence). */
     public long selectorSwitchTime() {
         return switchTime;
@@ -1282,8 +1310,10 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         // machine to it (or stops the line while that machine is busy with something else), and an older head of
         // another result keeps waiting for that order instead of both waiting for each other.
         Optional<WarehouseControllerBlockEntity> controller = controller();
-        if (controller.isEmpty() || !controller.get().selectorStationEngaged(worldPosition))
+        if (controller.isEmpty() || !controller.get().selectorStationEngaged(worldPosition)) {
             selection = Optional.empty();
+            selectionFluid = Optional.empty();
+        }
         selectorArmed = false;
         armFault = Optional.empty();
         selectorChanged();
@@ -1389,12 +1419,15 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     }
 
     /**
-     * Server (controller): the line switched to {@code target} at {@code now}. The switch time only ever grows, so a
-     * slip's sequence stays monotonic even within one tick.
+     * Server (controller): the line switched to {@code target} at {@code now}, for {@code fluid} when the target is a
+     * fluid's filled bucket (issue #91, R8), else for the item itself. The switch time only ever grows, so a slip's
+     * sequence stays monotonic even within one tick.
      */
-    public void selectorSwitched(ItemKey target, long now) {
+    public void selectorSwitched(ItemKey target, Optional<String> fluid, long now) {
         Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(fluid, "fluid");
         selection = Optional.of(target);
+        selectionFluid = fluid.filter(id -> !id.isBlank() && id.length() <= FluidCell.MAX_ID_LENGTH);
         switchTime = Math.max(now, switchTime + 1L);
         selectorEpoch++;
         setChanged();
@@ -1548,6 +1581,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     /** Forgets the line's state: selection, hold, probe, arming and trust. */
     private void resetSelectorLine() {
         selection = Optional.empty();
+        selectionFluid = Optional.empty();
         selectorHold = Optional.empty();
         probeOrder = Optional.empty();
         selectorArmed = false;
@@ -1569,6 +1603,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         returnInput.ifPresent(pos -> tag.putLong(SELECTOR_RETURN, pos.asLong()));
         fluidReturn.ifPresent(pos -> tag.putLong(SELECTOR_FLUID_RETURN, pos.asLong()));
         selection.ifPresent(key -> tag.put(SELECTOR_SELECTION, key.save(registries)));
+        if (selection.isPresent())
+            selectionFluid.ifPresent(fluid -> tag.putString(SELECTOR_SELECTION_FLUID, fluid));
         tag.putLong(SELECTOR_SWITCH_TIME, switchTime);
         tag.putInt(SELECTOR_EPOCH, selectorEpoch);
         selectorHold.ifPresent(hold -> tag.put(SELECTOR_HOLD, hold.save(registries)));
@@ -1591,6 +1627,11 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         fluidReturn = tag.contains(SELECTOR_FLUID_RETURN, Tag.TAG_LONG)
                 ? Optional.of(BlockPos.of(tag.getLong(SELECTOR_FLUID_RETURN))) : Optional.empty();
         selection = tag.contains(SELECTOR_SELECTION) ? ItemKey.load(registries, tag.get(SELECTOR_SELECTION))
+                : Optional.empty();
+        // Absent in older saves and for an item line (R8); never without a selection.
+        selectionFluid = selection.isPresent() && tag.contains(SELECTOR_SELECTION_FLUID, Tag.TAG_STRING)
+                ? Optional.of(tag.getString(SELECTOR_SELECTION_FLUID))
+                        .filter(id -> !id.isBlank() && id.length() <= FluidCell.MAX_ID_LENGTH)
                 : Optional.empty();
         switchTime = Math.max(0L, tag.getLong(SELECTOR_SWITCH_TIME));
         selectorEpoch = Math.max(0, tag.getInt(SELECTOR_EPOCH));
@@ -1703,6 +1744,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         boolean selects = selectorMode.selects();
         SelectorWait headWait = SelectorWait.NONE;
         Optional<ResourceLocation> headItem = Optional.empty();
+        Optional<String> headFluid = Optional.empty();
         int queued = 0;
         // Fluid orders (issue #82): their progress in millibuckets, and whether one waits for a result that has no way in.
         List<ProductionGoggleSummary.FluidProgress> fluidOrders = new ArrayList<>();
@@ -1736,12 +1778,14 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 headWait = wait;
                 headItem = found.get().selectorWaitItem(order, wait)
                         .map(key -> BuiltInRegistries.ITEM.getKey(key.getItem()));
+                headFluid = found.get().selectorWaitFluid(order, wait);
             }
         }
         ProductionGoggleSummary.SelectorSummary selector = selects
                 ? new ProductionGoggleSummary.SelectorSummary(selectorMode,
                         selection.map(key -> BuiltInRegistries.ITEM.getKey(key.getItem())), selectorEpoch,
-                        selectorHold.isPresent(), found.get().selectorFault(worldPosition), headWait, headItem, queued)
+                        selectorHold.isPresent(), found.get().selectorFault(worldPosition), headWait, headItem, queued,
+                        selectionFluid, headFluid, fluidReturn, !fluidPatternsWithoutReturn().isEmpty())
                 : ProductionGoggleSummary.SelectorSummary.NONE;
         return new ProductionGoggleSummary(patterns.patternCount(), open, oldest, missing, awaited, stopped.size(),
                 unrecovered, oldestWaitingForStep, feeder, refused, selector, fluidPatternCount(),
@@ -1819,7 +1863,8 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
                 WareworksLang.countLine(WareworksLang.GOGGLES_PRODUCTION_REFUSED, production.refusedPatterns())
                         .style(ChatFormatting.GOLD).forGoggles(tooltip, 2);
         }
-        addSelectorGoggleLines(tooltip, production.selector());
+        for (Map.Entry<LangBuilder, Integer> row : selectorGoggleRowsIndented())
+            row.getKey().forGoggles(tooltip, row.getValue());
         // The safety stop outranks everything else the station could say, exactly as it does on the keeper's lamp and in
         // its screen: it is the one state a player has to act on, and the pause has already cancelled the orders that
         // would otherwise be reported below (M20, ADR-032).
@@ -1913,33 +1958,52 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     }
 
     /**
-     * The Recipe Selector's goggle lines (ADR-085, design §12): the mode, what the line makes now, a hold or a fault in
-     * red, why the oldest waiting order waits and how many orders queue for their turn.
+     * The Recipe Selector's goggle rows (ADR-085, design §12), readable without a client font: the mode, what the line
+     * makes now (a fluid line by its fluid, issue #91, R8), the fluid return or that a fluid pattern has none (spec D3),
+     * a hold or a fault in red, why the oldest waiting order waits and how many orders queue for their turn. The second
+     * value of each entry is its indent. Empty for a station without a selector.
      */
-    private static void addSelectorGoggleLines(List<Component> tooltip, ProductionGoggleSummary.SelectorSummary shown) {
+    public List<LangBuilder> selectorGoggleRows() {
+        List<LangBuilder> rows = new ArrayList<>();
+        for (Map.Entry<LangBuilder, Integer> row : selectorGoggleRowsIndented())
+            rows.add(row.getKey());
+        return rows;
+    }
+
+    private List<Map.Entry<LangBuilder, Integer>> selectorGoggleRowsIndented() {
+        ProductionGoggleSummary.SelectorSummary shown = productionSummary.selector();
+        List<Map.Entry<LangBuilder, Integer>> rows = new ArrayList<>();
         if (!shown.on())
-            return;
-        WareworksLang.translate(shown.mode() == SelectorMode.SLIPS ? WareworksLang.GOGGLES_PRODUCTION_SELECTOR_SLIPS
-                : WareworksLang.GOGGLES_PRODUCTION_SELECTOR_LOCAL).style(ChatFormatting.GRAY).forGoggles(tooltip, 1);
-        shown.selection().flatMap(BuiltInRegistries.ITEM::getOptional).ifPresent(item -> WareworksLang
-                .translate(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_MAKING, new ItemStack(item).getHoverName())
-                .style(ChatFormatting.WHITE).forGoggles(tooltip, 2));
+            return rows;
+        rows.add(Map.entry(WareworksLang.translate(shown.mode() == SelectorMode.SLIPS
+                ? WareworksLang.GOGGLES_PRODUCTION_SELECTOR_SLIPS : WareworksLang.GOGGLES_PRODUCTION_SELECTOR_LOCAL)
+                .style(ChatFormatting.GRAY), 1));
+        Optional<Component> making = shown.selectionFluid().map(SelectorTexts::fluidName)
+                .or(() -> shown.selection().flatMap(BuiltInRegistries.ITEM::getOptional)
+                        .map(item -> new ItemStack(item).getHoverName()));
+        making.ifPresent(name -> rows.add(Map.entry(WareworksLang.translate(
+                WareworksLang.GOGGLES_PRODUCTION_SELECTOR_MAKING, name).style(ChatFormatting.WHITE), 2)));
+        if (shown.fluidReturn().isPresent())
+            rows.add(Map.entry(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN,
+                    SelectorTexts.position(shown.fluidReturn().get())).style(ChatFormatting.GRAY), 2));
+        else if (shown.fluidReturnMissing())
+            rows.add(Map.entry(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_FLUID_RETURN_NONE)
+                    .style(ChatFormatting.GOLD), 2));
         if (shown.hold())
-            WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_HOLD).style(ChatFormatting.RED)
-                    .forGoggles(tooltip, 2);
+            rows.add(Map.entry(WareworksLang.translate(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_HOLD)
+                    .style(ChatFormatting.RED), 2));
         else
-            shown.fault().ifPresent(fault -> WareworksLang.builder()
-                    .add(SelectorTexts.waitText(fault, Optional.empty())).style(ChatFormatting.RED)
-                    .forGoggles(tooltip, 2));
+            shown.fault().ifPresent(fault -> rows.add(Map.entry(WareworksLang.builder()
+                    .add(SelectorTexts.waitText(fault, Optional.empty())).style(ChatFormatting.RED), 2)));
         if (shown.headWait() != SelectorWait.NONE && !shown.hold() && shown.fault().isEmpty())
-            WareworksLang.builder().add(SelectorTexts.waitText(shown.headWait(), shown.headItem()
-                    .flatMap(BuiltInRegistries.ITEM::getOptional).map(ItemKey::of)))
+            rows.add(Map.entry(WareworksLang.builder().add(SelectorTexts.waitText(shown.headWait(), shown.headItem()
+                    .flatMap(BuiltInRegistries.ITEM::getOptional).map(ItemKey::of), shown.headFluid()))
                     .style(ProductionScreenState.isSelectorFault(shown.headWait()) ? ChatFormatting.RED
-                            : ChatFormatting.GRAY)
-                    .forGoggles(tooltip, 2);
+                            : ChatFormatting.GRAY), 2));
         if (shown.waiting() > 0)
-            WareworksLang.countLine(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_WAITING, shown.waiting())
-                    .style(ChatFormatting.GRAY).forGoggles(tooltip, 2);
+            rows.add(Map.entry(WareworksLang.countLine(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_WAITING,
+                    shown.waiting()).style(ChatFormatting.GRAY), 2));
+        return rows;
     }
 
     @Override

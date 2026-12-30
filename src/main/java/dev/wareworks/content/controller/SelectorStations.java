@@ -108,16 +108,20 @@ final class SelectorStations {
     private final Set<RackPosition> hiddenForTest = new HashSet<>();
 
     /**
-     * What was last seen of a selector station: its return input (a rack of this aisle), its selection and its fluid
-     * return (a Fluid Intake's rack, issue #91). No shorter constructor: every caller names each part, so a remap or a
-     * load cannot drop one unnoticed.
+     * What was last seen of a selector station: its return input (a rack of this aisle), its selection, its fluid
+     * return (a Fluid Intake's rack, issue #91) and the fluid its line makes (R8: the selection is then that fluid's
+     * bucket, never a product of the return input). No shorter constructor: every caller names each part, so a remap
+     * or a load cannot drop one unnoticed.
      */
     record LastSeen(Optional<RackPosition> returnRack, Optional<ItemKey> selection,
-                    Optional<RackPosition> fluidReturnRack) {
+                    Optional<RackPosition> fluidReturnRack, Optional<String> selectionFluid) {
         LastSeen {
             Objects.requireNonNull(returnRack, "returnRack");
             Objects.requireNonNull(selection, "selection");
             Objects.requireNonNull(fluidReturnRack, "fluidReturnRack");
+            Objects.requireNonNull(selectionFluid, "selectionFluid");
+            if (selection.isEmpty())
+                selectionFluid = Optional.empty();
         }
     }
     /** Set while the orders of a removed station are cancelled: a station that is gone gets no hold. */
@@ -329,7 +333,7 @@ final class SelectorStations {
             Optional<SelectorWait> fault = station.armLocalSelector(target.get(), switching);
             if (fault.isEmpty()) {
                 if (switching) {
-                    station.selectorSwitched(target.get(), now);
+                    station.selectorSwitched(target.get(), fluidOfLine(view.rack(), target.get()), now);
                     changed = true;
                 }
                 station.setSelectorArmed(true, Optional.empty(), switching);
@@ -372,7 +376,8 @@ final class SelectorStations {
         if (decision.switchTo().isEmpty())
             return changed;
         ItemKey target = decision.switchTo().get();
-        station.selectorSwitched(target, now);
+        // A slip station never has a bound fluid order (FLUID_FAR), so its line is always an item line.
+        station.selectorSwitched(target, Optional.empty(), now);
         station.setSelectorArmed(true, Optional.empty(), true);
         boolean probing = switch (WareworksConfig.selectorRemoteProbe()) {
             case EVERY_SWITCH -> true;
@@ -381,6 +386,19 @@ final class SelectorStations {
         };
         station.setSelectorProbeOrder(probing ? headOf(view.rack(), target) : Optional.empty());
         return true;
+    }
+
+    /**
+     * The fluid a switch of the station at {@code rack} to {@code target} is for (issue #91, R8): the result fluid of its
+     * first open bound fluid order whose line key is {@code target}; empty for an item line.
+     */
+    private Optional<String> fluidOfLine(RackPosition rack, ItemKey target) {
+        for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
+            if (order.isOpen() && order.selectorBound() && order.makesFluid()
+                    && LINE_KEY.keyOf(order).filter(target::equals).isPresent())
+                return order.resultFluid();
+        }
+        return Optional.empty();
     }
 
     /** The order {@code id} of the station at {@code rack}, or {@code null}. */
@@ -708,19 +726,14 @@ final class SelectorStations {
         Set<ItemKey> containers = new LinkedHashSet<>();
         Optional<RackPosition> orderReturn = Optional.empty();
         Optional<ItemKey> selection = selectionAt(rack);
-        // The line keys of the station's open bound fluid orders (issue #91, R3): while the line is set to one of them
-        // it makes that fluid, and its filled bucket at the item return input is nobody's product.
-        Set<ItemKey> fluidLineKeys = new HashSet<>();
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
             if (order.selectorBound())
                 addDeliveredContainers(order, containers);
             if (!order.isOpen())
                 continue;
             open.add(order);
-            if (order.selectorBound() && order.makesFluid()) {
-                LINE_KEY.keyOf(order).ifPresent(fluidLineKeys::add);
+            if (order.selectorBound() && order.makesFluid())
                 continue; // its return is the station's Fluid Intake, never the item return input (R3)
-            }
             if (order.selectorBound()) {
                 // Only what is in the line may come back (review fix): an order that handed nothing over yet has no
                 // product on its way, so a B made out of A's ingredients is quarantined while B merely waits in the queue.
@@ -735,8 +748,9 @@ final class SelectorStations {
         if (found.isEmpty()) {
             // Not loaded (I4, I7): its return input stays guarded with what was last seen of it, even when no order is
             // open any more.
+            // A fluid line's bucket is no product of the return input, loaded or not (R3, R8).
             LastSeen seen = lastSeen.get(rack);
-            if (seen != null)
+            if (seen != null && seen.selectionFluid().isEmpty())
                 seen.selection().ifPresent(expected::add);
             Optional<RackPosition> guarded = orderReturn.isPresent() || seen == null ? orderReturn : seen.returnRack();
             return viewWithout(rack, guarded, expected, containers,
@@ -748,15 +762,17 @@ final class SelectorStations {
             return viewWithout(rack, orderReturn, expected, containers, Optional.empty());
         }
         WarehouseProductionBlockEntity station = found.get();
-        // The selection is a product of the return input only while it is no fluid line's bucket (issue #91, R3).
-        station.selection().filter(key -> !fluidLineKeys.contains(key)).ifPresent(expected::add);
+        // The selection is a product of the return input only on an item line (issue #91, R3, R8): in a fluid line its
+        // filled bucket at the item return input is nobody's product, the fluid comes back through the Fluid Intake.
+        if (station.selectionFluid().isEmpty())
+            station.selection().ifPresent(expected::add);
         if (station.selectorMode() == SelectorMode.LOCAL) {
             for (String fluid : station.offeredFluids())
                 controller.emptyContainerOfFluid(fluid).ifPresent(containers::add);
         }
         Optional<RackPosition> returnRack = station.selectorReturnInput().flatMap(controller::rackAt);
         Optional<RackPosition> fluidRack = station.selectorFluidReturn().flatMap(controller::rackAt);
-        LastSeen seen = new LastSeen(returnRack, station.selection(), fluidRack);
+        LastSeen seen = new LastSeen(returnRack, station.selection(), fluidRack, station.selectionFluid());
         if (!seen.equals(lastSeen.put(rack, seen)))
             controller.setChanged(); // saved with the controller (re-review fix)
         boolean inputMember = returnRack.isPresent()
