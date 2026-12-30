@@ -2,6 +2,7 @@ package dev.wareworks.core.production;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -27,6 +28,14 @@ class SelectorGateTest {
     private static final String WALL = "wall";
     private static final String STATION = "station";
     private static final String RETURN = "return";
+    private static final String INTAKE = "intake";
+    private static final String CHOCOLATE = "create:chocolate";
+    private static final String CHOCOLATE_BUCKET = "create:chocolate_bucket";
+    /** The content key in small: an item order by its result, a fluid order by its fluid's bucket. */
+    static final SelectorLineKey<String, String> BUCKETS =
+            o -> o.itemResult().or(() -> o.resultFluid().map(f -> f + "_bucket"));
+    /** A key that knows no bucket for any fluid (R6). */
+    private static final SelectorLineKey<String, String> NO_BUCKETS = SelectorLineKey.items();
     private static final long START = 1000L;
     private static final long TIMEOUT = 100L;
     private static final Predicate<UUID> NOT_BLOCKED = id -> false;
@@ -61,9 +70,26 @@ class SelectorGateTest {
                 packagersIdle);
     }
 
+    /** A drained, armed local station set to {@code selection} whose fluid return has {@code fluidReturnFault}. */
+    private static SelectorGate.StationFacts<String> local(Optional<String> selection, SelectorWait fluidReturnFault) {
+        return new SelectorGate.StationFacts<>(SelectorMode.LOCAL, selection, true, Optional.empty(), false,
+                Optional.empty(), true, true, true, Optional.of(fluidReturnFault));
+    }
+
     private static SelectorGate.Decision<String> decide(List<ProductionOrder<String, String>> open,
             SelectorGate.StationFacts<String> facts) {
-        return SelectorGate.decide(open, NOT_BLOCKED, facts);
+        return SelectorGate.decide(open, NOT_BLOCKED, facts, BUCKETS);
+    }
+
+    /** A selector-bound order of {@code runs} runs of one log to {@code mb} mB of {@code fluid}. */
+    private ProductionOrder<String, String> fluidOrder(String fluid, int mb, int runs) {
+        return unboundFluidOrder(fluid, mb, runs).withSelector(INTAKE, runs);
+    }
+
+    private ProductionOrder<String, String> unboundFluidOrder(String fluid, int mb, int runs) {
+        return ProductionOrder.start(UUID.randomUUID(), STATION,
+                ProductionPattern.makingFluid(List.of(new ProductionEntry<>(LOG, 1)), Set.of(), List.of(),
+                        new FluidCell(fluid, mb)), runs, lineIds, START, TIMEOUT, 0L, null);
     }
 
     @Test
@@ -268,7 +294,7 @@ class SelectorGateTest {
         ProductionOrder<String, String> child = order(SLAB, 2);
         Predicate<UUID> parentBlocked = parent.id()::equals;
         for (List<ProductionOrder<String, String>> open : List.of(List.of(parent, child), List.of(child, parent))) {
-            SelectorGate.Decision<String> first = SelectorGate.decide(open, parentBlocked, local(Optional.empty()));
+            SelectorGate.Decision<String> first = SelectorGate.decide(open, parentBlocked, local(Optional.empty()), BUCKETS);
             assertEquals(Optional.of(SLAB), first.switchTo(), "the child gets the lane");
             assertFalse(first.waits().containsKey(parent.id()), "a blocked parent is no candidate");
 
@@ -276,11 +302,11 @@ class SelectorGateTest {
             List<ProductionOrder<String, String>> running = open.getFirst() == parent ? List.of(parent, working)
                     : List.of(working, parent);
             assertEquals(Set.of(working.id()),
-                    SelectorGate.decide(running, parentBlocked, local(Optional.of(SLAB))).admitted());
+                    SelectorGate.decide(running, parentBlocked, local(Optional.of(SLAB)), BUCKETS).admitted());
 
             // The child completed: the parent is unblocked and nothing of another result is engaged.
             SelectorGate.Decision<String> after = SelectorGate.decide(List.of(parent), NOT_BLOCKED,
-                    local(Optional.of(SLAB)));
+                    local(Optional.of(SLAB)), BUCKETS);
             assertEquals(Optional.of(WALL), after.switchTo());
         }
     }
@@ -402,12 +428,12 @@ class SelectorGateTest {
     }
 
     /**
-     * Issue #82, ADR-096 P1a: a fluid order is never selector-bound, so one still open at a selecting station (created
+     * Issue #82, ADR-096 P1a, kept by issue #91 (R7): an unbound fluid order still open at a selecting station (created
      * before the selector was switched on) runs outside the gate: admitted, never the head of a switch, stopped only by
      * a hold, and while it has something in the line it keeps the line from switching.
      */
     @Test
-    void aFluidOrderRunsOutsideTheGate() {
+    void anUnboundFluidOrderRunsOutsideTheGate() {
         ProductionOrder<String, String> chocolate = ProductionOrder.start(UUID.randomUUID(), STATION,
                 ProductionPattern.makingFluid(List.of(new ProductionEntry<>(LOG, 1)), Set.of(), List.of(),
                         new FluidCell("create:chocolate", 250)), 2, lineIds, START, TIMEOUT, 0L, null);
@@ -431,5 +457,168 @@ class SelectorGateTest {
         assertEquals(Set.of(), held.admitted());
         assertEquals(SelectorWait.HOLD, held.waitOf(chocolate.id()));
         assertTrue(held.paused().contains(chocolate.id()));
+    }
+
+    // --- Fluid orders in the gate (issue #91, ADR-099) ---
+
+    @Test
+    void aBoundFluidOrderSwitchesTheLineToItsBucket() {
+        ProductionOrder<String, String> chocolate = fluidOrder(CHOCOLATE, 250, 2);
+        SelectorGate.Decision<String> decision = decide(List.of(chocolate), local(Optional.empty()));
+        assertEquals(Optional.of(CHOCOLATE_BUCKET), decision.switchTo());
+        assertEquals(SelectorWait.SWITCHING, decision.waitOf(chocolate.id()));
+        assertEquals(Set.of(), decision.admitted());
+        assertEquals(Optional.of(CHOCOLATE_BUCKET), decision.firstResult());
+
+        SelectorGate.Decision<String> set = decide(List.of(chocolate), local(Optional.of(CHOCOLATE_BUCKET)));
+        assertEquals(Set.of(chocolate.id()), set.admitted());
+        assertEquals(Optional.empty(), set.switchTo());
+    }
+
+    @Test
+    void fluidAndItemOrdersQueueFifo() {
+        ProductionOrder<String, String> chocolate = fluidOrder(CHOCOLATE, 250, 2);
+        ProductionOrder<String, String> stairs = order(STAIRS, 2);
+        SelectorGate.Decision<String> fluidFirst = decide(List.of(chocolate, stairs),
+                local(Optional.of(CHOCOLATE_BUCKET)));
+        assertEquals(Set.of(chocolate.id()), fluidFirst.admitted());
+        assertEquals(SelectorWait.BEHIND, fluidFirst.waitOf(stairs.id()));
+        assertTrue(fluidFirst.paused().contains(stairs.id()));
+
+        SelectorGate.Decision<String> itemFirst = decide(List.of(stairs, chocolate), local(Optional.of(STAIRS)));
+        assertEquals(Set.of(stairs.id()), itemFirst.admitted());
+        assertEquals(SelectorWait.BEHIND, itemFirst.waitOf(chocolate.id()));
+        assertTrue(itemFirst.paused().contains(chocolate.id()));
+    }
+
+    /** R1: a fluid order whose fluid return is missing is skipped, so the item order behind it is the head. */
+    @Test
+    void aFluidOrderWithoutItsReturnIsSkippedNotHead() {
+        for (SelectorWait fault : List.of(SelectorWait.NO_FLUID_RETURN, SelectorWait.FLUID_RETURN_MISSING)) {
+            ProductionOrder<String, String> chocolate = fluidOrder(CHOCOLATE, 250, 2);
+            ProductionOrder<String, String> stairs = order(STAIRS, 2);
+            SelectorGate.Decision<String> empty = decide(List.of(chocolate, stairs), local(Optional.empty(), fault));
+            assertEquals(Optional.of(STAIRS), empty.switchTo(), fault + ": the item order is the head");
+            assertEquals(fault, empty.waitOf(chocolate.id()));
+            assertTrue(empty.paused().contains(chocolate.id()), "no deadline runs for a missing fluid return");
+            assertFalse(empty.admitted().contains(chocolate.id()));
+
+            SelectorGate.Decision<String> set = decide(List.of(chocolate, stairs),
+                    local(Optional.of(STAIRS), fault));
+            assertEquals(Set.of(stairs.id()), set.admitted());
+            assertEquals(fault, set.waitOf(chocolate.id()));
+            assertTrue(set.paused().contains(chocolate.id()));
+        }
+    }
+
+    /** R1: a fluid order in the line keeps it while its return is missing, but fetches nothing. */
+    @Test
+    void aFluidOrderInLineKeepsTheLineWhileItsReturnIsMissing() {
+        ProductionOrder<String, String> chocolate = delivered(fluidOrder(CHOCOLATE, 250, 2), 1);
+        ProductionOrder<String, String> stairs = order(STAIRS, 2);
+        SelectorGate.Decision<String> decision = decide(List.of(chocolate, stairs),
+                local(Optional.of(CHOCOLATE_BUCKET), SelectorWait.FLUID_RETURN_MISSING));
+        assertFalse(decision.admitted().contains(chocolate.id()));
+        assertEquals(SelectorWait.FLUID_RETURN_MISSING, decision.waitOf(chocolate.id()));
+        assertTrue(decision.paused().contains(chocolate.id()), "in the line: it waits for the player");
+        assertEquals(Optional.empty(), decision.switchTo());
+        assertEquals(SelectorWait.BEHIND, decision.waitOf(stairs.id()));
+        assertFalse(decision.admitted().contains(stairs.id()));
+    }
+
+    /** R2: a fluid order engaged by fluid standing in the station's tank is in the line only on its own bucket. */
+    @Test
+    void aFluidOrderEngagedByStandingFluidIsInLineOnlyOnItsBucket() {
+        ProductionPattern<String> fromMilk = ProductionPattern.makingFluid(List.of(), Set.of(),
+                List.of(new FluidCell("create:milk", 250)), new FluidCell(CHOCOLATE, 250));
+        ProductionOrder<String, String> start = ProductionOrder.start(UUID.randomUUID(), STATION, fromMilk, 1,
+                List.of(NodeLine.fluid("milk_bucket", 250L, "create:milk", FluidRoute.TANK)), lineIds, START,
+                TIMEOUT, 0L, null, 0L).withSelector(INTAKE, 1);
+        ProductionOrder<String, String> o = start.withCredited(start.lines().getFirst().id(), 250, START, TIMEOUT);
+        assertTrue(o.engaged(), "the milk that stood in the tank pays for it");
+        assertFalse(o.handedOver(), "no trip handed anything over");
+
+        assertTrue(SelectorGate.inLine(o, Optional.of(CHOCOLATE_BUCKET), BUCKETS));
+        assertFalse(SelectorGate.inLine(o, Optional.of(STAIRS), BUCKETS));
+
+        ProductionOrder<String, String> stairs = order(STAIRS, 2);
+        SelectorGate.Decision<String> decision = decide(List.of(o, stairs), local(Optional.of(CHOCOLATE_BUCKET)));
+        assertTrue(decision.admitted().contains(o.id()));
+        assertFalse(decision.admitted().contains(stairs.id()));
+        SelectorWait stairsWait = decision.waitOf(stairs.id());
+        assertTrue(stairsWait == SelectorWait.LINE_BUSY || stairsWait == SelectorWait.BEHIND, stairsWait.name());
+    }
+
+    /** R6: a fluid order whose fluid has no bucket can never be selected: paused, never the head. */
+    @Test
+    void aFluidOrderWithoutABucketIsPausedNotHead() {
+        ProductionOrder<String, String> chocolate = fluidOrder(CHOCOLATE, 250, 2);
+        ProductionOrder<String, String> stairs = order(STAIRS, 2);
+        SelectorGate.Decision<String> decision = SelectorGate.decide(List.of(chocolate, stairs), NOT_BLOCKED,
+                local(Optional.empty()), NO_BUCKETS);
+        assertEquals(SelectorWait.FLUID_NO_BUCKET, decision.waitOf(chocolate.id()));
+        assertTrue(decision.paused().contains(chocolate.id()));
+        assertFalse(decision.admitted().contains(chocolate.id()));
+        assertEquals(Optional.of(STAIRS), decision.switchTo());
+    }
+
+    /** R6, in the line: it keeps the line from switching, but is never the head. */
+    @Test
+    void anInLineFluidOrderWithoutABucketKeepsTheLineButIsNeverHead() {
+        ProductionOrder<String, String> chocolate = delivered(fluidOrder(CHOCOLATE, 250, 2), 1);
+        ProductionOrder<String, String> stairs = order(STAIRS, 2);
+        for (Optional<String> selection : List.of(Optional.of(SLAB), Optional.<String>empty())) {
+            SelectorGate.Decision<String> decision = SelectorGate.decide(List.of(chocolate, stairs), NOT_BLOCKED,
+                    local(selection), NO_BUCKETS);
+            assertEquals(SelectorWait.FLUID_NO_BUCKET, decision.waitOf(chocolate.id()), selection.toString());
+            assertTrue(decision.paused().contains(chocolate.id()));
+            assertFalse(decision.admitted().contains(chocolate.id()));
+            assertEquals(Optional.empty(), decision.switchTo(), "nothing restores or switches: " + selection);
+            assertEquals(SelectorWait.LINE_BUSY, decision.waitOf(stairs.id()), selection.toString());
+            assertFalse(decision.admitted().contains(stairs.id()));
+        }
+    }
+
+    /** R1, R6: when every candidate is a faulted fluid order the early return still says why each waits. */
+    @Test
+    void everyCandidateAFaultedFluidOrderLeavesTheirWaits() {
+        SelectorLineKey<String, String> noMudBucket = o -> o.itemResult()
+                .or(() -> o.resultFluid().filter(f -> !f.equals("mud")).map(f -> f + "_bucket"));
+        ProductionOrder<String, String> chocolate = fluidOrder(CHOCOLATE, 250, 2);
+        ProductionOrder<String, String> mud = fluidOrder("mud", 250, 1);
+        Optional<String> selection = Optional.of(SLAB);
+        SelectorGate.Decision<String> decision = SelectorGate.decide(List.of(chocolate, mud), NOT_BLOCKED,
+                local(selection, SelectorWait.FLUID_RETURN_MISSING), noMudBucket);
+        assertEquals(Set.of(), decision.admitted());
+        assertEquals(SelectorWait.FLUID_RETURN_MISSING, decision.waitOf(chocolate.id()));
+        assertEquals(SelectorWait.FLUID_NO_BUCKET, decision.waitOf(mud.id()));
+        assertEquals(Set.of(chocolate.id(), mud.id()), decision.paused());
+        assertEquals(Optional.empty(), decision.switchTo());
+        assertEquals(selection, decision.firstResult());
+    }
+
+    /** R7: an unbound fluid order never sets the line, nor restores it. */
+    @Test
+    void anUnboundFluidOrderIsNeverASwitchTarget() {
+        ProductionOrder<String, String> chocolate = unboundFluidOrder(CHOCOLATE, 250, 2);
+        ProductionOrder<String, String> stairs = order(STAIRS, 2);
+        SelectorGate.Decision<String> alone = decide(List.of(chocolate), local(Optional.empty()));
+        assertEquals(Set.of(chocolate.id()), alone.admitted());
+        assertEquals(Optional.empty(), alone.switchTo());
+
+        ProductionOrder<String, String> handed = delivered(chocolate, 1);
+        assertEquals(Optional.empty(), decide(List.of(handed), local(Optional.empty())).switchTo(),
+                "an unbound fluid order never restores the line");
+        assertEquals(Optional.of(STAIRS), decide(List.of(chocolate, stairs), local(Optional.empty())).switchTo());
+        assertEquals(SelectorWait.LINE_BUSY,
+                decide(List.of(handed, stairs), local(Optional.of(SLAB))).waitOf(stairs.id()),
+                "it still keeps the line");
+    }
+
+    @Test
+    void stationFactsRefusesAnotherFluidReturnFault() {
+        assertThrows(IllegalArgumentException.class, () -> new SelectorGate.StationFacts<String>(SelectorMode.LOCAL,
+                Optional.empty(), true, Optional.empty(), false, Optional.empty(), true, true, true,
+                Optional.of(SelectorWait.HOLD)));
     }
 }

@@ -1039,7 +1039,8 @@ class ProductionOrdersTest {
     @Test
     void aQueuedOrderServedByResidueIsNotInTheLine() {
         String[] selection = {"other"};
-        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0]),
+                SelectorLineKey.items()));
         ProductionOrder<String, String> queued = residueOrder(STATION_A);
         plans.add(queued);
         assertEquals(1, plans.bindSelectorReturn(STATION_A, "new input").size(), "the new input is bound to it");
@@ -1058,7 +1059,8 @@ class ProductionOrdersTest {
 
     @Test
     void aFailingPlanCancelsAQueuedStepServedByResidue() {
-        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of("other")));
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of("other"),
+                SelectorLineKey.items()));
         ProductionOrder<String, String> parent = newOrder(STATION_B, 1);
         ProductionOrder<String, String> step = residueStep(parent);
         assertTrue(plans.addAll(List.of(step, parent)));
@@ -1072,7 +1074,8 @@ class ProductionOrdersTest {
     void validatePlansDecidesAResidueStepByTheInLineRule() {
         ProductionOrder<String, String> root = newOrder(STATION_B, 1);
         String[] selection = {"other"};
-        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        plans.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0]),
+                SelectorLineKey.items()));
         ProductionOrder<String, String> queued = residueStep(root);
         plans.restore(List.of(queued));
         assertEquals(List.of(queued.id()), ids(plans.validatePlans(START)));
@@ -1080,7 +1083,8 @@ class ProductionOrdersTest {
 
         selection[0] = LOG;
         ProductionOrders<String, String> another = new ProductionOrders<>(8);
-        another.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0])));
+        another.useInLineRule(order -> SelectorGate.inLine(order, java.util.Optional.of(selection[0]),
+                SelectorLineKey.items()));
         ProductionOrder<String, String> inTurn = residueStep(root);
         another.restore(List.of(inTurn));
         assertEquals(List.of(inTurn.id()), ids(another.validatePlans(START)));
@@ -1372,6 +1376,46 @@ class ProductionOrdersTest {
         assertTrue(inLine.bindSelectorFluidReturn("st", "intake2").isEmpty(),
                 "an in-line order with a return keeps it");
         assertEquals(Optional.of("intake"), inLine.get(held.id()).orElseThrow().selectorReturn());
+    }
+
+    /**
+     * Spec R2 through {@code useInLineRule} (ADR-099): the content rule asks {@link SelectorGate#inLine} with the line
+     * key, so a bound fluid order engaged by standing milk is in the line exactly while the station is set to its
+     * bucket.
+     */
+    @Test
+    void inLineRuleThroughTheLineKeyHoldsABoundFluidOrder() {
+        SelectorLineKey<String, String> buckets = o -> o.itemResult().or(() -> o.resultFluid().map(f -> f + "_bucket"));
+        String[] selection = {"create:chocolate_bucket"};
+        plans.useInLineRule(o -> SelectorGate.inLine(o, Optional.of(selection[0]), buckets));
+        ProductionOrder<String, String> held = milkChocolate(STATION_A);
+        plans.add(held);
+        assertTrue(plans.bindSelectorFluidReturn(STATION_A, "intake2").isEmpty(), "in its turn it keeps its intake");
+        assertEquals(Optional.of("intake"), plans.get(held.id()).orElseThrow().selectorReturn());
+        ProductionOrder<String, String> trimmed = plans.cancel(held.id(), START + 1L, TIMEOUT).orElseThrow();
+        assertTrue(trimmed.isOpen(), "its milk may be in the Basin: trimmed, not ended");
+
+        selection[0] = "stairs";
+        ProductionOrder<String, String> queued = milkChocolate(STATION_B);
+        plans.add(queued);
+        assertEquals(List.of(queued.id()), ids(plans.bindSelectorFluidReturn(STATION_B, "intake2")),
+                "not in the line on another selection: the new intake is bound");
+        ProductionOrder<String, String> ended = plans.cancel(queued.id(), START + 1L, TIMEOUT).orElseThrow();
+        assertEquals(ProductionOrderState.CANCELLED, ended.state(), "never made, so ended outright");
+    }
+
+    /** A bound order of 250 mB chocolate from 250 mB milk that already stood in the station's tank. */
+    private ProductionOrder<String, String> milkChocolate(String station) {
+        ProductionPattern<String> fromMilk = ProductionPattern.makingFluid(List.of(), Set.of(),
+                List.of(new FluidCell("create:milk", 250)), new FluidCell(CHOCOLATE, 250));
+        ProductionOrder<String, String> order = ProductionOrder.start(UUID.randomUUID(), station, fromMilk, 1,
+                List.of(NodeLine.fluid("milk_bucket", 250L, "create:milk",
+                        dev.wareworks.core.warehouse.FluidRoute.TANK)),
+                lineIds, START, TIMEOUT, 0L, null, 0L).withSelector("intake", 1);
+        ProductionOrder<String, String> credited = order.withCredited(order.lines().getFirst().id(), 250, START,
+                TIMEOUT);
+        assertTrue(credited.engaged() && !credited.handedOver());
+        return credited;
     }
 
     @Test

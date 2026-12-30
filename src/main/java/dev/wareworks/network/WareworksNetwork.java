@@ -306,8 +306,11 @@ public final class WareworksNetwork {
      * ({@code NO_TANK_CRANE}, {@code STATION_TOO_SMALL}, {@code NO_FLUID_BAY}, {@code NO_FLUID_INTAKE});
      * {@code StockKeeperScreenState.RowView} carries a missing fluid as its filled bucket in the missing item it
      * already had, so its wire format is unchanged but an older build would read ordinal 12 wrongly.
+     * <p>
+     * <b>{@code "40"} is Recipe Selector stations that make a fluid</b> (issue #91, ADR-099): {@code SelectorWait}
+     * ordinals 24..26 are appended ({@code NO_FLUID_RETURN}, {@code FLUID_RETURN_MISSING}, {@code FLUID_NO_BUCKET}).
      */
-    public static final String VERSION = "39";
+    public static final String VERSION = "40";
 
     private WareworksNetwork() {
     }

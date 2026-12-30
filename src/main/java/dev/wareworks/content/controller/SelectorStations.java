@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
+import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.PackageHandover;
 import dev.wareworks.content.station.SelectorHold;
@@ -27,6 +28,7 @@ import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.ProductionOrders;
 import dev.wareworks.core.production.SelectorGate;
+import dev.wareworks.core.production.SelectorLineKey;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.production.SelectorWait;
 import dev.wareworks.core.production.SupplyLine;
@@ -69,6 +71,13 @@ final class SelectorStations {
                 boolean inputMember, @Nullable SelectorGate.Decision<ItemKey> decision, Set<ItemKey> expected,
                 Set<ItemKey> containers, Optional<SelectorWait> fault) {
     }
+
+    /**
+     * The result a station's line must be set to for an order (issue #91, ADR-099): an item order's result, a fluid
+     * order's filled bucket (the item the selector sets the machine's filter to), empty for a fluid without a bucket.
+     */
+    static final SelectorLineKey<ItemKey, RackPosition> LINE_KEY =
+            order -> order.itemResult().or(() -> order.resultFluid().flatMap(FluidResults::bucketOf));
 
     private final WarehouseControllerBlockEntity controller;
     private final ProductionOrders<ItemKey, RackPosition> orders;
@@ -505,7 +514,7 @@ final class SelectorStations {
     boolean engaged(RackPosition rack) {
         Optional<ItemKey> selection = selectionAt(rack);
         for (ProductionOrder<ItemKey, RackPosition> order : orders.ordersFor(rack)) {
-            if (order.isOpen() && SelectorGate.inLine(order, selection))
+            if (order.isOpen() && SelectorGate.inLine(order, selection, LINE_KEY))
                 return true;
         }
         return false;
@@ -516,7 +525,7 @@ final class SelectorStations {
      * station's selection: read from the station while it is loaded, else what was last seen of it.
      */
     boolean inLine(ProductionOrder<ItemKey, RackPosition> order) {
-        return SelectorGate.inLine(order, selectionAt(order.station()));
+        return SelectorGate.inLine(order, selectionAt(order.station()), LINE_KEY);
     }
 
     /** The result the station at {@code rack} is set to: its own while loaded, else the one last seen. */
@@ -629,8 +638,10 @@ final class SelectorStations {
                 // Only what is in the line may come back (review fix): an order that handed nothing over yet has no
                 // product on its way, so a B made out of A's ingredients is quarantined while B merely waits in the queue.
                 // Fluid already in the station's tank does not put a queued order in the line either (issue #74).
-                if (SelectorGate.inLine(order, selection))
-                    expected.add(order.result());
+                // A fluid order expects nothing here: its fluid comes back through the station's Fluid Intake, and its
+                // filled bucket at the item return input is no product (issue #91, R3).
+                if (SelectorGate.inLine(order, selection, LINE_KEY))
+                    order.itemResult().ifPresent(expected::add);
                 if (orderReturn.isEmpty())
                     orderReturn = order.selectorReturn();
             }
@@ -676,7 +687,8 @@ final class SelectorStations {
                 controller.reservations().reservedInbound(rack) == 0L
                         && controller.pourLedger().inboundFluids(rack).isEmpty(),
                 !slips || PackageHandover.packagersIdle(level, packagers));
-        SelectorGate.Decision<ItemKey> decision = SelectorGate.decide(open, orders::hasOpenChildren, facts);
+        SelectorGate.Decision<ItemKey> decision = SelectorGate.decide(open, orders::hasOpenChildren, facts,
+                LINE_KEY);
         containers.removeAll(expected);
         expected.addAll(containers);
         return new View(rack, station, returnRack, inputMember, decision, Set.copyOf(expected),

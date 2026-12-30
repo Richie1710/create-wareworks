@@ -651,6 +651,12 @@ public final class WareworksLangGen {
                 "Bind a return input: sneak-click a Warehouse Input with the selector");
         lang.accept(WareworksLang.key("gui.terminal.order.selector.return_input_missing"),
                 "The return input is missing or not loaded");
+        lang.accept(WareworksLang.key("gui.terminal.order.selector.no_fluid_return"),
+                "Waits for a fluid return: bind a Fluid Intake with the Recipe Selector");
+        lang.accept(WareworksLang.key("gui.terminal.order.selector.fluid_return_missing"),
+                "Its Fluid Intake is unloaded or gone");
+        lang.accept(WareworksLang.key("gui.terminal.order.selector.fluid_no_bucket"),
+                "The selector cannot set this fluid; cancel the order");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_LOCAL),
                 "Recipe Selector: one recipe at a time");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_SLIPS),
