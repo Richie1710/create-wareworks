@@ -654,6 +654,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * container never share an outcome. Derived, not saved, and replaced (never mutated) when it changes.
      */
     private Map<FluidKey, RestockOutcome> fluidRestockOutcomes = Map.of();
+    /** Plans made by FLUID keeper rows since load; GameTests only (issue #83), never saved. */
+    private int restockFluidPlans;
     /** What a waiting fluid row needs a player to supply, by fluid, as its filled bucket or an item (issue #83). */
     private Map<FluidKey, ItemKey> fluidRestockMissing = Map.of();
     /**
@@ -7272,17 +7274,18 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         RestockLimits limits = PackageModeGate.enabled() ? RestockLimits.OFF : WareworksConfig.restockLimits();
         // Resolved once for the whole pass, and only when an order could actually come of it.
         List<AislePattern> offered = anyShort && limits.enabled() ? aislePatterns() : List.of();
-        // A pattern that makes a fluid is no item row's pattern (ADR-096); a pattern with a fluid cell is one (issue #83,
-        // D2). The availability snapshot is only taken when an item pattern is offered, and the fluid supply only when one
-        // of them has a fluid cell, so an aisle without fluid patterns pays nothing for it.
+        // A pattern that makes a fluid is no item row's pattern (ADR-096) but a fluid row's (issue #83, D3); a pattern
+        // with a fluid cell is an item row's (D2). The availability snapshot is only taken when a pattern is offered, and
+        // the fluid supply only when one of them has a fluid cell or makes a fluid, so an aisle without fluid patterns
+        // pays nothing for it.
         List<AislePattern> itemPatterns = offered.stream().filter(candidate -> !candidate.pattern().makesFluid())
                 .toList();
-        ToLongFunction<ItemKey> available = itemPatterns.isEmpty() ? key -> 0L
+        ToLongFunction<ItemKey> available = offered.isEmpty() ? key -> 0L
                 : StockAvailability.of(stockRules(), StockAccess.AUTOMATION, availabilityLookup());
         // A filter cell is paid with free stock only, like every ingredient of an automatic order (ADR-082).
         IngredientChoices<ItemKey> choices = ingredientChoices(itemPatterns, available);
-        FluidSupply<ItemKey> fluidBase = itemPatterns.stream().anyMatch(candidate -> candidate.pattern().hasFluids())
-                ? automationFluidSupply() : FluidSupply.none();
+        FluidSupply<ItemKey> fluidBase = offered.stream().anyMatch(candidate -> candidate.pattern().hasFluids()
+                || candidate.pattern().makesFluid()) ? automationFluidSupply() : FluidSupply.none();
         productionOrders.setMaxOpenOrders(configuredMaxProductionOrders());
         RestockRows.Pass pass = new RestockRows.Pass(limits, productionOrders.openRestockCount(),
                 productionOrders.isFull(), available, choices, RestockRows.calledForItems(items),
@@ -7438,6 +7441,65 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /** Automatic orders open for {@code key} (issue #83: read by {@code RestockRows}). */
     int openRestockOrdersFor(ItemKey key) {
         return productionOrders.openRestockCountFor(key);
+    }
+
+    /** Automatic orders open that make the fluid {@code fluidId} (issue #83: read by {@code RestockRows}). */
+    int openRestockOrdersForFluid(String fluidId) {
+        return productionOrders.openRestockCountForFluid(fluidId);
+    }
+
+    /**
+     * The room the bays have for {@code fluid} once made (issue #83, ADR-097 P11): what {@link #tankReturnBays} can take
+     * of it less what the open orders that make it still owe, at least 0. The keeper's maximum is not part of it: a
+     * fluid row checks its own maximum against the pipeline.
+     */
+    long madeFluidBayRoom(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        long room = 0L;
+        for (PlannerInput.TankBay<RackPosition> bay : tankReturnBays(fluid))
+            room = room > Long.MAX_VALUE - Math.max(0L, bay.millibuckets()) ? Long.MAX_VALUE
+                    : room + Math.max(0L, bay.millibuckets());
+        return Math.max(0L, room - Math.max(0L, outstandingFluid(PatternFluids.idOf(fluid.getFluid()))));
+    }
+
+    /**
+     * Whether made {@code fluid} could reach the stock at all (issue #83, ADR-097): a tank crane reaches one of the
+     * aisle's Fluid Intakes and one bay that takes the fluid ({@link #tankReturnBays}). Which intake the player's machine
+     * really feeds is not checked; the plumbing is the player's.
+     */
+    boolean madeFluidCollectable(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        if (level == null || level.isClientSide || layout == null)
+            return false;
+        List<RackPosition> intakes = new ArrayList<>();
+        for (LocationRecord record : fluidInputStations())
+            intakes.add(record.position());
+        if (intakes.isEmpty())
+            return false;
+        List<RackPosition> bays = new ArrayList<>();
+        for (PlannerInput.TankBay<RackPosition> bay : tankReturnBays(fluid))
+            bays.add(bay.bay());
+        return dispatch.tankCraneCollects(level, layout, intakes, bays);
+    }
+
+    /**
+     * The chain a FLUID keeper row would start for {@code mb} of {@code fluid} (issue #83, D3), or the refusal in its
+     * way; counted, so a test can tell that a deferred row was never planned.
+     */
+    Optional<ProductionPlanResult<ItemKey, RackPosition>> planRestockFluid(
+            ProductionPlanInput<ItemKey, RackPosition> input, FluidKey fluid, long mb) {
+        restockFluidPlans++;
+        return planFluidProduction(input, fluid, mb);
+    }
+
+    /** GameTests only (issue #83): how often a FLUID keeper row has planned since this controller was loaded. */
+    public int restockFluidPlanCountForTest() {
+        return restockFluidPlans;
+    }
+
+    /** GameTests only (issue #83): stops making the fluid {@code fluidId} as a lost batch would, with nothing lost. */
+    public void pauseFluidProductionForTest(String fluidId, StockRulePause.Cause cause) {
+        pauseFluidProduction(Objects.requireNonNull(fluidId, "fluidId"), Objects.requireNonNull(cause, "cause"), 0L);
     }
 
     /** Whether the aisle's production order queue is full, so no order of any kind could be started. */

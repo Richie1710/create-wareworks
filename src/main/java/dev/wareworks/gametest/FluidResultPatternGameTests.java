@@ -11,6 +11,7 @@ import java.util.Set;
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.SelectorMachine;
@@ -48,6 +49,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.connection.ConnectionType;
@@ -719,6 +721,10 @@ public final class FluidResultPatternGameTests {
                     // A FLUID row never reaches the item pass (issue #83, B1): the lava bucket is no item rule.
                     helper.assertValueEqual(aisle.controller().restockOutcomeOf(LAVA_BUCKET),
                             RestockOutcome.NOT_GOVERNING, "the lava row is not read as lava buckets");
+                    // The fluid row restocks through the lava pattern (D3), but this aisle has no tank crane to
+                    // collect the made lava, so it waits for one.
+                    helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(FluidKey.of(Fluids.LAVA)),
+                            RestockOutcome.NO_TANK_CRANE, "the lava row waits for a tank crane");
                     helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "and nothing is ordered");
                 })
                 .thenSucceed();

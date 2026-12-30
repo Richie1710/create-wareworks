@@ -2,31 +2,50 @@ package dev.wareworks.gametest;
 
 import static dev.wareworks.gametest.WareworksGameTests.AISLE_16X10X7;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import dev.wareworks.Wareworks;
 import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.station.ProductionPatterns;
+import dev.wareworks.content.station.StockKeeperScreenState;
 import dev.wareworks.content.station.StockKeeperRules;
 import dev.wareworks.content.station.WarehouseProductionBlockEntity;
 import dev.wareworks.content.station.WarehouseStockKeeperBlockEntity;
+import dev.wareworks.content.storage.FluidBayBlock;
+import dev.wareworks.content.storage.FluidBayBlockEntity;
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.address.Side;
+import dev.wareworks.core.production.FluidCell;
 import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.ProductionOrder;
+import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SupplyLine;
 import dev.wareworks.core.stock.RestockOutcome;
+import dev.wareworks.core.stock.StockRuleAdjustment;
 import dev.wareworks.core.stock.StockRuleEvaluation;
+import dev.wareworks.core.stock.StockRulePause;
 import dev.wareworks.core.stock.StockRuleStatus;
 import dev.wareworks.core.warehouse.FluidRoute;
+import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.registry.WareworksItems;
+import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -43,6 +62,11 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class FluidRestockGameTests {
     private static final int TIMEOUT_TICKS = 2400;
+    /** Its own batch: one restock order per aisle ({@code maxRestockOrders} 1), restored after it. */
+    static final String CAP_BATCH = "wareworksfluidrestockcap";
+    private static final ItemKey MAGMA = FluidResultOrderGameTests.MAGMA;
+    private static final FluidKey LAVA = FluidResultOrderGameTests.LAVA;
+    private static final String LAVA_ID = FluidResultOrderGameTests.LAVA_ID;
 
     private static final ItemKey WATER_BUCKET = ItemKey.of(Items.WATER_BUCKET);
     private static final ItemKey BUCKET = ItemKey.of(Items.BUCKET);
@@ -436,6 +460,607 @@ public final class FluidRestockGameTests {
                     helper.assertFalse(order.isRestock(), "the player's order is no restock order");
                 })
                 .thenSucceed();
+    }
+
+    // --- fluid rows through fluid-result patterns (D3, D4, D5, D9) -----------------------------------------------
+
+    /**
+     * B2 and the whole loop: a FLUID lava row (minimum 2000 mB) through the lava pattern (1 magma -> 1000 mB). One
+     * restock order of 2000 mB; the keeper's row reads {@link RestockOutcome#ORDERED} in the pass that starts it. The
+     * test plays the machine: it takes the two magma and pumps 2000 mB into the intake. While the crane carries it, the
+     * row is {@link RestockOutcome#ORDER_OPEN} and the pipeline expects 2000 mB; after the landing the order is
+     * complete, the bay holds 2000 mB and the row is met. Never more than one open lava order; census exact.
+     * <p>
+     * <b>Teeth:</b> let the fluid pipeline leave out the open order ({@code fluidStockLevelsOf}'s expected 0): a second
+     * order starts while the first waits for its result.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void fluidRowRestocksThroughAFluidResultPattern(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        oneLavaOrderAtMost(helper, aisle);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    keepLava(aisle, 0, 2000L);
+                })
+                .thenWaitUntil(() -> helper.assertFalse(lavaOrders(aisle).isEmpty(), "the lava row orders"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = onlyLavaOrder(helper, aisle);
+                    helper.assertValueEqual(order.made(), Made.<ItemKey>fluid(LAVA_ID), "a lava order");
+                    helper.assertTrue(order.isRestock(), "a restock order");
+                    helper.assertValueEqual(order.resultAmount(), 2000, "of 2000 mB");
+                    helper.assertValueEqual(lavaRow(aisle).restock(), RestockOutcome.ORDERED,
+                            "the keeper says it ordered, in the pass that ordered");
+                })
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, FluidResultOrderGameTests.STATION,
+                        2, census))
+                .thenWaitUntil(() -> lavaState(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> FluidResultOrderGameTests.fillIntake(helper, aisle, 2000, census))
+                .thenWaitUntil(() -> FluidResultOrderGameTests.carrying(helper, aisle, 2000))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    helper.assertValueEqual(controller.fluidStockLevelsOf(LAVA).expected(), 2000L,
+                            "the open order is in the pipeline");
+                    helper.assertValueEqual(controller.fluidRestockOutcomeOf(LAVA), RestockOutcome.ORDER_OPEN,
+                            "the row's order is open");
+                })
+                .thenWaitUntil(() -> lavaState(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(onlyLavaOrder(helper, aisle).produced(), 2000L, "produced 2000 mB");
+                    helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle).millibuckets(), 2000,
+                            "the bay holds the lava");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(lavaRow(aisle).status(), StockRuleStatus.SATISFIED,
+                        "the row is met"))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(lavaOrders(aisle).size(), 1, "no second order");
+                    helper.assertValueEqual(lavaRow(aisle).status(), StockRuleStatus.SATISFIED, "still met");
+                })
+                .thenSucceed();
+    }
+
+    /** No crane has a tank: made lava could never be collected, so the row waits for one and orders nothing. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidRowWithoutATankCraneOrdersNothing(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, false, false);
+        blockedLavaRow(helper, aisle, RestockOutcome.NO_TANK_CRANE, () -> {
+        });
+    }
+
+    /** The Fluid Intake is broken before the rule is set: no tank crane could ever collect the lava. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidRowWithoutAFluidIntakeOrdersNothing(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> aisle.breakBlock(aisle.rackPos(FluidResultOrderGameTests.INTAKE)))
+                .thenWaitUntil(() -> helper.assertTrue(aisle.controller().fluidInputStations().isEmpty(),
+                        "the intake left the aisle"))
+                .thenExecute(() -> keepLava(aisle, 0, 1000L))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA),
+                        RestockOutcome.NO_FLUID_INTAKE, "no intake a tank crane reaches"))
+                .thenIdle(WareworksConfig.stockRuleIntervalTicks() * 3)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA),
+                            RestockOutcome.NO_FLUID_INTAKE, "and stays so");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The only bay is full of water and no other bay takes lava; the row has no maximum, so it reads
+     * {@link RestockOutcome#NO_FLUID_BAY}, never {@link RestockOutcome#NO_ROOM}, and orders nothing.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidRowWithAFullBayReadsNoFluidBay(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> helper.assertFalse(
+                controller.fluidRestockOutcomeOf(LAVA) == RestockOutcome.NO_ROOM, "the row has no maximum")));
+        blockedLavaRow(helper, aisle, RestockOutcome.NO_FLUID_BAY, () -> {
+            FluidBayBlockEntity bay = FluidResultOrderGameTests.bay(helper, aisle);
+            CraneTankPlanGameTests.fill(helper, bay, Fluids.WATER, (int) bay.capacity());
+        });
+    }
+
+    /** Minimum 2000, maximum 2500, 1600 mB of lava stored: 900 mB of room is less than one run of 1000 mB. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidRowAtItsMaximumReadsNoRoom(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> CraneTankPlanGameTests.fill(helper, FluidResultOrderGameTests.bay(helper, aisle),
+                        Fluids.LAVA, 1600))
+                .thenWaitUntil(() -> lavaIndexed(helper, aisle, 1600L))
+                .thenExecute(() -> {
+                    keepLava(aisle, 0, 2000L);
+                    aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER).editRule(0, StockKeeperRules.FIELD_MAXIMUM,
+                            null, 2500L);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA),
+                        RestockOutcome.NO_ROOM, "no room for one run under the maximum"))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA), RestockOutcome.NO_ROOM,
+                            "and stays so");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * P12: the maximum is measured over the whole pipeline. Minimum 3000, maximum 3200, 1600 mB stored and an open
+     * terminal make of 1000 mB: the shortfall is 400, but 3200 - 2600 = 600 mB of room is less than one run, so the row
+     * reads {@link RestockOutcome#NO_ROOM} (never {@link RestockOutcome#NO_FLUID_BAY}) and no restock order is added.
+     * <p>
+     * <b>Teeth:</b> use {@code rule.headroom(levels)}, which counts the open order as an allowance: 2600 mB of room,
+     * and the row orders.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidRowNearItsMaximumWithAnOpenOrderReadsNoRoom(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> helper.assertFalse(
+                controller.fluidRestockOutcomeOf(LAVA) == RestockOutcome.NO_FLUID_BAY, "the bays have room")));
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> CraneTankPlanGameTests.fill(helper, FluidResultOrderGameTests.bay(helper, aisle),
+                        Fluids.LAVA, 1600))
+                .thenWaitUntil(() -> lavaIndexed(helper, aisle, 1600L))
+                .thenExecute(() -> {
+                    helper.assertTrue(aisle.controller().addProductionOrderForTest(handLavaOrder(
+                            FluidResultOrderGameTests.STATION, 1000)), "an open terminal make of 1000 mB");
+                    helper.assertValueEqual(aisle.controller().fluidStockLevelsOf(LAVA).expected(), 1000L,
+                            "is in the pipeline");
+                    keepLava(aisle, 0, 3000L);
+                    aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER).editRule(0, StockKeeperRules.FIELD_MAXIMUM,
+                            null, 3200L);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA),
+                        RestockOutcome.NO_ROOM, "600 mB of room under the maximum"))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA), RestockOutcome.NO_ROOM,
+                            "and stays so");
+                    List<ProductionOrder<ItemKey, RackPosition>> orders = aisle.controller().productionOrders();
+                    helper.assertValueEqual(orders.size(), 1, "only the terminal's order: " + orders);
+                    helper.assertFalse(orders.getFirst().isRestock(), "which is no restock order");
+                })
+                .thenSucceed();
+    }
+
+    /** D5: a lava row above an item row that would order too: the lava order starts and the item row is deferred. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidRowAboveAnItemRowOrdersFirst(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, true);
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    cobblePattern(helper, aisle);
+                    keepLava(aisle, 0, 1000L);
+                    keepItem(aisle, 1, FluidResultOrderGameTests.COBBLE, 1L);
+                })
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "a row orders"))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertTrue(order.makes(Made.fluid(LAVA_ID)) && order.isRestock(), "the lava row's order");
+                    helper.assertValueEqual(controller.fluidRestockOutcomeOf(LAVA), RestockOutcome.ORDERED,
+                            "the lava row ordered");
+                    helper.assertValueEqual(controller.restockOutcomeOf(FluidResultOrderGameTests.COBBLE),
+                            RestockOutcome.DEFERRED, "the item row below waits its turn");
+                })
+                .thenSucceed();
+    }
+
+    /** The same rows swapped: the item row orders, the lava row is deferred and never planned in that pass. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void deferredFluidRowIsNotPlanned(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, true);
+        AtomicInteger plansBefore = new AtomicInteger();
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    cobblePattern(helper, aisle);
+                    plansBefore.set(aisle.controller().restockFluidPlanCountForTest());
+                    keepItem(aisle, 0, FluidResultOrderGameTests.COBBLE, 1L);
+                    keepLava(aisle, 1, 1000L);
+                })
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "a row orders"))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertTrue(order.makes(Made.item(FluidResultOrderGameTests.COBBLE)) && order.isRestock(),
+                            "the item row's order");
+                    helper.assertValueEqual(controller.fluidRestockOutcomeOf(LAVA), RestockOutcome.DEFERRED,
+                            "the lava row below waits its turn");
+                    helper.assertValueEqual(controller.restockFluidPlanCountForTest(), plansBefore.get(),
+                            "and was never planned");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * A refused plan hands the turn on (D5, P13): a stone row whose pattern needs 10 Iron Swords (10 stacks) and 250 mB
+     * of water by tank does not fit the station's 9 buffer slots: it reads {@link RestockOutcome#STATION_TOO_SMALL}, and
+     * the lava row below it orders in the same pass.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void refusedPlanHandsTheTurnOn(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, true, true);
+        ItemKey sword = ItemKey.of(Items.IRON_SWORD);
+        ItemKey stone = ItemKey.of(Items.STONE);
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    CraneTankPlanGameTests.fill(helper, CraneTankPlanGameTests.bayAt(helper, aisle,
+                            FluidResultOrderGameTests.SPARE_CHEST), Fluids.WATER, 4000);
+                    IItemHandler chest = aisle.handlerAt(aisle.inventoryPos(FluidResultOrderGameTests.IRON_CHEST));
+                    for (int i = 0; i < 10; i++)
+                        aisle.insertAll(chest, sword.toStack(1));
+                    WarehouseProductionBlockEntity items = aisle.productionAt(FluidResultOrderGameTests.ITEM_STATION);
+                    helper.assertTrue(items.setPatternEntry(0, 0, sword, 10), "ten swords");
+                    helper.assertTrue(items.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, stone, 1),
+                            "make stone");
+                    helper.assertValueEqual(items.editFluidCell(0, 0, "minecraft:water", 250),
+                            WarehouseProductionBlockEntity.EditOutcome.CHANGED, "with 250 mB of water");
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertValueEqual(aisle.controller().countOf(sword), 10L, "the swords are counted");
+                    helper.assertValueEqual(aisle.controller().availableFluid(WATER), 4000L, "the water is indexed");
+                })
+                .thenExecute(() -> {
+                    keepItem(aisle, 0, stone, 1L);
+                    keepLava(aisle, 1, 1000L);
+                })
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "a row orders"))
+                .thenExecute(() -> {
+                    WarehouseControllerBlockEntity controller = aisle.controller();
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertTrue(order.makes(Made.fluid(LAVA_ID)) && order.isRestock(), "the lava row's order");
+                    helper.assertValueEqual(controller.restockOutcomeOf(stone), RestockOutcome.STATION_TOO_SMALL,
+                            "the stone row's plan was refused");
+                    helper.assertValueEqual(controller.fluidRestockOutcomeOf(LAVA), RestockOutcome.ORDERED,
+                            "and the lava row got the turn");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * D4, "one run is always allowed": one run of 65 magma (cells of 64 and 1) is above the default bound of 64; the
+     * plan for one run without the bound is accepted: one restock order of 1000 mB, its magma line 65.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidRowOneRunAboveTheIngredientCapIsOrdered(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> helper.assertFalse(
+                controller.fluidRestockOutcomeOf(LAVA) == RestockOutcome.STATION_TOO_SMALL,
+                "one run is always allowed")));
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    WarehouseProductionBlockEntity station = aisle.productionAt(FluidResultOrderGameTests.STATION);
+                    helper.assertTrue(station.setPatternEntry(0, 0, MAGMA, 64), "64 magma");
+                    helper.assertTrue(station.setPatternEntry(0, 1, MAGMA, 1), "and one more");
+                    IItemHandler chest = aisle.handlerAt(aisle.inventoryPos(FluidResultOrderGameTests.SPARE_CHEST));
+                    aisle.insertAll(chest, MAGMA.toStack(61));
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().countOf(MAGMA), 65L,
+                        "65 magma in stock"))
+                .thenExecute(() -> keepLava(aisle, 0, 1000L))
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "the row orders"))
+                .thenExecute(() -> {
+                    ProductionOrder<ItemKey, RackPosition> order = CraneTankPlanGameTests.onlyOrder(helper, aisle);
+                    helper.assertTrue(order.isRestock() && order.makes(Made.fluid(LAVA_ID)), "a lava restock order");
+                    helper.assertValueEqual(order.resultAmount(), 1000, "of one run");
+                    SupplyLine<ItemKey> magma = order.lines().stream().filter(line -> !line.isFluid()).findFirst()
+                            .orElseThrow();
+                    helper.assertValueEqual(magma.key(), MAGMA, "its line is magma");
+                    helper.assertValueEqual(magma.required(), 65, "65 of it");
+                })
+                .thenSucceed();
+    }
+
+    @AfterBatch(batch = CAP_BATCH)
+    public static void restoreCapConfig(ServerLevel level) {
+        ConfigOverrides.restoreAll();
+    }
+
+    /**
+     * D5: a fluid restock order counts against the aisle's cap. With one restock order per aisle, the lava order is
+     * open and the cobblestone row below reads {@link RestockOutcome#ORDERS_BUSY} on every pass, with no item order.
+     */
+    @GameTest(template = AISLE_16X10X7, batch = CAP_BATCH, timeoutTicks = TIMEOUT_TICKS)
+    public static void fluidRestockOrdersCountAgainstTheAisleCap(GameTestHelper helper) {
+        ConfigOverrides.set(helper, WareworksConfig.SERVER.maxRestockOrders, 1);
+        AisleFixture aisle = lavaWarehouse(helper, true, true);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        AtomicBoolean watching = new AtomicBoolean();
+        helper.onEachTick(() -> {
+            if (!watching.get())
+                return;
+            WarehouseControllerBlockEntity controller = aisle.controller();
+            helper.assertTrue(controller.productionOrders().stream()
+                    .noneMatch(order -> order.makes(Made.item(FluidResultOrderGameTests.COBBLE))), "no item order");
+            helper.assertValueEqual(controller.restockOutcomeOf(FluidResultOrderGameTests.COBBLE),
+                    RestockOutcome.ORDERS_BUSY, "the item row waits for the aisle's cap");
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    cobblePattern(helper, aisle);
+                    keepLava(aisle, 0, 1000L);
+                    keepItem(aisle, 1, FluidResultOrderGameTests.COBBLE, 1L);
+                })
+                .thenWaitUntil(() -> helper.assertFalse(lavaOrders(aisle).isEmpty(), "the lava row orders"))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().restockOutcomeOf(
+                        FluidResultOrderGameTests.COBBLE), RestockOutcome.ORDERS_BUSY, "the next pass"))
+                .thenExecute(() -> watching.set(true))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    watching.set(false);
+                    long open = aisle.controller().openProductionOrders().stream()
+                            .filter(ProductionOrder::isRestock).count();
+                    helper.assertValueEqual(open, 1L, "one restock order open");
+                })
+                .thenSucceed();
+    }
+
+    /** D9: a magma row short of its minimum holds the magma back, so the lava row waits naming Magma Block. */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void calledForItemBlocksTheFluidRow(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        int interval = WareworksConfig.stockRuleIntervalTicks();
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    keepItem(aisle, 0, MAGMA, 64L);
+                    keepLava(aisle, 1, 1000L);
+                })
+                .thenWaitUntil(() -> assertLavaWaiting(helper, aisle, RestockOutcome.WAITING_FOR_INGREDIENTS, MAGMA))
+                .thenIdle(interval * 3)
+                .thenExecute(() -> {
+                    assertLavaWaiting(helper, aisle, RestockOutcome.WAITING_FOR_INGREDIENTS, MAGMA);
+                    helper.assertValueEqual(aisle.controller().restockOutcomeOf(MAGMA), RestockOutcome.NO_PATTERN,
+                            "nothing makes magma");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The lava pattern also needs 250 mB of water, there is none, and the water is stopped: the row waits naming Water
+     * ({@link RestockOutcome#WAITING_FOR_FLUID}), never reads {@link RestockOutcome#PAUSED}, because resuming the lava
+     * row could not fix it.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void pausedIngredientFluidReadsWaitingForFluid(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.productionAt(FluidResultOrderGameTests.STATION).editFluidCell(0, 0,
+                            "minecraft:water", 250), WarehouseProductionBlockEntity.EditOutcome.CHANGED,
+                            "250 mB of water too");
+                    aisle.controller().pauseFluidProductionForTest("minecraft:water", StockRulePause.Cause.CANCELLED);
+                    keepLava(aisle, 0, 1000L);
+                })
+                .thenWaitUntil(() -> assertLavaWaiting(helper, aisle, RestockOutcome.WAITING_FOR_FLUID, WATER_BUCKET))
+                .thenExecute(() -> {
+                    StockKeeperScreenState.RowView row = lavaRow(aisle);
+                    helper.assertFalse(row.status().isPaused(), "the lava row is not paused");
+                    helper.assertFalse(row.restock() == RestockOutcome.PAUSED, "nor says so");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * An open fluid restock order is saved and loaded with its flag, and credited once: saved while it waits for its
+     * result, the loaded order has the same id, is still a restock order and has produced nothing; the landing credits
+     * 2000 mB, and a second save and load after it completed credits nothing again. One lava order in all.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = 4800)
+    public static void openFluidRestockOrderSurvivesAReload(GameTestHelper helper) {
+        AisleFixture aisle = lavaWarehouse(helper, true, false);
+        FluidResultOrderGameTests.Census census = FluidResultOrderGameTests.Census.watch(helper);
+        Set<UUID> seen = new HashSet<>();
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> {
+            for (ProductionOrder<ItemKey, RackPosition> order : controller.productionOrders()) {
+                if (order.makes(Made.fluid(LAVA_ID)))
+                    seen.add(order.id());
+            }
+            helper.assertTrue(seen.size() <= 1, "one lava order in all: " + seen);
+        }));
+        AtomicReference<UUID> orderId = new AtomicReference<>();
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(() -> {
+                    census.start();
+                    keepLava(aisle, 0, 2000L);
+                })
+                .thenWaitUntil(() -> helper.assertFalse(lavaOrders(aisle).isEmpty(), "the lava row orders"))
+                .thenExecute(() -> orderId.set(onlyLavaOrder(helper, aisle).id()))
+                .thenWaitUntil(() -> FluidResultOrderGameTests.takeMagma(helper, aisle, FluidResultOrderGameTests.STATION,
+                        2, census))
+                .thenWaitUntil(() -> lavaState(helper, aisle, ProductionOrderState.WAITING_FOR_RESULT))
+                .thenExecute(() -> {
+                    reloadController(helper, aisle);
+                    ProductionOrder<ItemKey, RackPosition> read = onlyLavaOrder(helper, aisle);
+                    helper.assertValueEqual(read.id(), orderId.get(), "the same order");
+                    helper.assertTrue(read.isRestock(), "still a restock order");
+                    helper.assertValueEqual(read.produced(), 0L, "nothing produced yet");
+                    FluidResultOrderGameTests.fillIntake(helper, aisle, 2000, census);
+                })
+                .thenWaitUntil(() -> lavaState(helper, aisle, ProductionOrderState.COMPLETE))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(onlyLavaOrder(helper, aisle).produced(), 2000L, "2000 mB credited");
+                    reloadController(helper, aisle);
+                })
+                .thenExecuteAfter(40, () -> {
+                    helper.assertValueEqual(FluidResultOrderGameTests.bay(helper, aisle).millibuckets(), 2000,
+                            "the bay holds the lava once");
+                    lavaOrders(aisle).forEach(order -> helper.assertValueEqual(order.produced(), 2000L,
+                            "nothing credited again"));
+                    helper.assertValueEqual(seen.size(), 1, "one lava order in all");
+                })
+                .thenSucceed();
+    }
+
+    // --- fluid row helpers ----------------------------------------------------------------------------------------
+
+    private static AisleFixture lavaWarehouse(GameTestHelper helper, boolean tank, boolean itemStation) {
+        return lavaWarehouse(helper, tank, itemStation, false);
+    }
+
+    /**
+     * {@link FluidResultOrderGameTests#warehouse} (the lava station, the intake, 4 magma, an empty copper lava bay) with
+     * the keeper at its left 5, the item station at right 3 when {@code itemStation}, and an empty copper bay instead
+     * of the spare chest at left 4 when {@code waterBay}.
+     */
+    private static AisleFixture lavaWarehouse(GameTestHelper helper, boolean tank, boolean itemStation,
+            boolean waterBay) {
+        AisleFixture aisle = new AisleFixture(helper, 3, 6);
+        helper.setBlock(aisle.rackPos(FluidResultOrderGameTests.LAVA_BAY), copperBay(aisle,
+                FluidResultOrderGameTests.LAVA_BAY));
+        if (waterBay)
+            helper.setBlock(aisle.rackPos(FluidResultOrderGameTests.SPARE_CHEST), copperBay(aisle,
+                    FluidResultOrderGameTests.SPARE_CHEST));
+        aisle.build(true);
+        aisle.motor().generatedSpeed.setValue(CraneTankPlanGameTests.TEST_RPM);
+        aisle.storage(FluidResultOrderGameTests.MAGMA_CHEST, MAGMA.toStack(4));
+        aisle.storage(FluidResultOrderGameTests.IRON_CHEST, FluidResultOrderGameTests.IRON.toStack(16));
+        if (!waterBay)
+            aisle.storage(FluidResultOrderGameTests.SPARE_CHEST);
+        aisle.input(FluidResultOrderGameTests.INPUT);
+        aisle.output(FluidResultOrderGameTests.OUTPUT);
+        aisle.production(FluidResultOrderGameTests.STATION);
+        aisle.fluidIntake(FluidResultOrderGameTests.INTAKE);
+        if (itemStation)
+            aisle.production(FluidResultOrderGameTests.ITEM_STATION);
+        aisle.stockKeeper(FluidResultOrderGameTests.KEEPER);
+        WarehouseProductionBlockEntity station = aisle.productionAt(FluidResultOrderGameTests.STATION);
+        helper.assertTrue(station.setPatternEntry(0, 0, MAGMA, 1), "one magma block");
+        helper.assertValueEqual(station.editFluidResult(0, Optional.of(new FluidCell(LAVA_ID, 1000))),
+                WarehouseProductionBlockEntity.EditOutcome.CHANGED, "makes 1000 mB of lava");
+        if (tank)
+            aisle.dock().setFluidTankItem(WareworksItems.CRANE_FLUID_TANK.asStack());
+        return aisle;
+    }
+
+    private static BlockState copperBay(AisleFixture aisle, RackPosition rack) {
+        return WareworksBlocks.FLUID_BAY_COPPER.getDefaultState().setValue(FluidBayBlock.FACING,
+                aisle.sideDirection(rack));
+    }
+
+    /** One iron ingot makes one cobblestone at the item station. */
+    private static void cobblePattern(GameTestHelper helper, AisleFixture aisle) {
+        WarehouseProductionBlockEntity items = aisle.productionAt(FluidResultOrderGameTests.ITEM_STATION);
+        helper.assertTrue(items.setPatternEntry(0, 0, FluidResultOrderGameTests.IRON, 1), "one iron");
+        helper.assertTrue(items.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, FluidResultOrderGameTests.COBBLE,
+                1), "makes cobblestone");
+    }
+
+    /** A FLUID row of lava: the lava bucket's row counts millibuckets from the start. */
+    private static void keepLava(AisleFixture aisle, int row, long minimumMb) {
+        WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER);
+        keeper.editRule(row, StockKeeperRules.FIELD_ITEM, FluidResultOrderGameTests.LAVA_BUCKET, 0L);
+        keeper.editRule(row, StockKeeperRules.FIELD_MINIMUM, null, minimumMb);
+    }
+
+    private static void keepItem(AisleFixture aisle, int row, ItemKey key, long minimum) {
+        WarehouseStockKeeperBlockEntity keeper = aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER);
+        keeper.editRule(row, StockKeeperRules.FIELD_ITEM, key, 0L);
+        keeper.editRule(row, StockKeeperRules.FIELD_MINIMUM, null, minimum);
+    }
+
+    /** Sets the rule after {@code before} and requires the lava row to read {@code blocked} for three intervals. */
+    private static void blockedLavaRow(GameTestHelper helper, AisleFixture aisle, RestockOutcome blocked,
+            Runnable before) {
+        helper.startSequence()
+                .thenWaitUntil(() -> FluidResultOrderGameTests.ready(helper, aisle))
+                .thenExecute(before)
+                .thenExecute(() -> keepLava(aisle, 0, 1000L))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA), blocked,
+                        "the lava row"))
+                .thenIdle(WareworksConfig.stockRuleIntervalTicks() * 3)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(LAVA), blocked, "and stays so");
+                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered");
+                })
+                .thenSucceed();
+    }
+
+    private static void lavaIndexed(GameTestHelper helper, AisleFixture aisle, long mb) {
+        helper.assertValueEqual(aisle.controller().fluidStockIndex().count(LAVA), mb, "the lava is indexed");
+    }
+
+    private static void assertLavaWaiting(GameTestHelper helper, AisleFixture aisle, RestockOutcome outcome,
+            ItemKey missing) {
+        WarehouseControllerBlockEntity controller = aisle.controller();
+        helper.assertValueEqual(controller.fluidRestockOutcomeOf(LAVA), outcome, "the lava row waits");
+        helper.assertValueEqual(controller.fluidRestockMissing(LAVA), Optional.of(missing), "naming " + missing);
+    }
+
+    /** Fails the test as soon as more than one lava order is open. */
+    private static void oneLavaOrderAtMost(GameTestHelper helper, AisleFixture aisle) {
+        helper.onEachTick(() -> aisle.controllerIfPresent().ifPresent(controller -> {
+            long open = controller.openProductionOrders().stream().filter(order -> order.makes(Made.fluid(LAVA_ID)))
+                    .count();
+            helper.assertTrue(open <= 1L, "never more than one open lava order: " + open);
+        }));
+    }
+
+    private static List<ProductionOrder<ItemKey, RackPosition>> lavaOrders(AisleFixture aisle) {
+        return aisle.controller().productionOrders().stream().filter(order -> order.makes(Made.fluid(LAVA_ID)))
+                .toList();
+    }
+
+    private static ProductionOrder<ItemKey, RackPosition> onlyLavaOrder(GameTestHelper helper, AisleFixture aisle) {
+        List<ProductionOrder<ItemKey, RackPosition>> orders = lavaOrders(aisle);
+        helper.assertValueEqual(orders.size(), 1, "exactly one lava order");
+        return orders.getFirst();
+    }
+
+    private static void lavaState(GameTestHelper helper, AisleFixture aisle, ProductionOrderState expected) {
+        helper.assertValueEqual(onlyLavaOrder(helper, aisle).state(), expected, "the lava order's state");
+    }
+
+    /** Row 0 of the lava keeper, as its screen shows it. */
+    private static StockKeeperScreenState.RowView lavaRow(AisleFixture aisle) {
+        return aisle.stockKeeperAt(FluidResultOrderGameTests.KEEPER)
+                .screenState(StockRuleAdjustment.NONE, StockKeeperScreenState.NO_ROW).rows().get(0);
+    }
+
+    /** A lava make order at {@code station} made by hand, magma delivered, waiting for its {@code mb}; no restock. */
+    private static ProductionOrder<ItemKey, RackPosition> handLavaOrder(RackPosition station, int mb) {
+        List<SupplyLine<ItemKey>> lines = List.of(new SupplyLine<>(UUID.randomUUID(), MAGMA, 1, 1));
+        return new ProductionOrder<ItemKey, RackPosition>(UUID.randomUUID(), station, null, mb, lines,
+                ProductionOrderState.WAITING_FOR_RESULT, Long.MAX_VALUE / 2, 0L, 0L, Optional.empty(), 0L, false,
+                Optional.empty(), Optional.empty(), 0, Optional.of(LAVA_ID));
+    }
+
+    /** Saves the controller and puts a fresh copy loaded from that tag in its place. */
+    private static void reloadController(GameTestHelper helper, AisleFixture aisle) {
+        WarehouseControllerBlockEntity live = aisle.controller();
+        CompoundTag tag = live.saveWithFullMetadata(helper.getLevel().registryAccess());
+        BlockEntity loaded = BlockEntity.loadStatic(live.getBlockPos(), live.getBlockState(), tag,
+                helper.getLevel().registryAccess());
+        if (!(loaded instanceof WarehouseControllerBlockEntity)) {
+            helper.fail("a saved controller must load again as one");
+            return;
+        }
+        helper.getLevel().setBlockEntity(loaded);
+        helper.assertTrue(aisle.controller() != live, "the controller was replaced");
     }
 
     /**

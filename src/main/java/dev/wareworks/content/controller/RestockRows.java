@@ -41,6 +41,8 @@ import dev.wareworks.core.stock.RestockRefusals;
 import dev.wareworks.core.stock.RuleUnit;
 import dev.wareworks.core.stock.StockRuleEvaluation;
 import dev.wareworks.core.stock.StockRuleStatus;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 /**
  * The rows of one restock pass (issue #83, ADR-097): the aisle's ITEMS rows and FLUID rows, merged in the aisle's rule
@@ -105,6 +107,15 @@ final class RestockRows {
         /** {@link #fluidBase} holding back every fluid a FLUID row calls for (D9). */
         FluidSupply<ItemKey> fluids() {
             return CalledForFluidSupply.of(fluidBase, calledForFluids);
+        }
+
+        /** {@link #fluids()} for the FLUID row of {@code own}: its own fluid is never held back from itself (D9). */
+        FluidSupply<ItemKey> fluidsBesides(String own) {
+            if (!calledForFluids.contains(own))
+                return fluids();
+            Set<String> others = new LinkedHashSet<>(calledForFluids);
+            others.remove(own);
+            return CalledForFluidSupply.of(fluidBase, others);
         }
 
         /** {@link #available} with every called-for item at 0: what no other rule's order may spend. */
@@ -217,28 +228,120 @@ final class RestockRows {
     }
 
     /**
-     * A FLUID row: a rule on its fluid, in millibuckets. It reads {@link RestockOutcome#NOT_GOVERNING} until fluid
-     * rows restock through fluid-result patterns, and is never started.
+     * A FLUID row: a rule on its fluid, in millibuckets, restocked through the aisle's patterns whose result is that
+     * fluid (issue #83, D3). It decides through the shared {@link RestockPlanner#gate}, then checks that the made fluid
+     * has a way home before anything is ordered: a tank crane, room for one run in the keeper's own maximum over the
+     * whole pipeline (ADR-097 P12), a bay that takes one run's output, and a tank crane reaching a Fluid Intake and such
+     * a bay. Only then does it order: its start plans the fluid over its own patterns alone, with the pass's called-for
+     * budget and supply, and a refusal is read by {@link RestockRefusals#map} with the fluid's filled bucket as the row's
+     * key. A fluid with data components has no pattern and reads {@link RestockOutcome#NO_PATTERN}.
      */
     static final class FluidRow implements KeeperRow {
-        private final FluidKey fluid;
+        private final WarehouseControllerBlockEntity controller;
+        private final Pass pass;
+        private final StockRuleEvaluation<FluidKey> evaluation;
+        private final Optional<String> id;
+        private final List<AislePattern> own;
 
-        FluidRow(FluidKey fluid) {
-            this.fluid = Objects.requireNonNull(fluid, "fluid");
+        FluidRow(WarehouseControllerBlockEntity controller, Pass pass, StockRuleEvaluation<FluidKey> evaluation) {
+            this.controller = Objects.requireNonNull(controller, "controller");
+            this.pass = Objects.requireNonNull(pass, "pass");
+            this.evaluation = Objects.requireNonNull(evaluation, "evaluation");
+            this.id = idOf(evaluation.key());
+            this.own = id.map(fluidId -> pass.patterns().stream()
+                    .filter(candidate -> candidate.pattern().producesFluid(fluidId)).toList()).orElse(List.of());
         }
 
         FluidKey fluid() {
-            return fluid;
+            return evaluation.key();
         }
 
         @Override
         public RestockPass.Verdict<ItemKey> decide() {
-            return RestockPass.Verdict.finalOutcome(RestockPass.Result.of(RestockOutcome.NOT_GOVERNING));
+            boolean paused = id.map(controller::isFluidProductionPaused).orElse(false);
+            int open = id.map(controller::openRestockOrdersForFluid).orElse(0);
+            Optional<RestockOutcome> gated = RestockPlanner.gate(evaluation.rule(), evaluation.levels(),
+                    evaluation.governs(), paused, open, !own.isEmpty(), pass.limits(), pass.openRestockOrders(),
+                    pass.queueFull());
+            if (gated.isPresent())
+                return finalOutcome(gated.get());
+            if (!controller.hasTankCrane())
+                return finalOutcome(RestockOutcome.NO_TANK_CRANE);
+            long run = minRunOutput();
+            if (maximumBites(run))
+                return finalOutcome(RestockOutcome.NO_ROOM);
+            if (controller.madeFluidBayRoom(fluid()) < run)
+                return finalOutcome(RestockOutcome.NO_FLUID_BAY);
+            if (!controller.madeFluidCollectable(fluid()))
+                return finalOutcome(RestockOutcome.NO_FLUID_INTAKE);
+            return RestockPass.Verdict.ordering();
         }
 
+        /**
+         * Plans the shortfall, bounded by {@code amountPerOrder} buckets (D4), as one restock root over the row's own
+         * patterns; a plan whose first run is above the ingredient bound is planned once more for one run without it.
+         */
         @Override
         public RestockPass.Attempt<ItemKey> tryStart() {
-            return RestockPass.Attempt.refused(RestockPass.Result.of(RestockOutcome.NOT_GOVERNING));
+            if (id.isEmpty() || own.isEmpty())
+                return RestockPass.Attempt.refused(RestockPass.Result.of(RestockOutcome.NO_PATTERN));
+            String fluidId = id.get();
+            FluidSupply<ItemKey> fluids = pass.fluidsBesides(fluidId);
+            // The row is named by its fluid's filled bucket, as every refusal names a fluid; a fluid without one (no
+            // vanilla or Create fluid) falls back to the plain Bucket, which no refusal of its own patterns is about.
+            ItemKey rowKey = fluids.bucketOf(fluidId)
+                    .or(() -> ItemKey.fromStack(new ItemStack(fluid().getFluid().getBucket())))
+                    .orElseGet(() -> ItemKey.of(Items.BUCKET));
+            ToLongFunction<ItemKey> budget = pass.budgetFor(rowKey);
+            Set<ItemKey> calledFor = pass.calledForItemsBesides(rowKey);
+            long amount = pass.limits().boundFluidMb(evaluation.rule().shortfall(evaluation.levels()));
+            Optional<ProductionPlanResult<ItemKey, RackPosition>> planned = plan(fluids, budget, calledFor, amount,
+                    pass.limits().ingredientItemsPerOrder());
+            if (planned.isPresent() && planned.get().refusedWith(PlanRefusal.TOO_MANY_INGREDIENT_ITEMS))
+                planned = plan(fluids, budget, calledFor, minRunOutput(), PlanLimits.MAX_INGREDIENT_ITEMS);
+            if (planned.isEmpty())
+                return RestockPass.Attempt.refused(RestockPass.Result.of(RestockOutcome.NO_PATTERN));
+            ProductionPlanResult<ItemKey, RackPosition> result = planned.get();
+            if (!result.accepted()) {
+                List<ProductionPattern<ItemKey>> patterns = own.stream().map(AislePattern::pattern).toList();
+                return RestockPass.Attempt.refused(RestockRefusals.map(result.refusal().orElseThrow(), result.about(),
+                        patterns, rowKey, fluids, true, maximumBites(minRunOutput())));
+            }
+            if (controller.startRestockPlan(result.orElseThrow()))
+                return RestockPass.Attempt.startedOrder();
+            return RestockPass.Attempt.refused(RestockPass.Result.of(RestockOutcome.ORDERS_BUSY));
+        }
+
+        private Optional<ProductionPlanResult<ItemKey, RackPosition>> plan(FluidSupply<ItemKey> fluids,
+                ToLongFunction<ItemKey> budget, Set<ItemKey> calledFor, long amount, long ingredientItems) {
+            ProductionPlanInput<ItemKey, RackPosition> input = controller.restockPlanInput(own, budget,
+                    new PlanLimits(1, ingredientItems), pass.fluidBase(), fluids, calledFor);
+            return controller.planRestockFluid(input, fluid(), Math.max(1L, amount));
+        }
+
+        /** The smallest output one run of the row's own patterns makes, in millibuckets. */
+        private long minRunOutput() {
+            long smallest = Long.MAX_VALUE;
+            for (AislePattern candidate : own)
+                smallest = Math.min(smallest, Math.max(1, candidate.pattern().resultPerRun()));
+            return smallest == Long.MAX_VALUE ? 1L : smallest;
+        }
+
+        /**
+         * Whether the row's own maximum leaves less room than {@code run} millibuckets over the whole pipeline (P12):
+         * {@code maximum - (stocked + inbound + expected)}, never {@link dev.wareworks.core.stock.StockRule#headroom(
+         * dev.wareworks.core.stock.StockLevels)}, which counts the open orders as an allowance.
+         */
+        private boolean maximumBites(long run) {
+            if (!evaluation.rule().hasMaximum())
+                return false;
+            long room = evaluation.rule().headroom(evaluation.levels().stocked(), evaluation.levels().inbound(), 0L);
+            long expected = Math.max(0L, evaluation.levels().expected());
+            return room - expected < run;
+        }
+
+        private static RestockPass.Verdict<ItemKey> finalOutcome(RestockOutcome outcome) {
+            return RestockPass.Verdict.finalOutcome(RestockPass.Result.of(outcome));
         }
     }
 
@@ -323,7 +426,7 @@ final class RestockRows {
             OptionalInt fluidIndex = rules.fluidIndexAt(index);
             if (fluidIndex.isPresent()) {
                 if (fluidIndex.getAsInt() < fluids.size())
-                    rows.add(new FluidRow(fluids.get(fluidIndex.getAsInt()).key()));
+                    rows.add(new FluidRow(controller, pass, fluids.get(fluidIndex.getAsInt())));
                 continue;
             }
             Optional<KeeperRule> configured = rules.configuredAt(index);
