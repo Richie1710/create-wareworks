@@ -1433,7 +1433,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_PAUSED_LINE),
                 "Paused: %1$s. Click the mark to resume");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_MISSING_INGREDIENT), "Missing: %1$s");
-        lang.accept(WareworksLang.key(WareworksLang.KEEPER_RESUMED), "The warehouse orders this item again");
+        lang.accept(WareworksLang.key(WareworksLang.KEEPER_RESUMED), "The warehouse orders this row again");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_UNIT_FLUID), "Counts fluid");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_UNIT_ITEMS), "Counts items");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_UNIT_TO_ITEMS), "Click to count the containers as items");

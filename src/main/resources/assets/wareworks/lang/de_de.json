@@ -708,7 +708,7 @@
   "wareworks.gui.keeper.restock.no_fluid_bay": "Kein Flüssigkeitsplatz nimmt die hergestellte Flüssigkeit auf",
   "wareworks.gui.keeper.restock.no_fluid_intake": "Kein Flüssigkeitseinlass, den ein Tankkran erreicht",
   "wareworks.gui.keeper.resume_hint": "Markierung anklicken, um wieder zu bestellen, sobald die Maschine läuft",
-  "wareworks.gui.keeper.resumed": "Das Lager bestellt diesen Gegenstand wieder",
+  "wareworks.gui.keeper.resumed": "Das Lager bestellt diese Zeile wieder",
   "wareworks.gui.keeper.unit_fluid": "Zählt Flüssigkeit",
   "wareworks.gui.keeper.unit_items": "Zählt Gegenstände",
   "wareworks.gui.keeper.unit_to_items": "Klicken, um die Behälter als Gegenstände zu zählen",

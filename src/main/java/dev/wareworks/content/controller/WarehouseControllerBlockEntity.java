@@ -6313,7 +6313,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * filled container, keyed by the fluid and counted in millibuckets, from the same saved copy as
      * {@link #stockRules()}. Their maximum bounds what the crane stores into a fluid bay
      * ({@link #fluidContainerHeadroom}), their reserve holds fluid back from {@link StockAccess#AUTOMATION}
-     * ({@link #availableFluidTo}), and their minimum is only shown: no pattern makes fluid. Empty for every aisle without
+     * ({@link #availableFluidTo}), and their minimum is restocked through a fluid result pattern (issue #83, ADR-097). Empty for every aisle without
      * such a row, which then behaves exactly as before.
      */
     public StockRules<FluidKey> fluidStockRules() {

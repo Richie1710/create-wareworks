@@ -6062,7 +6062,7 @@ of such an abandoned duplicate re-armed automatic ordering into the unfixed mach
 `stockRuleIntervalTicks`, with nothing said anywhere. The keeper therefore asks the controller whether the edited row is
 the governing one (`stockRuleGoverns`, answered from the rule set alone so that an edit never freezes the tick's
 evaluation), and a resume that really happened is reported back to the screen (`StockKeeperRules.Edit#resumed`), which
-says "The warehouse orders this item again" in its status line. Re-arming an automatic order is never silent.
+says "The warehouse orders this row again" in its status line (an item or a fluid row alike). Re-arming an automatic order is never silent.
 
 The pause is kept **in the controller**, keyed by item (at most one rule governs an item) and **saved with it**, for the
 same reason the rule copy is: it has to be known before the first evaluation after a world load, or a restart would
@@ -8337,8 +8337,8 @@ funnel, no Item Drain, no way back for an empty bucket.
 * **Leftovers.** Fluid left in a compartment is used first by the next order of that fluid at that station, and the
   terminal's makeable count counts it. A pour whose order is cancelled (also when the station's patterns stop naming
   the fluid for 100 ticks) or whose station breaks goes back into a bay of its fluid.
-* **Unchanged.** Terminal fluid orders (§3.9.6), the Ender Recipe Selector (`FLUID_FAR`) and the Stock Keeper (fluid
-  patterns are still not restocked automatically) work as before; a tank crane never refills a bay.
+* **Unchanged.** Terminal fluid orders (§3.9.6), the Ender Recipe Selector (`FLUID_FAR`) and the Stock Keeper work as before
+  (since issue #83, ADR-097, a pattern with fluid cells is restocked automatically too, §3.13.5); a tank crane never refills a bay.
 
 #### 3.13.2 Fluid in and out without a bucket: Fluid Intake and Fluid Output ([issue #77](https://github.com/Richie1710/create-wareworks/issues/77), M43, ADR-094)
 

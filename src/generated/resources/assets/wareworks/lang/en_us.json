@@ -765,7 +765,7 @@
   "wareworks.gui.keeper.restock.waiting_for_fluid": "The fluid is not available",
   "wareworks.gui.keeper.restock.waiting_for_ingredients": "The ingredients are not available",
   "wareworks.gui.keeper.resume_hint": "Click the mark to order again, once the machine works",
-  "wareworks.gui.keeper.resumed": "The warehouse orders this item again",
+  "wareworks.gui.keeper.resumed": "The warehouse orders this row again",
   "wareworks.gui.keeper.rules": "Rules",
   "wareworks.gui.keeper.shortfall": "Short of the minimum: %1$s",
   "wareworks.gui.keeper.status.at_maximum": "At the maximum: no more is stored",

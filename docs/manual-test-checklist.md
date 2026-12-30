@@ -858,7 +858,7 @@ numbers of one rule, so keep the keeper's screen open on a second monitor if you
 
     The lines M15 part 2's review added and German therefore has to fit: the keeper row's **restock outcome** (ten
     sentences, `gui.keeper.restock.*`, the longest being "A whole run would go past the maximum"), the status line after
-    an edit lifted a safety stop ("The warehouse orders this item again"), the panel's reworded maximum sentence and its
+    an edit lifted a safety stop ("The warehouse orders this row again"), the panel's reworded maximum sentence and its
     Alt hint, and the amount hint under the scroll input, which now names four things and is the widest single line of
     the terminal window.
 
