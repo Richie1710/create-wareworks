@@ -9,11 +9,18 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.ToLongFunction;
 
 import org.junit.jupiter.api.Test;
 
+import dev.wareworks.core.production.CalledForFluidSupply;
+import dev.wareworks.core.production.FluidCell;
+import dev.wareworks.core.production.FluidSupply;
+import dev.wareworks.core.production.ProduciblePlanner;
+import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionPattern;
+import dev.wareworks.core.warehouse.FluidRoute;
 
 /**
  * Automatic restocking (M15 part 2, issue #3): every branch of the decision, without a game.
@@ -406,6 +413,188 @@ class RestockPlannerTest {
         assertEquals(Optional.empty(), plan.order());
     }
 
+    // --- the gate and the fluid context (issue #83) ------------------------------------------------------------------
+
+    private static Optional<RestockOutcome> gate(RestockInput<String> input, RestockLimits limits,
+            int openRestockOrders, boolean productionQueueFull) {
+        return RestockPlanner.gate(input.rule(), input.levels(), input.governs(), input.paused(), input.openOrders(),
+                !input.patterns().isEmpty(), limits, openRestockOrders, productionQueueFull);
+    }
+
+    @Test
+    void gateAnswersExactlyWhatDecideAnswersFirst() {
+        record Case(RestockOutcome expected, RestockInput<String> input, RestockLimits limits, int openRestockOrders,
+                    boolean queueFull) {
+        }
+        List<Case> cases = List.of(
+                new Case(RestockOutcome.NOT_GOVERNING, new RestockInput<>(keeps(PLANK, 256), StockLevels.NONE, false,
+                        false, 0, List.of(PLANKS)), LIMITS, 0, false),
+                new Case(RestockOutcome.PAUSED, new RestockInput<>(keeps(PLANK, 256), StockLevels.stored(0), true,
+                        true, 0, List.of(PLANKS)), LIMITS, 0, false),
+                new Case(RestockOutcome.SATISFIED, shortOfPlanks(256, 256, List.of(PLANKS)), LIMITS, 0, false),
+                new Case(RestockOutcome.ORDER_OPEN, new RestockInput<>(keeps(PLANK, 256),
+                        new StockLevels(0L, 0L, 256L, 0L), true, false, 1, List.of(PLANKS)), LIMITS, 0, false),
+                new Case(RestockOutcome.DISABLED, shortOfPlanks(256, 0, List.of(PLANKS)), RestockLimits.OFF, 0, false),
+                new Case(RestockOutcome.ORDER_OPEN, new RestockInput<>(keeps(PLANK, 256), StockLevels.stored(0), true,
+                        false, 1, List.of(PLANKS)), LIMITS, 0, false),
+                new Case(RestockOutcome.ORDERS_BUSY, shortOfPlanks(256, 0, List.of(PLANKS)), LIMITS,
+                        LIMITS.ordersPerAisle(), false),
+                new Case(RestockOutcome.ORDERS_BUSY, shortOfPlanks(256, 0, List.of(PLANKS)), LIMITS, 0, true),
+                new Case(RestockOutcome.NO_PATTERN, shortOfPlanks(256, 0, List.of()), LIMITS, 0, false));
+        for (Case c : cases) {
+            assertEquals(Optional.of(c.expected()), gate(c.input(), c.limits(), c.openRestockOrders(), c.queueFull()),
+                    "gate " + c);
+            assertEquals(c.expected(), RestockPlanner.decide(c.input(), c.limits(), c.openRestockOrders(),
+                    c.queueFull(), stocked(LOG, 4096)).outcome(), "decide " + c);
+        }
+        assertEquals(Optional.empty(), gate(shortOfPlanks(256, 0, List.of(PLANKS)), LIMITS, 0, false),
+                "a governing short rule with a pattern goes on to the pattern part");
+    }
+
+    @Test
+    void gateWorksForAFluidKeyedRule() {
+        StockRule<String> lava = new StockRule<>(LAVA, 4000L, StockRule.UNSET, StockRule.UNSET);
+        StockLevels met = new StockLevels(1000L, 0L, 3000L, 1000L);
+        assertEquals(Optional.of(RestockOutcome.SATISFIED),
+                RestockPlanner.gate(lava, met, true, false, 0, true, LIMITS, 0, false));
+        assertEquals(Optional.of(RestockOutcome.ORDER_OPEN),
+                RestockPlanner.gate(lava, met, true, false, 1, true, LIMITS, 0, false));
+        assertEquals(Optional.empty(),
+                RestockPlanner.gate(lava, StockLevels.stored(1000L), true, false, 0, true, LIMITS, 0, false),
+                "3000 mB short with a pattern: on to the pattern part");
+    }
+
+    private static final String DIRT = "dirt";
+    private static final String MUD = "mud";
+    private static final String BUCKET = "bucket";
+    private static final String WATER = "minecraft:water";
+    private static final String WATER_BUCKET = "water_bucket";
+    private static final String LAVA = "minecraft:lava";
+
+    /** A: one dirt and 250 mB of water make one mud. */
+    private static final ProductionPattern<String> MUD_WITH_WATER = new ProductionPattern<>(
+            List.of(new ProductionEntry<>(DIRT, 1)), new ProductionEntry<>(MUD, 1), Set.of(),
+            List.of(new FluidCell(WATER, 250)));
+    /** B: two dirt make one mud, no fluid. */
+    private static final ProductionPattern<String> MUD_FROM_DIRT = ProductionPattern.of(DIRT, 2, MUD, 1);
+
+    private static FluidSupply<String> water(long fluidMb) {
+        return fluid -> WATER.equals(fluid)
+                ? Optional.of(new FluidSupply.Delivery<>(WATER_BUCKET, BUCKET, 1000, fluidMb))
+                : Optional.empty();
+    }
+
+    private static final ProduciblePlanner.FluidRoutes TANK = new ProduciblePlanner.FluidRoutes() {
+        @Override
+        public FluidRoute route(String fluid) {
+            return FluidRoute.TANK;
+        }
+
+        @Override
+        public long residueMb(String fluid) {
+            return 0L;
+        }
+    };
+
+    private static RestockFluids<String> byTank(FluidSupply<String> supply) {
+        return new RestockFluids<>(supply, pattern -> TANK);
+    }
+
+    private static RestockFluids<String> byBucket(FluidSupply<String> supply) {
+        return new RestockFluids<>(supply, pattern -> null);
+    }
+
+    private static RestockInput<String> shortOfMud(long minimum, List<ProductionPattern<String>> patterns,
+            RestockFluids<String> fluids) {
+        return RestockInput.of(keeps(MUD, minimum), StockLevels.stored(0), patterns).withFluids(fluids);
+    }
+
+    @Test
+    void aFluidCellPatternIsChosenByWhatTheFluidAllows() {
+        List<ProductionPattern<String>> both = List.of(MUD_WITH_WATER, MUD_FROM_DIRT);
+        assertEquals(Optional.of(MUD_FROM_DIRT),
+                decide(shortOfMud(256, both, byTank(water(250L))), stocked(DIRT, 64)).pattern(),
+                "A makes 1 with 250 mB, B makes 32");
+        assertEquals(Optional.of(MUD_WITH_WATER),
+                decide(shortOfMud(256, both, byTank(water(16_000L))), stocked(DIRT, 2)).pattern(),
+                "A makes 2, B makes 1");
+    }
+
+    @Test
+    void aPatternWithAFluidCellWaitsNamingTheFluid() {
+        RestockDecision<String> decision = decide(shortOfMud(256, List.of(MUD_WITH_WATER), byBucket(water(0L))),
+                stocked(DIRT, 4, BUCKET, 4));
+        assertEquals(RestockOutcome.WAITING_FOR_FLUID, decision.outcome());
+        assertEquals(Optional.of(WATER_BUCKET), decision.missingIngredient());
+        assertEquals(0L, decision.amount());
+    }
+
+    @Test
+    void aPatternWithAFluidCellWaitsNamingTheEmptyBucket() {
+        RestockDecision<String> decision = decide(shortOfMud(256, List.of(MUD_WITH_WATER), byBucket(water(8000L))),
+                stocked(DIRT, 4, BUCKET, 0));
+        assertEquals(RestockOutcome.WAITING_FOR_INGREDIENTS, decision.outcome());
+        assertEquals(Optional.of(BUCKET), decision.missingIngredient());
+    }
+
+    @Test
+    void aTankRoutePatternNeedsNoEmpties() {
+        RestockDecision<String> few = decide(shortOfMud(256, List.of(MUD_WITH_WATER), byTank(water(8000L))),
+                stocked(DIRT, 4));
+        assertEquals(RestockOutcome.ORDERED, few.outcome());
+        assertEquals(4, few.runs(), "four dirt pay four runs, no bucket needed");
+        RestockDecision<String> bounded = decide(shortOfMud(256, List.of(MUD_WITH_WATER),
+                byTank(water(1_000_000L))), stocked(DIRT, 4096));
+        assertEquals(RestockOutcome.ORDERED, bounded.outcome());
+        assertEquals(LIMITS.boundRuns(MUD_WITH_WATER.ingredientItems()), bounded.runs(),
+                "bounded by the ingredient items one order may spend");
+        RestockDecision<String> small = decide(shortOfMud(10, List.of(MUD_WITH_WATER), byTank(water(1_000_000L))),
+                stocked(DIRT, 4096));
+        assertEquals(10, small.runs(), "and by the shortfall");
+    }
+
+    @Test
+    void aCalledForFluidIsNotSpent() {
+        RestockFluids<String> held = byTank(CalledForFluidSupply.of(water(8000L), Set.of(WATER)));
+        RestockDecision<String> decision = decide(shortOfMud(256, List.of(MUD_WITH_WATER), held), stocked(DIRT, 64));
+        assertEquals(RestockOutcome.WAITING_FOR_FLUID, decision.outcome());
+        assertEquals(Optional.of(WATER_BUCKET), decision.missingIngredient());
+    }
+
+    @Test
+    void withoutAFluidContextNothingChanges() {
+        ProductionPattern<String> nailed = new ProductionPattern<>(
+                List.of(new ProductionEntry<>(LOG, 1), new ProductionEntry<>(NAIL, 2)),
+                new ProductionEntry<>(PLANK, 4));
+        record Case(RestockInput<String> input, ToLongFunction<String> available) {
+        }
+        List<Case> cases = List.of(
+                new Case(shortOfPlanks(256, 100, List.of(PLANKS)), stocked(LOG, 4096)),
+                new Case(shortOfPlanks(256, 0, List.of(PLANKS)), stocked(LOG, 0)),
+                new Case(shortOfPlanks(256, 0, List.of(PLANKS)), stocked(LOG, 2)),
+                new Case(shortOfPlanks(256, 0, List.of(PLANKS, PLANKS_FROM_IRON)), stocked(LOG, 4, IRON, 64)),
+                new Case(shortOfPlanks(256, 0, List.of(nailed)), stocked(LOG, 64)),
+                new Case(shortOfPlanks(256, 0, List.of()), stocked(LOG, 4096)),
+                new Case(shortOfPlanks(256, 256, List.of(PLANKS)), stocked(LOG, 64)),
+                new Case(shortOfMud(256, List.of(MUD_WITH_WATER), RestockFluids.none()), stocked(DIRT, 64)));
+        for (Case c : cases) {
+            RestockDecision<String> plain = decide(c.input(), c.available());
+            assertEquals(plain, decide(c.input().withFluids(RestockFluids.none()), c.available()), c.toString());
+        }
+        RestockDecision<String> noFluid = decide(shortOfMud(256, List.of(MUD_WITH_WATER), RestockFluids.none()),
+                stocked(DIRT, 64, BUCKET, 64));
+        assertEquals(RestockOutcome.WAITING_FOR_FLUID, noFluid.outcome(),
+                "without a fluid context a fluid cell can never be paid");
+        assertEquals(Optional.empty(), noFluid.missingIngredient(), "and no supply names a bucket for it");
+    }
+
+    @Test
+    void withChoicesKeepsTheFluids() {
+        RestockFluids<String> fluids = byTank(water(8000L));
+        RestockInput<String> input = shortOfMud(256, List.of(MUD_WITH_WATER), fluids);
+        assertSame(fluids, input.withChoices(dev.wareworks.core.production.IngredientChoices.none()).fluids());
+    }
+
     // --- how an outcome is shown ----------------------------------------------------------------------------------------
 
     @Test
@@ -458,17 +647,52 @@ class RestockPlannerTest {
         assertFalse(RestockOutcome.SATISFIED.isBlocked());
         assertFalse(RestockOutcome.DEFERRED.isBlocked());
         assertTrue(RestockOutcome.NO_ROOM.isBlocked());
-        assertTrue(RestockOutcome.FLUID_PATTERN.isBlocked());
-        assertFalse(RestockOutcome.FLUID_PATTERN.isOrdering());
-        assertEquals(StockRuleStatus.BELOW_MINIMUM, RestockOutcome.FLUID_PATTERN.refine(StockRuleStatus.BELOW_MINIMUM),
-                "the rule keeps calling for its item");
+        for (RestockOutcome fluid : List.of(RestockOutcome.WAITING_FOR_FLUID, RestockOutcome.NO_TANK_CRANE,
+                RestockOutcome.STATION_TOO_SMALL, RestockOutcome.NO_FLUID_BAY, RestockOutcome.NO_FLUID_INTAKE)) {
+            assertTrue(fluid.isBlocked(), fluid.name());
+            assertFalse(fluid.isOrdering(), fluid.name());
+        }
+        assertEquals(StockRuleStatus.WAITING_FOR_INGREDIENTS,
+                RestockOutcome.WAITING_FOR_FLUID.refine(StockRuleStatus.BELOW_MINIMUM),
+                "a missing fluid is a wait like a missing item");
+        for (RestockOutcome fixed : List.of(RestockOutcome.NO_TANK_CRANE, RestockOutcome.STATION_TOO_SMALL,
+                RestockOutcome.NO_FLUID_BAY, RestockOutcome.NO_FLUID_INTAKE))
+            assertEquals(StockRuleStatus.BELOW_MINIMUM, fixed.refine(StockRuleStatus.BELOW_MINIMUM),
+                    fixed.name() + ": the rule keeps calling for its item");
+        for (RestockOutcome outcome : RestockOutcome.values())
+            assertEquals(outcome == RestockOutcome.WAITING_FOR_INGREDIENTS
+                    || outcome == RestockOutcome.WAITING_FOR_FLUID, outcome.namesMissing(), outcome.name());
         // The keeper's screen sends the outcome by ordinal: a new value is appended, never inserted.
         assertEquals(11, RestockOutcome.ORDERED.ordinal());
-        assertEquals(12, RestockOutcome.FLUID_PATTERN.ordinal());
+        assertEquals(12, RestockOutcome.WAITING_FOR_FLUID.ordinal());
+        assertEquals(13, RestockOutcome.NO_TANK_CRANE.ordinal());
+        assertEquals(14, RestockOutcome.STATION_TOO_SMALL.ordinal());
+        assertEquals(15, RestockOutcome.NO_FLUID_BAY.ordinal());
+        assertEquals(16, RestockOutcome.NO_FLUID_INTAKE.ordinal());
         // Every outcome has a text of its own, because every one of them is shown to a player: the status folds several
         // of them back into a bare "below the minimum", and this line is what tells them apart (M15 review fix).
         for (RestockOutcome outcome : RestockOutcome.values())
             assertEquals("gui.keeper.restock." + outcome.name().toLowerCase(java.util.Locale.ROOT), outcome.langKey());
+    }
+
+    @Test
+    void aFluidWaitKeepsItsMissingBucket() {
+        assertEquals(Optional.of("water_bucket"),
+                RestockDecision.waitingForFluid("planks", "water_bucket").missingIngredient());
+        assertEquals(RestockOutcome.WAITING_FOR_FLUID, RestockDecision.waitingForFluid("planks", null).outcome());
+        assertEquals(Optional.empty(), RestockDecision.waitingForFluid("planks", null).missingIngredient());
+        assertEquals(Optional.empty(), new RestockDecision<>("planks", RestockOutcome.NO_TANK_CRANE, 0L, 0,
+                Optional.empty(), Optional.of("x")).missingIngredient());
+    }
+
+    @Test
+    void fluidAmountIsBoundedInBuckets() {
+        assertEquals(512_000L, RestockLimits.DEFAULT.boundFluidMb(1_000_000L));
+        assertEquals(750L, RestockLimits.DEFAULT.boundFluidMb(750L));
+        assertEquals(0L, RestockLimits.DEFAULT.boundFluidMb(-5L));
+        assertEquals(RestockLimits.MAX_AMOUNT * RestockLimits.MB_PER_ITEM,
+                new RestockLimits(1, 4, RestockLimits.MAX_AMOUNT, 64L).boundFluidMb(Long.MAX_VALUE),
+                "the largest bound is a thousand mB per item and does not overflow");
     }
 
     // --- the bounds are never trusted ------------------------------------------------------------------------------------

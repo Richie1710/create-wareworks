@@ -40,6 +40,7 @@ import dev.wareworks.core.job.JobType;
 import dev.wareworks.core.job.NoJobReason;
 import dev.wareworks.core.job.RequestQueue;
 import dev.wareworks.core.job.TransportJob;
+import dev.wareworks.core.production.Made;
 import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SelectorMode;
@@ -937,27 +938,46 @@ public final class CraneTankPlanGameTests {
                 .thenSucceed();
     }
 
-    /** Automatic restocking still skips a pattern with a fluid cell beside a tank crane, and orders nothing. */
+    /**
+     * Automatic restocking orders a pattern with a fluid cell beside a tank crane (issue #83, D2): one restock order
+     * whose water line goes by tank, 8 x 250 mB; the crane pours it and never fetches a bucket, and the rule then says
+     * its order is open.
+     * <p>
+     * <b>Teeth:</b> leave patterns with a fluid cell out of the item decision again and nothing is ordered; start the
+     * plan's root as an ordinary order and it is not a restock order.
+     */
     @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
-    public static void restockskipsfluidpatternswithatankcrane(GameTestHelper helper) {
+    public static void restockordersfluidpatternsbytank(GameTestHelper helper) {
         AisleFixture aisle = warehouse(helper, true);
         RackPosition keeperRack = LAVA_BAY_RACK; // a free rack position in this test
         aisle.stockKeeper(keeperRack);
+        JobWatch jobs = JobWatch.on(helper, aisle.dock());
         helper.startSequence()
                 .thenWaitUntil(() -> ready(helper, aisle))
+                .thenExecute(() -> fill(helper, bayAt(helper, aisle, BAY_RACK), Fluids.WATER, 8000))
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().availableFluid(WATER), 8000L,
+                        "the water is indexed"))
                 .thenExecute(() -> {
-                    fill(helper, bayAt(helper, aisle, BAY_RACK), Fluids.WATER, 8000);
                     var keeper = aisle.stockKeeperAt(keeperRack);
                     keeper.editRule(0, StockKeeperRules.FIELD_ITEM, MUD, 0L);
                     keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 8L);
                 })
-                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().restockOutcomeOf(MUD),
-                        RestockOutcome.FLUID_PATTERN, "skipped: the pattern uses a fluid"))
-                .thenIdle(40)
+                .thenWaitUntil(() -> helper.assertFalse(aisle.controller().productionOrders().isEmpty(),
+                        "the rule orders"))
                 .thenExecute(() -> {
-                    helper.assertValueEqual(aisle.controller().restockOutcomeOf(MUD), RestockOutcome.FLUID_PATTERN,
-                            "and stays so");
-                    helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "nothing is ordered by itself");
+                    ProductionOrder<ItemKey, RackPosition> order = onlyOrder(helper, aisle);
+                    helper.assertTrue(order.isRestock(), "a restock order");
+                    helper.assertTrue(order.makes(Made.item(MUD)), "for mud");
+                    SupplyLine<ItemKey> water = fluidLine(helper, order);
+                    helper.assertValueEqual(water.route(), FluidRoute.TANK, "the tank crane serves it");
+                    helper.assertValueEqual(water.required(), 8 * 250, "8 x 250 mB");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(aisle.controller().restockOutcomeOf(MUD),
+                        RestockOutcome.ORDER_OPEN, "the rule says its order is open"))
+                .thenWaitUntil(() -> helper.assertFalse(jobs.pours().isEmpty(), "the crane pours the water"))
+                .thenExecute(() -> {
+                    helper.assertFalse(jobs.saw(JobType.FILL), "and never fetches a bucket");
+                    helper.assertValueEqual(aisle.controller().productionOrders().size(), 1, "still one order");
                 })
                 .thenSucceed();
     }

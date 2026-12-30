@@ -1799,6 +1799,30 @@ final class CraneDispatch {
     }
 
     /**
+     * Whether a crane with a tank of this warehouse reaches one of {@code intakes} and one of {@code bays} (issue #83,
+     * ADR-097): whether made fluid could ever be collected at a Fluid Intake and land in a bay, which is the only way a
+     * fluid order completes (ADR-096 D2). Built like {@link #tankCraneReaches}: any tank crane counts, turning or not,
+     * busy or not, on the warehouse and not stranded, with the reach it would have if no other crane held a job.
+     */
+    boolean tankCraneCollects(Level level, WarehouseLayout layout, Collection<RackPosition> intakes,
+            Collection<RackPosition> bays) {
+        Objects.requireNonNull(intakes, "intakes");
+        Objects.requireNonNull(bays, "bays");
+        if (intakes.isEmpty() || bays.isEmpty())
+            return false;
+        Optional<CraneTraffic> traffic = controller.traffic();
+        for (StackerCraneBlockEntity crane : controller.cranes()) {
+            if (!crane.hasTank() || !isOnTheWarehouse(layout, crane.craneState().pose())
+                    || traffic.map(t -> isStranded(t, crane)).orElse(false))
+                continue;
+            Predicate<RackPosition> reach = reachOf(layout, crane, true);
+            if (intakes.stream().anyMatch(reach) && bays.stream().anyMatch(reach))
+                return true;
+        }
+        return false;
+    }
+
+    /**
      * Whether a crane with a tank could take a pour of {@code fluid} to production station {@code station} right now
      * (issue #70, ADR-093, final review fix): it can take a job, stands on this warehouse and is neither stranded nor
      * leaving, its tank takes {@code fluid} (empty, or holding that fluid with room left), and with its reach as it is now

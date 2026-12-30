@@ -9,7 +9,9 @@ import java.util.Optional;
 import java.util.Set;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
+import dev.wareworks.content.fluid.FluidKey;
 import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
 import dev.wareworks.content.selector.SelectorMachine;
@@ -30,6 +32,8 @@ import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionPattern;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.stock.RestockOutcome;
+import dev.wareworks.core.stock.StockRuleEvaluation;
+import dev.wareworks.core.stock.StockRuleStatus;
 import dev.wareworks.network.ProductionPatternLayPayload;
 import dev.wareworks.network.ProductionPatternPayload;
 import dev.wareworks.network.ProductionScreenPayload;
@@ -45,6 +49,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.connection.ConnectionType;
@@ -705,14 +710,21 @@ public final class FluidResultPatternGameTests {
                     keeper.editRule(0, StockKeeperRules.FIELD_ITEM, LAVA_BUCKET, 0L);
                     keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 4L);
                 })
-                .thenWaitUntil(() -> helper.assertTrue(
-                        Set.of(RestockOutcome.NO_PATTERN, RestockOutcome.FLUID_PATTERN)
-                                .contains(aisle.controller().restockOutcomeOf(LAVA_BUCKET)),
-                        "the restock pass ran: " + aisle.controller().restockOutcomeOf(LAVA_BUCKET)))
-                .thenIdle(20)
+                .thenWaitUntil(() -> {
+                    List<StockRuleEvaluation<ItemKey>> views = aisle.controller().stockRuleViewsAt(
+                            aisle.absoluteRackPos(KEEPER_RACK));
+                    helper.assertTrue(!views.isEmpty() && views.get(0).status() == StockRuleStatus.BELOW_MINIMUM,
+                            "the lava row is judged short: " + views);
+                })
+                .thenIdle(WareworksConfig.stockRuleIntervalTicks() + 20)
                 .thenExecute(() -> {
+                    // A FLUID row never reaches the item pass (issue #83, B1): the lava bucket is no item rule.
                     helper.assertValueEqual(aisle.controller().restockOutcomeOf(LAVA_BUCKET),
-                            RestockOutcome.NO_PATTERN, "no item pattern makes a lava bucket");
+                            RestockOutcome.NOT_GOVERNING, "the lava row is not read as lava buckets");
+                    // The fluid row restocks through the lava pattern (D3), but this aisle has no tank crane to
+                    // collect the made lava, so it waits for one.
+                    helper.assertValueEqual(aisle.controller().fluidRestockOutcomeOf(FluidKey.of(Fluids.LAVA)),
+                            RestockOutcome.NO_TANK_CRANE, "the lava row waits for a tank crane");
                     helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "and nothing is ordered");
                 })
                 .thenSucceed();

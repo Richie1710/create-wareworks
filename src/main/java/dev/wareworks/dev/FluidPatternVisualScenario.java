@@ -61,6 +61,8 @@ import dev.wareworks.core.production.ProductionOrder;
 import dev.wareworks.core.production.ProductionOrderState;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.stock.RestockOutcome;
+import dev.wareworks.core.stock.RuleUnit;
+import dev.wareworks.core.terminal.BucketFormat;
 import dev.wareworks.registry.WareworksBlockEntityTypes;
 import dev.wareworks.registry.WareworksBlocks;
 import dev.wareworks.util.WareworksLang;
@@ -106,8 +108,10 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
  * Basin with sneak-clicks. In that round the two sink chests become a hopper line <b>into the selector's bound return
  * input</b>, which also takes the mud: every empty bucket comes back through it while the order is open and after it,
  * the station is never held (checked on every tick), the buckets are stored again and a further order runs. A Stock
- * Keeper with a minimum for the mud then says why nothing restocks it (a fluid pattern). The census is <b>exact on every server tick</b> ({@link ServerTickWatch}): the item census
- * (water buckets in flight, empty buckets short by the same number, dirt turned into mud) and the fluid census (water
+ * Keeper with a minimum for the mud then waits for the water (a second row asks for more water than the bay holds, so
+ * the water is called for) and orders nothing, checked on every tick. The census is <b>exact on every server
+ * tick</b> ({@link ServerTickWatch}): the item census (water buckets in flight, empty buckets short by the same number,
+ * dirt turned into mud) and the fluid census (water
  * leaves only by the mixer, 250 mB per mud) are matched against one ledger, and at most two filled buckets are ever on
  * their way. Mid order the world is saved, quit and joined again.
  * <p>
@@ -184,6 +188,8 @@ public final class FluidPatternVisualScenario implements VisualScenario {
     private static final int THIRD_ORDER = 4;
     private static final RackPosition KEEPER = RackPosition.of(4, 0, Side.LEFT);
     private static final int KEEPER_MINIMUM = 64;
+    /** The keeper's water row (row 1, counting millibuckets): more than the bay ever holds, so the water is called for. */
+    private static final long KEEPER_WATER_MINIMUM_MB = 64_000L;
     private static final int MAX_IN_FLIGHT = 2;
 
     private static final int HOTBAR_DIRT = 0;
@@ -232,6 +238,9 @@ public final class FluidPatternVisualScenario implements VisualScenario {
     private volatile Map<FluidKey, Long> fluidBaseline = Map.of();
     @Nullable
     private volatile ServerTickWatch watch;
+    /** From the keeper's rows until the awaited chapter rewrites them: no restock order may ever exist. */
+    @Nullable
+    private volatile ServerTickWatch keeperWatch;
     private volatile boolean ledgerOn;
     private volatile int maxCrafts = FIRST_ORDER;
     /** The ledger as the last tick matched it: muds crafted and filled buckets on their way. */
@@ -244,6 +253,7 @@ public final class FluidPatternVisualScenario implements VisualScenario {
     private volatile String englishFluidAmount = "";
     private volatile String englishGoggleLine = "";
     private volatile String englishKeeperLine = "";
+    private volatile String englishMissingLine = "";
     private volatile String englishAwaitedLine = "";
     private volatile long bayBeforeAwaited;
     private int awaitedPolls;
@@ -302,8 +312,9 @@ public final class FluidPatternVisualScenario implements VisualScenario {
                         + "fluid cell written with real clicks, order from the terminal, the crane's bucket through "
                         + "funnel, drain, pump and pipes into the Basin, mud through the input, exact item and fluid "
                         + "ledger on every tick, a save and rejoin mid order, the Recipe Selector on the Basin with the "
-                        + "empty buckets going back through its bound return input and no hold, the Stock Keeper's "
-                        + "fluid pattern line, the input's awaited-as-an-item goggle line)"));
+                        + "empty buckets going back through its bound return input and no hold, the Stock Keeper "
+                        + "waiting for the called-for water with no restock order, the input's awaited-as-an-item goggle "
+                        + "line)"));
     }
 
     @Override
@@ -802,6 +813,9 @@ public final class FluidPatternVisualScenario implements VisualScenario {
         ServerTickWatch running = watch;
         if (running != null)
             running.check();
+        ServerTickWatch keeperRunning = keeperWatch;
+        if (keeperRunning != null)
+            keeperRunning.check();
     }
 
     // --- chapter 3: the Recipe Selector on the Basin ----------------------------------------------------------------
@@ -972,19 +986,38 @@ public final class FluidPatternVisualScenario implements VisualScenario {
         return true;
     }
 
-    // --- chapter 3b: the Stock Keeper's words about a fluid pattern -------------------------------------------------
+    // --- chapter 3b: the Stock Keeper waits for the water (issue #83) ------------------------------------------------
 
+    /**
+     * A Stock Keeper with two rows: row 1 a water minimum in millibuckets above what the bay holds (no pattern makes
+     * water, so it reads "no pattern" and the water is called for), row 0 a minimum for the mud. Since issue #83 the
+     * mud's fluid pattern is restockable, so the keeper says it waits for the water and names it. Row 1 is written
+     * first, so there is no moment with a mud minimum and free water. From here until the awaited chapter rewrites the
+     * rows, a watch on every tick fails at once on any restock order.
+     */
     private void keeperChapter(VisualScript script) {
-        script.server("fluidpattern: a Stock Keeper with a minimum for the mud", (server, context) -> {
+        script.server("fluidpattern: a Stock Keeper with a water and a mud minimum", (server, context) -> {
             check();
             ServerLevel level = server.overworld();
-            BranchLayout layout = layout(context.origin());
+            BlockPos dock = context.origin();
+            BranchLayout layout = layout(dock);
             level.setBlockAndUpdate(layout.rackPos(KEEPER), WareworksBlocks.WAREHOUSE_STOCK_KEEPER.getDefaultState()
                     .setValue(WarehouseStockKeeperBlock.FACING, inward(layout, KEEPER)));
-            WarehouseStockKeeperBlockEntity keeper = keeper(level, context.origin());
+            WarehouseStockKeeperBlockEntity keeper = keeper(level, dock);
+            if (!keeper.editRule(1, StockKeeperRules.FIELD_ITEM, WATER_BUCKET, 0L).changed()
+                    || keeper.rules().unitAt(1) != RuleUnit.FLUID
+                    || !keeper.editRule(1, StockKeeperRules.FIELD_MINIMUM, null, KEEPER_WATER_MINIMUM_MB).changed())
+                throw new VisualTestException("the keeper refused the water rule in millibuckets");
             if (!keeper.editRule(0, StockKeeperRules.FIELD_ITEM, MUD, 0L).changed()
                     || !keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, KEEPER_MINIMUM).changed())
                 throw new VisualTestException("the keeper refused the mud rule");
+            keeperWatch = ServerTickWatch.start(NAME, tickServer -> {
+                for (ProductionOrder<ItemKey, RackPosition> order
+                        : controller(tickServer.overworld(), dock).productionOrders())
+                    if (order.isRestock())
+                        throw new VisualTestException("the keeper started restock order " + order.id() + " for "
+                                + order.made() + " although the water is called for");
+            });
         });
         keeperShot(script, "fluidpattern-keeper", false);
     }
@@ -993,13 +1026,16 @@ public final class FluidPatternVisualScenario implements VisualScenario {
         script.camera(AT_KEEPER)
                 .waitTicks(20)
                 .server("fluidpattern: open the stock keeper's screen", (server, context) -> {
+                    check();
                     if (!keeper(server.overworld(), context.origin()).openScreen(context.serverPlayer(server)))
                         throw new VisualTestException("the stock keeper screen could not be opened");
                 })
-                .until("fluidpattern: the keeper's row says that the pattern uses a fluid",
+                .until("fluidpattern: the mud row waits for the water, the water row has no pattern",
                         context -> context.minecraft().screen instanceof WarehouseStockKeeperScreen screen
-                                && screen.state().row(0).map(StockKeeperScreenState.RowView::restock)
-                                        .filter(outcome -> outcome == RestockOutcome.FLUID_PATTERN).isPresent(),
+                                && screen.state().row(0).filter(row -> row.restock() == RestockOutcome.WAITING_FOR_FLUID
+                                        && row.missingIngredient().equals(Optional.of(WATER_BUCKET))).isPresent()
+                                && screen.state().row(1).map(StockKeeperScreenState.RowView::restock)
+                                        .filter(outcome -> outcome == RestockOutcome.NO_PATTERN).isPresent(),
                         MACHINE_TIMEOUT_TICKS)
                 .client("fluidpattern: rest the cursor on the mud rule",
                         context -> ScreenInput.hover(context.minecraft(), ScreenInput.keeperItemCell(
@@ -1010,13 +1046,21 @@ public final class FluidPatternVisualScenario implements VisualScenario {
                     List<String> tooltip = ScreenInput.keeperTooltip(screen, ScreenInput.keeperItemCell(screen, 0))
                             .stream().map(Component::getString).toList();
                     String line = WareworksLang.translateDirect(
-                            WareworksLang.keeperRestockKey(RestockOutcome.FLUID_PATTERN)).getString();
-                    if (german)
+                            WareworksLang.keeperRestockKey(RestockOutcome.WAITING_FOR_FLUID)).getString();
+                    // The missing line names the fluid itself ("Water"), never its bucket (P7).
+                    String missing = WareworksLang.translateDirect(WareworksLang.KEEPER_MISSING_INGREDIENT,
+                            WATER.toStack(BucketFormat.BUCKET).getHoverName()).getString();
+                    if (german) {
                         requireTranslated(line, englishKeeperLine);
-                    else
+                        requireTranslated(missing, englishMissingLine);
+                    } else {
                         englishKeeperLine = line;
+                        englishMissingLine = missing;
+                    }
                     if (!tooltip.contains(line))
                         throw new VisualTestException("the keeper's tooltip " + tooltip + " lacks '" + line + "'");
+                    if (!tooltip.contains(missing))
+                        throw new VisualTestException("the keeper's tooltip " + tooltip + " lacks '" + missing + "'");
                     LOGGER.info(PREFIX + "fluidpattern: CHECK PASS the Stock Keeper's tooltip reads {}", tooltip);
                 })
                 .shot(label)
@@ -1096,10 +1140,21 @@ public final class FluidPatternVisualScenario implements VisualScenario {
                     level.setBlockAndUpdate(dock.offset(STATION_REL), Blocks.AIR.defaultBlockState());
                     level.setBlockAndUpdate(dock.offset(SELECTOR_REL), Blocks.AIR.defaultBlockState());
                     WarehouseStockKeeperBlockEntity keeper = keeper(level, dock);
+                    // Row 0 first, then row 1 cleared: the water stays called for until the mud row is gone.
                     if (!keeper.editRule(0, StockKeeperRules.FIELD_ITEM, WATER_BUCKET, 0L).changed())
                         throw new VisualTestException("the keeper refused the water bucket rule");
                     keeper.editRule(0, StockKeeperRules.FIELD_UNIT, null, 0L);
                     keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 1L);
+                    if (!keeper.editRule(1, StockKeeperRules.FIELD_ITEM, null, 0L).changed())
+                        throw new VisualTestException("the keeper's water row could not be cleared");
+                    ServerTickWatch keeperRunning = keeperWatch;
+                    if (keeperRunning != null) {
+                        keeperRunning.check();
+                        keeperRunning.stop();
+                        LOGGER.info(PREFIX + "fluidpattern: CHECK PASS no restock order in {} ticks of the keeper "
+                                + "waiting for the water", keeperRunning.ticks());
+                    }
+                    keeperWatch = null;
                     BranchLayout layout = layout(dock);
                     for (RackPosition rack : List.of(EMPTIES, DIRT_STORE)) {
                         if (!(level.getBlockEntity(chestOf(layout, rack))

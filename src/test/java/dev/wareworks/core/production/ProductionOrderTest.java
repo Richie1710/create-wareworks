@@ -843,12 +843,41 @@ class ProductionOrderTest {
     }
 
     @Test
-    void fluidOrderIsNeverRestock() {
+    void fluidRestockOrderKeepsItsFlag() {
         ProductionOrder<String, String> order = ProductionOrder.restock(UUID.randomUUID(), STATION, chocolate(), 1,
                 lineIds, START, TIMEOUT);
-        assertFalse(order.restock());
-        assertFalse(order.isRestock());
+        assertTrue(order.restock());
+        assertTrue(order.isRestock());
         assertTrue(order.makesFluid());
+        assertEquals(0, order.selectorRuns());
+        assertFalse(order.countsStockLevels(), "a fluid restock order is counted by collected fluid only");
+
+        ProductionOrder<String, String> planned = ProductionOrder.restock(UUID.randomUUID(), STATION, chocolate(), 2,
+                List.of(new NodeLine<>(SUGAR, 2L, Optional.empty())), lineIds, START, TIMEOUT);
+        assertTrue(planned.isRestock());
+        assertEquals(500, planned.resultAmount());
+
+        List<SupplyLine<String>> lines = List.of(SupplyLine.of(UUID.randomUUID(), SUGAR, 1));
+        ProductionOrder<String, String> backed = new ProductionOrder<String, String>(UUID.randomUUID(), STATION, null,
+                250, lines, ProductionOrderState.WAITING_FOR_INGREDIENTS, START, 0L, 0L,
+                Optional.of(UUID.randomUUID()), 0L, true, Optional.empty(), Optional.of("rack"), 3,
+                Optional.of(CHOCOLATE));
+        assertFalse(backed.restock(), "an order somebody asked for is never automatic, fluid or not");
+        assertEquals(0, backed.selectorRuns());
+        assertTrue(backed.selectorReturn().isEmpty());
+        ProductionOrder<String, String> step = new ProductionOrder<String, String>(UUID.randomUUID(), STATION, null,
+                250, lines, ProductionOrderState.WAITING_FOR_INGREDIENTS, START, 0L, 0L, Optional.empty(), 0L, true,
+                Optional.of(UUID.randomUUID()), Optional.empty(), 0, Optional.of(CHOCOLATE));
+        assertFalse(step.restock(), "a step is never automatic, fluid or not");
+    }
+
+    @Test
+    void fluidRestockOrderIsNeverSelectorBound() {
+        ProductionOrder<String, String> order = ProductionOrder.restock(UUID.randomUUID(), STATION, chocolate(), 1,
+                lineIds, START, TIMEOUT);
+        assertSame(order, order.withSelector("rack", 2));
+        assertFalse(order.selectorBound());
+        assertTrue(order.isRestock());
     }
 
     @Test

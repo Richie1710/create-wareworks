@@ -165,7 +165,19 @@ public final class ProduciblePlanner {
      */
     private static <K> boolean fluidFits(ProductionPattern<K> pattern, List<FluidSupply.Delivery<K>> deliveries,
             List<FluidRoute> cellRoutes, FluidRoutes routes, ToLongFunction<? super K> available, int runs) {
-        java.util.Map<K, Long> empties = new java.util.HashMap<>();
+        return fluidShortfall(pattern, deliveries, cellRoutes, routes, available, runs) == null;
+    }
+
+    /**
+     * The first thing {@code runs} runs of the fluid cells cannot be delivered for, or {@code null} when they all can
+     * (issue #83): the claim arithmetic of {@link #fluidFits} and {@link #firstMissing} in one place, so the two never
+     * drift. A cell whose claimed millibuckets exceed its delivery is short of its fluid; after every cell, the first
+     * empty container (in cell order) the stock cannot cover is short.
+     */
+    private static <K> FluidShort<K> fluidShortfall(ProductionPattern<K> pattern,
+            List<FluidSupply.Delivery<K>> deliveries, List<FluidRoute> cellRoutes, FluidRoutes routes,
+            ToLongFunction<? super K> available, int runs) {
+        java.util.Map<K, Long> empties = new java.util.LinkedHashMap<>();
         java.util.Map<String, Long> claimed = new java.util.HashMap<>();
         java.util.Map<String, Long> residueLeft = new java.util.HashMap<>();
         for (int index = 0; index < deliveries.size(); index++) {
@@ -186,13 +198,20 @@ public final class ProduciblePlanner {
             }
             long total = claimed.merge(cell.fluid(), fromBays, Long::sum);
             if (total > delivery.fluidMb())
-                return false;
+                return new FluidShort<>(cell.fluid(), null);
         }
         for (java.util.Map.Entry<K, Long> entry : empties.entrySet()) {
             if (Math.max(0L, available.applyAsLong(entry.getKey())) < entry.getValue())
-                return false;
+                return new FluidShort<>(null, entry.getKey());
         }
-        return true;
+        return null;
+    }
+
+    /** What {@link #fluidShortfall} found short: a fluid (its id), or else an empty container. */
+    private record FluidShort<K>(String fluid, K empty) {
+        Missing<K> missing() {
+            return fluid != null ? new Missing.Fluid<>(fluid) : new Missing.EmptyContainer<>(empty);
+        }
     }
 
     /**
@@ -475,5 +494,42 @@ public final class ProduciblePlanner {
                 return Optional.of(ingredient);
         }
         return Optional.empty();
+    }
+
+    /**
+     * What {@code runs} runs of {@code pattern} are first short of, or empty when they can be paid (issue #83): the
+     * reason a Stock Keeper row waits. Item cells come first, exactly as {@link #firstMissingIngredient} names them;
+     * then the fluid cells in cell order, claimed as {@link #runsPossible(ProductionPattern, ToLongFunction,
+     * IngredientChoices, FluidSupply, FluidRoutes)} claims them: a fluid no delivery reaches or whose millibuckets fall
+     * short is {@link Missing.Fluid} (never its filled bucket as an item), and a bucket-route cell whose empty
+     * containers are short is {@link Missing.EmptyContainer} naming the delivery's own empty, which may be a Glass
+     * Bottle. Empty for {@code runs < 1}.
+     */
+    public static <K> Optional<Missing<K>> firstMissing(ProductionPattern<K> pattern, int runs,
+            ToLongFunction<? super K> available, IngredientChoices<K> choices, FluidSupply<K> fluids,
+            FluidRoutes routes) {
+        Objects.requireNonNull(pattern, "pattern");
+        Objects.requireNonNull(available, "available");
+        Objects.requireNonNull(choices, "choices");
+        Objects.requireNonNull(fluids, "fluids");
+        Objects.requireNonNull(routes, "routes");
+        if (runs < 1)
+            return Optional.empty();
+        Optional<ProductionEntry<K>> item = firstMissingIngredient(pattern, runs, available, choices);
+        if (item.isPresent())
+            return Optional.of(new Missing.Item<>(item.get().key()));
+        if (!pattern.hasFluids())
+            return Optional.empty();
+        List<FluidSupply.Delivery<K>> deliveries = new java.util.ArrayList<>(pattern.fluids().size());
+        List<FluidRoute> cellRoutes = new java.util.ArrayList<>(pattern.fluids().size());
+        for (FluidCell cell : pattern.fluids()) {
+            FluidSupply.Delivery<K> delivery = fluids.delivery(cell.fluid()).orElse(null);
+            if (delivery == null)
+                return Optional.of(new Missing.Fluid<>(cell.fluid()));
+            deliveries.add(delivery);
+            cellRoutes.add(Objects.requireNonNull(routes.route(cell.fluid()), "route"));
+        }
+        FluidShort<K> shortfall = fluidShortfall(pattern, deliveries, cellRoutes, routes, available, runs);
+        return shortfall == null ? Optional.empty() : Optional.of(shortfall.missing());
     }
 }

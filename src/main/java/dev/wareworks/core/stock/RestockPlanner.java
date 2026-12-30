@@ -4,10 +4,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 
 import dev.wareworks.core.production.IngredientChoices;
+import dev.wareworks.core.production.Missing;
 import dev.wareworks.core.production.ProduciblePlanner;
 import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionPattern;
@@ -64,7 +67,54 @@ public final class RestockPlanner {
     }
 
     /**
-     * What to do about one rule.
+     * The structural answers about one rule, shared by an item row and a fluid row (issue #83): whether anything below
+     * them is worth asking at all. Empty means "go on to the pattern part". They come first because each of them makes
+     * every later question meaningless and is cheaper than the one after it, in exactly this order:
+     * {@link RestockOutcome#NOT_GOVERNING}, {@link RestockOutcome#PAUSED}, a met pipeline
+     * ({@link RestockOutcome#ORDER_OPEN} with an order of its own open, else {@link RestockOutcome#SATISFIED}),
+     * {@link RestockOutcome#DISABLED}, {@link RestockOutcome#ORDER_OPEN} at the per-rule cap,
+     * {@link RestockOutcome#ORDERS_BUSY} and {@link RestockOutcome#NO_PATTERN}.
+     * <p>
+     * It takes the rule's numbers rather than a {@link RestockInput}, so a rule keyed by a fluid (minimum in mB) is
+     * gated by the very same lines without a pattern type of its own.
+     *
+     * @param hasPattern whether any pattern of the aisle makes the rule's key
+     */
+    public static <K> Optional<RestockOutcome> gate(StockRule<K> rule, StockLevels levels, boolean governs,
+            boolean paused, int openOrders, boolean hasPattern, RestockLimits limits, int openRestockOrders,
+            boolean productionQueueFull) {
+        Objects.requireNonNull(rule, "rule");
+        Objects.requireNonNull(levels, "levels");
+        Objects.requireNonNull(limits, "limits");
+        if (!governs)
+            return Optional.of(RestockOutcome.NOT_GOVERNING);
+        // The safety stop outranks the shortfall: a paused rule is short of its minimum by definition, and saying
+        // "below minimum" for it would hide the one state a player has to act on (StockRulePause).
+        if (paused)
+            return Optional.of(RestockOutcome.PAUSED);
+        int open = Math.max(0, openOrders);
+        if (rule.shortfall(levels) <= 0L)
+            // An open order of its own is why the pipeline is met, and saying so is more use to a player than
+            // "within its limits" over an empty rack: the items are being made right now (M15 part 2).
+            return Optional.of(open > 0 ? RestockOutcome.ORDER_OPEN : RestockOutcome.SATISFIED);
+        if (!limits.enabled())
+            return Optional.of(RestockOutcome.DISABLED);
+        // "Never order while one is open for the same rule" is this line at the default of one order per rule.
+        if (open >= limits.ordersPerRule())
+            return Optional.of(RestockOutcome.ORDER_OPEN);
+        if (productionQueueFull || Math.max(0, openRestockOrders) >= limits.ordersPerAisle())
+            return Optional.of(RestockOutcome.ORDERS_BUSY);
+        if (!hasPattern)
+            return Optional.of(RestockOutcome.NO_PATTERN);
+        return Optional.empty();
+    }
+
+    /**
+     * What to do about one rule: {@link #gate} first, then the pattern part. The pattern part weighs the fluid of the
+     * input's {@link RestockInput#fluids()} (issue #83): a pattern with a fluid cell is bounded by what the supply can
+     * deliver on the route its station takes, exactly as a terminal's makeable count is, and a row that cannot pay one
+     * run names what is missing — an item, the fluid (as its filled bucket, {@link RestockOutcome#WAITING_FOR_FLUID})
+     * or the delivery's empty container. Without a fluid context a pattern with a fluid cell makes nothing.
      *
      * @param input                the rule and what the warehouse knows about its item
      * @param limits               the configured bounds
@@ -85,30 +135,13 @@ public final class RestockPlanner {
         Objects.requireNonNull(availableToAutomation, "availableToAutomation");
         Objects.requireNonNull(calledFor, "calledFor");
         K key = input.key();
-        // Structural answers first: they make every later question meaningless, and each of them is cheaper than the
-        // one after it.
-        if (!input.governs())
-            return RestockDecision.of(key, RestockOutcome.NOT_GOVERNING);
-        // The safety stop outranks the shortfall: a paused rule is short of its minimum by definition, and saying
-        // "below minimum" for it would hide the one state a player has to act on (StockRulePause).
-        if (input.paused())
-            return RestockDecision.of(key, RestockOutcome.PAUSED);
-        long shortfall = input.rule().shortfall(input.levels());
-        if (shortfall <= 0L)
-            // An open order of its own is why the pipeline is met, and saying so is more use to a player than
-            // "within its limits" over an empty rack: the items are being made right now (M15 part 2).
-            return RestockDecision.of(key,
-                    input.openOrders() > 0 ? RestockOutcome.ORDER_OPEN : RestockOutcome.SATISFIED);
-        if (!limits.enabled())
-            return RestockDecision.of(key, RestockOutcome.DISABLED);
-        // "Never order while one is open for the same rule" is this line at the default of one order per rule.
-        if (input.openOrders() >= limits.ordersPerRule())
-            return RestockDecision.of(key, RestockOutcome.ORDER_OPEN);
-        if (productionQueueFull || Math.max(0, openRestockOrders) >= limits.ordersPerAisle())
-            return RestockDecision.of(key, RestockOutcome.ORDERS_BUSY);
+        Optional<RestockOutcome> structural = gate(input.rule(), input.levels(), input.governs(), input.paused(),
+                input.openOrders(), !input.patterns().isEmpty(), limits, openRestockOrders, productionQueueFull);
+        if (structural.isPresent())
+            return RestockDecision.of(key, structural.get());
         List<ProductionPattern<K>> patterns = input.patterns();
-        if (patterns.isEmpty())
-            return RestockDecision.of(key, RestockOutcome.NO_PATTERN);
+        long shortfall = input.rule().shortfall(input.levels());
+        RestockFluids<K> fluids = input.fluids();
         long amount = limits.boundAmount(shortfall);
         if (amount <= 0L)
             return RestockDecision.of(key, RestockOutcome.SATISFIED);
@@ -123,9 +156,9 @@ public final class RestockPlanner {
             return waitingForCalledFor(key, patterns, calledFor);
         // The best pattern is the one that could make the most right now, exactly as a request picks it, so a rule and
         // a player ordering the same item behave the same way.
-        ProductionPattern<K> chosen = bestPattern(usable, availableToAutomation, choices);
+        ProductionPattern<K> chosen = bestPattern(usable, availableToAutomation, choices, fluids);
         if (chosen == null)
-            return waitingFor(key, usable, availableToAutomation, choices, allChoices, calledFor);
+            return waitingFor(key, usable, availableToAutomation, choices, allChoices, calledFor, fluids);
         // The shortfall rounded UP to whole runs: a pattern cannot be cut, which is why "keep 256" settles a little
         // above 256 and why one number is enough for a player.
         int runs = chosen.runsFor(amount);
@@ -140,15 +173,17 @@ public final class RestockPlanner {
         // What one order may really spend, measured in ingredient items rather than in product: this is the size the
         // first loss the safety stop allows is bounded by, and maxRestockOrdersPerRule sequences the rest.
         runs = Math.min(runs, limits.boundRuns(chosen.ingredientItems()));
-        runs = Math.min(runs, ProduciblePlanner.runsPossible(chosen, availableToAutomation, choices));
+        runs = Math.min(runs, ProduciblePlanner.runsPossible(chosen, availableToAutomation, choices, fluids.supply(),
+                fluids.routesOf(chosen)));
         if (runs < 1)
-            return waitingFor(key, usable, availableToAutomation, choices, allChoices, calledFor);
+            return waitingFor(key, usable, availableToAutomation, choices, allChoices, calledFor, fluids);
         return RestockDecision.order(key, runs, chosen);
     }
 
     /**
      * What to do about a whole aisle: one decision per rule, of which <b>at most one</b> orders. See
-     * {@link RestockPlan} for why.
+     * {@link RestockPlan} for why. The rules are walked by {@link RestockPass}, every ordering decision counting as
+     * started, so the first rule that would order orders and every later one is {@link RestockOutcome#DEFERRED}.
      *
      * @param inputs the aisle's rules in rule order; a rule that governs nothing may be included and is reported as
      *               {@link RestockOutcome#NOT_GOVERNING}
@@ -159,20 +194,44 @@ public final class RestockPlanner {
         if (inputs.isEmpty())
             return RestockPlan.empty();
         Set<K> calledFor = calledFor(inputs);
-        List<RestockDecision<K>> decisions = new ArrayList<>(inputs.size());
-        boolean ordered = false;
-        for (RestockInput<K> input : inputs) {
-            RestockDecision<K> decision = decide(input, limits, openRestockOrders, productionQueueFull,
-                    availableToAutomation, calledFor);
-            if (decision.ordered()) {
-                if (ordered)
-                    decision = decision.deferred();
-                else
-                    ordered = true;
-            }
-            decisions.add(decision);
+        List<DecidedRow<K>> rows = new ArrayList<>(inputs.size());
+        for (RestockInput<K> input : inputs)
+            rows.add(new DecidedRow<>(() -> decide(input, limits, openRestockOrders, productionQueueFull,
+                    availableToAutomation, calledFor)));
+        List<RestockPass.Result<K>> results = RestockPass.run(rows);
+        List<RestockDecision<K>> decisions = new ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            RestockDecision<K> decision = rows.get(i).decision;
+            decisions.add(results.get(i).outcome() == RestockOutcome.DEFERRED ? decision.deferred() : decision);
         }
         return new RestockPlan<>(decisions);
+    }
+
+    /**
+     * A row of {@link #plan}: the decision is made once, when the pass asks, and an ordering decision always starts,
+     * because {@link #plan} only says which rule orders and the caller starts it.
+     */
+    private static final class DecidedRow<K> implements RestockPass.Row<K> {
+        private final Supplier<RestockDecision<K>> decider;
+        private RestockDecision<K> decision;
+
+        private DecidedRow(Supplier<RestockDecision<K>> decider) {
+            this.decider = decider;
+        }
+
+        @Override
+        public RestockPass.Verdict<K> decide() {
+            decision = decider.get();
+            if (decision.ordered())
+                return RestockPass.Verdict.ordering();
+            return RestockPass.Verdict.finalOutcome(
+                    new RestockPass.Result<>(decision.outcome(), decision.missingIngredient()));
+        }
+
+        @Override
+        public RestockPass.Attempt<K> tryStart() {
+            return RestockPass.Attempt.startedOrder();
+        }
     }
 
     /**
@@ -233,11 +292,12 @@ public final class RestockPlanner {
 
     /** The pattern that could make the most of the item right now, or {@code null} when none can make any. */
     private static <K> ProductionPattern<K> bestPattern(List<ProductionPattern<K>> patterns,
-            ToLongFunction<? super K> available, IngredientChoices<K> choices) {
+            ToLongFunction<? super K> available, IngredientChoices<K> choices, RestockFluids<K> fluids) {
         ProductionPattern<K> best = null;
         long bestAmount = 0L;
         for (ProductionPattern<K> pattern : patterns) {
-            long amount = ProduciblePlanner.producibleAmount(pattern, available, choices);
+            long amount = ProduciblePlanner.producibleAmount(pattern, available, choices, fluids.supply(),
+                    fluids.routesOf(pattern));
             if (amount > bestAmount) {
                 best = pattern;
                 bestAmount = amount;
@@ -250,27 +310,43 @@ public final class RestockPlanner {
      * "The ingredients are not there", naming the first ingredient of the <b>first</b> pattern that one run cannot be
      * paid for. The first pattern in aisle order is used so that the same warehouse always names the same item; a
      * player who supplies it makes that pattern runnable, and the next evaluation orders.
+     * <p>
+     * Item cells are named first; then a fluid cell's fluid as {@link RestockOutcome#WAITING_FOR_FLUID}, named by its
+     * filled bucket ({@link dev.wareworks.core.production.FluidSupply#bucketOf}, nothing when it has none), or the
+     * delivery's empty container a bucket-route cell is short of, as an ingredient (issue #83,
+     * {@link ProduciblePlanner#firstMissing}).
      *
      * @param choices    what the decision pays with: {@code allChoices} without {@code calledFor}
      * @param allChoices the rule's own choices, to name a kind another rule calls for
      */
     private static <K> RestockDecision<K> waitingFor(K key, List<ProductionPattern<K>> patterns,
             ToLongFunction<? super K> available, IngredientChoices<K> choices, IngredientChoices<K> allChoices,
-            Set<K> calledFor) {
+            Set<K> calledFor, RestockFluids<K> fluids) {
         for (ProductionPattern<K> pattern : patterns) {
-            // A choice that cannot pay one run is named by its filter (ADR-082), unless a kind it allows is one another
-            // rule calls for: then that kind, the item that gets both rules moving, as for an exact ingredient.
-            ProductionEntry<K> missing = ProduciblePlanner.firstMissingIngredient(pattern, 1, available, choices)
-                    .orElse(null);
+            Missing<K> missing = ProduciblePlanner.firstMissing(pattern, 1, available, choices, fluids.supply(),
+                    fluids.routesOf(pattern)).orElse(null);
             if (missing == null)
                 continue;
-            if (pattern.isChoice(missing.key())) {
-                for (K candidate : allChoices.candidates(pattern, missing.key())) {
-                    if (calledFor.contains(candidate))
-                        return RestockDecision.waitingFor(key, candidate);
+            switch (missing) {
+                case Missing.Item<K> item -> {
+                    // A choice that cannot pay one run is named by its filter (ADR-082), unless a kind it allows is
+                    // one another rule calls for: then that kind, the item that gets both rules moving, as for an
+                    // exact ingredient.
+                    if (pattern.isChoice(item.key())) {
+                        for (K candidate : allChoices.candidates(pattern, item.key())) {
+                            if (calledFor.contains(candidate))
+                                return RestockDecision.waitingFor(key, candidate);
+                        }
+                    }
+                    return RestockDecision.waitingFor(key, item.key());
+                }
+                case Missing.Fluid<K> fluid -> {
+                    return RestockDecision.waitingForFluid(key, fluids.supply().bucketOf(fluid.fluid()).orElse(null));
+                }
+                case Missing.EmptyContainer<K> empty -> {
+                    return RestockDecision.waitingFor(key, empty.empty());
                 }
             }
-            return RestockDecision.waitingFor(key, missing.key());
         }
         // Every pattern could pay for one run, yet none could make anything: only reachable for a result count of 0,
         // which a pattern cannot have. Reported without an item rather than guessed at.

@@ -1408,7 +1408,11 @@ public final class WareworksLangGen {
                 case WAITING_FOR_INGREDIENTS -> "The ingredients are not available";
                 case DEFERRED -> "Will be ordered next";
                 case ORDERED -> "Ordered from a production station";
-                case FLUID_PATTERN -> "Uses a fluid: not auto-restocked. Order it at the terminal";
+                case WAITING_FOR_FLUID -> "The fluid is not available";
+                case NO_TANK_CRANE -> "Made fluid needs a crane with a Crane Fluid Tank";
+                case STATION_TOO_SMALL -> "The station's buffer cannot hold one run";
+                case NO_FLUID_BAY -> "No Fluid Bay can take the made fluid";
+                case NO_FLUID_INTAKE -> "No Fluid Intake a tank crane reaches";
             });
         }
         for (StockRulePause.Cause cause : StockRulePause.Cause.values()) {
@@ -1429,7 +1433,7 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_PAUSED_LINE),
                 "Paused: %1$s. Click the mark to resume");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_MISSING_INGREDIENT), "Missing: %1$s");
-        lang.accept(WareworksLang.key(WareworksLang.KEEPER_RESUMED), "The warehouse orders this item again");
+        lang.accept(WareworksLang.key(WareworksLang.KEEPER_RESUMED), "The warehouse orders this row again");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_UNIT_FLUID), "Counts fluid");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_UNIT_ITEMS), "Counts items");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_UNIT_TO_ITEMS), "Click to count the containers as items");
@@ -1437,8 +1441,6 @@ public final class WareworksLangGen {
                 "Click to count the fluid in the fluid bays");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_PIPES),
                 "Pipes at the back of a fluid bay are not held to it");
-        lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_MINIMUM_SHOWN),
-                "Only shown: fluid is not restocked");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_NUMBER_HINT),
                 "Scroll to change by a bucket, Shift for 16, Right-click to switch it off");
         lang.accept(WareworksLang.key(WareworksLang.KEEPER_FLUID_AMOUNT), "%1$s buckets (%2$s mB)");

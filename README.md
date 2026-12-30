@@ -945,9 +945,9 @@ mB of water. Order the product at the terminal as always:
   station's goggles name the pattern. Put what the machine makes there (it fills in by itself only for a crafting
   recipe).
 * **What it does not do:** a Crafter Feeder refuses a pattern with a fluid cell
-  (a Crafter cannot take one), package mode makes nothing so the cells stay inert, and an automatic stock-rule restock
-  skips such a pattern: a Stock Keeper rule that has no other pattern for its item says "Uses a fluid: not
-  auto-restocked. Order it at the terminal". JEI's "+" lays a recipe's fluid inputs as fluid cells. **Downgrading** to an older Wareworks
+  (a Crafter cannot take one) and package mode makes nothing so the cells stay inert. A Stock Keeper minimum is
+  restocked through such a pattern like through any other, by tank or by bucket; while a fluid it needs is missing the
+  row says "The fluid is not available" and names the fluid. JEI's "+" lays a recipe's fluid inputs as fluid cells. **Downgrading** to an older Wareworks
   loses the cells: a pattern that has only fluid cells is empty after the next save there.
 
 **Fluid in and out without a bucket.** Three stations stand in the rack wall facing the aisle, like the input and the
@@ -1005,9 +1005,13 @@ and cocoa beans in a heated Basin under a Mixer (250 mB per run).
 * **Waiting and stopping.** While the made fluid waits at an intake for room in a bay or for a tank crane, the order
   does not time out. The station's goggles show the progress, and while nothing arrives they say where the made
   fluid has to go. A lost batch stops only that fluid, shown and resumed at the station like an item.
+* **A fluid minimum.** A Stock Keeper row that counts a fluid (in buckets) is restocked through such a pattern: the
+  warehouse orders the fluid made once and waits for it. It needs a crane with a Crane Fluid Tank, a Fluid Intake that
+  crane reaches and a Fluid Bay with room; if one is missing, or an ingredient such as milk, the row says which and
+  orders nothing. Restock stays one step: if milk must be made too, give milk its own minimum.
 * **Not yet:** a pattern with two results (an item and a fluid, or two fluids), a fluid without a bucket (tea) or more
-  than 1000 mB per run is refused. A Stock Keeper does not restock a fluid, a Fluid Output pulse does not start
-  production, and Recipe Selector stations and the Crafter Feeder do not take such patterns.
+  than 1000 mB per run is refused. A Fluid Output pulse does not start production, and Recipe Selector stations and
+  the Crafter Feeder do not take such patterns.
 
 **One machine, several products: the Recipe Selector.** Sneak-click the production station with a **Recipe
 Selector**, place it against the saw (facing up) or against the Basin under a Mixer or Press, and sneak-click the
