@@ -89,7 +89,8 @@ import org.jetbrains.annotations.Nullable;
  *                       {@link #outstandingResult()} are millibuckets. What an order makes is asked through
  *                       {@link #made()}. A fluid order is completed only by fluid a crane collected out of a Fluid
  *                       Intake into a bay ({@link ProductionOrders#observeStoredFluid}), never by a stock level
- *                       ({@link #countsStockLevels()}); it is never automatic and never selector-bound
+ *                       ({@link #countsStockLevels()}); it is never selector-bound, but it may be automatic: a Stock
+ *                       Keeper's fluid row restocks its fluid through a fluid-result pattern (issue #83, ADR-097)
  * @param <K>            item key type
  * @param <L>            location type
  */
@@ -152,10 +153,10 @@ public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int 
             selectorRuns = 0;
             selectorReturn = Optional.empty();
         }
-        // A fluid order is never automatic and never selector-bound (issue #82, ADR-096): no stock rule names a fluid,
-        // and a selector station offers no fluid pattern, so save data cannot describe either.
+        // A fluid order is never selector-bound (issue #82, ADR-096): a selector station offers no fluid pattern, so
+        // save data cannot describe one. It may be automatic (issue #83, ADR-097): a keeper's fluid row restocks its
+        // fluid through a fluid-result pattern; the backing-request and parent-line clamps above still apply.
         if (resultFluid.isPresent()) {
-            restock = false;
             selectorRuns = 0;
             selectorReturn = Optional.empty();
         }
@@ -284,7 +285,8 @@ public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int 
      * The one difference is <b>how its result is counted</b>: an automatic order is completed only by items the
      * warehouse really stored out of one of its inputs ({@link #withStored}) and never by a rise of the result's stock
      * level, because its completion is what decides whether the safety stop fires ({@link #countsStockLevels()}). It
-     * therefore keeps no stock baseline at all.
+     * therefore keeps no stock baseline at all. A fluid-result pattern makes an automatic <b>fluid</b> order (issue #83,
+     * ADR-097), completed only by fluid a crane collected out of a Fluid Intake.
      */
     public static <K, L> ProductionOrder<K, L> restock(UUID id, L station, ProductionPattern<K> pattern, int runs,
             Supplier<UUID> lineIds, long now, long timeoutTicks) {
@@ -354,8 +356,8 @@ public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int 
                         (int) Math.min(Integer.MAX_VALUE, line.amount()), 0, line.choice(), line.fluid(),
                         line.route()));
         }
-        // A fluid pattern makes a fluid order (issue #82): no item result, the fluid in millibuckets, never restock
-        // (the canonical constructor clears it).
+        // A fluid pattern makes a fluid order (issue #82): no item result, the fluid in millibuckets. It keeps the
+        // restock flag (issue #83, ADR-097); the canonical constructor clears only the selector binding.
         return new ProductionOrder<K, L>(id, station, pattern.itemResult().map(ProductionEntry::key).orElse(null),
                 pattern.resultFor(runs), lines, ProductionOrderState.WAITING_FOR_INGREDIENTS,
                 deadline(now, timeoutTicks), 0L, Math.max(0L, resultStockNow), Optional.ofNullable(backingRequest),
@@ -370,7 +372,9 @@ public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int 
 
     /**
      * Whether the warehouse started this order by itself to refill a stock rule ({@link #restock()}). It is the one
-     * kind of order that can trip a rule's safety stop, and the one nobody is waiting for.
+     * kind of order that can trip a rule's safety stop, and the one nobody is waiting for. Since issue #83 (ADR-097)
+     * a fluid order may be one too, so a restock order's result is asked through {@link #made()}, never
+     * {@link #result()}.
      */
     public boolean isRestock() {
         return restock;

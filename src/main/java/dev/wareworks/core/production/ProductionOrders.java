@@ -1330,7 +1330,8 @@ public final class ProductionOrders<K, L> {
 
     /**
      * Open orders the warehouse started by itself to refill a stock rule (M15 part 2,
-     * {@link ProductionOrder#isRestock()}) — what {@code maxRestockOrders} bounds.
+     * {@link ProductionOrder#isRestock()}), item and fluid orders alike (ADR-097) — what
+     * {@code maxRestockOrders} bounds.
      */
     public int openRestockCount() {
         int count = 0;
@@ -1350,6 +1351,22 @@ public final class ProductionOrders<K, L> {
         int count = 0;
         for (ProductionOrder<K, L> order : orders.values()) {
             if (order.isOpen() && order.isRestock() && order.makes(Made.item(key)))
+                count++;
+        }
+        return count;
+    }
+
+    /**
+     * Open automatic orders that make the fluid {@code fluid} (issue #83, ADR-097): what bounds a keeper's fluid row as
+     * {@link #openRestockCountFor} bounds an item row. A restock order for the fluid's filled bucket is an item order
+     * and does not count here.
+     */
+    public int openRestockCountForFluid(String fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        Made<K> target = Made.fluid(fluid);
+        int count = 0;
+        for (ProductionOrder<K, L> order : orders.values()) {
+            if (order.isOpen() && order.isRestock() && order.makes(target))
                 count++;
         }
         return count;

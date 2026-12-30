@@ -1316,4 +1316,30 @@ class ProductionOrdersTest {
         assertEquals(0L, plans.outstandingResult(LAVA_BUCKET));
         assertEquals(0, plans.openRestockCountFor(LAVA_BUCKET));
     }
+
+    @Test
+    void fluidRestockOrderCountsForItsFluidOnly() {
+        ProductionPattern<String> lavaPattern = ProductionPattern.makingFluid(
+                List.of(new ProductionEntry<>(TREE, 1)), Set.of(), List.of(), new FluidCell(LAVA, 1000));
+        ProductionOrder<String, String> lavaRestock = ProductionOrder.restock(UUID.randomUUID(), STATION_A,
+                lavaPattern, 1, lineIds, START, TIMEOUT);
+        ProductionOrder<String, String> bucketRestock = ProductionOrder.restock(UUID.randomUUID(), STATION_B,
+                ProductionPattern.of(LOG, 3, LAVA_BUCKET, 1), 1, lineIds, START, TIMEOUT);
+        ProductionOrder<String, String> lavaAsked = fluidOrder(STATION_B, LAVA, 1000, 2);
+        plans.add(lavaRestock);
+        plans.add(bucketRestock);
+        plans.add(lavaAsked);
+
+        assertEquals(2, plans.openRestockCount(), "a fluid restock order counts as one");
+        assertEquals(1, plans.openRestockCountForFluid(LAVA));
+        assertEquals(1, plans.openRestockCountFor(LAVA_BUCKET), "the bucket order is not the fluid's");
+        assertEquals(0, plans.openRestockCountFor(LAVA), "an item key named like the fluid is not the fluid");
+        assertEquals(0, plans.openRestockCountForFluid(LAVA_BUCKET));
+        assertEquals(3000L, plans.outstandingFluid(LAVA), "both lava orders are in the pipeline");
+
+        plans.cancel(lavaRestock.id(), START + 1L);
+        assertEquals(0, plans.openRestockCountForFluid(LAVA), "a finished order no longer counts");
+        assertEquals(1, plans.openRestockCount());
+        assertEquals(2000L, plans.outstandingFluid(LAVA));
+    }
 }

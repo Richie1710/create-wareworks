@@ -6249,12 +6249,18 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * What this warehouse knows about one fluid, as a fluid rule is judged against it (M31): what the bays hold, what a
-     * transport job is carrying into a bay ({@link #inboundFluid}), nothing expected (no pattern makes fluid), and what
-     * a new fill request may still claim ({@link #availableFluid}). All in millibuckets.
+     * transport job is carrying into a bay ({@link #inboundFluid}), what the open fluid orders still expect to be made
+     * ({@link ProductionOrders#outstandingFluid}, issue #83, ADR-097: restock and terminal orders alike, so a keeper's
+     * fluid row never orders again while its first order is in a machine or its fluid stands uncollected at an intake),
+     * and what a new fill request may still claim ({@link #availableFluid}). All in millibuckets. A fluid with data
+     * components is never a pattern's result ({@code FluidResults#canReturnThroughIntake}), so nothing is expected of
+     * one.
      */
     public StockLevels fluidStockLevelsOf(FluidKey fluid) {
         Objects.requireNonNull(fluid, "fluid");
-        return new StockLevels(fluidStock.count(fluid), inboundFluid(fluid), 0L, availableFluid(fluid));
+        long expected = fluid.equals(FluidKey.of(fluid.getFluid()))
+                ? productionOrders.outstandingFluid(PatternFluids.idOf(fluid.getFluid())) : 0L;
+        return new StockLevels(fluidStock.count(fluid), inboundFluid(fluid), expected, availableFluid(fluid));
     }
 
     /**
@@ -6303,6 +6309,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         Optional<StockRule<FluidKey>> rule = fluidStockRules().ruleFor(fluid);
         if (rule.isEmpty() || !rule.get().hasMaximum())
             return Long.MAX_VALUE;
+        // Explicitly 0 expected, not fluidStockLevelsOf's open fluid orders (ADR-097, P12): this bounds a collect trip
+        // of fluid that is already made, and an open order's fluid standing at an intake is that very fluid; counting
+        // it as an allowance or as a debit here would let the maximum be overshot or hold the trip back.
         return Math.max(0L, rule.get().headroom(fluidStock.count(fluid), inboundFluid(fluid), 0L));
     }
 
