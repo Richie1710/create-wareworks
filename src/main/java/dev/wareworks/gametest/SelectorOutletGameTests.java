@@ -945,6 +945,154 @@ public final class SelectorOutletGameTests {
                 .thenSucceed();
     }
 
+    // --- output faults clear before the gate (Task 5: R3, D4 step 0) ------------------------------------------------
+
+    /**
+     * Review focus 3, R3: the first switch of a station with a List Filter in its output funnel waits with
+     * OUTLET_FILTER_ITEM; the gate gives no switch while that fault is stored and the station has no selection, so the
+     * fault is re-checked before the gate. The List Filter taken out, the line arms within two passes, the saw and the
+     * funnel on the stairs in the same tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletFilterItemFaultClearsOnFirstSwitch(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        OutletWatch watch = new OutletWatch(rig, false);
+        ItemStack listFilter = AllItems.FILTER.asStack();
+        ItemStack[] takenOut = { ItemStack.EMPTY };
+        long[] clearedAt = { -1L };
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    rig.bindReturn();
+                    rig.linkOutlet(0, rig.line.station());
+                    rig.funnelFilter(0).setFilter(listFilter.copy());
+                    helper.assertValueEqual(rig.line.station().selection(), Optional.empty(), "no line yet");
+                    rig.line.order(STAIRS, 2);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(rig.line.station().selectorArmFault(),
+                        Optional.of(SelectorWait.OUTLET_FILTER_ITEM), "the first switch waits for the output"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(rig.line.sawFilter() != Items.DEEPSLATE_TILE_STAIRS, "the saw is not switched");
+                    helper.assertValueEqual(rig.line.station().selection(), Optional.empty(), "still no line");
+                    helper.assertValueEqual(rig.line.station().selectorArmFault(),
+                            Optional.of(SelectorWait.OUTLET_FILTER_ITEM), "the fault stays while the filter is in");
+                    takenOut[0] = rig.funnelFilter(0).getFilter().copy();
+                    rig.funnelFilter(0).setFilter(ItemStack.EMPTY);
+                    helper.assertTrue(ItemStack.matches(takenOut[0], listFilter), "the List Filter is taken out whole");
+                    clearedAt[0] = helper.getTick();
+                    watch.start();
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(rig.line.sawFilter() == Items.DEEPSLATE_TILE_STAIRS, "the saw on stairs");
+                    helper.assertTrue(rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_STAIRS, "the funnel on stairs");
+                })
+                .thenExecute(() -> {
+                    long waited = helper.getTick() - clearedAt[0];
+                    helper.assertTrue(waited <= 40, "armed within two passes, took " + waited + " ticks");
+                    helper.assertValueEqual(watch.switches, 1, "one switch, the saw and the funnel in one tick");
+                    helper.assertValueEqual(rig.line.station().selectorArmFault(), Optional.empty(), "no fault");
+                    helper.assertValueEqual(rig.line.station().selection(), Optional.of(STAIRS), "the line on stairs");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * R3: the first switch of a station whose output faces air waits with OUTLET_MISSING; a brass funnel placed lets
+     * the line arm within two passes, the saw and the funnel on the stairs in one tick.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletMissingFunnelFaultClearsWhenPlaced(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        long[] sawOnStairs = { -1L };
+        long[] funnelOnStairs = { -1L };
+        long[] placedAt = { -1L };
+        helper.onEachTick(() -> {
+            if (placedAt[0] < 0)
+                return;
+            long now = helper.getTick();
+            if (sawOnStairs[0] < 0 && rig.line.sawFilter() == Items.DEEPSLATE_TILE_STAIRS)
+                sawOnStairs[0] = now;
+            if (funnelOnStairs[0] < 0 && helper.getBlockState(rig.funnelPos(0)).is(AllBlocks.BRASS_FUNNEL.get())
+                    && rig.funnelFilterItem(0) == Items.DEEPSLATE_TILE_STAIRS)
+                funnelOnStairs[0] = now;
+        });
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    rig.bindReturn();
+                    rig.linkOutlet(0, rig.line.station());
+                    helper.setBlock(rig.funnelPos(0), Blocks.AIR);
+                    rig.line.order(STAIRS, 2);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(rig.line.station().selectorArmFault(),
+                        Optional.of(SelectorWait.OUTLET_MISSING), "the first switch waits for the output"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(rig.line.sawFilter() != Items.DEEPSLATE_TILE_STAIRS, "the saw is not switched");
+                    helper.assertValueEqual(rig.line.station().selection(), Optional.empty(), "still no line");
+                    helper.setBlock(rig.funnelPos(0), AllBlocks.BRASS_FUNNEL.getDefaultState()
+                            .setValue(FunnelBlock.FACING, Direction.UP));
+                    placedAt[0] = helper.getTick();
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(sawOnStairs[0] >= 0, "the saw switched to stairs");
+                    helper.assertTrue(funnelOnStairs[0] >= 0, "the funnel switched to stairs");
+                })
+                .thenExecute(() -> {
+                    helper.assertValueEqual(funnelOnStairs[0], sawOnStairs[0], "both in one tick");
+                    helper.assertTrue(sawOnStairs[0] - placedAt[0] <= 40,
+                            "armed within two passes, took " + (sawOnStairs[0] - placedAt[0]) + " ticks");
+                    helper.assertValueEqual(rig.line.station().selectorArmFault(), Optional.empty(), "no fault");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Spec D4 step 0: a station prunes its loaded output entries once in its first controller pass after a load, with
+     * no order open, so a plate broken while the station did not see it never stays listed until the next order.
+     */
+    @GameTest(template = AISLE_16X10X7, timeoutTicks = TIMEOUT_TICKS)
+    public static void selectorOutletStaleEntryPrunedOnFirstPassAfterLoad(GameTestHelper helper) {
+        OutletRig rig = new OutletRig(helper);
+        long[] loadedAt = { -1L };
+        helper.startSequence()
+                .thenWaitUntil(rig.line::assertReady)
+                .thenExecute(() -> {
+                    rig.placeMachineSelector();
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    rig.linkOutlet(0, station);
+                    rig.linkOutlet(1, station);
+                    // The fresh station's own first pass after its load; taken here, so only the test's load is left.
+                    station.pruneOutletsAfterLoad();
+                    helper.assertFalse(station.pruneOutletsAfterLoad(), "once per load");
+                    rig.breakUnseen(0);
+                    helper.assertValueEqual(station.selectorOutlets(), listOf(rig, 0, 1),
+                            "the station did not see the plate go");
+                })
+                // Passes before the load drop nothing: no order is open, so no arm step runs.
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    WarehouseProductionBlockEntity station = rig.line.station();
+                    helper.assertValueEqual(station.selectorOutlets(), listOf(rig, 0, 1),
+                            "no arm step without an order");
+                    CompoundTag tag = station.saveWithFullMetadata(helper.getLevel().registryAccess());
+                    station.loadWithComponents(tag, helper.getLevel().registryAccess());
+                    helper.assertValueEqual(station.selectorOutlets(), listOf(rig, 0, 1),
+                            "the load keeps an in-range entry");
+                    loadedAt[0] = helper.getTick();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(rig.line.station().selectorOutlets(), listOf(rig, 1),
+                        "the first pass after the load pruned the stale entry"))
+                .thenExecute(() -> {
+                    long waited = helper.getTick() - loadedAt[0];
+                    helper.assertTrue(waited <= 40, "pruned within two passes, took " + waited + " ticks");
+                })
+                .thenSucceed();
+    }
+
     private static SelectorOutlet resolve(GameTestHelper helper, BlockPos pos) {
         Optional<SelectorOutlet> outlet = SelectorOutlet.resolve(helper.getLevel(), helper.absolutePos(pos));
         if (outlet.isEmpty()) {

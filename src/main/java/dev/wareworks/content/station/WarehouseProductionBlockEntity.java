@@ -225,6 +225,11 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     private Optional<SelectorWait> armFault = Optional.empty();
     private boolean armFaultOnSwitch;
     private boolean slipsTrusted;
+    /**
+     * Whether the outlet list was pruned since the last load (spec D4 step 0, {@link #pruneOutletsAfterLoad}). Never
+     * saved: a fresh or loaded station prunes once in its first controller pass.
+     */
+    private boolean outletsPrunedSinceLoad;
     /** GameTests only ({@link #installTestSelectorArm}); never saved. */
     @Nullable
     private SelectorArm testSelectorArm;
@@ -1467,6 +1472,41 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
         return dropped;
     }
 
+    /**
+     * Server (controller, spec D4 step 0): prunes the outlet list once after a load, in the station's first controller
+     * pass, with or without open orders, so a plate broken while the station did not see it never stays listed until
+     * the next arm step. Reads at most {@value #MAX_SELECTOR_OUTLETS} positions, once per load.
+     *
+     * @return whether an entry was dropped
+     */
+    public boolean pruneOutletsAfterLoad() {
+        if (outletsPrunedSinceLoad || level == null)
+            return false;
+        outletsPrunedSinceLoad = true;
+        return pruneOutlets();
+    }
+
+    /**
+     * Server (controller, local mode, spec R3): a stored output fault is checked again before the gate decides. The gate
+     * gives no switch while a fault is stored, and a station with no selection yet never reaches the arm step again, so
+     * without this a first switch with a faulty output would wait for good. Re-runs steps 0 and 1 of the arm step
+     * (reads only, at most {@value #MAX_SELECTOR_OUTLETS} outputs); when they pass, the fault is cleared and the gate
+     * gives the switch, and the arm step runs as usual. A machine fault is left as it is.
+     *
+     * @return whether the stored fault changed
+     */
+    public boolean recheckOutletFault() {
+        if (selectorMode != SelectorMode.LOCAL || armFault.filter(SelectorWait::isOutletFault).isEmpty())
+            return false;
+        Optional<SelectorWait> fault = checkOutlets();
+        if (fault.equals(armFault))
+            return false;
+        // Another output fault stays a fault (the gate keeps the lane stopped); none clears it.
+        armFault = fault;
+        selectorChanged();
+        return true;
+    }
+
     /** The output selector at {@code pos} if it is loaded, in the OUTLET role and linked back to this station. */
     private Optional<LocalSelectorLink> linkedOutletAt(BlockPos pos) {
         if (level == null || !level.isLoaded(pos))
@@ -1825,10 +1865,12 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
             machineKind = Optional.empty();
             resetSelectorLine();
         }
-        // Never saved: the first arm pass after a load verifies the filter again (design §11).
+        // Never saved: the first arm pass after a load verifies the filter again (design §11), and the first
+        // controller pass prunes the outlet list (spec D4 step 0).
         selectorArmed = false;
         armFault = Optional.empty();
         slipsTrusted = false;
+        outletsPrunedSinceLoad = false;
     }
 
     /**
@@ -2281,6 +2323,7 @@ public class WarehouseProductionBlockEntity extends WarehouseDeliveryStationBloc
     @Override
     public void onLoad() {
         super.onLoad();
+        outletsPrunedSinceLoad = false;
         if (level instanceof ServerLevel && selectorMode.selects())
             controller().ifPresent(found -> found.onSelectorStationChanged(worldPosition));
     }
