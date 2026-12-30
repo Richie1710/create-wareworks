@@ -3,6 +3,8 @@ package dev.wareworks.core.production;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.wareworks.core.warehouse.FluidRoute;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -125,5 +127,128 @@ class ProduciblePlannerTest {
     void noRunsNeedsNoIngredients() {
         ProductionPattern<String> pattern = ProductionPattern.of(LOG, 1, PLANK, 4);
         assertTrue(ProduciblePlanner.firstMissingIngredient(pattern, 0, stock()).isEmpty());
+    }
+
+    // --- firstMissing (issue #83): what a Stock Keeper row waits for, a fluid named as a fluid ---
+
+    private static final String DIRT = "dirt";
+    private static final String MUD = "mud";
+    private static final String WATER = "minecraft:water";
+    private static final String WATER_BUCKET = "water_bucket";
+    private static final String BUCKET = "bucket";
+    private static final String HONEY = "create:honey";
+    private static final String HONEY_BOTTLE = "honey_bottle";
+    private static final String GLASS_BOTTLE = "glass_bottle";
+
+    private static ProductionPattern<String> mud() {
+        return new ProductionPattern<>(List.of(new ProductionEntry<>(DIRT, 1)), new ProductionEntry<>(MUD, 1), Set.of(),
+                List.of(new FluidCell(WATER, 250)));
+    }
+
+    private static FluidSupply<String> water(long fluidMb) {
+        return fluid -> WATER.equals(fluid)
+                ? Optional.of(new FluidSupply.Delivery<>(WATER_BUCKET, BUCKET, 1000, fluidMb))
+                : Optional.empty();
+    }
+
+    private static ProduciblePlanner.FluidRoutes tank(long residueMb) {
+        return new ProduciblePlanner.FluidRoutes() {
+            @Override
+            public FluidRoute route(String fluid) {
+                return FluidRoute.TANK;
+            }
+
+            @Override
+            public long residueMb(String fluid) {
+                return residueMb;
+            }
+        };
+    }
+
+    private Optional<Missing<String>> firstMissing(ProductionPattern<String> pattern, int runs,
+            FluidSupply<String> fluids, ProduciblePlanner.FluidRoutes routes) {
+        Optional<Missing<String>> missing = ProduciblePlanner.firstMissing(pattern, runs, stock(),
+                IngredientChoices.none(), fluids, routes);
+        if (runs == 1)
+            assertEquals(missing.isEmpty(), ProduciblePlanner.runsPossible(pattern, stock(), IngredientChoices.none(),
+                    fluids, routes) >= 1, "firstMissing agrees with runsPossible");
+        return missing;
+    }
+
+    @Test
+    void firstMissingNamesTheItemBeforeAnyFluid() {
+        assertEquals(Optional.of(new Missing.Item<>(DIRT)),
+                firstMissing(mud(), 1, FluidSupply.none(), ProduciblePlanner.FluidRoutes.buckets()));
+    }
+
+    @Test
+    void firstMissingNamesTheFluidNotItsBucket() {
+        available.put(DIRT, 4L);
+        available.put(BUCKET, 4L);
+        assertEquals(Optional.of(new Missing.Fluid<>(WATER)),
+                firstMissing(mud(), 1, water(0L), ProduciblePlanner.FluidRoutes.buckets()));
+        assertEquals(Optional.of(new Missing.Fluid<>(WATER)),
+                firstMissing(mud(), 1, FluidSupply.none(), ProduciblePlanner.FluidRoutes.buckets()),
+                "a fluid no delivery reaches is named as the fluid too");
+    }
+
+    @Test
+    void firstMissingNamesTheEmptyContainer() {
+        available.put(DIRT, 4L);
+        available.put(BUCKET, 0L);
+        assertEquals(Optional.of(new Missing.EmptyContainer<>(BUCKET)),
+                firstMissing(mud(), 1, water(8000L), ProduciblePlanner.FluidRoutes.buckets()));
+        available.put(BUCKET, 1L);
+        assertEquals(Optional.empty(), firstMissing(mud(), 1, water(8000L), ProduciblePlanner.FluidRoutes.buckets()));
+    }
+
+    @Test
+    void firstMissingNamesAGlassBottleWhenThatIsTheEmpty() {
+        ProductionPattern<String> candy = new ProductionPattern<>(List.of(new ProductionEntry<>(DIRT, 1)),
+                new ProductionEntry<>(MUD, 1), Set.of(), List.of(new FluidCell(HONEY, 250)));
+        FluidSupply<String> honey = fluid -> HONEY.equals(fluid)
+                ? Optional.of(new FluidSupply.Delivery<>(HONEY_BOTTLE, GLASS_BOTTLE, 250, 1000L))
+                : Optional.empty();
+        available.put(DIRT, 4L);
+        assertEquals(Optional.of(new Missing.EmptyContainer<>(GLASS_BOTTLE)),
+                firstMissing(candy, 1, honey, ProduciblePlanner.FluidRoutes.buckets()));
+    }
+
+    @Test
+    void firstMissingOnTheTankRouteNeedsNoEmpties() {
+        available.put(DIRT, 4L);
+        assertEquals(Optional.empty(), firstMissing(mud(), 1, water(8000L), tank(0L)));
+    }
+
+    @Test
+    void firstMissingUsesTheStationResidueFirst() {
+        available.put(DIRT, 4L);
+        assertEquals(Optional.empty(), firstMissing(mud(), 1, water(0L), tank(250L)));
+        assertEquals(Optional.of(new Missing.Fluid<>(WATER)), firstMissing(mud(), 2, water(0L), tank(250L)));
+        assertEquals(1, ProduciblePlanner.runsPossible(mud(), stock(), IngredientChoices.none(), water(0L),
+                tank(250L)));
+    }
+
+    @Test
+    void firstMissingNeedsNothingForNoRuns() {
+        assertEquals(Optional.empty(), ProduciblePlanner.firstMissing(mud(), 0, stock(), IngredientChoices.none(),
+                FluidSupply.none(), ProduciblePlanner.FluidRoutes.buckets()));
+    }
+
+    @Test
+    void firstMissingAgreesWithRunsPossibleOverEveryFixture() {
+        List<FluidSupply<String>> supplies = List.of(FluidSupply.none(), water(0L), water(250L), water(8000L));
+        List<ProduciblePlanner.FluidRoutes> routes = List.of(ProduciblePlanner.FluidRoutes.buckets(), tank(0L),
+                tank(250L));
+        for (long dirt : new long[] {0L, 4L}) {
+            for (long buckets : new long[] {0L, 1L}) {
+                available.put(DIRT, dirt);
+                available.put(BUCKET, buckets);
+                for (FluidSupply<String> supply : supplies) {
+                    for (ProduciblePlanner.FluidRoutes route : routes)
+                        firstMissing(mud(), 1, supply, route);
+                }
+            }
+        }
     }
 }
