@@ -273,6 +273,7 @@ public final class MultiCraneGameTests {
         java.util.concurrent.atomic.AtomicLong placedAt = new java.util.concurrent.atomic.AtomicLong();
         AtomicReference<String> fault = new AtomicReference<>();
         AtomicReference<String> shared = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Double> yawBefore = new AtomicReference<>();
         helper.onEachTick(() -> {
             if (!placed.get())
                 return;
@@ -282,6 +283,11 @@ public final class MultiCraneGameTests {
                 fault.set("tick " + helper.getTick() + ": crane 2's machine stands at " + machine + ", not on its dock "
                         + memberDock + " (pose " + member.craneState().pose() + ", membership "
                         + member.membership() + ")");
+            // Issue #76: it keeps the yaw it rested in as crane 2 (its stub's heading, into its dock), no half turn.
+            double yaw = member.craneState().pose().yaw();
+            if (yaw != yawBefore.get() && fault.get() == null)
+                fault.set("tick " + helper.getTick() + ": crane 2 turned on its dock from yaw " + yawBefore.get()
+                        + " to " + yaw + " (membership " + member.membership() + ")");
             // The first warehouse drops the dock from its list on its next relink, which the new controller asks
             // for: the placement tick and that relink's tick may still show the old list; any later tick may not.
             if (helper.getBlockEntity(otherController) instanceof WarehouseControllerBlockEntity other
@@ -299,6 +305,11 @@ public final class MultiCraneGameTests {
                 .thenExecute(() -> {
                     helper.assertValueEqual(machineBlock(crane(helper, line.memberDock())), memberDock,
                             "crane 2 stands on its dock before the second controller");
+                    // The member dock faces west at the end of the line, which runs east: crane 2 rests on that axis,
+                    // in its dock's facing when it joined resting (issue #76: a join keeps the sense), else east.
+                    double yaw = crane(helper, line.memberDock()).craneState().pose().yaw();
+                    helper.assertTrue(yaw == 1.0 || yaw == 3.0, "crane 2 rests along the line, yaw " + yaw);
+                    yawBefore.set(yaw);
                     helper.setBlock(otherController, controllerState(Direction.WEST));
                     placedAt.set(helper.getTick());
                     placed.set(true);
@@ -422,9 +433,41 @@ public final class MultiCraneGameTests {
         helper.onEachTick(() -> ItemCensus.assertEquals(helper, census, "while the cranes work"));
         BlockPos otherController = LINE.memberDock().east();
         BlockPos memberDock = helper.absolutePos(LINE.memberDock());
+        // Issue #76: no crane turns while it rests, and neither turns in the tick the new controller takes the dock in.
+        java.util.Map<BlockPos, double[]> lastYaw = new java.util.HashMap<>();
+        AtomicBoolean wasLinked = new AtomicBoolean();
+        AtomicReference<String> yawFault = new AtomicReference<>();
+        AtomicBoolean yawWatch = new AtomicBoolean();
+        helper.onEachTick(() -> {
+            if (!yawWatch.get())
+                return;
+            boolean linked = helper.getLevel().getBlockEntity(helper.absolutePos(otherController))
+                    instanceof WarehouseControllerBlockEntity other && other.isLinkedTo(memberDock);
+            boolean takenIn = linked && !wasLinked.getAndSet(linked);
+            for (BlockPos dock : List.of(LINE.dock(), LINE.memberDock())) {
+                BlockEntity be = helper.getLevel().getBlockEntity(helper.absolutePos(dock));
+                if (!(be instanceof StackerCraneBlockEntity crane))
+                    continue;
+                CranePose pose = crane.craneState().pose();
+                boolean resting = crane.craneState().phase() == CranePhase.IDLE
+                        && crane.craneState().job().isEmpty() && pose.equals(crane.craneState().target());
+                double[] last = lastYaw.put(dock, new double[] { pose.yaw(), resting ? 1 : 0 });
+                if (last == null || yawFault.get() != null || pose.yaw() == last[0])
+                    continue;
+                if (last[1] == 1 && resting)
+                    yawFault.set("tick " + helper.getTick() + ": the resting crane of " + dock + " turned from yaw "
+                            + last[0] + " to " + pose.yaw());
+                else if (takenIn)
+                    yawFault.set("tick " + helper.getTick() + ": the crane of " + dock + " turned from yaw " + last[0]
+                            + " to " + pose.yaw() + " when the new controller took the dock in");
+            }
+        });
         helper.startSequence()
                 .thenWaitUntil(() -> assertReady(helper, LINE))
-                .thenExecute(() -> request(helper, LINE, output, IRON, COUNT))
+                .thenExecute(() -> {
+                    yawWatch.set(true);
+                    request(helper, LINE, output, IRON, COUNT);
+                })
                 .thenWaitUntil(() -> helper.assertValueEqual(crane(helper, LINE.memberDock()).craneState().phase(),
                         CranePhase.TRAVEL_TO_TARGET, "crane 2 carries"))
                 .thenExecute(() -> helper.getLevel().destroyBlock(helper.absolutePos(LINE.controller()), false))
@@ -450,15 +493,16 @@ public final class MultiCraneGameTests {
                             + controllerAt(helper, otherController).craneCount() + ")");
                     helper.assertValueEqual(machineBlock(member), memberDock, "and stands on its dock");
                 })
+                .thenExecuteAfter(WareworksConfig.geometryRefreshTicks() * 3, () -> {
+                    if (yawFault.get() != null)
+                        helper.fail(yawFault.get());
+                })
                 .thenSucceed();
     }
 
     /** The block a crane's machine stands on, through the frame its pose is named in. */
-    private static BlockPos machineBlock(StackerCraneBlockEntity crane) {
-        WarehouseLayout frame = crane.warehouse();
-        CranePose pose = crane.craneState().pose();
-        net.minecraft.world.phys.Vec3 offset = frame.railOffset(pose.branch(), Math.round(pose.x()));
-        return frame.dock().offset((int) Math.round(offset.x), 0, (int) Math.round(offset.z));
+    static BlockPos machineBlock(StackerCraneBlockEntity crane) {
+        return crane.machineBlock();
     }
 
     // --- working together --------------------------------------------------------------------------------------------
@@ -2381,7 +2425,7 @@ public final class MultiCraneGameTests {
     }
 
     /** Items of {@code key} in the buffer of the station at a test-relative position; 0 if there is none. */
-    private static long stationCount(GameTestHelper helper, BlockPos pos, ItemKey key) {
+    static long stationCount(GameTestHelper helper, BlockPos pos, ItemKey key) {
         BlockEntity be = helper.getLevel().getBlockEntity(helper.absolutePos(pos));
         return be instanceof WarehouseStationBlockEntity station ? station.bufferedItems().count(key) : 0L;
     }

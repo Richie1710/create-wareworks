@@ -3,6 +3,7 @@ package dev.wareworks.dev;
 import java.lang.reflect.Field;
 import java.util.Objects;
 
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
@@ -54,6 +55,41 @@ final class RealClicks {
         script.serverUntil(prefix + ": the server has the player's answer to every teleport",
                 (server, context) -> teleportConfirmed(context.serverPlayer(server)), SYNC_TIMEOUT_TICKS);
         RequesterVisualScenario.useKey(script, click.label());
+        script.waitTicks(SETTLE_TICKS);
+    }
+
+    /**
+     * A left-click on {@code face} of {@code block} (relative to the origin), seen from {@code eyeOffset}, by a creative
+     * player, which breaks the block at once: camera, crosshair checked on the intended face, the server's confirmation
+     * of the teleport, one press of the attack key through {@code KeyMapping} (consumed by the client), then a wait until
+     * the server shows the block as air. The client ignores an attack key while a screen was open in the tick before
+     * ({@code Minecraft#missTime}), so a screen must be closed a few ticks before.
+     */
+    static void attack(VisualScript script, String prefix, String label, BlockPos block, Direction face,
+            Vec3 eyeOffset) {
+        ArmVisualScenario.Click click = click(label, block, face, eyeOffset);
+        fly(script, prefix);
+        script.server(prefix + ": the player breaking " + label + " is in creative mode", (server, context) -> {
+            if (!context.serverPlayer(server).isCreative())
+                throw new VisualTestException("the player is not in creative mode: "
+                        + context.serverPlayer(server).gameMode.getGameModeForPlayer());
+        });
+        script.camera(label, context -> ArmVisualScenario.clickView(context, click));
+        ArmVisualScenario.untilOrFail(script, prefix + ": the crosshair is on the " + face + " face of " + label,
+                context -> ArmVisualScenario.aimedAt(context, click), AIM_TIMEOUT_TICKS,
+                context -> "the crosshair hits " + ArmVisualScenario.describeHit(context) + " instead of the " + face
+                        + " face of " + block);
+        script.serverUntil(prefix + ": the server has the player's answer to every teleport",
+                (server, context) -> teleportConfirmed(context.serverPlayer(server)), SYNC_TIMEOUT_TICKS);
+        script.client(prefix + ": left-click " + label,
+                context -> KeyMapping.click(context.minecraft().options.keyAttack.getKey()));
+        ArmVisualScenario.untilOrFail(script, prefix + ": the client handled the left-click on " + label,
+                context -> ArmVisualScenario.clickCount(context.minecraft().options.keyAttack) == 0,
+                SYNC_TIMEOUT_TICKS, context -> "the click was never consumed (screen " + context.minecraft().screen
+                        + ")");
+        script.serverUntil(prefix + ": wait until the server has broken " + label,
+                (server, context) -> server.overworld().getBlockState(context.origin().offset(block)).isAir(),
+                SYNC_TIMEOUT_TICKS);
         script.waitTicks(SETTLE_TICKS);
     }
 

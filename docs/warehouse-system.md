@@ -225,6 +225,16 @@ the warehouse itself goes (its controller is broken, its own dock is gone), a cr
 holds where it stands with its items until a controller takes it in again, because the other cranes are still on the
 rails it would drive on (ADR-075, deviation 24).
 
+**A parked crane stays as it stands when warehouses change around it** (issue #76, ADR-100). A member rests facing
+into its own dock (the warehouse numbers the run through a member dock from the end nearer the controller's dock), a
+crane by itself faces the way its dock faces: the same axis in the opposite sense. So every join and every leave used to turn a crane parked on its dock
+half a turn in one frame, for example each time a controller was placed or broken behind a neighbouring dock. Now a
+crane parked on its own dock that was resting aligned before the change keeps its yaw when the new resting yaw differs
+from it only in sense, and remembers that (`RestingSenseKept`, saved); the idle home return does not turn it in place
+either. It turns on its next trip, animated like a turn at a corner. A quarter turn, a wrench-turned dock and a fresh
+dock's first alignment (a south-facing dock's half turn included) still snap as before. A dock placed beside a running
+warehouse joins it without a turn.
+
 `aisle.maxCranesPerNetwork = 1` makes every such dock a wall again, reported as `SECOND_DOCK`: that is exactly 0.17.1,
 and the way back for a world whose builder meant two separate warehouses. Member docks are not rails and count towards
 neither `aisle.maxNetworkRails` nor the rails the goggles count.
@@ -9545,6 +9555,7 @@ state machine's result events, so item conservation is never at stake in any of 
 | A crane without rotation, overstressed, or with a speed factor of 0 | paused as before; for the traffic it is an obstacle that keeps its blocks, nobody is granted through them, dispatch gives it nothing; the other cranes work everything else | its own pause reason; the others "Waiting for crane 2: it is stopped"; the controller's crane list |
 | A member dock broken | its head drops at the dock in `destroy()` as always; it leaves the crane list and the ledger; with one crane left the warehouse is a one-crane warehouse again and the traffic tags are gone from every save | the controller's crane list shrinks |
 | The warehouse's own dock broken, or the controller broken | the warehouse has no dock (`NO_DOCK`), exactly as before. A crane parked on its own dock becomes a crane by itself; one that is out on the rails keeps its role, holds where it stands with its items and only becomes a crane by itself once it stands on its dock — or drives on when a controller takes it in again | "Waiting: the warehouse controller is not loaded" |
+| The controller of a crane by itself broken while the crane is out off its own straight aisle (issue #76, ADR-100) | the crane keeps the network that controller named (`ReturningHome`, saved), finishes a carry, takes no new job and drives back to its dock over the rails, never more than its speed per tick; once it is parked on its dock the network is dropped and nothing moves. It keeps its way home across a chunk unload and a save, quit and rejoin. A controller placed again meanwhile takes it over where it stands (relabelled through the world blocks). A rail on its way home found gone at the refresh cadence ends the way home with the old one-tick park on its dock, logged at WARN with `issue76 fallback`. On its own straight aisle nothing changed: it becomes the one straight aisle at once | nothing new: the dock shows no controller link |
 | The cap lowered, or a new dock nearer than a member | a crane the warehouse has is never dropped for a new dock; one it has no room for any more finishes what it carries, takes no new job, drives home and leaves once it is parked on its dock | the controller counts the dock left out |
 | A rail closed between two cranes | the scan no longer reaches the far part; a dock there leaves; a member whose machine still stands on the warehouse's side but whose dock is cut off is **stranded**: it stays an obstacle, finishes the job it carries inside the warehouse, gets no new one, and rejoins when the rail opens | the controller's stop line names the closed rail; the stranded crane "Cut off from its dock" |
 | Cranes in flight at a save | each dock saves its claim (where it stands and the route it was granted) and the controller its crane list; after the load the ledger is rebuilt from exactly those claims, which were disjoint when saved, and the cranes carry on | nothing to report |
@@ -9556,9 +9567,14 @@ state machine's result events, so item conservation is never at stake in any of 
 `railclosedbetweenthecranes`, `savedandreloadedwithtwocranesinflight`, `listedcraneskeeptheirplacesunderthecap`,
 `loweredcapletsacranegoonlyonceparked`, `brokencontrollerholdsthecranesontherails`, `renumberedcraneholdsuntilrelinked`,
 `controllersavesthecranesitdoesnotsee`, `reducedrequestontwocranesbringsonlywhatisleft` and
-`MigrationGameTests#twocranesavereplaysmidflight`, JUnit `TrafficFailureTest`, `TrafficRestoreTest` and `MemberJobsTest`,
+`MigrationGameTests#twocranesavereplaysmidflight`, the issue #76 tests of `CraneTurnGameTests` (`issue76*`: no
+resting crane turns or moves across controller place and break cycles, a lone crane drives home, a controller placed
+again while it returns, a rail or its dock broken on the way, a member of a gone warehouse taken in off its line), JUnit `TrafficFailureTest`, `TrafficRestoreTest` and `MemberJobsTest`,
 and — for what a GameTest cannot do, a real save, quit and rejoin and a real chunk unload with both cranes carrying —
-the **two cranes in flight** phase of the `robustness` scenario (§8.1).
+the **two cranes in flight** phase of the `robustness` scenario (§8.1). The `cranepair` visual scenario (ADR-100) places and
+breaks a controller behind the second of two adjacent docks with real clicks and checks on every frame that each
+client crane is drawn on the server's block; its second act breaks a lone crane's controller on a side aisle and
+follows it home across a chunk round trip and a save, quit and rejoin.
 
 ## 9. Configuration (server config)
 
