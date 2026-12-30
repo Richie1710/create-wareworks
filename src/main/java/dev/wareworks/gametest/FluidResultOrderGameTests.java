@@ -102,26 +102,26 @@ public final class FluidResultOrderGameTests {
     private static final int RAILS = 6;
     private static final int TIMEOUT_TICKS = 2400;
 
-    private static final RackPosition STATION = new RackPosition(0, 0, Side.RIGHT);
-    private static final RackPosition INPUT = new RackPosition(1, 0, Side.RIGHT);
-    private static final RackPosition OUTPUT = new RackPosition(2, 0, Side.RIGHT);
-    private static final RackPosition ITEM_STATION = new RackPosition(3, 0, Side.RIGHT);
-    private static final RackPosition INTAKE = new RackPosition(4, 0, Side.RIGHT);
-    private static final RackPosition FIFTH_RIGHT = new RackPosition(5, 0, Side.RIGHT);
-    private static final RackPosition MAGMA_CHEST = new RackPosition(1, 0, Side.LEFT);
-    private static final RackPosition IRON_CHEST = new RackPosition(2, 0, Side.LEFT);
-    private static final RackPosition LAVA_BAY = new RackPosition(3, 0, Side.LEFT);
-    private static final RackPosition SPARE_CHEST = new RackPosition(4, 0, Side.LEFT);
-    private static final RackPosition KEEPER = new RackPosition(5, 0, Side.LEFT);
+    static final RackPosition STATION = new RackPosition(0, 0, Side.RIGHT);
+    static final RackPosition INPUT = new RackPosition(1, 0, Side.RIGHT);
+    static final RackPosition OUTPUT = new RackPosition(2, 0, Side.RIGHT);
+    static final RackPosition ITEM_STATION = new RackPosition(3, 0, Side.RIGHT);
+    static final RackPosition INTAKE = new RackPosition(4, 0, Side.RIGHT);
+    static final RackPosition FIFTH_RIGHT = new RackPosition(5, 0, Side.RIGHT);
+    static final RackPosition MAGMA_CHEST = new RackPosition(1, 0, Side.LEFT);
+    static final RackPosition IRON_CHEST = new RackPosition(2, 0, Side.LEFT);
+    static final RackPosition LAVA_BAY = new RackPosition(3, 0, Side.LEFT);
+    static final RackPosition SPARE_CHEST = new RackPosition(4, 0, Side.LEFT);
+    static final RackPosition KEEPER = new RackPosition(5, 0, Side.LEFT);
 
-    private static final ItemKey MAGMA = ItemKey.of(Items.MAGMA_BLOCK);
-    private static final ItemKey IRON = ItemKey.of(Items.IRON_INGOT);
-    private static final ItemKey COBBLE = ItemKey.of(Items.COBBLESTONE);
-    private static final ItemKey LAVA_BUCKET = ItemKey.of(Items.LAVA_BUCKET);
-    private static final ItemKey OBSIDIAN = ItemKey.of(Items.OBSIDIAN);
-    private static final ItemKey EMPTY_BUCKET = ItemKey.of(Items.BUCKET);
-    private static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
-    private static final String LAVA_ID = "minecraft:lava";
+    static final ItemKey MAGMA = ItemKey.of(Items.MAGMA_BLOCK);
+    static final ItemKey IRON = ItemKey.of(Items.IRON_INGOT);
+    static final ItemKey COBBLE = ItemKey.of(Items.COBBLESTONE);
+    static final ItemKey LAVA_BUCKET = ItemKey.of(Items.LAVA_BUCKET);
+    static final ItemKey OBSIDIAN = ItemKey.of(Items.OBSIDIAN);
+    static final ItemKey EMPTY_BUCKET = ItemKey.of(Items.BUCKET);
+    static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
+    static final String LAVA_ID = "minecraft:lava";
 
     private FluidResultOrderGameTests() {
     }
@@ -1103,14 +1103,14 @@ public final class FluidResultOrderGameTests {
     }
 
     /** The item census and the fluid census, asserted on every tick once {@link #start()} took them. */
-    private static final class Census {
+    static final class Census {
         private final GameTestHelper helper;
         private Map<ItemKey, Long> items;
         private Map<FluidKey, Long> fluid;
         /** Filled containers counted as their empty one in the item half (a fill trip), the fluid half exact. */
         private final Map<ItemKey, ItemKey> fills = new HashMap<>();
 
-        private Census(GameTestHelper helper) {
+        Census(GameTestHelper helper) {
             this.helper = helper;
         }
 
@@ -1174,7 +1174,7 @@ public final class FluidResultOrderGameTests {
      * The aisle: a tank crane (or not), the lava station whose pattern makes {@code lavaPerRun} mB of lava from one
      * magma block, the intake, an input and an output, 4 magma and 16 iron in stock and an empty copper lava bay.
      */
-    private static AisleFixture warehouse(GameTestHelper helper, boolean tank, int lavaPerRun) {
+    static AisleFixture warehouse(GameTestHelper helper, boolean tank, int lavaPerRun) {
         AisleFixture aisle = new AisleFixture(helper, AISLE_Z, RAILS);
         helper.setBlock(aisle.rackPos(LAVA_BAY), WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
                 .setValue(FluidBayBlock.FACING, aisle.sideDirection(LAVA_BAY)));
@@ -1197,23 +1197,23 @@ public final class FluidResultOrderGameTests {
     }
 
     /** Three iron ingots make one lava bucket, an item result. */
-    private static void bucketPattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
+    static void bucketPattern(GameTestHelper helper, WarehouseProductionBlockEntity station) {
         helper.assertTrue(station.setPatternEntry(0, 0, IRON, 3), "three iron");
         helper.assertTrue(station.setPatternEntry(0, ProductionPatterns.RESULT_ENTRY, LAVA_BUCKET, 1),
                 "make a lava bucket");
     }
 
-    private static void ready(GameTestHelper helper, AisleFixture aisle) {
+    static void ready(GameTestHelper helper, AisleFixture aisle) {
         CraneTankPlanGameTests.ready(helper, aisle);
         helper.assertValueEqual(aisle.controller().fluidInputStations().size(), 1, "the intake joined");
     }
 
-    private static FluidBayBlockEntity bay(GameTestHelper helper, AisleFixture aisle) {
+    static FluidBayBlockEntity bay(GameTestHelper helper, AisleFixture aisle) {
         return CraneTankPlanGameTests.bayAt(helper, aisle, LAVA_BAY);
     }
 
     /** The machine takes {@code count} magma out of the station at {@code rack} once the crane brought it. */
-    private static void takeMagma(GameTestHelper helper, AisleFixture aisle, RackPosition rack, int count,
+    static void takeMagma(GameTestHelper helper, AisleFixture aisle, RackPosition rack, int count,
             Census census) {
         helper.assertValueEqual(aisle.stationCount(rack, MAGMA), (long) count, "the magma arrived");
         helper.assertTrue(aisle.dock().currentJob().isEmpty(), "the crane is done");
@@ -1233,14 +1233,14 @@ public final class FluidResultOrderGameTests {
     }
 
     /** The machine pumps {@code mb} of lava into the intake through its back face. */
-    private static void fillIntake(GameTestHelper helper, AisleFixture aisle, int mb, Census census) {
+    static void fillIntake(GameTestHelper helper, AisleFixture aisle, int mb, Census census) {
         helper.assertValueEqual(aisle.fluidIntakeAt(INTAKE).buffer().fill(LAVA, mb, false), mb,
                 mb + " mB into the intake");
         census.fluid(LAVA, mb);
     }
 
     /** The crane has pumped: it carries {@code mb} of lava on a collect to a bay. */
-    private static void carrying(GameTestHelper helper, AisleFixture aisle, int mb) {
+    static void carrying(GameTestHelper helper, AisleFixture aisle, int mb) {
         StackerCraneBlockEntity dock = aisle.dock();
         helper.assertTrue(dock.currentJob().filter(job -> job.type() == JobType.TANK_COLLECT && job.picked()
                 && job.heldAmount() == mb).isPresent() && dock.craneState().phase() == CranePhase.TRAVEL_TO_TARGET,

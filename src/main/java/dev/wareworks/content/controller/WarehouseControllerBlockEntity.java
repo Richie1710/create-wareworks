@@ -134,11 +134,9 @@ import dev.wareworks.core.production.SelectorGate;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.production.SelectorWait;
 import dev.wareworks.core.stock.RestockDecision;
-import dev.wareworks.core.stock.RestockInput;
 import dev.wareworks.core.stock.RestockLimits;
 import dev.wareworks.core.stock.RestockOutcome;
-import dev.wareworks.core.stock.RestockPlan;
-import dev.wareworks.core.stock.RestockPlanner;
+import dev.wareworks.core.stock.RestockPass;
 import dev.wareworks.core.stock.RuleUnit;
 import dev.wareworks.content.station.KeeperRule;
 import dev.wareworks.core.stock.PackageRules;
@@ -650,6 +648,24 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     private Map<ItemKey, ItemKey> restockMissing = Map.of();
     /** The outcomes {@link #ruleEvaluations} was computed with, by identity (see {@link #restockOutcomes}). */
     private Map<ItemKey, RestockOutcome> ruleEvaluationRestock = Map.of();
+    /**
+     * What automatic restocking last decided about each <b>fluid</b> row, by fluid (issue #83, ADR-097): the sibling of
+     * {@link #restockOutcomes} for the keeper's FLUID rows, kept apart so an item row and a fluid row on the same filled
+     * container never share an outcome. Derived, not saved, and replaced (never mutated) when it changes.
+     */
+    private Map<FluidKey, RestockOutcome> fluidRestockOutcomes = Map.of();
+    /** What a waiting fluid row needs a player to supply, by fluid, as its filled bucket or an item (issue #83). */
+    private Map<FluidKey, ItemKey> fluidRestockMissing = Map.of();
+    /**
+     * The aisle's item rules with the restock overlay, before the fluid and package rows are merged in: what the restock
+     * pass reads, where a fluid or package row is an empty placeholder that governs nothing (issue #83, B1). Computed in
+     * the same cache entry as {@link #ruleEvaluations}.
+     */
+    private List<StockRuleEvaluation<ItemKey>> itemRuleEvaluations = List.of();
+    /** The aisle's fluid rules judged in millibuckets, in fluid-rule order; same cache entry. */
+    private List<StockRuleEvaluation<FluidKey>> fluidRuleEvaluations = List.of();
+    /** The fluid outcomes {@link #ruleEvaluations} was computed with, by identity. */
+    private Map<FluidKey, RestockOutcome> ruleEvaluationFluidRestock = Map.of();
 
     // --- chunk loading (M19, issue #10, ADR-031); server only, and only the give-up bound is saved ------------------
     /**
@@ -6551,13 +6567,40 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     private List<StockRuleEvaluation<ItemKey>> stockRuleEvaluations() {
         if (level == null || level.isClientSide)
             return List.of();
+        refreshRuleEvaluations();
+        return ruleEvaluations;
+    }
+
+    /**
+     * The aisle's <b>item</b> rules with the restock overlay, before the fluid and package rows are merged in (issue #83,
+     * B1): the list the restock pass reads. A FLUID or PACKAGES row stands here as the empty placeholder
+     * {@link AisleStockRules} keeps in its place, which governs nothing, so its mB numbers are never read as items.
+     * Same per-tick cache as {@link #stockRuleEvaluations()}.
+     */
+    private List<StockRuleEvaluation<ItemKey>> itemStockRuleEvaluations() {
+        if (level == null || level.isClientSide)
+            return List.of();
+        refreshRuleEvaluations();
+        return itemRuleEvaluations;
+    }
+
+    /** The aisle's fluid rules judged in millibuckets, in fluid-rule order; same per-tick cache (issue #83). */
+    private List<StockRuleEvaluation<FluidKey>> fluidStockRuleEvaluations() {
+        if (level == null || level.isClientSide)
+            return List.of();
+        refreshRuleEvaluations();
+        return fluidRuleEvaluations;
+    }
+
+    private void refreshRuleEvaluations() {
         long now = level.getGameTime();
         StockRules<ItemKey> rules = stockRules.rules();
         // The rule set and the restock outcomes are compared by identity, not by value: every refresh that really
         // changed something builds a new one, so an edit — or an order started in this very tick — is never answered
-        // out of the cache.
-        if (ruleEvaluationTick == now && ruleEvaluationOf == rules && ruleEvaluationRestock == restockOutcomes)
-            return ruleEvaluations;
+        // out of the cache. Item and fluid outcomes alike (issue #83).
+        if (ruleEvaluationTick == now && ruleEvaluationOf == rules && ruleEvaluationRestock == restockOutcomes
+                && ruleEvaluationFluidRestock == fluidRestockOutcomes)
+            return;
         Map<ItemKey, Long> promised = itemPromisedByKey();
         List<StockRuleEvaluation<ItemKey>> evaluated =
                 rules.evaluate(key -> stockLevelsOf(key, promised.getOrDefault(key, 0L)));
@@ -6572,13 +6615,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
                         : RestockOutcome.NOT_GOVERNING));
             evaluated = List.copyOf(overlaid);
         }
-        evaluated = withFluidEvaluations(evaluated);
+        itemRuleEvaluations = evaluated;
+        StockRules<FluidKey> fluids = stockRules.fluidRules();
+        fluidRuleEvaluations = fluids.isEmpty() ? List.of() : fluids.evaluate(this::fluidStockLevelsOf);
+        evaluated = withFluidEvaluations(evaluated, fluidRuleEvaluations);
         evaluated = withPackageEvaluations(evaluated);
         ruleEvaluations = evaluated;
         ruleEvaluationTick = now;
         ruleEvaluationOf = rules;
         ruleEvaluationRestock = restockOutcomes;
-        return ruleEvaluations;
+        ruleEvaluationFluidRestock = fluidRestockOutcomes;
     }
 
     /**
@@ -6586,14 +6632,16 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * set holds such a row as an empty placeholder ({@link AisleStockRules}), which reads "no limit set"; here it is
      * replaced, at the same aisle index, by the fluid rule's status and its levels in millibuckets — with the row's own
      * ghost item and numbers, so a keeper's screen, lamp, comparator and goggles read a fluid row exactly like an item
-     * row. Restocking never has anything to say about a fluid row: no pattern makes fluid. An aisle without fluid rows
-     * gets {@code evaluated} back untouched.
+     * row. What restocking last decided about the fluid row ({@link #fluidRestockOutcomes}, issue #83) is overlaid on
+     * a fluid rule that governs; the item outcome of its filled container never is, so an ITEMS row and a FLUID row on
+     * the same container keep their own. An aisle without fluid rows gets {@code evaluated} back untouched.
+     *
+     * @param judged the fluid rules' evaluation, in fluid-rule order
      */
-    private List<StockRuleEvaluation<ItemKey>> withFluidEvaluations(List<StockRuleEvaluation<ItemKey>> evaluated) {
-        StockRules<FluidKey> fluids = stockRules.fluidRules();
-        if (fluids.isEmpty())
+    private List<StockRuleEvaluation<ItemKey>> withFluidEvaluations(List<StockRuleEvaluation<ItemKey>> evaluated,
+            List<StockRuleEvaluation<FluidKey>> judged) {
+        if (judged.isEmpty())
             return evaluated;
-        List<StockRuleEvaluation<FluidKey>> judged = fluids.evaluate(this::fluidStockLevelsOf);
         List<StockRuleEvaluation<ItemKey>> merged = new ArrayList<>(evaluated);
         for (int index = 0; index < merged.size(); index++) {
             OptionalInt fluidIndex = stockRules.fluidIndexAt(index);
@@ -6601,7 +6649,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             if (fluidIndex.isEmpty() || row.isEmpty() || fluidIndex.getAsInt() >= judged.size())
                 continue;
             StockRuleEvaluation<FluidKey> fluid = judged.get(fluidIndex.getAsInt());
-            merged.set(index, new StockRuleEvaluation<>(index, row.get().rule(), fluid.status(), fluid.levels()));
+            merged.set(index, new StockRuleEvaluation<>(index, row.get().rule(), fluid.status(), fluid.levels())
+                    .withRestock(fluid.governs()
+                            ? fluidRestockOutcomes.getOrDefault(fluid.key(), RestockOutcome.NOT_GOVERNING)
+                            : RestockOutcome.NOT_GOVERNING));
         }
         return List.copyOf(merged);
     }
@@ -7120,8 +7171,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
 
     /**
      * Server: the warehouse's own restocking pass. Runs inside the rule tick, i.e. every
-     * {@code stockRuleIntervalTicks} and never per tick, and starts <b>at most one</b> production order
-     * ({@link RestockPlan}).
+     * {@code stockRuleIntervalTicks} and never per tick, and starts <b>at most one</b> production order: the aisle's
+     * rows are walked in rule order, item and fluid rows merged ({@link RestockPass}, issue #83), and the first row
+     * whose start is accepted orders.
      * <p>
      * <b>A satisfied warehouse pays almost nothing for it.</b> The evaluation of the rules has already been made for
      * the counts and the lamps; if no governing rule is short of its minimum and no rule is paused, this method
@@ -7139,20 +7191,25 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             clearRestockOutcomes();
             return;
         }
-        List<StockRuleEvaluation<ItemKey>> evaluations = stockRuleEvaluations();
+        // Item rows and fluid rows apart (issue #83, B1): a FLUID row is an empty placeholder in the item list, so its
+        // mB numbers never reach the item planner keyed by its filled container.
+        List<StockRuleEvaluation<ItemKey>> items = itemStockRuleEvaluations();
+        List<StockRuleEvaluation<FluidKey>> fluids = fluidStockRuleEvaluations();
         boolean anyShort = false;
-        for (StockRuleEvaluation<ItemKey> evaluation : evaluations) {
+        for (StockRuleEvaluation<ItemKey> evaluation : items) {
             if (evaluation.status() == StockRuleStatus.BELOW_MINIMUM && !stockPauses.containsKey(evaluation.key())) {
                 anyShort = true;
                 break;
             }
         }
+        if (!anyShort)
+            anyShort = RestockRows.anyFluidShort(fluids, fluidPauses::containsKey);
         // Nothing to order, nothing already being made and nothing paused: every outcome would refine to the plain
         // status anyway, so the whole pass — patterns, availability snapshot, planner — is skipped and the overlay is
         // dropped. An order that is already running keeps the pass alive although no rule reads as short: its own
         // result counts towards the minimum ({@code StockLevels#pipeline()}), and "being made now" is exactly what
         // that rule has to say while it does.
-        if (!anyShort && stockPauses.isEmpty() && productionOrders.openRestockCount() == 0) {
+        if (!anyShort && stockPauses.isEmpty() && fluidPauses.isEmpty() && productionOrders.openRestockCount() == 0) {
             clearRestockOutcomes();
             return;
         }
@@ -7160,49 +7217,25 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
         // reason (RestockOutcome.PACKAGE_MODE, review fix); the rules keep counting, capping and holding back.
         RestockLimits limits = PackageModeGate.enabled() ? RestockLimits.OFF : WareworksConfig.restockLimits();
         // Resolved once for the whole pass, and only when an order could actually come of it.
-        // A pattern with a fluid cell is never restocked automatically (issue #55, ADR-089): an automatic order is built
-        // from the pattern alone and would forget its fluid. The terminal and the ports plan it ({@code planProduction}).
         List<AislePattern> offered = anyShort && limits.enabled() ? aislePatterns() : List.of();
-        // Nor is a pattern that makes a fluid (issue #82, ADR-096; fluid restock is issue #83): no item rule asks for it.
-        List<AislePattern> patterns = offered.stream()
+        // A pattern with a fluid cell is not yet restocked by an item row (issue #55, ADR-089; issue #83 lifts it), and a
+        // pattern that makes a fluid is no item row's pattern (ADR-096): the availability snapshot is only taken when a
+        // plain pattern is offered, as before.
+        List<AislePattern> plain = offered.stream()
                 .filter(candidate -> !candidate.pattern().hasFluids() && !candidate.pattern().makesFluid()).toList();
-        // What was skipped only for its fluid: a rule left without a pattern says so (RestockOutcome.WAITING_FOR_FLUID,
-        // an interim reading until the pass restocks through such patterns, issue #83).
-        Set<ItemKey> fluidResults = new HashSet<>();
-        for (AislePattern candidate : offered) {
-            if (candidate.pattern().hasFluids())
-                candidate.pattern().itemResult().ifPresent(result -> fluidResults.add(result.key()));
-        }
-        Map<ItemKey, List<ProductionPattern<ItemKey>>> byResult = patternsByResult(patterns);
-        ToLongFunction<ItemKey> available = patterns.isEmpty() ? key -> 0L
+        ToLongFunction<ItemKey> available = plain.isEmpty() ? key -> 0L
                 : StockAvailability.of(stockRules(), StockAccess.AUTOMATION, availabilityLookup());
         // A filter cell is paid with free stock only, like every ingredient of an automatic order (ADR-082).
-        IngredientChoices<ItemKey> choices = ingredientChoices(patterns, available);
-        List<RestockInput<ItemKey>> inputs = new ArrayList<>(evaluations.size());
-        for (StockRuleEvaluation<ItemKey> evaluation : evaluations) {
-            ItemKey key = evaluation.key();
-            inputs.add(new RestockInput<>(evaluation.rule(), evaluation.levels(), evaluation.governs(),
-                    stockPauses.containsKey(key), productionOrders.openRestockCountFor(key),
-                    byResult.getOrDefault(key, List.of()), choices));
-        }
+        IngredientChoices<ItemKey> choices = ingredientChoices(plain, available);
         productionOrders.setMaxOpenOrders(configuredMaxProductionOrders());
-        RestockPlan<ItemKey> plan = RestockPlanner.plan(inputs, limits, productionOrders.openRestockCount(),
-                productionOrders.isFull(), available);
-        // The order pays its filter cells as the decision measured them: without the kinds another rule calls for.
-        IngredientChoices<ItemKey> payWith = choices.excluding(RestockPlanner.calledFor(inputs));
-        plan.order().ifPresent(decision -> startRestockOrder(decision, patterns, available, payWith));
-        applyRestockOutcomes(plan, limits == RestockLimits.OFF && PackageModeGate.enabled(), fluidResults);
-    }
-
-    /** The patterns of {@code patterns} grouped by the item they make, in aisle order. */
-    private Map<ItemKey, List<ProductionPattern<ItemKey>>> patternsByResult(List<AislePattern> patterns) {
-        if (patterns.isEmpty())
-            return Map.of();
-        Map<ItemKey, List<ProductionPattern<ItemKey>>> byResult = new LinkedHashMap<>();
-        for (AislePattern candidate : patterns)
-            byResult.computeIfAbsent(candidate.pattern().result().key(), key -> new ArrayList<>())
-                    .add(candidate.pattern());
-        return byResult;
+        RestockRows.Pass pass = new RestockRows.Pass(limits, productionOrders.openRestockCount(),
+                productionOrders.isFull(), available, choices, RestockRows.calledForItems(items),
+                RestockRows.calledForFluids(fluids), offered);
+        // The rows in the aisle's rule order, item and fluid rows merged (spec D5): the first row that would order and
+        // whose start is accepted orders, every later one is DEFERRED, and a refused start hands the turn on.
+        List<RestockRows.KeeperRow> rows = RestockRows.rows(this, pass, items, fluids, stockRules);
+        List<RestockPass.Result<ItemKey>> results = RestockPass.run(rows);
+        applyRestockOutcomes(rows, results, limits == RestockLimits.OFF && PackageModeGate.enabled());
     }
 
     /**
@@ -7211,9 +7244,10 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
      * {@code SUPPLY} jobs, the machine works, and the result comes back through a warehouse input and is stored by an
      * ordinary {@code STORE} job.
      *
-     * @return whether an order was really started
+     * @return whether an order was really started; when not, the row reads why ({@code RestockRows.ItemRow}) and the
+     *         next row that would order gets its turn in the same pass (issue #83)
      */
-    private boolean startRestockOrder(RestockDecision<ItemKey> decision, List<AislePattern> patterns,
+    boolean startRestockOrder(RestockDecision<ItemKey> decision, List<AislePattern> patterns,
             ToLongFunction<ItemKey> available, IngredientChoices<ItemKey> choices) {
         if (level == null || layout == null || decision.pattern().isEmpty() || PackageModeGate.enabled())
             return false;
@@ -7292,30 +7326,46 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     }
 
     /**
-     * Keeps what the pass decided, for every surface that reports it. Outcomes that say nothing
-     * ({@link RestockOutcome#NOT_GOVERNING}, {@link RestockOutcome#SATISFIED}) are left out, so a warehouse whose
-     * rules are all met holds an empty map, and the map instance is only replaced when something really changed —
-     * which is what keeps the per-tick evaluation cache valid.
+     * Keeps what the pass decided, for every surface that reports it: an item row's outcome by its item, a fluid row's
+     * by its fluid (issue #83), so an ITEMS row and a FLUID row on the same filled container never share one. Outcomes
+     * that say nothing ({@link RestockOutcome#NOT_GOVERNING}, {@link RestockOutcome#SATISFIED}) are left out, so a
+     * warehouse whose rules are all met holds empty maps, and each map instance is only replaced when something really
+     * changed — which is what keeps the per-tick evaluation cache valid.
      *
-     * @param fluidResults items an aisle pattern with a fluid cell makes; such a pattern was kept from the planner, so
-     *                     its {@link RestockOutcome#NO_PATTERN} about one of them is {@link RestockOutcome#WAITING_FOR_FLUID}
+     * @param results the pass's results, one per row of {@code rows} in the same order
      */
-    private void applyRestockOutcomes(RestockPlan<ItemKey> plan, boolean packageMode, Set<ItemKey> fluidResults) {
+    private void applyRestockOutcomes(List<RestockRows.KeeperRow> rows, List<RestockPass.Result<ItemKey>> results,
+            boolean packageMode) {
         Map<ItemKey, RestockOutcome> next = new LinkedHashMap<>();
         Map<ItemKey, ItemKey> missing = new LinkedHashMap<>();
-        for (RestockDecision<ItemKey> decision : plan.decisions()) {
-            RestockOutcome outcome = packageMode && decision.outcome() == RestockOutcome.DISABLED
-                    ? RestockOutcome.PACKAGE_MODE : decision.outcome();
-            if (outcome == RestockOutcome.NO_PATTERN && fluidResults.contains(decision.key()))
-                outcome = RestockOutcome.WAITING_FOR_FLUID;
-            if (outcome != RestockOutcome.NOT_GOVERNING && outcome != RestockOutcome.SATISFIED)
-                next.put(decision.key(), outcome);
-            decision.missingIngredient().ifPresent(item -> missing.put(decision.key(), item));
+        Map<FluidKey, RestockOutcome> fluidNext = new LinkedHashMap<>();
+        Map<FluidKey, ItemKey> fluidMissing = new LinkedHashMap<>();
+        for (int i = 0; i < rows.size(); i++) {
+            RestockPass.Result<ItemKey> result = results.get(i);
+            RestockOutcome outcome = packageMode && result.outcome() == RestockOutcome.DISABLED
+                    ? RestockOutcome.PACKAGE_MODE : result.outcome();
+            boolean says = outcome != RestockOutcome.NOT_GOVERNING && outcome != RestockOutcome.SATISFIED;
+            switch (rows.get(i)) {
+                case RestockRows.ItemRow item -> {
+                    if (says)
+                        next.put(item.key(), outcome);
+                    result.missing().ifPresent(key -> missing.put(item.key(), key));
+                }
+                case RestockRows.FluidRow fluid -> {
+                    if (says)
+                        fluidNext.put(fluid.fluid(), outcome);
+                    result.missing().ifPresent(key -> fluidMissing.put(fluid.fluid(), key));
+                }
+            }
         }
         if (!next.equals(restockOutcomes))
             restockOutcomes = Map.copyOf(next);
         if (!missing.equals(restockMissing))
             restockMissing = Map.copyOf(missing);
+        if (!fluidNext.equals(fluidRestockOutcomes))
+            fluidRestockOutcomes = Map.copyOf(fluidNext);
+        if (!fluidMissing.equals(fluidRestockMissing))
+            fluidRestockMissing = Map.copyOf(fluidMissing);
     }
 
     private void clearRestockOutcomes() {
@@ -7323,6 +7373,20 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             restockOutcomes = Map.of();
         if (!restockMissing.isEmpty())
             restockMissing = Map.of();
+        if (!fluidRestockOutcomes.isEmpty())
+            fluidRestockOutcomes = Map.of();
+        if (!fluidRestockMissing.isEmpty())
+            fluidRestockMissing = Map.of();
+    }
+
+    /** Automatic orders open for {@code key} (issue #83: read by {@code RestockRows}). */
+    int openRestockOrdersFor(ItemKey key) {
+        return productionOrders.openRestockCountFor(key);
+    }
+
+    /** Whether the aisle's production order queue is full, so no order of any kind could be started. */
+    boolean productionQueueFull() {
+        return productionOrders.isFull();
     }
 
     /**
@@ -7337,6 +7401,23 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     public RestockOutcome restockOutcomeOf(ItemKey key) {
         Objects.requireNonNull(key, "key");
         return restockOutcomes.getOrDefault(key, RestockOutcome.NOT_GOVERNING);
+    }
+
+    /**
+     * What automatic restocking last decided about the FLUID row of {@code fluid} (issue #83);
+     * {@link RestockOutcome#NOT_GOVERNING} when nothing.
+     */
+    public RestockOutcome fluidRestockOutcomeOf(FluidKey fluid) {
+        Objects.requireNonNull(fluid, "fluid");
+        return fluidRestockOutcomes.getOrDefault(fluid, RestockOutcome.NOT_GOVERNING);
+    }
+
+    /**
+     * What the FLUID row of {@code fluid} waits for a player to supply (issue #83): a missing fluid as its filled
+     * bucket, or an item; empty when it waits for nothing.
+     */
+    public Optional<ItemKey> fluidRestockMissing(FluidKey fluid) {
+        return Optional.ofNullable(fluidRestockMissing.get(Objects.requireNonNull(fluid, "fluid")));
     }
 
     /**
@@ -10392,6 +10473,9 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             fluidPauses.clear();
             fluidPauses.putAll(ControllerPersistence.readFluidPauses(tag));
             restockOutcomes = Map.of();
+            restockMissing = Map.of();
+            fluidRestockOutcomes = Map.of();
+            fluidRestockMissing = Map.of();
         }
         // The cranes of a warehouse with several, with the last claim known of each, so a ledger built before every
         // dock is loaded again keeps an unloaded crane's blocks as an obstacle (issue #14, ADR-075 §13).

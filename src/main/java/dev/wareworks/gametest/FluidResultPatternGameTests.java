@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import dev.wareworks.Wareworks;
+import dev.wareworks.config.WareworksConfig;
 import dev.wareworks.content.controller.WarehouseControllerBlockEntity;
 import dev.wareworks.content.fluid.FluidResults;
 import dev.wareworks.content.item.ItemKey;
@@ -30,6 +31,8 @@ import dev.wareworks.core.production.ProductionEntry;
 import dev.wareworks.core.production.ProductionPattern;
 import dev.wareworks.core.production.SelectorMode;
 import dev.wareworks.core.stock.RestockOutcome;
+import dev.wareworks.core.stock.StockRuleEvaluation;
+import dev.wareworks.core.stock.StockRuleStatus;
 import dev.wareworks.network.ProductionPatternLayPayload;
 import dev.wareworks.network.ProductionPatternPayload;
 import dev.wareworks.network.ProductionScreenPayload;
@@ -705,14 +708,17 @@ public final class FluidResultPatternGameTests {
                     keeper.editRule(0, StockKeeperRules.FIELD_ITEM, LAVA_BUCKET, 0L);
                     keeper.editRule(0, StockKeeperRules.FIELD_MINIMUM, null, 4L);
                 })
-                .thenWaitUntil(() -> helper.assertTrue(
-                        Set.of(RestockOutcome.NO_PATTERN, RestockOutcome.WAITING_FOR_FLUID)
-                                .contains(aisle.controller().restockOutcomeOf(LAVA_BUCKET)),
-                        "the restock pass ran: " + aisle.controller().restockOutcomeOf(LAVA_BUCKET)))
-                .thenIdle(20)
+                .thenWaitUntil(() -> {
+                    List<StockRuleEvaluation<ItemKey>> views = aisle.controller().stockRuleViewsAt(
+                            aisle.absoluteRackPos(KEEPER_RACK));
+                    helper.assertTrue(!views.isEmpty() && views.get(0).status() == StockRuleStatus.BELOW_MINIMUM,
+                            "the lava row is judged short: " + views);
+                })
+                .thenIdle(WareworksConfig.stockRuleIntervalTicks() + 20)
                 .thenExecute(() -> {
+                    // A FLUID row never reaches the item pass (issue #83, B1): the lava bucket is no item rule.
                     helper.assertValueEqual(aisle.controller().restockOutcomeOf(LAVA_BUCKET),
-                            RestockOutcome.NO_PATTERN, "no item pattern makes a lava bucket");
+                            RestockOutcome.NOT_GOVERNING, "the lava row is not read as lava buckets");
                     helper.assertTrue(aisle.controller().productionOrders().isEmpty(), "and nothing is ordered");
                 })
                 .thenSucceed();
