@@ -516,7 +516,8 @@ public final class WareworksLangGen {
                 "Not linked: sneak-click a production station");
         tooltip(lang, "block.wareworks.recipe_selector",
                 "Sets the recipe of a _Mechanical Saw_ or a _Basin_ for each order of a _Production Station_, so one "
-                        + "machine makes several products in turn.",
+                        + "machine makes several products in turn. Sneak-place another one on a _brass funnel_ or a "
+                        + "_Smart Fluid Pipe_: it sets that filter to what the station makes.",
                 "When the machine holds a filter item",
                 "The selector never overwrites it and waits: take the _filter item_ out first.");
         // The Ender Recipe Selector and the recipe slip (ADR-085, design §3.2, §3.4, §7, §8, §12).
@@ -528,6 +529,27 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_NEEDS_PACKAGER),
                 "Place it on the factory's unpacking Packager");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_SNEAK_TO_PLACE), "Sneak to place it on the Packager");
+        // Output selectors on funnels and Smart Fluid Pipes (issue #88, ADR-101).
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_SNEAK_TO_PLACE_OUTLET),
+                "Sneak to place it on the funnel or pipe");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OUTLET_NOT_FILTERING),
+                "An andesite funnel has no filter: use a brass funnel");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OUTLET_NO_MACHINE),
+                "Place the selector on the station's machine first");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OUTLET_LIMIT),
+                "This station already has %1$s output selectors");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_ENDER_OUTLET),
+                "An Ender Recipe Selector cannot drive a funnel or pipe");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OUTLET_BLOCKS_SPOUT),
+                "This would block the Basin's spout");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OUTLET_FEEDS_MACHINE),
+                "This funnel feeds the machine");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_PLACED_OUTLET),
+                "Output selector placed for the station at %1$s");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_GOGGLES_OUTLET_ROLE), "Output selector: %1$s");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_GOGGLES_OUTLET_CLOSED),
+                "Closed: nothing of this line passes here");
+        lang.accept(WareworksLang.key(WareworksLang.SELECTOR_GOGGLES_OUTLET_COUNT), "Output selectors: %1$s");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_OTHER_CHUNK),
                 "Place it so that it is in the same chunk as the Packager");
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_REFUSED_PACKAGER_TAKEN),
@@ -577,6 +599,10 @@ public final class WareworksLangGen {
         lang.accept(WareworksLang.key("gui.recipe_selector.status.no_veto"),
                 "Another mod handles this Packager: packages are not checked");
         lang.accept(WareworksLang.key("gui.recipe_selector.status.failed"), "Check failed: the package was refused");
+        lang.accept(WareworksLang.key("gui.recipe_selector.status.waits_for_machine_selector"),
+                "Waits for the selector on the station's machine");
+        lang.accept(WareworksLang.key("gui.recipe_selector.status.no_outlet"), "No brass funnel or Smart Fluid Pipe");
+        lang.accept(WareworksLang.key("gui.recipe_selector.status.blocks_spout"), "The funnel blocks the Basin's spout");
         // Stage 5 of ADR-085: the station screen row, order waits, pattern checks and goggles.
         lang.accept(WareworksLang.key(WareworksLang.SELECTOR_SWITCHED_OFF),
                 "Recipe Selector switched off: the station makes its orders as they come again");
@@ -671,6 +697,16 @@ public final class WareworksLangGen {
                 "Its Fluid Intake is unloaded or gone");
         lang.accept(WareworksLang.key("gui.terminal.order.selector.fluid_no_bucket"),
                 "The selector cannot set this fluid; cancel the order");
+        lang.accept(WareworksLang.key("gui.terminal.order.selector.outlet_not_loaded"),
+                "An output selector is not loaded");
+        lang.accept(WareworksLang.key("gui.terminal.order.selector.outlet_missing"),
+                "An output selector has no funnel or pipe");
+        lang.accept(WareworksLang.key("gui.terminal.order.selector.outlet_filter_item"),
+                "A filter item is in an output funnel or pipe");
+        lang.accept(WareworksLang.key("gui.terminal.order.selector.outlet_contested"),
+                "Something else sets an output filter");
+        lang.accept(WareworksLang.key("gui.terminal.order.selector.outlet_blocks_spout"),
+                "An output funnel blocks the Basin's spout");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_LOCAL),
                 "Recipe Selector: one recipe at a time");
         lang.accept(WareworksLang.key(WareworksLang.GOGGLES_PRODUCTION_SELECTOR_SLIPS),

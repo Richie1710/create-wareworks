@@ -69,7 +69,17 @@ public enum SelectorWait {
      * A fluid order whose fluid has no filled bucket, so the selector cannot set the machine to it (issue #91, R6): it is
      * never the head of a switch and waits until the player cancels it.
      */
-    FLUID_NO_BUCKET(false);
+    FLUID_NO_BUCKET(false),
+    /** An output selector of the station (on a funnel or Smart Fluid Pipe) is not loaded (issue #88, ADR-101). */
+    OUTLET_NOT_LOADED(false),
+    /** An output selector of the station faces no brass funnel or Smart Fluid Pipe any more (issue #88, ADR-101). */
+    OUTLET_MISSING(false),
+    /** A filter item sits in the funnel or pipe of an output selector, which a selector never overwrites (issue #88). */
+    OUTLET_FILTER_ITEM(false),
+    /** Another selector or another mod writes the filter of an output selector's funnel or pipe (issue #88). */
+    OUTLET_CONTESTED(false),
+    /** A funnel of an output selector stands where it turns the Basin's spout away (issue #88, R5). */
+    OUTLET_BLOCKS_SPOUT(false);
 
     private final boolean queues;
 
@@ -83,5 +93,13 @@ public enum SelectorWait {
      */
     public boolean queues() {
         return queues;
+    }
+
+    /** Whether this is a fault of one of the station's output selectors (issue #88, ADR-101). */
+    public boolean isOutletFault() {
+        return switch (this) {
+            case OUTLET_NOT_LOADED, OUTLET_MISSING, OUTLET_FILTER_ITEM, OUTLET_CONTESTED, OUTLET_BLOCKS_SPOUT -> true;
+            default -> false;
+        };
     }
 }
