@@ -345,14 +345,20 @@ public final class ProductionOrders<K, L> {
      * <p>
      * Only orders that make this <b>fluid</b> are offered it ({@link ProductionOrder#makes}), never an item order whose
      * result is the fluid's filled bucket, and only once their machine may have begun
-     * ({@link ProductionOrder#countsArrivals()}). A fluid order is never selector-bound and never counts a stock level,
-     * so the rank is that of {@link #observeStored}: an order whose machine took its ingredients first, creation order
-     * within each group. Each millibucket is credited once; what no order waits for is left over
+     * ({@link ProductionOrder#countsArrivals()}). A fluid order never counts a stock level, so the rank is that of
+     * {@link #observeStored}: a selector-bound order first, then an order whose machine took its ingredients, creation
+     * order within each group. Each millibucket is credited once; what no order waits for is left over
      * ({@link Observation#credited()} is what was counted).
+     * <p>
+     * {@code source} is the Fluid Intake the crane collected the fluid out of (empty: a caller that does not know). A
+     * {@linkplain ProductionOrder#selectorBound() selector-bound} fluid order (issue #91, ADR-099) is credited only
+     * from its own fluid return, {@link ProductionOrder#selectorReturn()}, exactly as a bound item order is credited
+     * only from its return input; an unbound fluid order is credited from any intake (ADR-096 D2).
      */
-    public Observation<K, L> observeStoredFluid(String fluid, long millibuckets, long now, long timeoutTicks) {
+    public Observation<K, L> observeStoredFluid(String fluid, long millibuckets, long now, long timeoutTicks,
+            Optional<L> source) {
         Objects.requireNonNull(fluid, "fluid");
-        return credit(Made.fluid(fluid), millibuckets, now, timeoutTicks, Optional.empty(), false);
+        return credit(Made.fluid(fluid), millibuckets, now, timeoutTicks, source, false);
     }
 
     private Observation<K, L> credit(K key, long amount, long now, long timeoutTicks, Optional<L> source,
@@ -712,15 +718,37 @@ public final class ProductionOrders<K, L> {
      * return input {@code returnInput} (ADR-085, design §3.5): the station had none when the orders were created, or
      * the player bound another one. An {@linkplain ProductionOrder#engaged() engaged} order keeps the input it has,
      * because its products may already be on their way back through it; the caller refuses a rebinding while one is.
+     * A selector-bound fluid order is left alone: its return is the station's Fluid Intake
+     * ({@link #bindSelectorFluidReturn}, issue #91).
      *
      * @return the orders that changed, in creation order
      */
     public List<ProductionOrder<K, L>> bindSelectorReturn(L station, L returnInput) {
         Objects.requireNonNull(station, "station");
         Objects.requireNonNull(returnInput, "returnInput");
+        return bindSelectorReturns(station, returnInput, false);
+    }
+
+    /**
+     * {@link #bindSelectorReturn} for the station's <b>fluid return</b> (issue #91, ADR-099): gives every open
+     * selector-bound <b>fluid</b> order of the station at {@code station} the Fluid Intake {@code intake}, with the same
+     * rule for an order in the line. Item orders keep their return input; {@link #bindSelectorReturn} in turn leaves
+     * fluid orders alone.
+     *
+     * @return the orders that changed, in creation order
+     */
+    public List<ProductionOrder<K, L>> bindSelectorFluidReturn(L station, L intake) {
+        Objects.requireNonNull(station, "station");
+        Objects.requireNonNull(intake, "intake");
+        return bindSelectorReturns(station, intake, true);
+    }
+
+    private List<ProductionOrder<K, L>> bindSelectorReturns(L station, L returnInput, boolean fluids) {
         List<ProductionOrder<K, L>> changed = new ArrayList<>();
         for (ProductionOrder<K, L> order : List.copyOf(orders.values())) {
             if (!order.isOpen() || !order.selectorBound() || !order.station().equals(station))
+                continue;
+            if (order.makesFluid() != fluids)
                 continue;
             if (inLine.test(order) && order.selectorReturn().isPresent())
                 continue;

@@ -3951,7 +3951,8 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
     /**
      * Server: {@code delivered} millibuckets of the fluid {@code job} collected out of a Fluid Intake landed in a bay
      * (issue #82, ADR-096): credited once to the open orders that make that fluid, ranked like item arrivals
-     * ({@link ProductionOrders#observeStoredFluid}). A fluid with data components is no pattern's result and credits
+     * ({@link ProductionOrders#observeStoredFluid}). The job's source, the intake, goes with it: a selector-bound fluid
+     * order is credited only from its own fluid return (issue #91, ADR-099). A fluid with data components is no pattern's result and credits
      * nothing. A completed order ends like one completed by items.
      */
     private void onFluidResultStored(TransportJob<ItemKey, RackPosition> job, int delivered) {
@@ -3963,7 +3964,7 @@ public class WarehouseControllerBlockEntity extends SmartBlockEntity
             return;
         ProductionOrders.Observation<ItemKey, RackPosition> observed = productionOrders.observeStoredFluid(
                 PatternFluids.idOf(fluid.get().getFluid()), delivered, level.getGameTime(),
-                productionTimeoutTicks());
+                productionTimeoutTicks(), Optional.of(job.source()));
         if (observed.isEmpty())
             return;
         for (ProductionOrder<ItemKey, RackPosition> order : observed.changed()) {

@@ -863,8 +863,8 @@ class ProductionOrderTest {
                 Optional.of(UUID.randomUUID()), 0L, true, Optional.empty(), Optional.of("rack"), 3,
                 Optional.of(CHOCOLATE));
         assertFalse(backed.restock(), "an order somebody asked for is never automatic, fluid or not");
-        assertEquals(0, backed.selectorRuns());
-        assertTrue(backed.selectorReturn().isEmpty());
+        assertEquals(3, backed.selectorRuns(), "a fluid order may be selector-bound (ADR-099)");
+        assertEquals(Optional.of("rack"), backed.selectorReturn());
         ProductionOrder<String, String> step = new ProductionOrder<String, String>(UUID.randomUUID(), STATION, null,
                 250, lines, ProductionOrderState.WAITING_FOR_INGREDIENTS, START, 0L, 0L, Optional.empty(), 0L, true,
                 Optional.of(UUID.randomUUID()), Optional.empty(), 0, Optional.of(CHOCOLATE));
@@ -872,12 +872,22 @@ class ProductionOrderTest {
     }
 
     @Test
-    void fluidRestockOrderIsNeverSelectorBound() {
-        ProductionOrder<String, String> order = ProductionOrder.restock(UUID.randomUUID(), STATION, chocolate(), 1,
-                lineIds, START, TIMEOUT);
-        assertSame(order, order.withSelector("rack", 2));
+    void fluidOrderMayBeSelectorBound() {
+        ProductionOrder<String, String> order = order(chocolate(), 2, 0L).withSelector("intake", 2);
+        assertTrue(order.selectorBound());
+        assertEquals(2, order.selectorRuns());
+        assertEquals(Optional.of("intake"), order.selectorReturn());
+        assertEquals(Made.<String>fluid(CHOCOLATE), order.made());
+    }
+
+    @Test
+    void fluidOrderWithoutSelectorRunsStaysUnbound() {
+        ProductionOrder<String, String> order = new ProductionOrder<String, String>(UUID.randomUUID(), STATION, null,
+                250, List.of(SupplyLine.of(UUID.randomUUID(), SUGAR, 1)), ProductionOrderState.WAITING_FOR_INGREDIENTS,
+                START, 0L, 0L, Optional.empty(), 0L, false, Optional.empty(), Optional.of("x"), 0,
+                Optional.of(CHOCOLATE));
         assertFalse(order.selectorBound());
-        assertTrue(order.isRestock());
+        assertTrue(order.selectorReturn().isEmpty(), "a return input without runs binds nothing (old saves)");
     }
 
     @Test
@@ -919,11 +929,14 @@ class ProductionOrderTest {
     }
 
     @Test
-    void withSelectorLeavesAFluidOrderUnchanged() {
-        ProductionOrder<String, String> order = order(chocolate(), 4, 0L);
-        assertSame(order, order.withSelector("rack", 4));
-        assertSame(order, order.withSelectorReturn("rack"));
-        assertFalse(order.selectorBound());
+    void withSelectorReturnMovesABoundFluidOrder() {
+        ProductionOrder<String, String> bound = order(chocolate(), 4, 0L).withSelector("a", 4);
+        ProductionOrder<String, String> moved = bound.withSelectorReturn("b");
+        assertEquals(Optional.of("b"), moved.selectorReturn());
+        assertEquals(4, moved.selectorRuns());
+        ProductionOrder<String, String> unbound = order(chocolate(), 4, 0L);
+        assertSame(unbound, unbound.withSelectorReturn("b"));
+        assertFalse(unbound.selectorBound());
     }
 
     // --- Rebinding an output's fluid demand (issue #84, ADR-098) ---

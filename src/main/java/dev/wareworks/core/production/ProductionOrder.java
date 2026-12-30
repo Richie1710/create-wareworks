@@ -89,8 +89,11 @@ import org.jetbrains.annotations.Nullable;
  *                       {@link #outstandingResult()} are millibuckets. What an order makes is asked through
  *                       {@link #made()}. A fluid order is completed only by fluid a crane collected out of a Fluid
  *                       Intake into a bay ({@link ProductionOrders#observeStoredFluid}), never by a stock level
- *                       ({@link #countsStockLevels()}); it is never selector-bound, but it may be automatic: a Stock
- *                       Keeper's fluid row restocks its fluid through a fluid-result pattern (issue #83, ADR-097)
+ *                       ({@link #countsStockLevels()}). It may be automatic: a Stock Keeper's fluid row restocks its
+ *                       fluid through a fluid-result pattern (issue #83, ADR-097). A fluid order may be selector-bound
+ *                       at a LOCAL Recipe Selector station with a fluid return (issue #91, ADR-099); its
+ *                       {@code selectorReturn} is then that station's Fluid Intake. Old saves never wrote
+ *                       {@code SelectorRuns} for one, so they load unbound
  * @param <K>            item key type
  * @param <L>            location type
  */
@@ -153,13 +156,8 @@ public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int 
             selectorRuns = 0;
             selectorReturn = Optional.empty();
         }
-        // A fluid order is never selector-bound (issue #82, ADR-096): a selector station offers no fluid pattern, so
-        // save data cannot describe one. It may be automatic (issue #83, ADR-097): a keeper's fluid row restocks its
-        // fluid through a fluid-result pattern; the backing-request and parent-line clamps above still apply.
-        if (resultFluid.isPresent()) {
-            selectorRuns = 0;
-            selectorReturn = Optional.empty();
-        }
+        // A fluid order may be selector-bound at a LOCAL Recipe Selector station with a fluid return (issue #91,
+        // ADR-099); the runs clamp above covers it like an item order. It may be automatic too (issue #83, ADR-097).
     }
 
     /**
@@ -434,10 +432,6 @@ public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int 
      * rise since then, including items other selector orders were already credited with, as its own product.
      */
     public ProductionOrder<K, L> withSelector(@Nullable L returnInput, int runs) {
-        // A fluid order is never selector-bound (issue #82, P1a): returned unchanged rather than thrown at, so a
-        // station whose selector was switched on does not fail a tick over an order it cannot bind.
-        if (makesFluid())
-            return this;
         long baseline = runs < 1 && selectorBound() ? BASELINE_PENDING : resultStockSeen;
         return new ProductionOrder<K, L>(id, station, result, resultAmount, lines, state, deadlineTick, produced,
                 baseline, backingRequest, promisedToRequest, restock, parentLine,
@@ -451,7 +445,7 @@ public record ProductionOrder<K, L>(UUID id, L station, @Nullable K result, int 
      */
     public ProductionOrder<K, L> withSelectorReturn(L returnInput) {
         Objects.requireNonNull(returnInput, "returnInput");
-        if (makesFluid() || !selectorBound() || selectorReturn.filter(returnInput::equals).isPresent())
+        if (!selectorBound() || selectorReturn.filter(returnInput::equals).isPresent())
             return this;
         return withSelector(returnInput, selectorRuns);
     }

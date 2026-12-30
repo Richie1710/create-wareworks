@@ -1232,7 +1232,7 @@ class ProductionOrdersTest {
         engage(plans, lava);
 
         ProductionOrders.Observation<String, String> fluid = plans.observeStoredFluid(LAVA, 1000L, START + 1L,
-                TIMEOUT);
+                TIMEOUT, Optional.empty());
         assertEquals(List.of(lava.id()), ids(fluid.changed()));
         assertEquals(1000L, fluid.credited());
         assertEquals(0L, plans.get(bucket.id()).orElseThrow().produced(), "the bucket order counted no mB");
@@ -1266,7 +1266,7 @@ class ProductionOrdersTest {
         assertEquals(ProductionOrderState.WAITING_FOR_RESULT, plans.get(waiting.id()).orElseThrow().state());
 
         ProductionOrders.Observation<String, String> first = plans.observeStoredFluid(CHOCOLATE, 1000L, START + 1L,
-                TIMEOUT);
+                TIMEOUT, Optional.empty());
         assertEquals(1000L, first.credited());
         assertEquals(ProductionOrderState.COMPLETE, plans.get(waiting.id()).orElseThrow().state(),
                 "the waiting order is served first");
@@ -1274,7 +1274,7 @@ class ProductionOrdersTest {
         assertEquals(500L, plans.get(delivered.id()).orElseThrow().produced(), "the rest goes to the other");
 
         ProductionOrders.Observation<String, String> second = plans.observeStoredFluid(CHOCOLATE, 1000L,
-                START + 2L, TIMEOUT);
+                START + 2L, TIMEOUT, Optional.empty());
         assertEquals(500L, second.credited(), "only what is left is credited");
         assertEquals(ProductionOrderState.COMPLETE, plans.get(delivered.id()).orElseThrow().state());
         assertEquals(1000L, plans.get(delivered.id()).orElseThrow().produced());
@@ -1285,10 +1285,113 @@ class ProductionOrdersTest {
         ProductionOrder<String, String> order = fluidOrder(STATION_A, CHOCOLATE, 250, 4);
         plans.add(order);
         ProductionOrders.Observation<String, String> seen = plans.observeStoredFluid(CHOCOLATE, 1000L, START + 1L,
-                TIMEOUT);
+                TIMEOUT, Optional.empty());
         assertEquals(0L, seen.credited());
         assertTrue(seen.isEmpty());
         assertEquals(0L, plans.get(order.id()).orElseThrow().produced());
+    }
+
+    // --- Selector-bound fluid orders (issue #91, ADR-099) ---
+
+    private ProductionOrder<String, String> boundFluid(String station, String intake, int runs) {
+        return fluidOrder(station, CHOCOLATE, 250, runs).withSelector(intake, runs);
+    }
+
+    @Test
+    void boundFluidOrderIsCreditedOnlyFromItsOwnIntake() {
+        ProductionOrder<String, String> order = boundFluid(STATION_A, "intakeA", 1);
+        plans.add(order);
+        engage(plans, order);
+        assertTrue(plans.get(order.id()).orElseThrow().countsArrivals());
+
+        assertEquals(0L, plans.observeStoredFluid(CHOCOLATE, 250L, START + 1L, TIMEOUT,
+                Optional.of("intakeB")).credited(), "another intake never credits a bound order");
+        assertEquals(0L, plans.observeStoredFluid(CHOCOLATE, 250L, START + 1L, TIMEOUT,
+                Optional.empty()).credited(), "an unknown source never credits a bound order");
+        assertEquals(250L, plans.observeStoredFluid(CHOCOLATE, 250L, START + 2L, TIMEOUT,
+                Optional.of("intakeA")).credited());
+        assertEquals(250L, plans.get(order.id()).orElseThrow().produced());
+        assertEquals(ProductionOrderState.COMPLETE, plans.get(order.id()).orElseThrow().state());
+    }
+
+    @Test
+    void unboundFluidOrderIsCreditedFromAnyIntake() {
+        ProductionOrder<String, String> order = fluidOrder(STATION_A, CHOCOLATE, 250, 1);
+        plans.add(order);
+        engage(plans, order);
+        assertEquals(250L, plans.observeStoredFluid(CHOCOLATE, 250L, START + 1L, TIMEOUT,
+                Optional.of("intakeB")).credited());
+        assertEquals(250L, plans.get(order.id()).orElseThrow().produced());
+    }
+
+    @Test
+    void boundFluidOrderIsServedBeforeAnUnboundOne() {
+        ProductionOrder<String, String> unbound = fluidOrder(STATION_B, CHOCOLATE, 250, 1);
+        ProductionOrder<String, String> bound = boundFluid(STATION_A, "intakeA", 1);
+        plans.add(unbound);
+        plans.add(bound);
+        engage(plans, unbound);
+        engage(plans, bound);
+        ProductionOrders.Observation<String, String> seen = plans.observeStoredFluid(CHOCOLATE, 250L, START + 1L,
+                TIMEOUT, Optional.of("intakeA"));
+        assertEquals(List.of(bound.id()), ids(seen.changed()));
+        assertEquals(250L, plans.get(bound.id()).orElseThrow().produced());
+        assertEquals(0L, plans.get(unbound.id()).orElseThrow().produced());
+    }
+
+    @Test
+    void bindSelectorReturnLeavesFluidOrdersAlone() {
+        ProductionOrder<String, String> item = newOrder("st", 1).withSelector(null, 1);
+        ProductionOrder<String, String> fluid = boundFluid("st", "intake", 1);
+        plans.add(item);
+        plans.add(fluid);
+        List<ProductionOrder<String, String>> changed = plans.bindSelectorReturn("st", "input2");
+        assertEquals(List.of(item.id()), ids(changed));
+        assertEquals(Optional.of("input2"), plans.get(item.id()).orElseThrow().selectorReturn());
+        assertEquals(Optional.of("intake"), plans.get(fluid.id()).orElseThrow().selectorReturn());
+    }
+
+    @Test
+    void bindSelectorFluidReturnMovesOnlyBoundFluidOrders() {
+        ProductionOrder<String, String> item = newOrder("st", 1).withSelector("input", 1);
+        ProductionOrder<String, String> fluid = boundFluid("st", "intake", 1);
+        ProductionOrder<String, String> unbound = fluidOrder("st", CHOCOLATE, 250, 1);
+        plans.add(item);
+        plans.add(fluid);
+        plans.add(unbound);
+        List<ProductionOrder<String, String>> changed = plans.bindSelectorFluidReturn("st", "intake2");
+        assertEquals(List.of(fluid.id()), ids(changed));
+        assertEquals(Optional.of("intake2"), plans.get(fluid.id()).orElseThrow().selectorReturn());
+        assertEquals(Optional.of("input"), plans.get(item.id()).orElseThrow().selectorReturn());
+        assertFalse(plans.get(unbound.id()).orElseThrow().selectorBound());
+
+        ProductionOrders<String, String> inLine = new ProductionOrders<>(8);
+        inLine.useInLineRule(order -> true);
+        ProductionOrder<String, String> held = boundFluid("st", "intake", 1);
+        inLine.add(held);
+        assertTrue(inLine.bindSelectorFluidReturn("st", "intake2").isEmpty(),
+                "an in-line order with a return keeps it");
+        assertEquals(Optional.of("intake"), inLine.get(held.id()).orElseThrow().selectorReturn());
+    }
+
+    @Test
+    void cancelTrimsABoundFluidOrderToItsDeliveredLines() {
+        plans.useInLineRule(order -> true);
+        ProductionOrder<String, String> order = boundFluid(STATION_A, "intake", 2);
+        assertEquals(500, order.resultAmount());
+        plans.add(order);
+        plans.deliver(order.lines().getFirst().id(), 1, START, TIMEOUT);
+
+        ProductionOrder<String, String> trimmed = plans.cancel(order.id(), START + 1L, TIMEOUT).orElseThrow();
+        assertTrue(trimmed.isOpen(), "an engaged selector fluid order is trimmed, not ended");
+        assertEquals(1, trimmed.selectorRuns());
+        assertEquals(Optional.of("intake"), trimmed.selectorReturn());
+        assertEquals(250, trimmed.resultAmount());
+
+        ProductionOrders.Observation<String, String> seen = plans.observeStoredFluid(CHOCOLATE, 500L, START + 2L,
+                TIMEOUT, Optional.of("intake"));
+        assertEquals(250L, seen.credited());
+        assertEquals(ProductionOrderState.COMPLETE, plans.get(order.id()).orElseThrow().state());
     }
 
     @Test
@@ -1383,7 +1486,7 @@ class ProductionOrdersTest {
         ProductionOrder<String, String> lava = backedFluid(LAVA, 1000, a);
         plans.add(lava);
         engage(plans, lava);
-        plans.observeStoredFluid(LAVA, 1000L, START + 1L, TIMEOUT);
+        plans.observeStoredFluid(LAVA, 1000L, START + 1L, TIMEOUT, Optional.empty());
         assertEquals(ProductionOrderState.COMPLETE, plans.get(lava.id()).orElseThrow().state());
         assertEquals(0L, plans.outstandingFor(a, LAVA));
     }
