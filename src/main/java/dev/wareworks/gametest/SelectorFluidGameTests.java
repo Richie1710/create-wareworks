@@ -110,33 +110,33 @@ import net.neoforged.neoforge.items.ItemHandlerHelper;
 @GameTestHolder(Wareworks.ID)
 @PrefixGameTestTemplate(false)
 public final class SelectorFluidGameTests {
-    private static final int AISLE_Z = 3;
-    private static final int RAILS = 5;
+    static final int AISLE_Z = 3;
+    static final int RAILS = 5;
     private static final int TIMEOUT_TICKS = 400;
     private static final int CRANE_TIMEOUT_TICKS = 2400;
     private static final int SETTLE_TICKS = 10;
     /** The real Basin test: the crane's trips, two Mixer runs and the settle while the Basin still holds chocolate. */
     private static final int BASIN_TIMEOUT_TICKS = 3600;
     private static final int BASIN_SETTLE_TICKS = 100;
-    private static final int BASIN_RPM = 128;
+    static final int BASIN_RPM = 128;
 
-    private static final RackPosition STATION_A = new RackPosition(0, 0, Side.RIGHT);
-    private static final RackPosition RETURN_A = new RackPosition(1, 0, Side.RIGHT);
-    private static final RackPosition INTAKE = new RackPosition(2, 0, Side.RIGHT);
+    static final RackPosition STATION_A = new RackPosition(0, 0, Side.RIGHT);
+    static final RackPosition RETURN_A = new RackPosition(1, 0, Side.RIGHT);
+    static final RackPosition INTAKE = new RackPosition(2, 0, Side.RIGHT);
     private static final RackPosition SECOND_INTAKE = new RackPosition(3, 0, Side.RIGHT);
     private static final RackPosition STATION_B = new RackPosition(4, 0, Side.RIGHT);
     private static final RackPosition RETURN_B = new RackPosition(1, 0, Side.LEFT);
     /** {@link Hall#supplied}: sugar and cocoa beans, a copper bay for milk and an empty copper bay for what is made. */
-    private static final RackPosition SUPPLY_CHEST = new RackPosition(2, 0, Side.LEFT);
-    private static final RackPosition MILK_BAY = new RackPosition(3, 0, Side.LEFT);
-    private static final RackPosition MADE_BAY = new RackPosition(4, 0, Side.LEFT);
+    static final RackPosition SUPPLY_CHEST = new RackPosition(2, 0, Side.LEFT);
+    static final RackPosition MILK_BAY = new RackPosition(3, 0, Side.LEFT);
+    static final RackPosition MADE_BAY = new RackPosition(4, 0, Side.LEFT);
     /** {@link Hall#withoutFluidReturnExtras}: a terminal, a Stock Keeper and a Fluid Output for the R4 tests. */
     private static final RackPosition TERMINAL = new RackPosition(0, 0, Side.LEFT);
     private static final RackPosition KEEPER = new RackPosition(0, 1, Side.LEFT);
     private static final RackPosition FLUID_OUTPUT = new RackPosition(1, 1, Side.LEFT);
     /** {@link BasinRig}: the output the alloy order delivers to, and the Basin behind the right plane. */
-    private static final RackPosition BASIN_OUTPUT = new RackPosition(3, 0, Side.RIGHT);
-    private static final BlockPos BASIN = new BlockPos(8, BASE_Y, 6);
+    static final RackPosition BASIN_OUTPUT = new RackPosition(3, 0, Side.RIGHT);
+    static final BlockPos BASIN = new BlockPos(8, BASE_Y, 6);
 
     /** The station's machine tag (what a pre-#91 save lacks) and the controller's memory of its selector stations. */
     private static final String RECIPE_SELECTOR_TAG = WarehouseProductionBlockEntity.RECIPE_SELECTOR_TAG;
@@ -151,13 +151,13 @@ public final class SelectorFluidGameTests {
     private static final String LAVA_ID = "minecraft:lava";
     private static final ItemKey LAVA_BUCKET = ItemKey.of(Items.LAVA_BUCKET);
     private static final FluidKey LAVA = FluidKey.of(Fluids.LAVA);
-    private static final String MILK_ID = "minecraft:milk";
-    private static final String CHOCOLATE_ID = "create:chocolate";
-    private static final ItemKey SUGAR = ItemKey.of(Items.SUGAR);
-    private static final ItemKey COCOA = ItemKey.of(Items.COCOA_BEANS);
-    private static final ItemKey ANDESITE = ItemKey.of(Items.ANDESITE);
-    private static final ItemKey IRON_NUGGET = ItemKey.of(Items.IRON_NUGGET);
-    private static final ItemKey ALLOY = ItemKey.of(AllItems.ANDESITE_ALLOY.get());
+    static final String MILK_ID = "minecraft:milk";
+    static final String CHOCOLATE_ID = "create:chocolate";
+    static final ItemKey SUGAR = ItemKey.of(Items.SUGAR);
+    static final ItemKey COCOA = ItemKey.of(Items.COCOA_BEANS);
+    static final ItemKey ANDESITE = ItemKey.of(Items.ANDESITE);
+    static final ItemKey IRON_NUGGET = ItemKey.of(Items.IRON_NUGGET);
+    static final ItemKey ALLOY = ItemKey.of(AllItems.ANDESITE_ALLOY.get());
 
     private SelectorFluidGameTests() {
     }
@@ -1627,13 +1627,20 @@ public final class SelectorFluidGameTests {
      * right plane at {@link #BASIN} a Basin on a creative Blaze Burner (kindled) under a Mechanical Mixer that its own
      * creative motor turns through a cogwheel; the selector goes on the Basin's west face.
      */
-    private static final class BasinRig {
+    static final class BasinRig {
         final GameTestHelper helper;
         final AisleFixture aisle;
+        /** Where the Basin stands (test-relative); the burner is below it, the Mixer two above. */
+        final BlockPos basinPos;
         SwitchWatch watch;
 
         BasinRig(GameTestHelper helper) {
+            this(helper, BASIN);
+        }
+
+        BasinRig(GameTestHelper helper, BlockPos basin) {
             this.helper = helper;
+            this.basinPos = basin.immutable();
             aisle = new AisleFixture(helper, AISLE_Z, RAILS);
             for (RackPosition bay : List.of(MILK_BAY, MADE_BAY))
                 helper.setBlock(aisle.rackPos(bay), WareworksBlocks.FLUID_BAY_COPPER.getDefaultState()
@@ -1648,14 +1655,14 @@ public final class SelectorFluidGameTests {
             aisle.fluidIntake(INTAKE);
             aisle.output(BASIN_OUTPUT);
             // A creative burner keeps its heat level for good: its tick returns before it burns anything.
-            helper.setBlock(BASIN.below(), AllBlocks.BLAZE_BURNER.getDefaultState()
+            helper.setBlock(basinPos.below(), AllBlocks.BLAZE_BURNER.getDefaultState()
                     .setValue(BlazeBurnerBlock.HEAT_LEVEL, BlazeBurnerBlock.HeatLevel.KINDLED));
-            if (helper.getBlockEntity(BASIN.below()) instanceof BlazeBurnerBlockEntity burner)
+            if (helper.getBlockEntity(basinPos.below()) instanceof BlazeBurnerBlockEntity burner)
                 burner.isCreative = true;
             else
-                helper.fail("no Blaze Burner", BASIN.below());
-            helper.setBlock(BASIN, AllBlocks.BASIN.getDefaultState());
-            BlockPos mixer = BASIN.above(2);
+                helper.fail("no Blaze Burner", basinPos.below());
+            helper.setBlock(basinPos, AllBlocks.BASIN.getDefaultState());
+            BlockPos mixer = basinPos.above(2);
             helper.setBlock(mixer, AllBlocks.MECHANICAL_MIXER.getDefaultState());
             helper.setBlock(mixer.east(), AllBlocks.COGWHEEL.getDefaultState());
             helper.setBlock(mixer.east().above(), AllBlocks.CREATIVE_MOTOR.getDefaultState()
@@ -1692,9 +1699,9 @@ public final class SelectorFluidGameTests {
                                 "the milk is indexed");
                         helper.assertValueEqual(controller().countOf(SUGAR), 4L, "sugar in stock");
                         helper.assertValueEqual(controller().countOf(ANDESITE), 4L, "andesite in stock");
-                        helper.assertTrue(helper.getBlockEntity(BASIN.above(2)) instanceof MechanicalMixerBlockEntity
+                        helper.assertTrue(helper.getBlockEntity(basinPos.above(2)) instanceof MechanicalMixerBlockEntity
                                 mixer && mixer.getSpeed() != 0, "the Mixer turns");
-                        helper.assertValueEqual(BasinBlockEntity.getHeatLevelOf(helper.getBlockState(BASIN.below())),
+                        helper.assertValueEqual(BasinBlockEntity.getHeatLevelOf(helper.getBlockState(basinPos.below())),
                                 BlazeBurnerBlock.HeatLevel.KINDLED, "the Basin is heated");
                         helper.assertTrue(controller().producibleFluids().contains(chocolate()),
                                 "the aisle can make chocolate");
@@ -1713,7 +1720,7 @@ public final class SelectorFluidGameTests {
             sneakClick(player, aisle.rackPos(INTAKE), Direction.UP);
             assertTold(player, WareworksLang.SELECTOR_BOUND_FLUID_RETURN);
             player.setItemInHand(InteractionHand.MAIN_HAND, linked);
-            sneakClick(player, BASIN, Direction.WEST);
+            sneakClick(player, basinPos, Direction.WEST);
             assertTold(player, WareworksLang.SELECTOR_PLACED);
             WarehouseProductionBlockEntity station = station();
             helper.assertValueEqual(station.selectorMode(), SelectorMode.LOCAL, "a real local selector");
@@ -1780,16 +1787,17 @@ public final class SelectorFluidGameTests {
         }
 
         BasinBlockEntity basin() {
-            if (helper.getBlockEntity(BASIN) instanceof BasinBlockEntity basin)
+            if (helper.getBlockEntity(basinPos) instanceof BasinBlockEntity basin)
                 return basin;
-            helper.fail("no Basin", BASIN);
+            helper.fail("no Basin", basinPos);
             throw new IllegalStateException("unreachable");
         }
 
         SelectorMachine machine() {
-            Optional<SelectorMachine> machine = SelectorMachine.resolve(helper.getLevel(), helper.absolutePos(BASIN));
+            Optional<SelectorMachine> machine = SelectorMachine.resolve(helper.getLevel(),
+                    helper.absolutePos(basinPos));
             if (machine.isEmpty()) {
-                helper.fail("the Basin is no selector machine", BASIN);
+                helper.fail("the Basin is no selector machine", basinPos);
                 throw new IllegalStateException("unreachable");
             }
             return machine.get();

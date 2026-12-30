@@ -8,11 +8,9 @@ import com.simibubi.create.content.kinetics.base.DirectionalKineticBlock;
 import com.simibubi.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
 import com.simibubi.create.content.kinetics.press.MechanicalPressBlockEntity;
 import com.simibubi.create.content.kinetics.saw.SawBlockEntity;
-import com.simibubi.create.content.logistics.filter.FilterItem;
 import com.simibubi.create.content.processing.basin.BasinBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringBehaviour;
-import com.simibubi.create.foundation.item.ItemHelper;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -167,18 +165,17 @@ public final class SelectorMachine {
 
     /** What the filter names now ({@link ItemStack#EMPTY} without a filter). */
     public ItemStack currentFilter() {
-        FilteringBehaviour filter = filter();
-        return filter == null ? ItemStack.EMPTY : filter.getFilter();
+        return SelectorFilterWrite.current(filter());
     }
 
     /** Whether the filter names exactly {@code item} (the item, never its components: the recipe filter ignores them). */
     public boolean filterReads(Item item) {
-        return ItemHelper.sameItem(currentFilter(), new ItemStack(item));
+        return SelectorFilterWrite.reads(filter(), item);
     }
 
     /** Whether the filter holds a List, Attribute or Package Filter, which a selector never overwrites (I6). */
     public boolean holdsFilterItem() {
-        return currentFilter().getItem() instanceof FilterItem;
+        return SelectorFilterWrite.holdsFilterItem(filter());
     }
 
     /**
@@ -209,15 +206,7 @@ public final class SelectorMachine {
      * whose front faces it, other than {@code caller}. Six bounded lookups, never a chunk load.
      */
     public Optional<BlockPos> otherWriter(BlockPos caller) {
-        for (Direction side : Direction.values()) {
-            BlockPos neighbour = pos.relative(side);
-            if (neighbour.equals(caller) || !level.isLoaded(neighbour))
-                continue;
-            if (level.getBlockEntity(neighbour) instanceof RecipeSelectorBlockEntity selector
-                    && !selector.isRemoved() && selector.machinePos().equals(pos))
-                return Optional.of(neighbour);
-        }
-        return Optional.empty();
+        return SelectorFilterWrite.otherWriter(level, pos, caller);
     }
 
     /**
@@ -226,20 +215,6 @@ public final class SelectorMachine {
      * pending selection before {@link FilteringBehaviour#setFilter} notifies the neighbours (design §6.1).
      */
     public ApplyResult apply(Item result, boolean requireIdle, Runnable beforeWrite) {
-        Objects.requireNonNull(result, "result");
-        Objects.requireNonNull(beforeWrite, "beforeWrite");
-        FilteringBehaviour filter = filter();
-        if (filter == null)
-            return ApplyResult.REFUSED;
-        if (filterReads(result))
-            return ApplyResult.ALREADY;
-        if (holdsFilterItem())
-            return ApplyResult.FILTER_ITEM;
-        if (requireIdle && !idle())
-            return ApplyResult.BUSY;
-        beforeWrite.run();
-        if (!filter.setFilter(new ItemStack(result)))
-            return ApplyResult.REFUSED;
-        return filterReads(result) ? ApplyResult.SET : ApplyResult.REFUSED;
+        return SelectorFilterWrite.apply(filter(), result, requireIdle ? this::idle : () -> true, beforeWrite);
     }
 }

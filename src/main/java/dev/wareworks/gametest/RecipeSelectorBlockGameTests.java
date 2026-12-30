@@ -944,7 +944,7 @@ public final class RecipeSelectorBlockGameTests {
     }
 
     /** A real player holding Recipe Selector items, clicking through the server's own dispatch. */
-    private static final class Clicker {
+    static final class Clicker {
         final GameTestHelper helper;
         final ClickingPlayer player;
 
@@ -1014,7 +1014,7 @@ public final class RecipeSelectorBlockGameTests {
     }
 
     /** The saw line of the class comment. */
-    private static final class SawLine {
+    static final class SawLine {
         final GameTestHelper helper;
         final AisleFixture aisle;
         final long cobbled;
