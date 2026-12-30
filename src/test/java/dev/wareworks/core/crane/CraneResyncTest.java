@@ -92,4 +92,25 @@ class CraneResyncTest {
         assertFalse(CraneResync.diverges(pose, pose, CraneSpeeds.STOPPED));
         assertFalse(CraneResync.diverges(pose, pose, FAST));
     }
+
+    @Test
+    void aFrameChangeAdoptsEvenAtTheSameYaw() {
+        CranePose own = new CranePose(2, 3.0, 0.0, CranePose.RETRACTED, CranePose.DEFAULT_SIDE, 1.0);
+        CranePose synced = new CranePose(1, 3.0, 0.0, CranePose.RETRACTED, CranePose.DEFAULT_SIDE, 1.0);
+        assertFalse(CraneResync.diverges(own, synced, SLOW),
+                "across branches only the yaw is compared, and it is the same: no snap by itself");
+        assertTrue(CraneResync.adopts(true, own, synced, SLOW),
+                "a packet that renames the frame is adopted as it stands (issue #76, fix C)");
+        assertFalse(CraneResync.adopts(false, own, synced, SLOW), "without a frame change the old rule holds");
+    }
+
+    @Test
+    void withoutAFrameChangeAdoptsExactlyWhenItDiverges() {
+        CranePose own = CranePose.at(0.0, 1.0, Side.LEFT);
+        for (CranePose synced : new CranePose[] {CranePose.at(0.2, 1.0, Side.LEFT), CranePose.at(3.0, 1.0, Side.LEFT)})
+            assertEquals(CraneResync.diverges(own, synced, SLOW), CraneResync.adopts(false, own, synced, SLOW),
+                    "x " + synced.x());
+        assertFalse(CraneResync.adopts(false, own, CranePose.at(0.2, 1.0, Side.LEFT), SLOW));
+        assertTrue(CraneResync.adopts(false, own, CranePose.at(3.0, 1.0, Side.LEFT), SLOW));
+    }
 }

@@ -2330,7 +2330,9 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
         int previousPourPreview = clientPourPreviewMb;
         clientPourPreviewMb = tag.contains(POUR_PREVIEW_TAG, Tag.TAG_INT)
                 ? Math.max(0, tag.getInt(POUR_PREVIEW_TAG)) : TankFillAnimation.UNKNOWN_ROOM;
-        readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG));
+        boolean frameChanged = !Objects.equals(networkBefore, warehouseNetwork)
+                || !CraneMembership.sameFrame(membershipBefore, membership);
+        readClientCrane(tag.getCompound(CranePersistence.SYNC_TAG), frameChanged);
         // A pour's preview that comes after its phase started runs the pour from where the level stands over the ticks
         // the phase has left, so the level ends where the server's pour at the phase's end leaves it.
         if (TankFillAnimation.startsPourLate(craneState.phase() == CranePhase.DROP, previousPourPreview,
@@ -2347,8 +2349,11 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
      * Client: adopts the synced phase, target and pause flag. The pose snaps to the synced one on the first packet and
      * when the client's own simulation differs by more than the snap distance of an axis
      * ({@link CraneResync#diverges}); otherwise the client keeps its smooth pose and continues towards the new target.
+     * A packet that renames the frame (another network or membership frame) is adopted as it stands
+     * ({@link CraneResync#adopts}, issue #76 fix C); the server writes a renamed crane with its previous pose equal to
+     * its pose, so nothing sweeps.
      */
-    private void readClientCrane(CompoundTag syncTag) {
+    private void readClientCrane(CompoundTag syncTag, boolean frameChanged) {
         CraneState<ItemKey, RackPosition> synced = CranePersistence.readSync(syncTag, restingYaw());
         if (!clientSynced || synced.phase() != craneState.phase()) {
             // The server's own phase ticks: 0 at a phase change, the ticks already run after a load mid-phase.
@@ -2356,7 +2361,7 @@ public class StackerCraneBlockEntity extends KineticBlockEntity implements Clear
             clientTransferStartTicks = 0;
         }
         CranePose own = craneState.pose();
-        if (!clientSynced || CraneResync.diverges(own, synced.pose(), currentSpeeds())) {
+        if (!clientSynced || CraneResync.adopts(frameChanged, own, synced.pose(), currentSpeeds())) {
             craneState = synced;
         } else {
             craneState = new CraneState<>(own, craneState.previousPose(), synced.target(), synced.phase(), 0, 0, false,

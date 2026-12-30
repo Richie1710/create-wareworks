@@ -3,6 +3,8 @@ package dev.wareworks.content.crane;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.jetbrains.annotations.Nullable;
+
 import dev.wareworks.core.address.RackPosition;
 import dev.wareworks.core.crane.CranePose;
 import net.minecraft.core.BlockPos;
@@ -70,6 +72,18 @@ public record CraneMembership(BlockPos controller, BlockPos anchor, Direction an
     /** The pose a crane of this dock parks in: its own dock block, arm retracted, facing the way its branch runs. */
     public CranePose dockPose(double yaw) {
         return new CranePose(siteBranch, siteX, 0.0, CranePose.RETRACTED, CranePose.DEFAULT_SIDE, yaw);
+    }
+
+    /**
+     * Whether two memberships name poses in the same frame: both absent, or both present with the same controller,
+     * anchor, anchor facing, dock site and member flag. The number and the crane count name no position, so a change
+     * of only those is no new frame (issue #76 fix C, the client keeps its own smooth pose across them).
+     */
+    public static boolean sameFrame(@Nullable CraneMembership a, @Nullable CraneMembership b) {
+        if (a == null || b == null)
+            return a == b;
+        return a.isMember() == b.isMember() && a.controller.equals(b.controller) && a.anchor.equals(b.anchor)
+                && a.anchorFacing == b.anchorFacing && a.siteBranch == b.siteBranch && a.siteX == b.siteX;
     }
 
     /** The same crane in a warehouse of another size. */
